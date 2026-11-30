@@ -77,6 +77,7 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 	}
 	var out = make([]APIDevice, 0, len(serials))
 	metas, _ := getDeviceMetas()
+	filter := deviceAccessFrom(c)
 	master := clusterMasterFrom(c)
 	visited := parseVisitedNodeIDs(c)
 	nodeID := ""
@@ -101,6 +102,9 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 				prefix = "d-"
 			}
 			id := prefix + serial
+			if !filter.Allowed(id) {
+				continue
+			}
 			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: false}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
@@ -114,6 +118,9 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 	}
 	if master != nil {
 		for _, remote := range master.RemoteDevicesFiltered(platformFilter, visited) {
+			if !filter.Allowed(remote.ID) {
+				continue
+			}
 			props := remote.Props
 			if props == nil {
 				props = map[string]any{}
@@ -338,25 +345,28 @@ func (a Audience) Valid() bool {
 
 // update global.d.ts if adding new fields here
 type ServerConfig struct {
-	DisableDeviceListing bool          `json:"disable_device_listing"`
-	Version              string        `json:"version"`
-	BuildTime            string        `json:"build_time"`
-	GitCommit            string        `json:"git_commit"`
-	ProxyLogPath         string        `json:"-"`        // Path to proxy log file, empty to disable
-	AuthUsers            []string      `json:"-"`        // List of user:pass strings for auth
-	JWTSecretBytes       []byte        `json:"-"`        // Derived secret, populated during server creation
-	CORS                 bool          `json:"-"`        // Whether to enable CORS for cross-origin requests
-	DisablePluginAuth    bool          `json:"-"`        // Whether plugin management requires no password (trusted desktop env)
-	Audience             Audience      `json:"audience"` // App audience: desktop (wails) or server (standalone)
-	NodeID               string        `json:"-"`        // Cluster node identity override (tests); empty means persisted config value
-	APIToken             string        `json:"-"`        // Per-process token that guards cluster management routes (desktop, CORS enabled)
-	ClusterStore         cluster.Store `json:"-"`        // Cluster slave store override (tests); nil uses the config file
-	TLSAddr              string        `json:"-"`        // HTTPS listen address (enables TLS when set)
-	TLSCertFile          string        `json:"-"`        // Path to HTTPS certificate file (PEM)
-	TLSKeyFile           string        `json:"-"`        // Path to HTTPS private key file (PEM)
-	Quit                 func()        `json:"-"`        // Exits the desktop app after installing an update
-	OnLocaleChange       func(string)  `json:"-"`        // Rebuilds native menus after the UI language changes
-	StartIOSWDAWatcher   bool          `json:"-"`        // Starts WebDriverAgent for connected iOS devices in the background
+	DisableDeviceListing bool                `json:"disable_device_listing"`
+	Version              string              `json:"version"`
+	BuildTime            string              `json:"build_time"`
+	GitCommit            string              `json:"git_commit"`
+	ProxyLogPath         string              `json:"-"`        // Path to proxy log file, empty to disable
+	AuthUsers            []string            `json:"-"`        // List of user:pass strings for auth
+	JWTSecretBytes       []byte              `json:"-"`        // Derived secret, populated during server creation
+	CORS                 bool                `json:"-"`        // Whether to enable CORS for cross-origin requests
+	DisablePluginAuth    bool                `json:"-"`        // Whether plugin management requires no password (trusted desktop env)
+	Audience             Audience            `json:"audience"` // App audience: desktop (wails) or server (standalone)
+	NodeID               string              `json:"-"`        // Cluster node identity override (tests); empty means persisted config value
+	APIToken             string              `json:"-"`        // Per-process token that guards cluster management routes (desktop, CORS enabled)
+	ClusterStore         cluster.Store       `json:"-"`        // Cluster slave store override (tests); nil uses the config file
+	TLSAddr              string              `json:"-"`        // HTTPS listen address (enables TLS when set)
+	TLSCertFile          string              `json:"-"`        // Path to HTTPS certificate file (PEM)
+	TLSKeyFile           string              `json:"-"`        // Path to HTTPS private key file (PEM)
+	Quit                 func()              `json:"-"`        // Exits the desktop app after installing an update
+	OnLocaleChange       func(string)        `json:"-"`        // Rebuilds native menus after the UI language changes
+	StartIOSWDAWatcher   bool                `json:"-"`        // Starts WebDriverAgent for connected iOS devices in the background
+	AllowDevicesFile     string              `json:"-"`        // Path to the device allow list file (empty means all devices)
+	DenyDevicesFile      string              `json:"-"`        // Path to the device deny list file (empty means no denied device)
+	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
 }
 
 var defaultServerConfig = ServerConfig{
@@ -416,6 +426,11 @@ func setupMiddleware(e *echo.Echo, config ServerConfig) {
 		e.Use(JWTAuthMiddleware(config.AuthUsers, config.JWTSecretBytes))
 		slog.Info("JWT cookie auth enabled", "users", len(config.AuthUsers))
 	}
+
+	// Device allow/deny lists are enforced after authentication so a rejected
+	// caller cannot probe which IDs exist, and before presence so a hidden
+	// device never creates a session.
+	e.Use(deviceAccessMiddleware(config.DeviceAccess))
 }
 
 func CreateEchoServer() *echo.Echo {
@@ -428,6 +443,22 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	config.GitCommit = version.GitCommit
 	if config.Audience == "" {
 		config.Audience = AudienceServer
+	}
+
+	// Load the device allow/deny lists before any route is registered so a
+	// misconfigured path fails the start instead of leaving devices exposed.
+	// Callers that want a graceful exit load the filter themselves and pass it
+	// in DeviceAccess (the standalone server does that).
+	if config.DeviceAccess == nil {
+		filter, err := LoadDeviceAccessFilter(config.AllowDevicesFile, config.DenyDevicesFile)
+		if err != nil {
+			slog.Error("failed to load device access lists; refusing to start", "error", err)
+			panic(err)
+		}
+		config.DeviceAccess = filter
+	}
+	if allow, deny := config.DeviceAccess.counts(); allow > 0 || deny > 0 {
+		slog.Info("device access list enabled", "allow", allow, "deny", deny)
 	}
 
 	configureUpdateClient(config)

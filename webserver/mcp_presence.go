@@ -65,6 +65,9 @@ func (g *mcpToolGate) middleware() server.ToolHandlerMiddleware {
 	return func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			deviceID, _ := req.GetArguments()[argDeviceID].(string)
+			if deviceID != "" && !deviceFilterFromContext(ctx).Allowed(deviceID) {
+				return mcp.NewToolResultError(fmt.Sprintf("device %q is not allowed", deviceID)), nil
+			}
 			if deviceID == "" || g.isSkipped(req.Params.Name) {
 				return next(ctx, req)
 			}

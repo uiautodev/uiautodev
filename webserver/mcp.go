@@ -20,10 +20,16 @@ import (
 const argDeviceID = "device_id"
 
 // getDeviceFromArgs resolves the target device from the tool's device_id argument.
-func getDeviceFromArgs(req mcp.CallToolRequest) (*device.DeviceWrapper, error) {
+// It refuses devices hidden by the server's access filter so a client cannot
+// bypass the device list by guessing an ID.
+func getDeviceFromArgs(ctx context.Context, req mcp.CallToolRequest) (*device.DeviceWrapper, error) {
 	deviceId, ok := req.GetArguments()[argDeviceID].(string)
 	if !ok || deviceId == "" {
 		return nil, errors.New("missing or invalid device_id argument")
+	}
+	filter := deviceFilterFromContext(ctx)
+	if !filter.Allowed(deviceId) {
+		return nil, fmt.Errorf("device %q is not allowed", deviceId)
 	}
 	d, err := device.NewDevice(deviceId)
 	if err != nil {
@@ -33,7 +39,7 @@ func getDeviceFromArgs(req mcp.CallToolRequest) (*device.DeviceWrapper, error) {
 }
 
 func mcpWindowSizeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +51,7 @@ func mcpWindowSizeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 }
 
 func mcpDeviceInfoHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +64,7 @@ func mcpDeviceInfoHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 }
 
 func mcpDeviceTapHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +142,7 @@ func normalizeSwipeCoords(x1, y1, x2, y2 float64, widthArg, heightArg any, d *de
 }
 
 func mcpScreenshotHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +160,7 @@ func mcpScreenshotHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 }
 
 func mcpDumpXMLHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +172,7 @@ func mcpDumpXMLHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 }
 
 func mcpSwipeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +210,7 @@ func mcpSwipeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 }
 
 func mcpInputTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +226,7 @@ func mcpInputTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 }
 
 func mcpClearTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +238,7 @@ func mcpClearTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 }
 
 func mcpPressKeyHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +262,7 @@ func mcpPressKeyHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 }
 
 func mcpShellHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +282,7 @@ func mcpShellHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 }
 
 func mcpFindElementByXpathHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	d, err := getDeviceFromArgs(req)
+	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -295,17 +301,20 @@ func mcpFindElementByXpathHandler(ctx context.Context, req mcp.CallToolRequest) 
 	return mcp.NewToolResultJSON(result)
 }
 
-func appControllerFromArgs(req mcp.CallToolRequest) (device.AppController, error) {
+func appControllerFromArgs(ctx context.Context, req mcp.CallToolRequest) (device.AppController, error) {
 	deviceID, ok := req.GetArguments()[argDeviceID].(string)
 	if !ok || deviceID == "" {
 		return nil, errors.New("missing or invalid device_id argument")
+	}
+	if !deviceFilterFromContext(ctx).Allowed(deviceID) {
+		return nil, fmt.Errorf("device %q is not allowed", deviceID)
 	}
 	_, controller, err := device.GetAppController(deviceID)
 	return controller, err
 }
 
 func mcpAppListHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	controller, err := appControllerFromArgs(req)
+	controller, err := appControllerFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +331,7 @@ func mcpAppListHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 }
 
 func mcpAppStartHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	controller, err := appControllerFromArgs(req)
+	controller, err := appControllerFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +348,7 @@ func mcpAppStartHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 }
 
 func mcpAppStopHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	controller, err := appControllerFromArgs(req)
+	controller, err := appControllerFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +363,7 @@ func mcpAppStopHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 }
 
 func mcpAppCurrentHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	controller, err := appControllerFromArgs(req)
+	controller, err := appControllerFromArgs(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +394,7 @@ func mcpListDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			types = append(types, deviceType)
 		}
 	}
-	return mcp.NewToolResultJSON(listDevicesByPlatform(types))
+	return mcp.NewToolResultJSON(listDevicesByPlatform(ctx, types))
 }
 
 // parsePlatformName maps a platform name to its DeviceType.

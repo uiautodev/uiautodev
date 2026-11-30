@@ -1,6 +1,7 @@
 package webserver
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
@@ -9,8 +10,11 @@ import (
 // listDevicesByPlatform enumerates device IDs for the given platforms, grouped
 // by platform name, without querying each device's details, so it stays fast
 // even with many devices. Every requested platform is present in the result,
-// with an empty slice if no devices are connected.
-func listDevicesByPlatform(types []device.DeviceType) map[string][]string {
+// with an empty slice if no devices are connected. Devices hidden by the
+// server's access filter are omitted, including the ones aggregated from the
+// cluster master, so MCP clients cannot discover them.
+func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[string][]string {
+	filter := deviceFilterFromContext(ctx)
 	out := make(map[string][]string, len(types))
 	for _, deviceType := range types {
 		out[deviceType.String()] = []string{}
@@ -24,7 +28,9 @@ func listDevicesByPlatform(types []device.DeviceType) map[string][]string {
 			continue
 		}
 		for _, serial := range serials {
-			out[deviceType.String()] = append(out[deviceType.String()], serialID(deviceType, serial))
+			if id := serialID(deviceType, serial); filter.Allowed(id) {
+				out[deviceType.String()] = append(out[deviceType.String()], id)
+			}
 		}
 	}
 	if master := getActiveClusterMaster(); master != nil {
@@ -33,7 +39,7 @@ func listDevicesByPlatform(types []device.DeviceType) map[string][]string {
 			allowed[deviceType.String()] = true
 		}
 		for _, dev := range master.RemoteDevices("") {
-			if allowed[dev.Platform] {
+			if allowed[dev.Platform] && filter.Allowed(dev.ID) {
 				out[dev.Platform] = append(out[dev.Platform], dev.ID)
 			}
 		}

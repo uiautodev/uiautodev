@@ -21,6 +21,7 @@
       "narrow": "切换为窄屏"
     },
     "feedback": "意见反馈",
+    "github": "GitHub 仓库",
     "new": "新",
     "newVersionAvailable": "发现新版本 v{version}",
     "newVersionAvailableHint": "发现新版本 v{version}，点击查看更新内容",

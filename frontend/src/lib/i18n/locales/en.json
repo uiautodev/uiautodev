@@ -21,6 +21,7 @@
       "narrow": "Switch to narrow screen"
     },
     "feedback": "Feedback",
+    "github": "GitHub Repository",
     "new": "NEW",
     "newVersionAvailable": "New version v{version} available",
     "newVersionAvailableHint": "New version v{version} available, click to view the update",

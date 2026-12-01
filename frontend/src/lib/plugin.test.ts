@@ -1,18 +1,39 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { clampPluginHeight, PLUGIN_MAX_HEIGHT_RATIO, pluginMaxHeight } from "./plugin";
 
-// The helpers read the monitor height from `window`, which only exists in the
-// browser that renders the plugin.
-globalThis.window = { screen: { height: 1440 } };
+const globals = globalThis as { window?: unknown };
 
-const { clampPluginHeight, PLUGIN_MAX_HEIGHT_RATIO, pluginMaxHeight } = await import("./plugin");
+afterEach(() => {
+  delete globals.window;
+});
 
-test("card plugins take at most half of the monitor height", () => {
+function viewport(screenHeight, windowHeight) {
+  globals.window = { screen: { height: screenHeight }, innerHeight: windowHeight };
+}
+
+test("the cap is half of the available height", () => {
   expect(PLUGIN_MAX_HEIGHT_RATIO).toBe(0.5);
   expect(pluginMaxHeight(1440)).toBe(720);
   expect(pluginMaxHeight(1080)).toBe(540);
   expect(pluginMaxHeight(1081)).toBe(541);
+});
+
+// A tall monitor with a short browser window must not allow a half-monitor card:
+// the window is what the user can see without scrolling the page.
+test("the cap follows the smaller of the display and the window", () => {
+  viewport(1440, 600);
+  expect(pluginMaxHeight()).toBe(300);
+
+  viewport(720, 1440);
+  expect(pluginMaxHeight()).toBe(360);
+
+  globals.window = { innerHeight: 900 };
+  expect(pluginMaxHeight()).toBe(450);
+
+  globals.window = { screen: { height: 1440 } };
+  expect(pluginMaxHeight()).toBe(720);
 });
 
 test("heights below the cap are kept as reported", () => {
@@ -25,14 +46,30 @@ test("heights above the cap are clamped", () => {
   expect(clampPluginHeight(3000, 720)).toBe(720);
 });
 
-test("an unset height falls back to the cap instead of collapsing", () => {
-  expect(clampPluginHeight(0, 720)).toBe(720);
-  expect(clampPluginHeight(-10, 720)).toBe(720);
-  expect(clampPluginHeight(Number.NaN, 720)).toBe(720);
-  expect(clampPluginHeight(Number.POSITIVE_INFINITY, 720)).toBe(720);
+// The iframe starts at 0px so the injected plugin_runtime.js measures the
+// content itself. Falling back to the cap here pins every card at half the
+// screen with the rest empty, because the runtime then reports the viewport.
+test("an unset height stays 0 instead of jumping to the cap", () => {
+  expect(clampPluginHeight(0, 720)).toBe(0);
+  expect(clampPluginHeight(-10, 720)).toBe(0);
+  expect(clampPluginHeight(Number.NaN, 720)).toBe(0);
+  expect(clampPluginHeight(Number.POSITIVE_INFINITY, 720)).toBe(0);
 });
 
-test("the default cap comes from the monitor height", () => {
-  expect(pluginMaxHeight()).toBe(720);
-  expect(clampPluginHeight(999999)).toBe(720);
+// A window without a measurable height (hidden, SSR) must not hide the card.
+test("without a measurable viewport the reported height is kept", () => {
+  expect(clampPluginHeight(120, 0)).toBe(120);
+});
+
+// The regression the cap introduced: after a plugin grew past the cap the host
+// must return to the reported content height, not stay at the capped height.
+test("a plugin that shrank after being capped returns to its content height", () => {
+  expect(clampPluginHeight(1200, 720)).toBe(720);
+  expect(clampPluginHeight(100, 720)).toBe(100);
+});
+
+test("the default cap comes from the viewport", () => {
+  viewport(1440, 1000);
+  expect(pluginMaxHeight()).toBe(500);
+  expect(clampPluginHeight(999999)).toBe(500);
 });

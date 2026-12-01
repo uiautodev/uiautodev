@@ -30,8 +30,8 @@
   } = $props();
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  // Height declared by the manifest or reported by the plugin; unknown until one
-  // of them arrives, which is why clamping treats it as "not set".
+  // Height declared by the manifest or reported by the plugin; 0 means "not
+  // measured yet" and keeps the iframe at 0px so the plugin can measure itself.
   let rawHeight = $state(plugin.manifest.height ?? 0);
   let maxHeight = $state(pluginMaxHeight());
   const currentHeight = $derived(clampPluginHeight(rawHeight, maxHeight));
@@ -263,11 +263,14 @@
   }
 
   onMount(() => {
-    // The monitor height (and thus the cap) changes when the window moves to a
-    // display with a different resolution.
+    // The cap follows the window and the display, so it changes on a window
+    // resize. Moving the window to a display with another resolution can leave
+    // innerHeight untouched, hence the focus listener as well.
     function handleViewportChange() {
       maxHeight = pluginMaxHeight();
     }
+
+    handleViewportChange();
 
     function handleMessage(event: MessageEvent) {
       if (event.source !== iframeEl?.contentWindow) return;
@@ -286,6 +289,7 @@
 
     window.addEventListener("message", handleMessage);
     window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("focus", handleViewportChange);
     const unsubscribeTap = onScreenTap((event) => {
       if (event.deviceId !== deviceId) return;
       const targetOrigin = getTargetOrigin();

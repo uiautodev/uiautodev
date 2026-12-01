@@ -268,19 +268,26 @@ window.$u = Object.freeze({
   fetch: __proxyFetch,
 });
 
-let __lastHtmlHeight = 0;
-let __lastBodyHeight = 0;
 let __lastHeight = 0;
+function __pluginContentHeight() {
+  const html = document.documentElement;
+  const body = document.body;
+  const viewport = html.clientHeight;
+  /* documentElement.scrollHeight never drops below the iframe viewport, so once
+     the host caps the iframe it keeps reporting the cap after the content
+     shrank. Trust it only while the document really overflows the viewport. */
+  if (html.scrollHeight > viewport) return html.scrollHeight;
+  /* Body margins belong to the content height, but a body that already fills the
+     viewport (e.g. height: 100%) must not grow the iframe by its margins on every
+     resize. */
+  if (body.scrollHeight >= viewport) return body.scrollHeight;
+  const style = getComputedStyle(body);
+  const marginTop = Number.parseFloat(style.marginTop) || 0;
+  const marginBottom = Number.parseFloat(style.marginBottom) || 0;
+  return Math.ceil(body.scrollHeight + marginTop + marginBottom);
+}
 function __pluginResize() {
-  let newHeight = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
-  if (__lastBodyHeight !== document.body.scrollHeight) {
-    /* body 变化但是 html 没有变化：需要先调整 iframe 高度，触发 html 高度更新 */
-    if (__lastHtmlHeight === document.documentElement.scrollHeight) {
-      newHeight = document.body.scrollHeight;
-    }
-  }
-  __lastHtmlHeight = document.documentElement.scrollHeight;
-  __lastBodyHeight = document.body.scrollHeight;
+  const newHeight = __pluginContentHeight();
   if (newHeight === __lastHeight) return;
   __lastHeight = newHeight;
   parent.postMessage({ type: "plugin-resize", height: newHeight }, "*");

@@ -4,18 +4,34 @@ export function isOfficialPlugin(id: string): boolean {
   return id.startsWith(OFFICIAL_PLUGIN_PREFIX);
 }
 
-// A card plugin may grow with its content, but never beyond half of the
-// monitor height; taller content scrolls inside the iframe.
+// A card plugin may grow with its content, but never beyond half of the space
+// it actually lives in; taller content scrolls inside the iframe.
 export const PLUGIN_MAX_HEIGHT_RATIO = 0.5;
 
-export function pluginMaxHeight(screenHeight = window.screen.height): number {
-  return Math.round(screenHeight * PLUGIN_MAX_HEIGHT_RATIO);
+// The tighter of the display and the app window bounds the card: on a tall
+// monitor with a short browser window only the window keeps the card visible
+// without scrolling the page.
+export function pluginAvailableHeight(): number {
+  if (typeof window === "undefined") return 0;
+  const windowHeight = window.innerHeight;
+  const screenHeight = window.screen?.height;
+  const heights = [windowHeight, screenHeight].filter((height) => Number.isFinite(height) && height > 0);
+  return heights.length > 0 ? Math.min(...heights) : 0;
 }
 
-// Clamps a plugin-declared or plugin-reported height. A non-positive or
-// non-finite height means "not set", which falls back to the max so a plugin
-// that never reports its size is still visible instead of collapsing to 0.
+export function pluginMaxHeight(availableHeight = pluginAvailableHeight()): number {
+  return Math.round(availableHeight * PLUGIN_MAX_HEIGHT_RATIO);
+}
+
+// Clamps a plugin-declared or plugin-reported height. An unset height (0,
+// negative, non-finite) stays 0 on purpose: the iframe is then 0px tall so the
+// injected plugin_runtime.js measures the content itself, while stretching it to
+// the cap would make the runtime report the iframe viewport back as the content
+// height.
 export function clampPluginHeight(height: number, max = pluginMaxHeight()): number {
-  if (!Number.isFinite(height) || height <= 0) return max;
-  return Math.min(Math.round(height), max);
+  if (!Number.isFinite(height) || height <= 0) return 0;
+  const rounded = Math.round(height);
+  // Without a measurable viewport (hidden window, SSR) there is no cap to apply.
+  if (!Number.isFinite(max) || max <= 0) return rounded;
+  return Math.min(rounded, max);
 }

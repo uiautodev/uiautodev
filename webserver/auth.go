@@ -25,6 +25,9 @@ var authExemptPaths = []string{
 	"/plugin-runtime.d.ts",
 	"/plugin.schema.json",
 	"/api/v1/cluster/connect",
+	// MCP tool metadata stays public so clients and the MCP settings page can
+	// list available tools before they hold a credential.
+	"/mcp/tools",
 }
 
 func isAuthExempt(path string) bool {

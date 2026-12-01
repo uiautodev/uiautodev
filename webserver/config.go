@@ -198,7 +198,20 @@ const (
 var (
 	configMu   sync.Mutex
 	configFile string // explicit config path override (for tests)
+
+	// apiTokensCache mirrors the persisted token list so authenticating a
+	// request does not re-read and unmarshal config.json under configMu. It is
+	// invalidated by every config write and by SetConfigFile.
+	apiTokensCache      []APIToken
+	apiTokensCacheValid bool
 )
+
+// invalidateAPITokenCacheLocked drops the token cache. Caller must hold
+// configMu.
+func invalidateAPITokenCacheLocked() {
+	apiTokensCache = nil
+	apiTokensCacheValid = false
+}
 
 // SetConfigFile overrides the config file path (for tests). Passing an empty
 // string restores the default resolution under the user config dir.
@@ -206,6 +219,7 @@ func SetConfigFile(path string) {
 	configMu.Lock()
 	defer configMu.Unlock()
 	configFile = path
+	invalidateAPITokenCacheLocked()
 	ResetAccessConfigCache()
 }
 
@@ -254,6 +268,7 @@ func fileExists(path string) bool {
 // successful write to the preferred config.json, the legacy file is removed so
 // existing setups migrate to the new file.
 func saveConfigLocked(path string, cfg appConfig) error {
+	invalidateAPITokenCacheLocked()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -504,9 +519,33 @@ func normalizeAPITokens(cfg *appConfig) {
 }
 
 // migrateLegacyMCPToken persists the legacy mcp_token migration performed by
-// loadConfigLocked. It is a no-op when the config has no legacy token.
+// loadConfigLocked. It only writes when the file still has an mcp_token, so a
+// read-only or externally mounted config is not rewritten on every start.
 func migrateLegacyMCPToken() error {
-	return mutateConfig(func(*appConfig) {})
+	configMu.Lock()
+	defer configMu.Unlock()
+
+	data, err := os.ReadFile(resolveConfigPathLocked())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var probe struct {
+		MCPToken string `json:"mcp_token"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	if strings.TrimSpace(probe.MCPToken) == "" {
+		return nil
+	}
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		return err
+	}
+	return saveConfigLocked(writeConfigPathLocked(), cfg)
 }
 
 // tokenNameExists reports whether another token already uses name
@@ -523,13 +562,26 @@ func tokenNameExists(tokens []APIToken, name, excludeID string) bool {
 	return false
 }
 
-// getAPITokens returns the configured API tokens.
-func getAPITokens() ([]APIToken, error) {
-	cfg, err := loadConfig()
+// apiTokensLocked returns a copy of the configured tokens, reading config.json
+// only when the cache is cold. Caller must hold configMu.
+func apiTokensLocked() ([]APIToken, error) {
+	if apiTokensCacheValid {
+		return append([]APIToken(nil), apiTokensCache...), nil
+	}
+	cfg, err := loadConfigLocked()
 	if err != nil {
 		return nil, err
 	}
-	return cfg.APITokens, nil
+	apiTokensCache = append([]APIToken(nil), cfg.APITokens...)
+	apiTokensCacheValid = true
+	return append([]APIToken(nil), apiTokensCache...), nil
+}
+
+// getAPITokens returns the configured API tokens.
+func getAPITokens() ([]APIToken, error) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	return apiTokensLocked()
 }
 
 // createAPIToken generates and persists a named token with the given role.
@@ -592,23 +644,25 @@ func deleteAPIToken(id string) error {
 
 // findAPIToken returns the token record matching value, comparing every stored
 // token in constant time so a timing side channel does not reveal a prefix.
-func findAPIToken(value string) (APIToken, bool) {
+func findAPIToken(value string) (APIToken, bool, error) {
 	if value == "" {
-		return APIToken{}, false
+		return APIToken{}, false, nil
 	}
-	cfg, err := loadConfig()
+	configMu.Lock()
+	defer configMu.Unlock()
+	tokens, err := apiTokensLocked()
 	if err != nil {
-		return APIToken{}, false
+		return APIToken{}, false, err
 	}
 	var found APIToken
 	matched := false
-	for _, token := range cfg.APITokens {
+	for _, token := range tokens {
 		if subtle.ConstantTimeCompare([]byte(token.Token), []byte(value)) == 1 && !matched {
 			found = token
 			matched = true
 		}
 	}
-	return found, matched
+	return found, matched, nil
 }
 
 // getDeviceMetas returns the per-device metadata keyed by device id. A missing

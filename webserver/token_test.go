@@ -32,10 +32,12 @@ func TestCreateListDeleteAPIToken(t *testing.T) {
 	assert.Equal(t, "Alice", tokens[0].Name)
 	assert.Equal(t, "Bob", tokens[1].Name)
 
-	found, ok := findAPIToken(second.Token)
+	found, ok, err := findAPIToken(second.Token)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, second.ID, found.ID)
-	_, ok = findAPIToken("ua-unknown")
+	_, ok, err = findAPIToken("ua-unknown")
+	require.NoError(t, err)
 	assert.False(t, ok)
 
 	require.NoError(t, deleteAPIToken(created.ID))
@@ -84,6 +86,19 @@ func TestLegacyMCPTokenMigration(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "mcp_token")
 	assert.Contains(t, string(data), "api_tokens")
+}
+
+func TestLegacyMCPTokenMigrationNoopLeavesFileAlone(t *testing.T) {
+	path := useTempConfig(t)
+	require.NoError(t, saveConfig(appConfig{Password: "secret"}))
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	require.NoError(t, migrateLegacyMCPToken())
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
 }
 
 func TestLegacyMCPTokenMigrationKeepsUniqueName(t *testing.T) {

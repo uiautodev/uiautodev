@@ -3,31 +3,42 @@ package webserver
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 )
 
-// apiTokenAuthMiddleware resolves Authorization: Bearer and ?token= credentials
-// against the configured API tokens. A match makes the request act as
-// token:<id> with the token's display name and role, before the login middleware
-// runs (which then skips its own checks).
+// apiTokenAuthMiddleware resolves Authorization: Bearer and, on /mcp/* only,
+// ?token= credentials against the configured API tokens. A match makes the
+// request act as token:<id> with the token's display name and role, before the
+// login middleware runs (which then skips its own checks).
+//
+// Query credentials are limited to MCP endpoints so device and API URLs never
+// carry a token that could leak into proxy logs or browser history. A Bearer
+// header always wins over the query parameter.
 //
 // An unknown Bearer value is passed through so JWT and management session
-// tokens keep working. An unknown ?token= value is rejected: that parameter is
-// only ever an API token in this server.
+// tokens keep working. An unknown ?token= value on /mcp/* is rejected.
 func apiTokenAuthMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			value := c.QueryParam("token")
-			fromQuery := value != ""
-			if value == "" {
-				value = extractBearerToken(c)
+			value := extractBearerToken(c)
+			fromQuery := false
+			if value == "" && strings.HasPrefix(c.Request().URL.Path, "/mcp/") {
+				value = c.QueryParam("token")
+				fromQuery = value != ""
 			}
 			if value == "" {
 				return next(c)
 			}
 
-			token, ok := findAPIToken(value)
+			token, ok, err := findAPIToken(value)
+			if err != nil {
+				return c.JSONPretty(http.StatusInternalServerError, APIResponse{
+					Code:    500,
+					Message: "failed to load API tokens",
+				}, "  ")
+			}
 			if !ok {
 				if fromQuery {
 					return c.JSONPretty(http.StatusUnauthorized, APIResponse{

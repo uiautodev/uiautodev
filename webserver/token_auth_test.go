@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -25,7 +27,7 @@ func newTokenTestServer() *echo.Echo {
 	e := echo.New()
 	e.Use(apiTokenAuthMiddleware())
 	e.Use(identityMiddleware())
-	e.GET("/whoami", func(c echo.Context) error {
+	whoamiHandler := func(c echo.Context) error {
 		identity, ok := identityFrom(c)
 		if !ok {
 			return c.JSON(http.StatusInternalServerError, map[string]any{"error": "missing identity"})
@@ -44,7 +46,9 @@ func newTokenTestServer() *echo.Echo {
 			Anonymous: identity.Anonymous,
 			ContextID: contextID,
 		})
-	})
+	}
+	e.GET("/whoami", whoamiHandler)
+	e.GET("/mcp/whoami", whoamiHandler)
 	return e
 }
 
@@ -66,14 +70,20 @@ func TestAPITokenAuthMiddleware(t *testing.T) {
 	require.NoError(t, err)
 	e := newTokenTestServer()
 
-	t.Run("query token", func(t *testing.T) {
-		body := whoami(t, e, httptest.NewRequest(http.MethodGet, "/whoami?token="+user.Token, nil))
+	t.Run("query token on MCP", func(t *testing.T) {
+		body := whoami(t, e, httptest.NewRequest(http.MethodGet, "/mcp/whoami?token="+user.Token, nil))
 		assert.Equal(t, "token:"+user.ID, body.ID)
 		assert.Equal(t, "Bob", body.Name)
 		assert.Equal(t, AuthSourceToken, body.Source)
 		assert.Equal(t, TokenRoleUser, body.Role)
 		assert.False(t, body.Anonymous)
 		assert.Equal(t, body.ID, body.ContextID, "MCP handlers must see the same identity")
+	})
+
+	t.Run("query token ignored outside MCP", func(t *testing.T) {
+		body := whoami(t, e, httptest.NewRequest(http.MethodGet, "/whoami?token="+user.Token, nil))
+		assert.Equal(t, AuthSourceAnonymous, body.Source)
+		assert.Empty(t, body.Role)
 	})
 
 	t.Run("bearer token", func(t *testing.T) {
@@ -84,17 +94,30 @@ func TestAPITokenAuthMiddleware(t *testing.T) {
 		assert.Equal(t, TokenRoleAdmin, body.Role)
 	})
 
+	t.Run("bearer wins over query", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/mcp/whoami?token="+user.Token, nil)
+		req.Header.Set("Authorization", "Bearer "+admin.Token)
+		body := whoami(t, e, req)
+		assert.Equal(t, "token:"+admin.ID, body.ID)
+		assert.Equal(t, TokenRoleAdmin, body.Role)
+	})
+
 	t.Run("session is stable per token", func(t *testing.T) {
-		first := whoami(t, e, httptest.NewRequest(http.MethodGet, "/whoami?token="+admin.Token, nil))
-		second := whoami(t, e, httptest.NewRequest(http.MethodGet, "/whoami?token="+admin.Token, nil))
+		first := whoami(t, e, httptest.NewRequest(http.MethodGet, "/mcp/whoami?token="+admin.Token, nil))
+		second := whoami(t, e, httptest.NewRequest(http.MethodGet, "/mcp/whoami?token="+admin.Token, nil))
 		assert.Equal(t, first.Session, second.Session)
 		assert.Equal(t, hashShort(admin.Token), first.Session)
 	})
 
-	t.Run("unknown query token is rejected", func(t *testing.T) {
+	t.Run("unknown MCP query token is rejected", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/whoami?token=nope", nil))
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/mcp/whoami?token=nope", nil))
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("unknown query outside MCP falls through", func(t *testing.T) {
+		body := whoami(t, e, httptest.NewRequest(http.MethodGet, "/whoami?token=nope", nil))
+		assert.Equal(t, AuthSourceAnonymous, body.Source)
 	})
 
 	t.Run("unknown bearer falls through to anonymous", func(t *testing.T) {
@@ -104,6 +127,85 @@ func TestAPITokenAuthMiddleware(t *testing.T) {
 		assert.Equal(t, AuthSourceAnonymous, body.Source)
 		assert.Empty(t, body.Role)
 	})
+}
+
+func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
+	useTempConfig(t)
+	admin, err := createAPIToken("admin-e2e", TokenRoleAdmin)
+	require.NoError(t, err)
+	user, err := createAPIToken("user-e2e", TokenRoleUser)
+	require.NoError(t, err)
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	_, err = setAccessConfig(cfg)
+	require.NoError(t, err)
+
+	e := CreateEchoServerWithConfig(ServerConfig{
+		AuthUsers:         []string{"alice:secret"},
+		DisablePluginAuth: true,
+	})
+
+	request := func(method, path, token string, body string) *httptest.ResponseRecorder {
+		var req *http.Request
+		if body == "" {
+			req = httptest.NewRequest(method, path, nil)
+		} else {
+			req = httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// setupMiddleware must resolve the token before the login middleware: with
+	// -auth enabled the same request without a token is rejected.
+	assert.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/api/v1/devices?platform=android", "", "").Code)
+	assert.Equal(t, http.StatusOK, request(http.MethodGet, "/api/v1/devices?platform=android", admin.Token, "").Code)
+
+	// Tool metadata remains public even with login auth enabled.
+	assert.Equal(t, http.StatusOK, request(http.MethodGet, "/mcp/tools", "", "").Code)
+
+	const deviceID = "a-token-e2e"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	alice := testIdentity("anon:alice", "sess-alice")
+	if _, perr := presenceManagerInstance.Acquire(deviceID, alice, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("alice acquire failed: %+v", perr)
+	}
+
+	body := `{"x":1,"y":2}`
+	path := "/api/v1/devices/" + deviceID + "/actions/tap"
+	busy := request(http.MethodPost, path, user.Token, body)
+	require.Equal(t, http.StatusLocked, busy.Code, busy.Body.String())
+
+	// The admin token takes the device over through presenceMiddleware even
+	// under the exclusive policy; the handler may still reject the fake device,
+	// but the presence gate must not return device_busy.
+	taken := request(http.MethodPost, path, admin.Token, body)
+	require.NotEqual(t, http.StatusLocked, taken.Code, taken.Body.String())
+	mode, ok := presenceManagerInstance.Mode(deviceID, hashShort(admin.Token))
+	require.True(t, ok)
+	assert.Equal(t, AccessModeControl, mode)
+}
+
+func TestAPITokenAuthConfigError(t *testing.T) {
+	path := useTempConfig(t)
+	require.NoError(t, os.WriteFile(path, []byte("{not-json"), 0600))
+
+	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
+	e.GET("/whoami", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+
+	req := httptest.NewRequest(http.MethodGet, "/whoami", nil)
+	req.Header.Set("Authorization", "Bearer any-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 func TestAPITokenBypassesLoginAuth(t *testing.T) {

@@ -116,8 +116,8 @@
 Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 API。
 
 - 在设置页「Token」中创建：名称必填且唯一，角色为 `admin` 或 `user`；token 由服务端生成（`ua-` 前缀），列表中可直接复制或删除。
-- 请求携带 `Authorization: Bearer <token>` 或 `?token=<token>`；命中后身份为 `token:<id>`，显示名为 token 名称。
-- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；`user` token 永远不能抢占，只能使用空闲设备或只读观察。
+- 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。命中后身份为 `token:<id>`，显示名为 token 名称。
+- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；即使会话先以只读观察者加入，后续控制请求也会升级并抢占。`user` token 永远不能抢占，只能使用空闲设备或只读观察。
 - 浏览器登录、可信代理身份保持原有策略：`preempt` 下带 `takeover=true` 才能抢占，`exclusive` 下不能抢占。
 - token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段。
 - `GET/POST /api/v1/tokens`、`DELETE /api/v1/tokens/:id` 受管理密码保护；创建时服务端生成 token，不接受客户端指定。
@@ -127,12 +127,12 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
-- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（管理员 token 会直接抢占，普通 token 不会）。
+- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（管理员 token 会直接抢占并升级只读会话，普通 token 不会）。
 - `acquire_device(device_id, mode=control|readonly, takeover=false)`：显式申请设备；`takeover=true` 仅对管理员 token 或 `preempt` 策略下的登录/代理身份生效。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
-MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`。没有 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据本身是公开的。
+MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。没有 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
 
 ## 接口与错误码
 

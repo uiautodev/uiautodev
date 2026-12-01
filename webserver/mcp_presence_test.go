@@ -67,6 +67,34 @@ func TestMCPTokenRolesControlTakeover(t *testing.T) {
 	}
 }
 
+func TestMCPAdminTokenUpgradesReadOnlySession(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-mcp-admin-upgrade"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	bob := testMCPIdentity("anon:bob", "sess-bob")
+	if _, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true); perr != nil {
+		t.Fatalf("bob acquire failed: %+v", perr)
+	}
+
+	admin := testMCPIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
+	require.Nil(t, perr)
+	require.Equal(t, OccupancyReadOnly, occ.State)
+
+	// A later control tool must upgrade the observer session instead of
+	// returning readonly, taking the device over from bob.
+	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	require.Nil(t, perr)
+	require.Equal(t, OccupancyMine, occ.State)
+	if notice := presenceManagerInstance.Eviction(deviceID, bob.SessionID); notice == nil {
+		t.Fatalf("expected bob to be evicted")
+	}
+}
+
 func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	isolateConfig(t)
 	const deviceID = "a-mcp-conflict"

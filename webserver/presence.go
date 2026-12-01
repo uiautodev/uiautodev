@@ -811,23 +811,27 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// An observer must stay an observer. Stream and info requests are
 			// not control actions, but AcquireAuto would otherwise turn the
 			// session into a controller and let it send input despite the
-			// read-only handshake.
+			// read-only handshake. Admin tokens are the exception: a control
+			// request upgrades their observer session by taking the device over.
 			if hasSession && mode == AccessModeReadOnly {
 				if isControlRequest(c) {
-					occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-					return writePresenceError(c, &PresenceError{
-						Status:    http.StatusForbidden,
-						Code:      "readonly",
-						Message:   "read-only session cannot control the device",
-						Occupancy: occ,
-					})
+					if identity.TokenRole != TokenRoleAdmin {
+						occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
+						return writePresenceError(c, &PresenceError{
+							Status:    http.StatusForbidden,
+							Code:      "readonly",
+							Message:   "read-only session cannot control the device",
+							Occupancy: occ,
+						})
+					}
+				} else {
+					manager.Touch(deviceID, identity.SessionID)
+					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
+					c.Set(presenceCtxKey, ref)
+					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					c.SetRequest(c.Request().WithContext(ctx))
+					return next(c)
 				}
-				manager.Touch(deviceID, identity.SessionID)
-				ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
-				c.Set(presenceCtxKey, ref)
-				ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
-				c.SetRequest(c.Request().WithContext(ctx))
-				return next(c)
 			}
 
 			if isPassiveRequest(c) {

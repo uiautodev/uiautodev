@@ -248,7 +248,7 @@ const (
 - `signout_url`：空、站内相对路径或 http(s) URL。
 - 枚举值必须在白名单内。
 - `require_identity=true` 且 `trusted_proxies` 为空时允许保存，但设置页显示警告（此时只有已登录用户能通过）。
-- `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 MCP token 自行认证，否则合法 MCP 客户端会被提前 401。
+- `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录鉴权自行认证，否则合法 MCP 客户端会被提前 401。
 
 ### 5.8 设置界面
 
@@ -565,7 +565,7 @@ type Notice struct {
   - 可信来源正确解析 user/email/groups/avatar；
   - 同一 cookie 匿名身份稳定，不同 cookie 不同身份；
   - 无 cookie 脚本按 IP+UA+Identity 稳定；
-  - `require_identity=true` 时匿名 401，MCP token 与静态资源不受影响；
+  - `require_identity=true` 时匿名 401，带 API token 的请求与静态资源不受影响；
 - 占用：
   - 同一身份多会话 `shared`；
   - 不同匿名浏览器冲突；
@@ -617,4 +617,4 @@ type Notice struct {
 - `/api/v1/devices/:id/meta` 属于被动请求：只在已有会话时续期，不会因为修改备注而占用设备。
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
 - 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 30 秒宽限期。
-- MCP 使用同一个 `mcp_token` 时身份为 `mcp:admin`（显示名 `MCP`），所有 MCP 客户端共享该身份；新增 `acquire_device` / `release_device` 工具，其他设备工具在读/控制两类上自动申请会话，语义与 HTTP 一致。
+- MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，其他设备工具在读/控制两类上自动申请会话，语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。

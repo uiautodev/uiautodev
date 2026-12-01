@@ -122,13 +122,18 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 	}
 
 	if mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); ok && mode == AccessModeReadOnly {
-		occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-		return occ, &PresenceError{
-			Status:    http.StatusForbidden,
-			Code:      "readonly",
-			Message:   "read-only session cannot control the device",
-			Occupancy: occ,
+		if identity.TokenRole != TokenRoleAdmin {
+			occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
+			return occ, &PresenceError{
+				Status:    http.StatusForbidden,
+				Code:      "readonly",
+				Message:   "read-only session cannot control the device",
+				Occupancy: occ,
+			}
 		}
+		// An admin token that joined as an observer upgrades by taking the
+		// device over instead of staying stuck in the readonly state.
+		return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, true, mcpRemote, mcpUA)
 	}
 	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, mcpRemote, mcpUA)
 }

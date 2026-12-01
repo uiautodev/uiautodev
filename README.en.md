@@ -180,7 +180,7 @@ The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `
 A token represents one user identity and can call MCP and other APIs.
 
 - Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
-- Clients send `Authorization: Bearer <token>` or `?token=<token>` when calling the API or `/mcp/*`.
+- Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
 - `admin` tokens may preempt devices that are in use, regardless of `presence.conflict_policy`; `user` tokens may only use idle devices and can never preempt. A busy device can still be observed read-only when `allow_observers=true`.
 - Without a token: `-auth` keeps using login auth (JWT / Basic), otherwise the API and MCP stay open.
 - A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.

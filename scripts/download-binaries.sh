@@ -11,15 +11,16 @@
 #   hdc/<version>/hdc-<platform>.zip
 #
 # 默认按当前系统选择目标；CI 里直接传目标平台。更新归档时上传到新的版本目录，
-# 并同步修改 webserver/device/{adb,ios,hdc}_binary.go 中的 *RemoteVersion，
-# 具体见 DEVELOP.md。
+# 并同步修改 webserver/device/{adb,ios,hdc}_binary.go 中的 *RemoteVersion 与
+# *ArchiveSHA256，具体见 DEVELOP.md。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_URL="${BINARIES_BASE_URL:-https://dl.uiauto.dev/binaries}"
 DEST="${BINARIES_DIR:-$ROOT/binaries}"
 
-# Keep these in sync with webserver/device/{adb,ios,hdc}_binary.go.
+# Keep these in sync with webserver/device/{adb,ios,hdc}_binary.go
+# (*RemoteVersion and the matching *ArchiveSHA256 table).
 ADB_VERSION="${ADB_VERSION:-36.0.2}"
 IOS_VERSION="${IOS_VERSION:-2025.10.20}"
 HDC_VERSION="${HDC_VERSION:-3.1.0b}"

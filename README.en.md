@@ -47,8 +47,15 @@ cached:
 
 The cache lives in `~/Library/Application Support/uiautodev/<helper>/<version>/`
 (`%LOCALAPPDATA%\uiautodev\<helper>\<version>` on Windows); the version makes installed
-clients pick up refreshed archives. A helper already present on the system PATH takes
-precedence. Linux servers still need to install `adb` themselves.
+clients pick up refreshed archives, and older version directories are removed once the
+current one resolves. A helper already present on the system PATH takes precedence.
+Linux servers still need to install `adb` themselves.
+
+Each archive's sha256 is pinned in code (`*ArchiveSHA256` in
+`webserver/device/{adb,ios,hdc}_binary.go`); a mismatch is never unpacked or executed, and
+both per-file and total unpacked size are capped so a corrupt or hostile archive cannot
+fill the disk. Downloads time out after two minutes; on failure the helper falls back to
+PATH and the download is retried after five minutes without restarting the server.
 
 ## iOS simulators
 

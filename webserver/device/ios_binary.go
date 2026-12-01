@@ -1,10 +1,8 @@
 package device
 
 import (
+	"context"
 	"fmt"
-	"sync"
-
-	"github.com/uiautodev/uiautodev/webserver/utils"
 )
 
 // iosRemoteVersion identifies the hosted ios helper archives. It is part of the
@@ -12,26 +10,25 @@ import (
 // installs fetch the new build.
 const iosRemoteVersion = "2025.10.20"
 
-var (
-	iosBinaryMu   sync.Mutex
-	iosBinaryPath string
-)
+// iosArchiveSHA256 pins the hosted archives. Keep it in sync with iosRemoteVersion
+// and with the files under scripts/download-binaries.sh.
+var iosArchiveSHA256 = map[string]string{
+	"ios-darwin.zip":        "5ecbf369d0e1489b28239bf465dac8071793cc6d209061463dced58ed0402840",
+	"ios-windows-amd64.zip": "8ccb8d52e2c37d2e329c7f56bf483a1aeab343b46695cde9b5e3a502d8504580",
+}
+
+var iosHelper = newHelperResolver(helperSpec{
+	name:        "ios",
+	version:     iosRemoteVersion,
+	archiveName: iosArchiveName,
+	sha256:      iosArchiveSHA256,
+})
 
 // IOSPath returns the path to the ios helper. The desktop app ships it, so only
-// server builds download it lazily into the cache directory.
+// server builds download it lazily into the cache directory. A failed download
+// is retried after helperRetryInterval.
 func IOSPath() (string, error) {
-	iosBinaryMu.Lock()
-	defer iosBinaryMu.Unlock()
-
-	if iosBinaryPath != "" && utils.IsExists(iosBinaryPath) {
-		return iosBinaryPath, nil
-	}
-	p, err := helperPath("ios", iosRemoteVersion, iosArchiveName)
-	if err != nil {
-		return "", err
-	}
-	iosBinaryPath = p
-	return p, nil
+	return iosHelper.resolve(context.Background())
 }
 
 // iosArchiveName returns the hosted archive for the given platform.

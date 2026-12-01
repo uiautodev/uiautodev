@@ -244,7 +244,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.uiauto.desktop" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
-          cp binaries/darwin/adb "$APP/Contents/MacOS/"
+          cp binaries/darwin/* "$APP/Contents/MacOS/"
 
       - name: Import signing certificate
         env:
@@ -385,7 +385,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/dist" | Out-Null
           New-Item -ItemType Directory -Force -Path "build/bin/tools" | Out-Null
-          Copy-Item binaries/windows/adb.exe, binaries/windows/AdbWinApi.dll, binaries/windows/AdbWinUsbApi.dll -Destination build/bin/tools/
+          Copy-Item binaries/windows/* -Destination build/bin/tools/
           Push-Location build/bin
           try {
             Compress-Archive -Path uiautodev-desktop.exe, tools -DestinationPath "$env:GITHUB_WORKSPACE/dist/UiautodevDesktop-windows-$env:VERSION.zip" -Force

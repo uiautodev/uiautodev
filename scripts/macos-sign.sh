@@ -70,7 +70,7 @@ sign_app() {
         args+=(--timestamp)
     fi
 
-    # 先签包内的可执行文件（adb、ios 等），否则会被外层的 seal 判为无效。
+    # 先签包内的可执行文件（adb、ios、hdc 等），否则会被外层的 seal 判为无效。
     # 主可执行文件由最后签整个 bundle 时处理，单独签会因包内其它未签名文件而失败。
     local main_exe
     main_exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"

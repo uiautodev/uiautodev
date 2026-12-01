@@ -22,16 +22,6 @@ import (
 	"github.com/pkg/errors"
 )
 
-var adbOnce sync.Once
-var adbPath string
-
-func AdbPath() string {
-	adbOnce.Do(func() {
-		adbPath = utils.FindBinary("adb")
-	})
-	return adbPath
-}
-
 var adbClientOnce sync.Once
 var adbClient *adb.Client
 

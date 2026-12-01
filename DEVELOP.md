@@ -92,6 +92,19 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 构建所需的 `binaries/` 用 `scripts/download-binaries.sh all` 拉取（本地构建会自动调用，CI 同样使用该脚本），
 从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。
 
+`r2:uiautodev/binaries/` 按辅助程序分目录，每个平台一个压缩包，供桌面端打包和服务端按需下载：
+
+| 辅助程序 | 归档 |
+|------|------|
+| adb | `adb/adb-darwin.zip`、`adb/adb-windows-amd64.zip` |
+| ios | `ios/ios-darwin.zip`、`ios/ios-windows-amd64.zip` |
+| hdc | `hdc/hdc-darwin-arm64.zip`、`hdc/hdc-darwin-amd64.zip`、`hdc/hdc-windows-amd64.zip` |
+
+`scripts/download-binaries.sh` 会拉取并解压这些归档（macOS 目标会把两个架构的 hdc
+用 lipo 合并成 universal）。更新归档时用 rclone 覆盖 `r2:uiautodev/binaries/<helper>/`，
+并同步修改 `webserver/device/{adb,ios,hdc}_binary.go` 里的 `*RemoteVersion`，
+让已安装的客户端重新下载新版本。
+
 对于 Apple Silicon ARM Mac
 
 ```sh

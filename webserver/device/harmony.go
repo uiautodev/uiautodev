@@ -30,7 +30,7 @@ var hdcClient *hdc.Client
 func getHdcClient() *hdc.Client {
 	hdcClientOnce.Do(func() {
 		hdcClient = hdc.NewClient(hdc.Options{
-			Bin: utils.FindBinary("hdc"),
+			Bin: HDCPath(),
 		})
 	})
 	return hdcClient

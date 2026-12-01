@@ -344,6 +344,14 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		t.Fatalf("expected 403 for observer control, got %d %s", denied.Code, denied.Body.String())
 	}
 
+	// A read request from an observer (for example the screen asking for its
+	// window size) must not upgrade the session: AcquireAuto used to promote a
+	// view session to control and let a read-only embed send input.
+	request(http.MethodGet, "/api/v1/devices/a-1/window/size", bob, "")
+	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyViewing {
+		t.Fatalf("observer was upgraded to control by a read request, got %s", occ.State)
+	}
+
 	// Without takeover, control is rejected with 423.
 	blocked := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"control"}`)
 	if blocked.Code != http.StatusLocked {

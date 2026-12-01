@@ -775,8 +775,37 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				})
 			}
 
+			hasSession := false
+			mode := AccessModeControl
+			if existing, ok := manager.Mode(deviceID, identity.SessionID); ok {
+				hasSession = true
+				mode = existing
+			}
+
+			// An observer must stay an observer. Stream and info requests are
+			// not control actions, but AcquireAuto would otherwise turn the
+			// session into a controller and let it send input despite the
+			// read-only handshake.
+			if hasSession && mode == AccessModeView {
+				if isControlRequest(c) {
+					occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
+					return writePresenceError(c, &PresenceError{
+						Status:    http.StatusForbidden,
+						Code:      "read_only",
+						Message:   "view-only session cannot control the device",
+						Occupancy: occ,
+					})
+				}
+				manager.Touch(deviceID, identity.SessionID)
+				ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
+				c.Set(presenceCtxKey, ref)
+				ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+				c.SetRequest(c.Request().WithContext(ctx))
+				return next(c)
+			}
+
 			if isPassiveRequest(c) {
-				if _, exists := manager.Mode(deviceID, identity.SessionID); exists {
+				if hasSession {
 					manager.Touch(deviceID, identity.SessionID)
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 					c.Set(presenceCtxKey, ref)
@@ -784,16 +813,6 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 					c.SetRequest(c.Request().WithContext(ctx))
 				}
 				return next(c)
-			}
-
-			if mode, exists := manager.Mode(deviceID, identity.SessionID); exists && mode == AccessModeView && isControlRequest(c) {
-				occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-				return writePresenceError(c, &PresenceError{
-					Status:    http.StatusForbidden,
-					Code:      "read_only",
-					Message:   "view-only session cannot control the device",
-					Occupancy: occ,
-				})
 			}
 
 			remote := clientIP(c)

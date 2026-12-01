@@ -54,10 +54,10 @@ func TestDownloadHelper(t *testing.T) {
 	defer func() { helperDownloadBaseURL = oldBase }()
 
 	dest := filepath.Join(t.TempDir(), "1.2.3")
-	require.NoError(t, downloadHelper("hdc", dest, func(_, _ string) (string, error) {
+	require.NoError(t, downloadHelper("hdc", "1.2.3", dest, func(_, _ string) (string, error) {
 		return "fake.zip", nil
 	}))
-	require.Equal(t, "/hdc/fake.zip", gotPath)
+	require.Equal(t, "/hdc/1.2.3/fake.zip", gotPath)
 
 	exePath := filepath.Join(dest, exeName)
 	content, err := os.ReadFile(exePath)
@@ -73,7 +73,7 @@ func TestDownloadHelper(t *testing.T) {
 
 func TestDownloadHelperUnsupportedPlatform(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "1.2.3")
-	err := downloadHelper("hdc", dest, func(_, _ string) (string, error) {
+	err := downloadHelper("hdc", "1.2.3", dest, func(_, _ string) (string, error) {
 		return "", fmt.Errorf("no prebuilt hdc helper")
 	})
 	require.Error(t, err)
@@ -91,7 +91,7 @@ func TestDownloadHelperHTTPError(t *testing.T) {
 	defer func() { helperDownloadBaseURL = oldBase }()
 
 	dest := filepath.Join(t.TempDir(), "1.2.3")
-	err := downloadHelper("hdc", dest, func(_, _ string) (string, error) {
+	err := downloadHelper("hdc", "1.2.3", dest, func(_, _ string) (string, error) {
 		return "fake.zip", nil
 	})
 	require.Error(t, err)

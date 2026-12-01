@@ -43,7 +43,7 @@ func helperPath(name, version string, archiveName func(goos, goarch string) (str
 	if utils.IsExists(exePath) {
 		return exePath, nil
 	}
-	if err := downloadHelper(name, dir, archiveName); err != nil {
+	if err := downloadHelper(name, version, dir, archiveName); err != nil {
 		return "", err
 	}
 	return exePath, nil
@@ -65,13 +65,14 @@ func helperCacheDir(name, version string) (string, error) {
 }
 
 // downloadHelper fetches and unpacks the helper archive for the current
-// platform.
-func downloadHelper(name, destDir string, archiveName func(goos, goarch string) (string, error)) error {
+// platform. The version is part of the URL, so refreshing a helper means
+// uploading a new version directory and bumping the caller's constant.
+func downloadHelper(name, version, destDir string, archiveName func(goos, goarch string) (string, error)) error {
 	file, err := archiveName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
-	url := helperDownloadBaseURL + "/" + name + "/" + file
+	url := helperDownloadBaseURL + "/" + name + "/" + version + "/" + file
 
 	slog.Info("downloading helper", "helper", name, "url", url, "path", destDir)
 	client := &http.Client{Timeout: helperDownloadTimeout}

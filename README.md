@@ -37,13 +37,13 @@
 会合并成 universal 二进制。
 
 服务端（`uiautodev-server` 与 npm 包）不内嵌这些程序，首次用到对应平台的功能时会从
-`https://dl.uiauto.dev/binaries/<helper>/<helper>-<platform>.zip` 按需下载、解压并缓存：
+`https://dl.uiauto.dev/binaries/<helper>/<version>/<helper>-<platform>.zip` 按需下载、解压并缓存：
 
 | 辅助程序 | 平台归档 |
 |------|------|
-| adb | `adb/adb-darwin.zip`、`adb/adb-windows-amd64.zip` |
-| ios | `ios/ios-darwin.zip`、`ios/ios-windows-amd64.zip` |
-| hdc | `hdc/hdc-darwin-arm64.zip`、`hdc/hdc-darwin-amd64.zip`、`hdc/hdc-windows-amd64.zip` |
+| adb | `adb/36.0.2/adb-darwin.zip`、`adb/36.0.2/adb-windows-amd64.zip` |
+| ios | `ios/2025.10.20/ios-darwin.zip`、`ios/2025.10.20/ios-windows-amd64.zip` |
+| hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`、`hdc/3.1.0b/hdc-darwin-amd64.zip`、`hdc/3.1.0b/hdc-windows-amd64.zip` |
 
 缓存目录为 `~/Library/Application Support/uiautodev/<helper>/<版本>/`（Windows 为
 `%LOCALAPPDATA%\uiautodev\<helper>\<版本>`），版本号用于在归档更新后自动换新。如果系统

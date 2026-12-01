@@ -36,13 +36,14 @@ The macOS `hdc` is merged into a universal binary during packaging.
 
 The server (`uiautodev-server` and the npm package) does not embed them. The first time
 a platform feature is used, the matching archive is downloaded from
-`https://dl.uiauto.dev/binaries/<helper>/<helper>-<platform>.zip`, unpacked and cached:
+`https://dl.uiauto.dev/binaries/<helper>/<version>/<helper>-<platform>.zip`, unpacked and
+cached:
 
 | Helper | Archives |
 |------|------|
-| adb | `adb/adb-darwin.zip`, `adb/adb-windows-amd64.zip` |
-| ios | `ios/ios-darwin.zip`, `ios/ios-windows-amd64.zip` |
-| hdc | `hdc/hdc-darwin-arm64.zip`, `hdc/hdc-darwin-amd64.zip`, `hdc/hdc-windows-amd64.zip` |
+| adb | `adb/36.0.2/adb-darwin.zip`, `adb/36.0.2/adb-windows-amd64.zip` |
+| ios | `ios/2025.10.20/ios-darwin.zip`, `ios/2025.10.20/ios-windows-amd64.zip` |
+| hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`, `hdc/3.1.0b/hdc-darwin-amd64.zip`, `hdc/3.1.0b/hdc-windows-amd64.zip` |
 
 The cache lives in `~/Library/Application Support/uiautodev/<helper>/<version>/`
 (`%LOCALAPPDATA%\uiautodev\<helper>\<version>` on Windows); the version makes installed

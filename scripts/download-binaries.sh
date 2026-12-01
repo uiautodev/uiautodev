@@ -5,19 +5,24 @@
 # 用法:
 #   scripts/download-binaries.sh [darwin|windows|all]
 #
-# 归档统一放在 https://dl.uiauto.dev/binaries 下的三个目录里：
-#   adb/<platform>.zip
-#   ios/<platform>.zip
-#   hdc/<platform>.zip
+# 归档统一放在 https://dl.uiauto.dev/binaries 下，按辅助程序和版本分目录：
+#   adb/<version>/adb-<platform>.zip
+#   ios/<version>/ios-<platform>.zip
+#   hdc/<version>/hdc-<platform>.zip
 #
-# 默认按当前系统选择目标；CI 里直接传目标平台。更新归档请用 rclone 上传到
-# r2:uiautodev/binaries/，并同步修改 webserver/device/{adb,ios,hdc}_binary.go
-# 中的 *RemoteVersion，具体见 DEVELOP.md。
+# 默认按当前系统选择目标；CI 里直接传目标平台。更新归档时上传到新的版本目录，
+# 并同步修改 webserver/device/{adb,ios,hdc}_binary.go 中的 *RemoteVersion，
+# 具体见 DEVELOP.md。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_URL="${BINARIES_BASE_URL:-https://dl.uiauto.dev/binaries}"
 DEST="${BINARIES_DIR:-$ROOT/binaries}"
+
+# Keep these in sync with webserver/device/{adb,ios,hdc}_binary.go.
+ADB_VERSION="${ADB_VERSION:-36.0.2}"
+IOS_VERSION="${IOS_VERSION:-2025.10.20}"
+HDC_VERSION="${HDC_VERSION:-3.1.0b}"
 
 usage() {
     echo "usage: $0 {darwin|windows|all}" >&2
@@ -46,10 +51,10 @@ fetch_zip() {
 }
 
 download_darwin() {
-    fetch_zip adb/adb-darwin.zip darwin
-    fetch_zip ios/ios-darwin.zip darwin
-    fetch_zip hdc/hdc-darwin-arm64.zip darwin-arm64
-    fetch_zip hdc/hdc-darwin-amd64.zip darwin-amd64
+    fetch_zip "adb/$ADB_VERSION/adb-darwin.zip" darwin
+    fetch_zip "ios/$IOS_VERSION/ios-darwin.zip" darwin
+    fetch_zip "hdc/$HDC_VERSION/hdc-darwin-arm64.zip" darwin-arm64
+    fetch_zip "hdc/$HDC_VERSION/hdc-darwin-amd64.zip" darwin-amd64
 
     # The macOS app is universal, so merge the per-architecture hdc archives.
     lipo -create "$DEST/darwin-arm64/hdc" "$DEST/darwin-amd64/hdc" \
@@ -62,9 +67,9 @@ download_darwin() {
 }
 
 download_windows() {
-    fetch_zip adb/adb-windows-amd64.zip windows
-    fetch_zip ios/ios-windows-amd64.zip windows
-    fetch_zip hdc/hdc-windows-amd64.zip windows
+    fetch_zip "adb/$ADB_VERSION/adb-windows-amd64.zip" windows
+    fetch_zip "ios/$IOS_VERSION/ios-windows-amd64.zip" windows
+    fetch_zip "hdc/$HDC_VERSION/hdc-windows-amd64.zip" windows
 }
 
 target="${1:-}"

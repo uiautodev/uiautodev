@@ -45,6 +45,12 @@
   // An embedded read-only page has no actions to offer when the device is busy.
   const embeddedReadOnly = $derived(embedded && !allowTakeover);
   const busyDescriptionKey = $derived(embeddedReadOnly ? "presence.busyEmbed" : "presence.busyDesc");
+  // With presence.allow_observers=false the server rejects every read-only
+  // session (423) even when the device is idle, so "in use by someone else"
+  // would be wrong: name the disabled observer policy instead. `mine` is true
+  // when the device info request already auto-acquired a control session for
+  // this page, which is not another controller either.
+  const observersDisabled = $derived(blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine));
 
   function emit(next: Occupancy | null) {
     occupancy = next;
@@ -183,7 +189,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  {#if mode === "readonly" && ready && !embedded}
+  {#if mode === "readonly" && ready && (!embedded || allowTakeover)}
     <div
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
       <Eye class="size-4" />
@@ -210,14 +216,20 @@
           <Card.Header>
             <Card.Title class="flex items-center gap-2">
               <ShieldAlert class="text-amber-500" />
-              {$t("presence.busyTitle")}
+              {$t(observersDisabled ? "presence.observeDisabledTitle" : "presence.busyTitle")}
             </Card.Title>
-            <Card.Description>
-              {$t("presence.inUseBy", { values: { name: blocked.occupants?.[0]?.name ?? $t("presence.someone") } })}
-            </Card.Description>
+            {#if !observersDisabled}
+              <Card.Description>
+                {$t("presence.inUseBy", {
+                  values: { name: blocked.occupants?.[0]?.name ?? $t("presence.someone") },
+                })}
+              </Card.Description>
+            {/if}
           </Card.Header>
           <Card.Content class="space-y-4">
-            {#if blocked.occupants?.length}
+            {#if observersDisabled}
+              <p class="text-sm text-muted-foreground">{$t("presence.observeDisabledDesc")}</p>
+            {:else if blocked.occupants?.length}
               <div class="flex items-center gap-3">
                 <AvatarStack occupants={blocked.occupants} {mineId} size={32} max={4} />
                 <span class="text-sm text-muted-foreground">{$t(busyDescriptionKey)}</span>
@@ -225,7 +237,7 @@
             {:else}
               <p class="text-sm text-muted-foreground">{$t(busyDescriptionKey)}</p>
             {/if}
-            {#if !embeddedReadOnly}
+            {#if !embeddedReadOnly && !observersDisabled}
               <p class="text-xs text-muted-foreground">{$t("presence.freeHint")}</p>
             {/if}
           </Card.Content>

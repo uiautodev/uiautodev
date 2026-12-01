@@ -19,8 +19,9 @@
 
   const device = $derived(deviceStore.deviceInfo);
   let presence = $state<Occupancy | null>(null);
-  // The server can downgrade a control request to read-only (403), so follow
-  // the occupancy state instead of the URL alone.
+  // A read-only occupancy only comes from clicking "observe only" on the busy
+  // card: PUT /presence answers 200 or 423 and never downgrades a control
+  // request, so this follows the state instead of trusting the URL alone.
   const control = $derived(requestedControl && presence?.state !== "readonly");
 
   onMount(() => {

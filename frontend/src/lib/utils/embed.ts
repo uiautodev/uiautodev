@@ -22,6 +22,16 @@ export function accessModeFor(mode: EmbedMode): DeviceAccessMode {
 }
 
 /**
+ * Whether a pathname is a single-device embed route (`/device/<id>/embed`),
+ * ignoring the SvelteKit base path. The root layout hides the site footer for
+ * these routes, so the iframe only contains the device screen.
+ */
+export function isEmbedPath(pathname: string, base = ""): boolean {
+  const path = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  return /^\/device\/[^/]+\/embed\/?$/.test(path);
+}
+
+/**
  * Parse the iframe query string. An unknown mode falls back to read-only so a
  * typo in an embedded URL can never grant control.
  */

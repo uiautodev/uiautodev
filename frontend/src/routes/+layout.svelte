@@ -14,6 +14,7 @@
   import { initI18n } from "$lib/i18n/index.svelte";
   import { AlertStack } from "$lib/components/ui/alert/index.js";
   import { updateStore } from "$lib/stores/update.svelte";
+  import { isEmbedPath } from "$lib/utils/embed";
 
   let { children } = $props();
   let serverConfig = $state<ServerConfig>();
@@ -27,7 +28,7 @@
 
   // The embed routes (/device/<id>/embed) are iframed into another site: leave
   // the site footer out so the frame only contains the device screen.
-  const isEmbed = $derived(/^\/device\/[^/]+\/embed\/?$/.test(page.url.pathname.slice(base.length)));
+  const isEmbed = $derived(isEmbedPath(page.url.pathname, base));
 
   function openExternalLinkAnchor(e: MouseEvent) {
     if (!isWailsEnv()) return;

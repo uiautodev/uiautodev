@@ -462,6 +462,8 @@
     "busyTitle": "设备使用中",
     "busyDesc": "你可以等待对方释放、仅观察，或直接抢占。",
     "busyEmbed": "这台设备当前正被其他人使用。",
+    "observeDisabledTitle": "只读观察不可用",
+    "observeDisabledDesc": "服务器关闭了观察者（presence.allow_observers=false），嵌入页无法以只读方式查看这台设备。",
     "inUseBy": "当前由 {name} 控制",
     "freeHint": "空闲超时后会自动释放设备。",
     "cancel": "返回设备列表",

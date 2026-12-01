@@ -173,6 +173,7 @@ The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `
 - Read-only is also enforced by the server: input events sent over `scrcpy` / `frames` are dropped for observers.
 - A read-only embed never shows "take over" / "request control" buttons; use the full device page to gain control.
 - When someone else controls the device and observers are not allowed, the embed shows "device is in use" with the current occupant.
+- `presence.allow_observers=false` makes read-only embeds unavailable for every device (idle ones too) and the page says observing is unavailable.
 
 ## MCP authentication
 

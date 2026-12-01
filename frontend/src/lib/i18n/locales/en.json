@@ -417,7 +417,13 @@
     "status": {
       "disconnected": "Disconnected",
       "reconnect": "{label} (click to reconnect)",
-      "reconnectIn": "Reconnecting in {seconds}s"
+      "reconnectIn": "Reconnecting in {seconds}s",
+      "reconnectReason": "Reconnect failed: {reason}",
+      "closeReason": {
+        "deviceOffline": "The device is offline",
+        "deviceUnauthorized": "The device does not allow debugging",
+        "deviceMissing": "The device is no longer connected"
+      }
     },
     "encoderUnsupported": "No usable video encoder. Switch to another encoder, or use HTTPS.",
     "encoderUnsupportedAction": "Switch encoder",

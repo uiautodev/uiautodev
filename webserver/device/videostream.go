@@ -49,7 +49,7 @@ func WSScrcpyHandler(c echo.Context) error {
 	// The scrcpy websocket is bidirectional; a view-only session may watch but
 	// must not inject input events.
 	readOnly := isReadOnlyStream(c.Request().Context())
-	err = handleAndroidScrcpyWebSocket(ws, serial, extraArgs, readOnly)
+	err = handleAndroidScrcpyWebSocket(c.Request().Context(), ws, serial, extraArgs, readOnly)
 	if err != nil {
 		slog.Info("scrcpy ws closed", "err", err)
 	}

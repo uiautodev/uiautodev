@@ -83,6 +83,10 @@ export class ConnectionController {
     const generation = ++this.#generation;
     this.#setStatus(ConnectionStatus.Connecting);
     this.#disposeHandle();
+    // A drop while this attempt is still connecting must not count as a
+    // healthy session, otherwise the backoff would restart at the base delay
+    // and a device that rejects every connection gets hammered every 100 ms.
+    this.#connectedAt = 0;
 
     let handle: ConnectHandle;
     try {
@@ -105,7 +109,7 @@ export class ConnectionController {
   #handleDisconnect(generation: number): void {
     if (this.#disposed || generation !== this.#generation) return;
     this.#disposeHandle();
-    if (Date.now() - this.#connectedAt >= this.#healthyThreshold) {
+    if (this.#connectedAt > 0 && Date.now() - this.#connectedAt >= this.#healthyThreshold) {
       this.#delay = this.#baseDelay;
     }
     this.#setDisconnected();

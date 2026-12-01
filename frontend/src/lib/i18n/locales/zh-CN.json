@@ -417,7 +417,13 @@
     "status": {
       "disconnected": "已断开",
       "reconnect": "{label}（点击重连）",
-      "reconnectIn": "{seconds} 秒后重连"
+      "reconnectIn": "{seconds} 秒后重连",
+      "reconnectReason": "重连失败：{reason}",
+      "closeReason": {
+        "deviceOffline": "设备处于离线状态",
+        "deviceUnauthorized": "设备未授权调试",
+        "deviceMissing": "设备已断开"
+      }
     },
     "encoderUnsupported": "没有可用的视频编码器，请切换到其他编码器，或改用 HTTPS 访问",
     "encoderUnsupportedAction": "切换编码器",

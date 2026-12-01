@@ -39,6 +39,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
     public scrcpyWriter?: ScrcpyControlMessageWriter;
     private recorder?: Recorder;
     #generation = 0;
+    #closeReason = "";
 
     constructor(options: ScrcpyDeviceControlClientOptions) {
         this.options = options;
@@ -46,6 +47,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
 
     async connect(): Promise<DeviceConnection> {
         this.#teardown();
+        this.#closeReason = "";
         const generation = this.#generation;
 
         const options = this.options;
@@ -55,8 +57,11 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         this.socket = socket;
         socket.binaryType = "arraybuffer";
 
-        socket.addEventListener("close", () => {
+        socket.addEventListener("close", (event) => {
             if (socket !== this.socket) return;
+            // The server sends a close reason when the stream cannot start
+            // (device offline, adb error), so the UI can explain the retry.
+            this.#closeReason = event.reason;
             this.#disconnected.fire();
         });
 
@@ -158,6 +163,11 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
 
     get framesRendered(): number {
         return this.decoder?.framesRendered ?? 0;
+    }
+
+    /** Reason the server gave for closing the last stream, if any. */
+    get lastCloseReason(): string {
+        return this.#closeReason;
     }
 
     disconnect(): void {

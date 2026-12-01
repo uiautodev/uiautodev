@@ -7,6 +7,7 @@
 主要特性：
 
 - 在电脑上实时查看并操作 Android / iOS / HarmonyOS 手机屏幕，支持多设备群控
+- 设备画面可以通过 iframe 嵌入其它页面，支持只读和可控制两种模式
 - UI 层级树、XPath 查询、应用管理与安装包上传安装、设备剪贴板
 - MCP Server：让 AI / 自动化客户端直接操作设备
 - 插件扩展，以及可直接在浏览器使用的 Web 服务端
@@ -143,6 +144,30 @@ i-00008101-000A1B2C # iPhone
 - 参数在设置页「访问与占用」中修改，也可以手写 `config.json`
 
 桌面端是单用户客户端，始终关闭设备占用，设置页也不显示占用相关选项；该功能只在单独部署的 server 上生效。完整说明（配置项、权限矩阵、oauth2-proxy 示例）见 [docs/access-and-presence.md](docs/access-and-presence.md)。
+
+## 嵌入设备画面
+
+设备画面可以用 iframe 嵌到其它页面，路由是 `/device/<设备ID>/embed`：
+
+```html
+<iframe
+  src="https://uiautodev.example.com/device/a-1234567890/embed?mode=readonly"
+  style="width: 360px; height: 640px; border: 0">
+</iframe>
+```
+
+设备 ID 就是设备列表里的完整 ID（`a-` 安卓、`i-` iOS、`h-` 鸿蒙、`d-` 演示设备），
+嵌入页没有导航栏和页脚，画面按 iframe 大小自适应。
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `mode` | `readonly` | `readonly` 只能看画面；`control` 允许直接在 iframe 里操作设备 |
+
+- `mode=readonly` 会为这台设备持有一个只读会话，按心跳续期，页面关闭时释放。
+- 只读同样由服务端兜底：即使有人在 iframe 里伪造输入，`scrcpy` / `frames` 的输入事件也会被丢弃。
+- 只读嵌入不会出现「请求控制」/「抢占」按钮；需要控制时请在完整设备页操作。
+- 设备被他人控制且不允许观察时，嵌入页显示「设备使用中」和当前占用者。
+- `presence.allow_observers=false` 时只读嵌入一律不可用（空闲设备也一样），页面提示「只读观察不可用」。
 
 ## MCP 认证
 

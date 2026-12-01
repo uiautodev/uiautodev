@@ -447,6 +447,9 @@
       "apply": "Apply"
     }
   },
+  "embed": {
+    "loadFailed": "Failed to load device"
+  },
   "presence": {
     "state": {
       "free": "Free",
@@ -459,6 +462,9 @@
     "observers": "Observers",
     "busyTitle": "Device is in use",
     "busyDesc": "You can wait, observe, or take it over.",
+    "busyEmbed": "This device is currently in use by someone else.",
+    "observeDisabledTitle": "Observing is unavailable",
+    "observeDisabledDesc": "This server does not allow observers (presence.allow_observers=false), so the embed cannot view this device read-only.",
     "inUseBy": "Currently controlled by {name}",
     "freeHint": "The device is released automatically after the idle timeout.",
     "cancel": "Back to devices",

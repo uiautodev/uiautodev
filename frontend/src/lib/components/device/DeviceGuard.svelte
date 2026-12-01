@@ -15,11 +15,17 @@
   let {
     deviceId,
     initialMode = "control",
+    embedded = false,
+    allowTakeover = true,
     onstate,
     children,
   }: {
     deviceId: string;
     initialMode?: DeviceAccessMode;
+    /** Inside an iframe: no navigation back to the device list, no read-only banner. */
+    embedded?: boolean;
+    /** Whether a read-only session may ask for control of a busy device. */
+    allowTakeover?: boolean;
     onstate?: (occupancy: Occupancy | null) => void;
     children: Snippet;
   } = $props();
@@ -36,6 +42,15 @@
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   const mineId = $derived(identityStore.me?.id ?? "");
+  // An embedded read-only page has no actions to offer when the device is busy.
+  const embeddedReadOnly = $derived(embedded && !allowTakeover);
+  const busyDescriptionKey = $derived(embeddedReadOnly ? "presence.busyEmbed" : "presence.busyDesc");
+  // With presence.allow_observers=false the server rejects every read-only
+  // session (423) even when the device is idle, so "in use by someone else"
+  // would be wrong: name the disabled observer policy instead. `mine` is true
+  // when the device info request already auto-acquired a control session for
+  // this page, which is not another controller either.
+  const observersDisabled = $derived(blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine));
 
   function emit(next: Occupancy | null) {
     occupancy = next;
@@ -72,9 +87,16 @@
       return;
     }
     if (status === 409) {
-      alertStore.warning(
-        $t("presence.preemptedToast", { values: { name: next?.notice?.by?.name ?? $t("presence.someone") } }),
-      );
+      const message = $t("presence.preemptedToast", {
+        values: { name: next?.notice?.by?.name ?? $t("presence.someone") },
+      });
+      // An embedded page has nowhere to navigate back to, so show the reason.
+      if (embedded) {
+        error = message;
+        ready = false;
+        return;
+      }
+      alertStore.warning(message);
       goto("/");
       return;
     }
@@ -167,7 +189,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  {#if mode === "readonly" && ready}
+  {#if mode === "readonly" && ready && (!embedded || allowTakeover)}
     <div
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
       <Eye class="size-4" />
@@ -177,7 +199,7 @@
         {#if occupancy?.occupants?.length}
           <AvatarStack occupants={occupancy.occupants} {mineId} size={20} max={3} />
         {/if}
-        {#if occupancy?.can_takeover}
+        {#if occupancy?.can_takeover && allowTakeover}
           <Button size="sm" variant="outline" onclick={() => enter("control", true)} disabled={pending}>
             <Lock class="size-4 mr-1" />
             {$t("presence.requestControl")}
@@ -194,32 +216,42 @@
           <Card.Header>
             <Card.Title class="flex items-center gap-2">
               <ShieldAlert class="text-amber-500" />
-              {$t("presence.busyTitle")}
+              {$t(observersDisabled ? "presence.observeDisabledTitle" : "presence.busyTitle")}
             </Card.Title>
-            <Card.Description>
-              {$t("presence.inUseBy", { values: { name: blocked.occupants?.[0]?.name ?? $t("presence.someone") } })}
-            </Card.Description>
+            {#if !observersDisabled}
+              <Card.Description>
+                {$t("presence.inUseBy", {
+                  values: { name: blocked.occupants?.[0]?.name ?? $t("presence.someone") },
+                })}
+              </Card.Description>
+            {/if}
           </Card.Header>
           <Card.Content class="space-y-4">
-            {#if blocked.occupants?.length}
+            {#if observersDisabled}
+              <p class="text-sm text-muted-foreground">{$t("presence.observeDisabledDesc")}</p>
+            {:else if blocked.occupants?.length}
               <div class="flex items-center gap-3">
                 <AvatarStack occupants={blocked.occupants} {mineId} size={32} max={4} />
-                <span class="text-sm text-muted-foreground">{$t("presence.busyDesc")}</span>
+                <span class="text-sm text-muted-foreground">{$t(busyDescriptionKey)}</span>
               </div>
             {:else}
-              <p class="text-sm text-muted-foreground">{$t("presence.busyDesc")}</p>
+              <p class="text-sm text-muted-foreground">{$t(busyDescriptionKey)}</p>
             {/if}
-            <p class="text-xs text-muted-foreground">{$t("presence.freeHint")}</p>
+            {#if !embeddedReadOnly && !observersDisabled}
+              <p class="text-xs text-muted-foreground">{$t("presence.freeHint")}</p>
+            {/if}
           </Card.Content>
           <Card.Footer class="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
-            {#if blocked.can_observe}
+            {#if !embedded}
+              <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
+            {/if}
+            {#if blocked.can_observe && !embeddedReadOnly}
               <Button variant="secondary" onclick={() => enter("readonly")} disabled={pending}>
                 <Eye class="size-4 mr-1" />
                 {$t("presence.observeOnly")}
               </Button>
             {/if}
-            {#if blocked.can_takeover}
+            {#if blocked.can_takeover && allowTakeover}
               <Button onclick={() => enter("control", true)} disabled={pending}>
                 <Lock class="size-4 mr-1" />
                 {$t("presence.takeover")}
@@ -236,8 +268,12 @@
             <Card.Description>{error}</Card.Description>
           </Card.Header>
           <Card.Footer class="justify-end gap-2">
-            <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
-            <Button onclick={() => enter("control")} disabled={pending}>{$t("common.refresh")}</Button>
+            {#if !embedded}
+              <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
+            {/if}
+            <Button onclick={() => enter(embedded ? initialMode : "control")} disabled={pending}>
+              {$t("common.refresh")}
+            </Button>
           </Card.Footer>
         </Card.Root>
       </div>

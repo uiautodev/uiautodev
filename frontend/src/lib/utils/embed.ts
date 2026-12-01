@@ -1,25 +1,16 @@
 import type { DeviceAccessMode } from "$lib/api/schemas";
 
-export const EMBED_PLATFORM_LIST = ["android", "ios", "harmony", "demo"] as const;
-export type EmbedPlatform = (typeof EMBED_PLATFORM_LIST)[number];
-
 // The read-only mode is called `readonly` in both the embed URL and the
 // presence API, so the permission is obvious to whoever builds the iframe.
 export const EMBED_MODE_LIST = ["readonly", "control"] as const;
 export type EmbedMode = (typeof EMBED_MODE_LIST)[number];
 
-export const DEFAULT_EMBED_PLATFORM: EmbedPlatform = "android";
 export const DEFAULT_EMBED_MODE: EmbedMode = "readonly";
 
 export interface EmbedParams {
-  platform: EmbedPlatform;
   mode: EmbedMode;
-  /** Presence access level requested for the devices shown by the page. */
+  /** Presence access level requested for the embedded device. */
   accessMode: DeviceAccessMode;
-}
-
-export function isEmbedPlatform(value: string | null): value is EmbedPlatform {
-  return value !== null && (EMBED_PLATFORM_LIST as readonly string[]).includes(value);
 }
 
 export function isEmbedMode(value: string | null): value is EmbedMode {
@@ -31,16 +22,21 @@ export function accessModeFor(mode: EmbedMode): DeviceAccessMode {
 }
 
 /**
- * Parse the iframe query string. Unknown values fall back to the safe defaults
- * (Android, read-only) so a typo in an embedded URL can never grant control.
+ * Whether a pathname is a single-device embed route (`/device/<id>/embed`),
+ * ignoring the SvelteKit base path. The root layout hides the site footer for
+ * these routes, so the iframe only contains the device screen.
+ */
+export function isEmbedPath(pathname: string, base = ""): boolean {
+  const path = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  return /^\/device\/[^/]+\/embed\/?$/.test(path);
+}
+
+/**
+ * Parse the iframe query string. An unknown mode falls back to read-only so a
+ * typo in an embedded URL can never grant control.
  */
 export function parseEmbedParams(params: URLSearchParams): EmbedParams {
-  const platformValue = params.get("platform");
   const modeValue = params.get("mode");
   const mode = isEmbedMode(modeValue) ? modeValue : DEFAULT_EMBED_MODE;
-  return {
-    platform: isEmbedPlatform(platformValue) ? platformValue : DEFAULT_EMBED_PLATFORM,
-    mode,
-    accessMode: accessModeFor(mode),
-  };
+  return { mode, accessMode: accessModeFor(mode) };
 }

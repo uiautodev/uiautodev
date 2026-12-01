@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/utils"
@@ -22,26 +21,13 @@ import (
 	"github.com/pkg/errors"
 )
 
-var adbOnce sync.Once
-var adbPath string
-
-func AdbPath() string {
-	adbOnce.Do(func() {
-		adbPath = utils.FindBinary("adb")
-	})
-	return adbPath
-}
-
-var adbClientOnce sync.Once
-var adbClient *adb.Client
-
+// getAdbClient builds a client per call so a helper that was resolved from the
+// PATH fallback is replaced once its download succeeds; the client only holds
+// options, so there is nothing expensive to reuse.
 func getAdbClient() *adb.Client {
-	adbClientOnce.Do(func() {
-		adbClient = adb.NewClientWithOptions(adb.ClientOptions{
-			Bin: AdbPath(),
-		})
+	return adb.NewClientWithOptions(adb.ClientOptions{
+		Bin: AdbPath(),
 	})
-	return adbClient
 }
 
 // AndroidDeviceManager implements DeviceEnumerator for Android devices

@@ -28,11 +28,34 @@ The server can also be started directly with `npx uiautodev run`.
 
 Pushing an `x.y.z` tag builds and publishes the desktop app and server via `.github/workflows/release.yml`; the npm package keeps its own version (independent of app tags) and is released by `.github/workflows/npm-release.yml` when `npm/` changes.
 
-## iOS helper binary
+## Device helper binaries
 
-`ios` is fairly large, so it is no longer bundled in the installer. The first time you use an iOS feature it is downloaded from
-`https://dl.uiauto.dev/binaries/<os>/ios` and cached in
-`~/Library/Application Support/uiautodev/bin/` (`%LOCALAPPDATA%\uiautodev\bin` on Windows). If `ios` already exists in your system PATH, that one is used instead.
+The desktop app ships the `adb`, `ios` and `hdc` helpers (under `Contents/MacOS/` on
+macOS and in the `tools/` directory on Windows), so no extra download is needed there.
+The macOS `hdc` is merged into a universal binary during packaging.
+
+The server (`uiautodev-server` and the npm package) does not embed them. The first time
+a platform feature is used, the matching archive is downloaded from
+`https://dl.uiauto.dev/binaries/<helper>/<version>/<helper>-<platform>.zip`, unpacked and
+cached:
+
+| Helper | Archives |
+|------|------|
+| adb | `adb/36.0.2/adb-darwin.zip`, `adb/36.0.2/adb-windows-amd64.zip` |
+| ios | `ios/2025.10.20/ios-darwin.zip`, `ios/2025.10.20/ios-windows-amd64.zip` |
+| hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`, `hdc/3.1.0b/hdc-darwin-amd64.zip`, `hdc/3.1.0b/hdc-windows-amd64.zip` |
+
+The cache lives in `~/Library/Application Support/uiautodev/<helper>/<version>/`
+(`%LOCALAPPDATA%\uiautodev\<helper>\<version>` on Windows); the version makes installed
+clients pick up refreshed archives, and older version directories are removed once the
+current one resolves. A helper already present on the system PATH takes precedence.
+Linux servers still need to install `adb` themselves.
+
+Each archive's sha256 is pinned in code (`*ArchiveSHA256` in
+`webserver/device/{adb,ios,hdc}_binary.go`); a mismatch is never unpacked or executed, and
+both per-file and total unpacked size are capped so a corrupt or hostile archive cannot
+fill the disk. Downloads time out after two minutes; on failure the helper falls back to
+PATH and the download is retried after five minutes without restarting the server.
 
 ## iOS simulators
 

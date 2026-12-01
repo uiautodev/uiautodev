@@ -1,125 +1,45 @@
 package device
 
 import (
+	"context"
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
-	"os"
-	"path/filepath"
-	"runtime"
-	"sync"
-	"time"
-
-	"github.com/adrg/xdg"
-
-	"github.com/uiautodev/uiautodev/webserver/utils"
 )
 
-// iosDownloadBaseURL is the base URL for lazily downloaded helper binaries.
-var iosDownloadBaseURL = "https://dl.uiauto.dev/binaries"
+// iosRemoteVersion identifies the hosted ios helper archives. It is part of the
+// cache path, so refreshing binaries/ios requires bumping it to make existing
+// installs fetch the new build.
+const iosRemoteVersion = "2025.10.20"
 
-var (
-	iosBinaryMu   sync.Mutex
-	iosBinaryPath string
-)
-
-func iosBinaryName() string {
-	if runtime.GOOS == "windows" {
-		return "ios.exe"
-	}
-	return "ios"
+// iosArchiveSHA256 pins the hosted archives. Keep it in sync with iosRemoteVersion
+// and with the files under scripts/download-binaries.sh.
+var iosArchiveSHA256 = map[string]string{
+	"ios-darwin.zip":        "5ecbf369d0e1489b28239bf465dac8071793cc6d209061463dced58ed0402840",
+	"ios-windows-amd64.zip": "8ccb8d52e2c37d2e329c7f56bf483a1aeab343b46695cde9b5e3a502d8504580",
 }
 
-func iosDownloadURL(goos string) (string, error) {
+var iosHelper = newHelperResolver(helperSpec{
+	name:        "ios",
+	version:     iosRemoteVersion,
+	archiveName: iosArchiveName,
+	sha256:      iosArchiveSHA256,
+})
+
+// IOSPath returns the path to the ios helper. The desktop app ships it, so only
+// server builds download it lazily into the cache directory. A failed download
+// is retried after helperRetryInterval.
+func IOSPath() (string, error) {
+	return iosHelper.resolve(context.Background())
+}
+
+// iosArchiveName returns the hosted archive for the given platform.
+func iosArchiveName(goos, goarch string) (string, error) {
 	switch goos {
 	case "darwin":
-		return iosDownloadBaseURL + "/darwin/ios", nil
+		return "ios-darwin.zip", nil
 	case "windows":
-		return iosDownloadBaseURL + "/windows/ios.exe", nil
-	default:
-		return "", fmt.Errorf("no prebuilt ios helper for %s", goos)
+		if goarch == "amd64" {
+			return "ios-windows-amd64.zip", nil
+		}
 	}
-}
-
-// IOSPath returns the path to the ios helper. It prefers a binary bundled with
-// the app (older installs), then a cached download, and finally downloads it
-// from iosDownloadBaseURL. The download is done lazily on first use because the
-// binary is too large to ship in every installer.
-func IOSPath() (string, error) {
-	iosBinaryMu.Lock()
-	defer iosBinaryMu.Unlock()
-
-	if iosBinaryPath != "" && utils.IsExists(iosBinaryPath) {
-		return iosBinaryPath, nil
-	}
-
-	if bundled := utils.FindBinary(iosBinaryName()); filepath.IsAbs(bundled) && utils.IsExists(bundled) {
-		iosBinaryPath = bundled
-		return bundled, nil
-	}
-
-	cachePath, err := iosCachePath()
-	if err != nil {
-		return "", err
-	}
-	if utils.IsExists(cachePath) {
-		iosBinaryPath = cachePath
-		return cachePath, nil
-	}
-
-	if err := downloadIOSBinary(cachePath); err != nil {
-		return "", err
-	}
-	iosBinaryPath = cachePath
-	return cachePath, nil
-}
-
-func iosCachePath() (string, error) {
-	dir := filepath.Join(xdg.DataHome, "uiautodev", "bin")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", fmt.Errorf("create ios cache dir: %w", err)
-	}
-	return filepath.Join(dir, iosBinaryName()), nil
-}
-
-func downloadIOSBinary(dst string) error {
-	url, err := iosDownloadURL(runtime.GOOS)
-	if err != nil {
-		return err
-	}
-
-	slog.Info("downloading ios helper", "url", url, "path", dst)
-	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Get(url)
-	if err != nil {
-		return fmt.Errorf("download ios helper: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download ios helper: %s returned %s", url, resp.Status)
-	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".ios-download-*")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write ios helper: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close ios helper: %w", err)
-	}
-	if err := os.Chmod(tmpPath, 0755); err != nil {
-		return fmt.Errorf("chmod ios helper: %w", err)
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return fmt.Errorf("install ios helper: %w", err)
-	}
-	slog.Info("ios helper downloaded", "path", dst)
-	return nil
+	return "", fmt.Errorf("no prebuilt ios helper for %s/%s", goos, goarch)
 }

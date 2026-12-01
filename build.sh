@@ -70,7 +70,7 @@ build_windows() {
     rm -rf ./build/bin
     GOOS=windows GOARCH=amd64 wails3 build -tags devtools APP_NAME=uiautodev-desktop >> "$LOG_FILE" 2>&1
     mkdir -p ./build/bin/tools
-    cp binaries/windows/adb.exe binaries/windows/AdbWinApi.dll binaries/windows/AdbWinUsbApi.dll ./build/bin/tools/ >> "$LOG_FILE" 2>&1
+    cp binaries/windows/* ./build/bin/tools/ >> "$LOG_FILE" 2>&1
     cd build/bin
     rm -f ../../dist/UiautodevDesktop-windows-$VERSION.zip
     zip -r ../../dist/UiautodevDesktop-windows-$VERSION.zip tools *.exe -x "*.DS_Store" >> "$LOG_FILE" 2>&1
@@ -96,7 +96,7 @@ build_mac() {
         wails3 task darwin:package ARCH="$arch" EXTRA_TAGS=devtools >> "$LOG_FILE" 2>&1
     fi
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.uiauto.desktop" "$app/Contents/Info.plist" >> "$LOG_FILE" 2>&1
-    cp binaries/darwin/adb "$app/Contents/MacOS/" >> "$LOG_FILE" 2>&1
+    cp binaries/darwin/* "$app/Contents/MacOS/" >> "$LOG_FILE" 2>&1
     ./scripts/macos-sign.sh sign "$app" 2>&1 | tee -a "$LOG_FILE"
     dmgbuild -s dmg_settings.py -D app="$app" "Uiautodev Desktop $VERSION" "$dmg" >> "$LOG_FILE" 2>&1
     ./scripts/macos-sign.sh notarize "$dmg" 2>&1 | tee -a "$LOG_FILE"

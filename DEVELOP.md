@@ -92,6 +92,23 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 构建所需的 `binaries/` 用 `scripts/download-binaries.sh all` 拉取（本地构建会自动调用，CI 同样使用该脚本），
 从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。
 
+`r2:uiautodev/binaries/` 按辅助程序和版本分目录，每个平台一个压缩包，供桌面端打包和服务端按需下载：
+
+| 辅助程序 | 归档 |
+|------|------|
+| adb | `adb/36.0.2/adb-darwin.zip`、`adb/36.0.2/adb-windows-amd64.zip` |
+| ios | `ios/2025.10.20/ios-darwin.zip`、`ios/2025.10.20/ios-windows-amd64.zip` |
+| hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`、`hdc/3.1.0b/hdc-darwin-amd64.zip`、`hdc/3.1.0b/hdc-windows-amd64.zip` |
+
+`scripts/download-binaries.sh` 会拉取并解压这些归档（macOS 目标会把两个架构的 hdc
+用 lipo 合并成 universal）。更新归档时上传到**新的**版本目录，并同步修改
+`webserver/device/{adb,ios,hdc}_binary.go` 里的 `*RemoteVersion` 与对应的
+`*ArchiveSHA256`（用 `shasum -a 256` 计算），否则已安装的客户端会因为校验失败而拒绝
+使用新归档。已经发布的版本目录不要覆盖：sha256 是写死在代码里的。
+
+服务端下载单次超时 2 分钟，失败后按 `helperRetryInterval`（5 分钟）重试，不会把一次
+失败固化到进程结束；成功解析后会清理同一辅助程序下的旧版本缓存目录。
+
 对于 Apple Silicon ARM Mac
 
 ```sh

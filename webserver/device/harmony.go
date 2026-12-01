@@ -24,16 +24,13 @@ import (
 	"github.com/uiautodev/go-hdckit/hdc"
 )
 
-var hdcClientOnce sync.Once
-var hdcClient *hdc.Client
-
+// getHdcClient builds a client per call so a helper that was resolved from the
+// PATH fallback is replaced once its download succeeds; the client only holds
+// options, so there is nothing expensive to reuse.
 func getHdcClient() *hdc.Client {
-	hdcClientOnce.Do(func() {
-		hdcClient = hdc.NewClient(hdc.Options{
-			Bin: utils.FindBinary("hdc"),
-		})
+	return hdc.NewClient(hdc.Options{
+		Bin: HDCPath(),
 	})
-	return hdcClient
 }
 
 type HarmonyOSDeviceManager struct{}

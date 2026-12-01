@@ -1,83 +1,25 @@
 package device
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
-func TestIOSDownloadURL(t *testing.T) {
-	for _, goos := range []string{"darwin", "windows"} {
-		url, err := iosDownloadURL(goos)
-		if err != nil {
-			t.Fatalf("iosDownloadURL(%q): %v", goos, err)
-		}
-		if url == "" {
-			t.Errorf("iosDownloadURL(%q) returned empty URL", goos)
-		}
+func TestIOSArchiveName(t *testing.T) {
+	names := map[string]string{
+		"darwin/arm64":  "ios-darwin.zip",
+		"darwin/amd64":  "ios-darwin.zip",
+		"windows/amd64": "ios-windows-amd64.zip",
 	}
-	if _, err := iosDownloadURL("linux"); err == nil {
-		t.Error("iosDownloadURL(linux) should return an error")
-	}
-}
-
-func TestDownloadIOSBinary(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("ios helper is only available for darwin and windows")
+	for platform, want := range names {
+		goos, goarch, _ := strings.Cut(platform, "/")
+		got, err := iosArchiveName(goos, goarch)
+		require.NoError(t, err, platform)
+		require.Equal(t, want, got, platform)
 	}
 
-	content := []byte("fake ios binary")
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/"+runtime.GOOS+"/"+iosBinaryName() {
-			http.NotFound(w, r)
-			return
-		}
-		w.Write(content)
-	}))
-	defer ts.Close()
-
-	oldBase := iosDownloadBaseURL
-	iosDownloadBaseURL = ts.URL
-	defer func() { iosDownloadBaseURL = oldBase }()
-
-	dst := t.TempDir() + "/" + iosBinaryName()
-	if err := downloadIOSBinary(dst); err != nil {
-		t.Fatalf("downloadIOSBinary: %v", err)
-	}
-
-	got, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatalf("read downloaded file: %v", err)
-	}
-	if string(got) != string(content) {
-		t.Errorf("downloaded content = %q, want %q", got, content)
-	}
-	info, err := os.Stat(dst)
-	if err != nil {
-		t.Fatalf("stat downloaded file: %v", err)
-	}
-	if info.Mode().Perm()&0755 != 0755 {
-		t.Errorf("downloaded file mode = %v, want executable", info.Mode().Perm())
-	}
-}
-
-func TestDownloadIOSBinaryHTTPError(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "not found", http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	oldBase := iosDownloadBaseURL
-	iosDownloadBaseURL = ts.URL
-	defer func() { iosDownloadBaseURL = oldBase }()
-
-	dst := t.TempDir() + "/" + iosBinaryName()
-	if err := downloadIOSBinary(dst); err == nil {
-		t.Fatal("downloadIOSBinary should fail on HTTP 404")
-	}
-	if _, err := os.Stat(dst); !os.IsNotExist(err) {
-		t.Error("failed download should not leave a file behind")
-	}
+	_, err := iosArchiveName("linux", "amd64")
+	require.Error(t, err)
 }

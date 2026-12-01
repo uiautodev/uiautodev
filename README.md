@@ -30,12 +30,30 @@
 
 桌面端与服务端推送 `x.y.z` tag 后由 `.github/workflows/release.yml` 构建发布；npm 包版本独立维护（不跟随应用 tag），由 `.github/workflows/npm-release.yml` 在 `npm/` 变更时升版本并发布。
 
-## iOS 辅助程序
+## 设备辅助程序
 
-`ios` 体积较大，不再打进安装包。首次使用 iOS 功能时会从
-`https://dl.uiauto.dev/binaries/<os>/ios` 下载，并缓存到
-`~/Library/Application Support/uiautodev/bin/`（Windows 为
-`%LOCALAPPDATA%\uiautodev\bin`）。如果系统 PATH 里已经有 `ios`，会优先使用它。
+`adb`、`ios`、`hdc` 三个辅助程序在桌面端随安装包附带（macOS 放在 app 的
+`Contents/MacOS/`，Windows 放在 `tools/` 目录），不需要额外下载；macOS 的 `hdc`
+会合并成 universal 二进制。
+
+服务端（`uiautodev-server` 与 npm 包）不内嵌这些程序，首次用到对应平台的功能时会从
+`https://dl.uiauto.dev/binaries/<helper>/<version>/<helper>-<platform>.zip` 按需下载、解压并缓存：
+
+| 辅助程序 | 平台归档 |
+|------|------|
+| adb | `adb/36.0.2/adb-darwin.zip`、`adb/36.0.2/adb-windows-amd64.zip` |
+| ios | `ios/2025.10.20/ios-darwin.zip`、`ios/2025.10.20/ios-windows-amd64.zip` |
+| hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`、`hdc/3.1.0b/hdc-darwin-amd64.zip`、`hdc/3.1.0b/hdc-windows-amd64.zip` |
+
+缓存目录为 `~/Library/Application Support/uiautodev/<helper>/<版本>/`（Windows 为
+`%LOCALAPPDATA%\uiautodev\<helper>\<版本>`），版本号用于在归档更新后自动换新，解析成功后
+旧版本的缓存目录会被清理。如果系统 PATH 里已经有对应程序，会优先使用 PATH 里的版本；
+Linux 服务端暂不托管 adb，需要自行安装。
+
+每个归档的 sha256 固定写在代码里（`webserver/device/{adb,ios,hdc}_binary.go` 的
+`*ArchiveSHA256`），校验不通过不会解压或执行；解压后的单文件和总大小都有上限，避免
+恶意或损坏的归档写满磁盘。下载超时为 2 分钟，失败后回退到 PATH 并在 5 分钟后自动重试，
+不需要重启服务。
 
 ## iOS 模拟器
 

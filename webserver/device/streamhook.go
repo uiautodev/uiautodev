@@ -35,7 +35,7 @@ func registerStreamConn(ctx context.Context, conn *websocket.Conn) func() {
 }
 
 // streamReadOnlyHook lets the presence layer mark a stream connection as
-// belonging to a view-only session. Streaming websockets are bidirectional, so
+// belonging to a read-only session. Streaming websockets are bidirectional, so
 // the device layer drops their input messages instead of trusting the client.
 var streamReadOnlyHook struct {
 	mu sync.RWMutex
@@ -49,7 +49,7 @@ func SetStreamReadOnlyHook(fn func(ctx context.Context) bool) {
 	streamReadOnlyHook.mu.Unlock()
 }
 
-// isReadOnlyStream reports whether the stream request belongs to a view-only
+// isReadOnlyStream reports whether the stream request belongs to a read-only
 // session. It returns false when no hook is installed.
 func isReadOnlyStream(ctx context.Context) bool {
 	streamReadOnlyHook.mu.RLock()

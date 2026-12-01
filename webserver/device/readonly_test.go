@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestDiscardingReaderDropsInput makes sure a view-only session can read the
+// TestDiscardingReaderDropsInput makes sure a read-only session can read the
 // websocket without forwarding anything to the scrcpy control socket.
 func TestDiscardingReaderDropsInput(t *testing.T) {
 	reader := &discardingReader{r: strings.NewReader("tap 10 20")}

@@ -123,12 +123,12 @@ func TestPresenceObserverKeepsController(t *testing.T) {
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
-	occ, err := manager.Acquire("a-1", bob, AccessModeView, false, "ip", "ua")
+	occ, err := manager.Acquire("a-1", bob, AccessModeReadOnly, false, "ip", "ua")
 	if err != nil {
 		t.Fatalf("observer acquire failed: %v", err)
 	}
-	if occ.State != OccupancyViewing {
-		t.Fatalf("expected viewing, got %s", occ.State)
+	if occ.State != OccupancyReadOnly {
+		t.Fatalf("expected readonly, got %s", occ.State)
 	}
 	if len(occ.Occupants) != 1 || occ.Occupants[0].ID != alice.ID {
 		t.Fatalf("controller should be preserved: %+v", occ.Occupants)
@@ -145,7 +145,7 @@ func TestPresenceObserverKeepsController(t *testing.T) {
 	if notice := manager.Eviction("a-1", bob.SessionID); notice != nil {
 		t.Fatalf("observer must not be preempted")
 	}
-	if mode, ok := manager.Mode("a-1", bob.SessionID); !ok || mode != AccessModeView {
+	if mode, ok := manager.Mode("a-1", bob.SessionID); !ok || mode != AccessModeReadOnly {
 		t.Fatalf("observer session should survive takeover")
 	}
 }
@@ -163,7 +163,7 @@ func TestPresenceObserversDisabled(t *testing.T) {
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
-	if _, err := manager.Acquire("a-1", bob, AccessModeView, false, "ip", "ua"); err == nil || err.Code != "device_busy" {
+	if _, err := manager.Acquire("a-1", bob, AccessModeReadOnly, false, "ip", "ua"); err == nil || err.Code != "device_busy" {
 		t.Fatalf("expected busy when observers are disabled, got %+v", err)
 	}
 	if _, err := manager.AcquireAuto("a-1", bob, "ip", "ua"); err == nil || err.Code != "device_busy" {
@@ -334,7 +334,7 @@ func TestPresenceHTTPFlow(t *testing.T) {
 
 	// Reading device content makes bob an observer.
 	request(http.MethodGet, "/api/v1/devices/a-1/apps", bob, "")
-	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyViewing {
+	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyReadOnly {
 		t.Fatalf("expected bob to observe, got %s", occ.State)
 	}
 
@@ -342,6 +342,14 @@ func TestPresenceHTTPFlow(t *testing.T) {
 	denied := request(http.MethodPost, "/api/v1/devices/a-1/actions/tap", bob, `{"x":1,"y":1}`)
 	if denied.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for observer control, got %d %s", denied.Code, denied.Body.String())
+	}
+
+	// A read request from an observer (for example the screen asking for its
+	// window size) must not upgrade the session: AcquireAuto used to promote a
+	// read-only session to control and let a read-only embed send input.
+	request(http.MethodGet, "/api/v1/devices/a-1/window/size", bob, "")
+	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyReadOnly {
+		t.Fatalf("observer was upgraded to control by a read request, got %s", occ.State)
 	}
 
 	// Without takeover, control is rejected with 423.
@@ -499,11 +507,11 @@ func TestPresenceIdleReleaseSkipsReacquiredDevice(t *testing.T) {
 	}
 }
 
-// TestPresenceStreamReadOnlyForViewSession checks the flag the device layer uses
+// TestPresenceStreamReadOnlyForReadOnlySession checks the flag the device layer uses
 // to drop input messages from a bidirectional streaming websocket.
-func TestPresenceStreamReadOnlyForViewSession(t *testing.T) {
+func TestPresenceStreamReadOnlyForReadOnlySession(t *testing.T) {
 	useTempConfig(t)
-	const deviceID = "a-1-view"
+	const deviceID = "a-1-readonly"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
 	alice := testIdentity("anon:alice", "sess-a")
@@ -511,14 +519,14 @@ func TestPresenceStreamReadOnlyForViewSession(t *testing.T) {
 	if _, err := presenceManagerInstance.Acquire(deviceID, alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
-	if _, err := presenceManagerInstance.Acquire(deviceID, bob, AccessModeView, false, "ip", "ua"); err != nil {
+	if _, err := presenceManagerInstance.Acquire(deviceID, bob, AccessModeReadOnly, false, "ip", "ua"); err != nil {
 		t.Fatalf("bob acquire failed: %v", err)
 	}
 
-	viewCtx := context.WithValue(context.Background(), presenceContextKey{}, &presenceSessionRef{DeviceID: deviceID, SessionID: bob.SessionID})
+	readOnlyCtx := context.WithValue(context.Background(), presenceContextKey{}, &presenceSessionRef{DeviceID: deviceID, SessionID: bob.SessionID})
 	controlCtx := context.WithValue(context.Background(), presenceContextKey{}, &presenceSessionRef{DeviceID: deviceID, SessionID: alice.SessionID})
-	if !StreamReadOnly(viewCtx) {
-		t.Fatalf("view session stream should be read-only")
+	if !StreamReadOnly(readOnlyCtx) {
+		t.Fatalf("read-only session stream should be read-only")
 	}
 	if StreamReadOnly(controlCtx) {
 		t.Fatalf("control session stream must not be read-only")

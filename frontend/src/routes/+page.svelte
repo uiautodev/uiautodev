@@ -277,7 +277,7 @@
                     {/if}
                     {#if device.occupancy?.can_observe && device.occupancy?.in_use && !device.occupancy?.mine}
                       <Button
-                        href={`/device/${device.id}?mode=view`}
+                        href={`/device/${device.id}?mode=readonly`}
                         size="sm"
                         variant="outline"
                         class="text-xs"

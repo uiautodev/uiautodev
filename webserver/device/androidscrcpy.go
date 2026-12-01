@@ -224,7 +224,7 @@ func (s *ScrcpyService) Start(rwc io.ReadWriter, control bool) (err error) {
 }
 
 // discardingReader reads the websocket so a disconnect is still detected but
-// throws the data away, which keeps a view-only session from injecting input.
+// throws the data away, which keeps a read-only session from injecting input.
 type discardingReader struct {
 	r   io.Reader
 	buf []byte

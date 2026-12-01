@@ -276,13 +276,13 @@ export type AuthSource = (typeof AUTH_SOURCE_LIST)[number];
 export const CONFLICT_POLICY_LIST = ["preempt", "exclusive"] as const;
 export type ConflictPolicy = (typeof CONFLICT_POLICY_LIST)[number];
 
-export const DEVICE_ACCESS_MODE_LIST = ["control", "view"] as const;
+export const DEVICE_ACCESS_MODE_LIST = ["control", "readonly"] as const;
 export type DeviceAccessMode = (typeof DEVICE_ACCESS_MODE_LIST)[number];
 
 export const IDLE_TIMEOUT_LIST = ["1m", "5m", "10m", "30m", "1h"] as const;
 export type IdleTimeout = (typeof IDLE_TIMEOUT_LIST)[number];
 
-export const OCCUPANCY_STATE_LIST = ["free", "mine", "shared", "viewing", "busy", "preempted"] as const;
+export const OCCUPANCY_STATE_LIST = ["free", "mine", "shared", "readonly", "busy", "preempted"] as const;
 export type OccupancyState = (typeof OCCUPANCY_STATE_LIST)[number];
 
 export interface Me {

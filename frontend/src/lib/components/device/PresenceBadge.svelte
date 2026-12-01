@@ -22,7 +22,7 @@
 
   const tone = $derived.by(() => {
     switch (state) {
-      case "viewing":
+      case "readonly":
         return "text-sky-600 dark:text-sky-400";
       case "busy":
         return "text-amber-600 dark:text-amber-400";
@@ -35,7 +35,7 @@
 
   const dotClass = $derived.by(() => {
     switch (state) {
-      case "viewing":
+      case "readonly":
         return "bg-sky-500";
       case "busy":
         return "bg-amber-500";

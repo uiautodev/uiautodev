@@ -38,7 +38,7 @@ interface ScreenTapEvent {
 /**
  * The device screen interaction mode.
  * - Control: touch/keys operate the device (default).
- * - Readonly: touch/key injection disabled (view only).
+ * - Readonly: touch/key injection disabled (read-only).
  * - Recording: taps are captured as ScreenTapEvent instead of injected.
  */
 declare enum ScreenMode {

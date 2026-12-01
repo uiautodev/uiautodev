@@ -40,17 +40,17 @@ func (p ConflictPolicy) Valid() bool {
 type DeviceAccessMode string
 
 const (
-	AccessModeControl DeviceAccessMode = "control"
-	AccessModeView    DeviceAccessMode = "view"
+	AccessModeControl  DeviceAccessMode = "control"
+	AccessModeReadOnly DeviceAccessMode = "readonly"
 )
 
 // DeviceAccessModeList lists every supported access mode.
-var DeviceAccessModeList = []DeviceAccessMode{AccessModeControl, AccessModeView}
+var DeviceAccessModeList = []DeviceAccessMode{AccessModeControl, AccessModeReadOnly}
 
 // Valid reports whether the mode is one of the supported values.
 func (m DeviceAccessMode) Valid() bool {
 	switch m {
-	case AccessModeControl, AccessModeView:
+	case AccessModeControl, AccessModeReadOnly:
 		return true
 	default:
 		return false

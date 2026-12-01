@@ -42,7 +42,7 @@
   │
   ├─ Presence 中间件：设备维度请求续期、按 mode 做权限判定
   │
-  ├─ 设备接口：放行 / 423 device_busy / 403 read_only / 409 preempted
+  ├─ 设备接口：放行 / 423 device_busy / 403 readonly / 409 preempted
   │
   └─ PresenceManager：会话表 → 占用快照 → 空闲回收 → ReleaseDevice（关 adbkit 端口）
 ```
@@ -165,8 +165,8 @@ const (
 type DeviceAccessMode string
 
 const (
-    AccessModeControl DeviceAccessMode = "control"
-    AccessModeView    DeviceAccessMode = "view"
+    AccessModeControl  DeviceAccessMode = "control"
+    AccessModeReadOnly DeviceAccessMode = "readonly"
 )
 
 type IdleTimeout string
@@ -185,7 +185,7 @@ const (
     OccupancyFree      OccupancyState = "free"
     OccupancyMine      OccupancyState = "mine"
     OccupancyShared    OccupancyState = "shared"
-    OccupancyViewing   OccupancyState = "viewing"
+    OccupancyReadOnly  OccupancyState = "readonly"
     OccupancyBusy      OccupancyState = "busy"
     OccupancyPreempted OccupancyState = "preempted"
 )
@@ -310,7 +310,7 @@ type evictionRecord struct {
 | `free` | 无人控制、无人观察 |
 | `mine` | 我是唯一控制者 |
 | `shared` | 我所在的身份在控制，且有多个会话 |
-| `viewing` | 我是观察者 |
+| `readonly` | 我是观察者 |
 | `busy` | 他人控制中，我不能直接操作 |
 | `preempted` | 我的会话刚被抢占 |
 
@@ -369,7 +369,7 @@ type evictionRecord struct {
 ### 8.1 进入方式
 
 - 设备被占用时，弹窗提供「抢占设备」（`preempt` 策略）/「仅观察」/「取消」。
-- 设备空闲时也可以直接以观察者身份进入（列表上眼睛按钮或设备页 `?mode=view`）。
+- 设备空闲时也可以直接以观察者身份进入（列表上眼睛按钮或设备页 `?mode=readonly`）。
 - 控制者可在设备页切换为只读，交出控制权但不断开画面。
 
 ### 8.2 权限矩阵
@@ -379,10 +379,10 @@ type evictionRecord struct {
 | `GET /devices/:id`、`GET/PUT/DELETE /meta` | ✅ | ✅ |
 | `screenshot`、`screens`、`uitree`、`window/size`、`encoders` | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被丢弃 | ✅ |
-| `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `read_only` | ✅ |
+| `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
-| `apps/:id/start`、`apps/:id/stop`、`POST /apps`（上传安装） | ❌ 403 `read_only` | ✅ |
+| `apps/:id/start`、`apps/:id/stop`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
 | `GET /connect` | ❌ 403 | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 | ✅ |
 | `DELETE /connect` | ❌ 403 | ✅ |
@@ -393,7 +393,7 @@ type evictionRecord struct {
 
 | 请求 | 设备空闲 | 设备被他人控制 |
 |---|---|---|
-| 读接口 | 自动建立 control 会话（兼容插件） | 允许观察时自动建立 view 会话，否则 423 |
+| 读接口 | 自动建立 control 会话（兼容插件） | 允许观察时自动建立 readonly 会话，否则 423 |
 | 控制接口 | 自动建立 control 会话（兼容旧行为） | 423，抢占必须显式确认 |
 
 ## 9. 接口清单
@@ -450,7 +450,7 @@ type Notice struct {
 | HTTP | 场景 |
 |---|---|
 | 401 | `require_identity=true` 且无身份 |
-| 403 | 观察者调用控制接口（`read_only`） |
+| 403 | 观察者调用控制接口（`readonly`） |
 | 409 | 会话已被抢占（`preempted`，带 notice） |
 | 423 | 设备被他人控制（`device_busy`，带 Occupancy） |
 
@@ -484,7 +484,7 @@ type Notice struct {
 
 ### 10.4 设备详情页
 
-- `DeviceGuard.svelte`：先 `PUT presence`，拿到 `mine/shared` 后才渲染视频流和操作区；`busy` 弹窗，`viewing` 只读，`preempted` 跳转。
+- `DeviceGuard.svelte`：先 `PUT presence`，拿到 `mine/shared` 后才渲染视频流和操作区；`busy` 弹窗，`readonly` 只读，`preempted` 跳转。
 - 心跳：可见时每 30 秒一次，隐藏时停止；卸载 / `pagehide` 用 `fetch keepalive` 调 DELETE。
 - 观察者模式：顶部黄色提示条，控制按钮统一禁用；可一键“切换为只读”。
 - 被抢占：WS 关闭 + 心跳 409 → toast 并返回列表。
@@ -493,7 +493,7 @@ type Notice struct {
 
 - 每路画面标题旁显示头像叠层与角色边框。
 - 被占用时显示遮罩（`can_takeover` 时提供抢占按钮），不持续拉流。
-- 心跳合并为一次批量 `PUT /api/v1/presence`，按设备记住用户选择的模式：观察中的设备继续用 `view` 续期，其余设备保持 `control`，避免 30 秒心跳把正在观看的画面换回 `busy` 占位；点开设备时会重新申请 `control`。
+- 心跳合并为一次批量 `PUT /api/v1/presence`，按设备记住用户选择的模式：观察中的设备继续用 `readonly` 续期，其余设备保持 `control`，避免 30 秒心跳把正在观看的画面换回 `busy` 占位；点开设备时会重新申请 `control`。
 
 ### 10.6 前端模块
 
@@ -551,7 +551,7 @@ type Notice struct {
 
 1. 枚举 + AccessConfig 持久化 + 设置界面。
 2. Identity + `ua_sid` + `/api/v1/me` + 导航头像。
-3. PresenceManager：control/view 会话、PUT/DELETE 接口、空闲清扫、ReleaseDevice。
+3. PresenceManager：control/readonly 会话、PUT/DELETE 接口、空闲清扫、ReleaseDevice。
 4. 设备接口权限矩阵 + `preempt` / `exclusive` + WS 踢出 + preempted 提示。
 5. 设备页 DeviceGuard、观察者 UI、列表状态列、多设备页、i18n。
 6. README、测试补全、回归检查。

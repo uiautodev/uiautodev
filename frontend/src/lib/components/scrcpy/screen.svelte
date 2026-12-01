@@ -66,6 +66,8 @@
     supportedKeys?: AndroidKeyCode[];
     status?: ScreenConnectionStatus;
     retrySeconds?: number;
+    // Why the last attempt failed, shown while waiting for the next retry.
+    statusDetail?: string;
     reconnect?: () => void;
     encoderPicker?: boolean;
     errorMessage?: string;
@@ -113,6 +115,7 @@
     navInHeader = false,
     status = "connected",
     retrySeconds = 0,
+    statusDetail = "",
     reconnect,
     encoderPicker = false,
     errorMessage = "",
@@ -819,6 +822,12 @@
       {#if retrySeconds > 0}
         <span class="rounded bg-black/60 px-2 py-0.5 text-xs text-white">
           {$t("screen.status.reconnectIn", { values: { seconds: retrySeconds } })}
+        </span>
+      {/if}
+      {#if statusDetail}
+        <span
+          class="max-w-[16rem] rounded bg-black/60 px-2 py-0.5 text-center text-xs leading-snug break-words text-white">
+          {statusDetail}
         </span>
       {/if}
     </div>

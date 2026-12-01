@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/codeskyblue/go-adbkit/adb"
 	"github.com/gorilla/websocket"
@@ -33,10 +34,25 @@ func NewScrcpyService(serial string, extraArgs []string) (*ScrcpyService, error)
 	client := getAdbClient()
 	device := client.Device(adb.DeviceWithSerial(serial))
 
-	// Verify device is available
-	_, err := device.State()
+	// Verify device is available. A transport that was left offline by a USB
+	// re-enumeration or a host wake-up is common, so ask the adb server to
+	// reconnect the device once and give it a moment before giving up. Both
+	// host queries get a short timeout so a wedged adb server cannot pin the
+	// stream handler for the client's 30 second default.
+	hostCommand := func(command string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), deviceStateTimeout)
+		defer cancel()
+		payload, err := client.SendHostCommandContext(ctx, "host-serial:"+serial+":"+command)
+		return string(payload), err
+	}
+	err := waitUntilDeviceReady(serial, func() (string, error) {
+		return hostCommand("get-state")
+	}, func() error {
+		_, err := hostCommand("reconnect")
+		return err
+	}, time.Sleep)
 	if err != nil {
-		return nil, fmt.Errorf("device is not ok: %s", serial)
+		return nil, err
 	}
 
 	scid := rand.New(rand.NewSource(time.Now().UnixNano())).Int31()
@@ -48,6 +64,73 @@ func NewScrcpyService(serial string, extraArgs []string) (*ScrcpyService, error)
 		scid:      scid,
 		extraArgs: extraArgs,
 	}, nil
+}
+
+const (
+	// deviceReadyAttempts is how many times the scrcpy start path checks the
+	// device state before failing the stream.
+	deviceReadyAttempts = 4
+	// deviceReadyDelay is the pause between state checks, giving the adb server
+	// time to reconnect a device it was asked to kick.
+	deviceReadyDelay = 300 * time.Millisecond
+	// deviceStateTimeout bounds one adb host query.
+	deviceStateTimeout = 3 * time.Second
+)
+
+// waitUntilDeviceReady blocks until the device reports a usable adb state. The
+// first failed check calls reconnect once so a stale offline transport can
+// recover by itself; the returned error keeps the underlying adb error instead
+// of hiding it, which is what made "device is not ok" impossible to diagnose.
+func waitUntilDeviceReady(
+	serial string,
+	state func() (string, error),
+	reconnect func() error,
+	sleep func(time.Duration),
+) error {
+	var lastErr error
+	for attempt := 0; attempt < deviceReadyAttempts; attempt++ {
+		if attempt > 0 {
+			sleep(deviceReadyDelay)
+		}
+		current, err := state()
+		current = strings.TrimSpace(current)
+		if err == nil && deviceStateUsable(current) {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("device is %s", current)
+		}
+		if attempt == 0 && reconnect != nil {
+			if reconnectErr := reconnect(); reconnectErr != nil {
+				slog.Debug("requesting adb reconnect failed", "serial", serial, "err", reconnectErr)
+			}
+		}
+	}
+	return fmt.Errorf("device %s is not ready: %w", serial, lastErr)
+}
+
+// deviceStateUsable reports whether an adb connection state allows starting the
+// scrcpy server.
+func deviceStateUsable(state string) bool {
+	return state == "device" || state == "online"
+}
+
+// scrcpyCloseReason flattens an error into a single line and truncates it for a
+// websocket close frame, which is limited to 123 bytes of UTF-8.
+func scrcpyCloseReason(err error) string {
+	var b strings.Builder
+	for _, r := range err.Error() {
+		if r < 0x20 || r == 0x7f {
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > 120 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (s *ScrcpyService) Wait() error {
@@ -298,15 +381,35 @@ func handleAndroidScrcpyWebSocket(conn *websocket.Conn, serial string, extraArgs
 	// 5. relay data between websocket and scrcpy client
 	scrcpyService, err := NewScrcpyService(serial, extraArgs)
 	if err != nil {
+		closeWithReason(conn, err)
 		return err
 	}
 	slog.Info("Starting scrcpy websocket service", "serial", serial)
 	if err = scrcpyService.Start(&WebsocketRWWrapper{conn: conn}, !readOnly); err != nil {
+		closeWithReason(conn, err)
 		return err
 	}
 	defer scrcpyService.Stop()
 	err2 := scrcpyService.Wait()
 	slog.Info("scrcpy websocket service exited", "err", err2)
+	if err2 != nil {
+		closeWithReason(conn, err2)
+	} else {
+		// The scrcpy server exited on its own (for example after rejecting the
+		// requested video encoder) without a pipe error to report.
+		closeWithReason(conn, errors.New("scrcpy server stopped"))
+	}
 	conn.Close()
 	return nil
+}
+
+// closeWithReason tells the client why the stream could not start instead of
+// letting the stream reconnect forever with no explanation. Failures are
+// retryable, so the close code says "try again later".
+func closeWithReason(conn *websocket.Conn, err error) {
+	_ = conn.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseTryAgainLater, scrcpyCloseReason(err)),
+		time.Now().Add(time.Second),
+	)
 }

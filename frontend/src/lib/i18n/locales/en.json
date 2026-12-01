@@ -417,7 +417,8 @@
     "status": {
       "disconnected": "Disconnected",
       "reconnect": "{label} (click to reconnect)",
-      "reconnectIn": "Reconnecting in {seconds}s"
+      "reconnectIn": "Reconnecting in {seconds}s",
+      "reconnectReason": "Reconnect failed: {reason}"
     },
     "encoderUnsupported": "No usable video encoder. Switch to another encoder, or use HTTPS.",
     "encoderUnsupportedAction": "Switch encoder",

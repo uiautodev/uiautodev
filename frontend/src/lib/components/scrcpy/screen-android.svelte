@@ -29,6 +29,9 @@
     status: ConnectionStatus.Connecting,
     retrySeconds: 0,
   });
+  // Why the last attempt failed, as reported by the server. Shown next to the
+  // reconnect countdown so an endless retry loop never looks silently stuck.
+  let streamMessage = $state("");
 
   interface Props {
     deviceId: string;
@@ -147,6 +150,13 @@
     return false;
   }
 
+  // describeClose turns the server's close reason into the text shown under
+  // the reconnect countdown.
+  function describeClose(client: ScrcpyDeviceControlClient): string {
+    const reason = client.lastCloseReason;
+    return reason ? $t("screen.status.reconnectReason", { values: { reason } }) : "";
+  }
+
   let wsURL = $derived.by(() => {
     const params = new URLSearchParams({
       max_size: String(maxSize),
@@ -217,6 +227,7 @@
         };
 
         const removeDisconnect = client.disconnected(() => {
+          streamMessage = describeClose(client);
           // An encoder that can't produce Baseline exits right after
           // connecting, before any frame is decoded.
           if ((usesSoftwareDecoder || manualEncoder) && client.framesRendered === 0) {
@@ -240,6 +251,7 @@
         try {
           conn = await client.connect();
         } catch (e) {
+          streamMessage = describeClose(client) || streamMessage;
           if (failAttempt()) {
             return new Promise<never>(() => {});
           }
@@ -259,6 +271,7 @@
         client.scrcpyWriter?.setScreenPowerMode(
           desiredScreenOn ? AndroidScreenPowerMode.Normal : AndroidScreenPowerMode.Off,
         );
+        streamMessage = "";
 
         let usedEncoderTimer: ReturnType<typeof setInterval> | undefined;
         if (usesSoftwareDecoder || manualEncoder) {
@@ -437,6 +450,7 @@
     bind:cropValue
     status={connection.status}
     retrySeconds={connection.retrySeconds}
+    statusDetail={streamMessage}
     {reconnect}
     encoderPicker
     errorMessage={encoderError ? $t("screen.encoderUnsupported") : ""}

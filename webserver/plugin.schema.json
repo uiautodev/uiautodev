@@ -21,7 +21,7 @@
       "type": "string"
     },
     "height": {
-      "description": "插件窗口高度，默认自适应，上限为窗口与显示器较小高度的一半",
+      "description": "插件窗口最小高度，内容更矮时保持该高度，默认按内容自适应，上限为窗口与显示器较小高度的一半",
       "type": "integer"
     },
     "homepage": {

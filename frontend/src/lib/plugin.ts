@@ -23,6 +23,16 @@ export function pluginMaxHeight(availableHeight = pluginAvailableHeight()): numb
   return Math.round(availableHeight * PLUGIN_MAX_HEIGHT_RATIO);
 }
 
+// A manifest height is a floor rather than a fixed size: plugins use it to
+// reserve space before their content renders, so a later report of a smaller
+// content height must not collapse the card (the plugin would flicker). Content
+// taller than the declaration still grows the card, up to the cap.
+export function pluginCardHeight(declaredHeight: number, reportedHeight: number): number {
+  const declared = Number.isFinite(declaredHeight) && declaredHeight > 0 ? declaredHeight : 0;
+  const reported = Number.isFinite(reportedHeight) && reportedHeight > 0 ? reportedHeight : 0;
+  return Math.max(declared, reported);
+}
+
 // Clamps a plugin-declared or plugin-reported height. An unset height (0,
 // negative, non-finite) stays 0 on purpose: the iframe is then 0px tall so the
 // injected plugin_runtime.js measures the content itself, while stretching it to

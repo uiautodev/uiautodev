@@ -11,7 +11,7 @@
     tapDevice,
   } from "$lib/api/api.js";
   import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
-  import { clampPluginHeight, pluginMaxHeight } from "$lib/plugin.js";
+  import { clampPluginHeight, pluginCardHeight, pluginMaxHeight } from "$lib/plugin.js";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { onScreenTap } from "$lib/stores/screen-events.js";
   import { getScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
@@ -30,9 +30,12 @@
   } = $props();
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  // Height declared by the manifest or reported by the plugin; 0 means "not
-  // measured yet" and keeps the iframe at 0px so the plugin can measure itself.
-  let rawHeight = $state(plugin.manifest.height ?? 0);
+  // Content height reported by plugin_runtime.js; 0 means "not measured yet"
+  // and keeps an undeclared iframe at 0px so the plugin can measure itself.
+  let reportedHeight = $state(0);
+  // A manifest height only reserves space: content that renders smaller must
+  // not collapse the card, which would make it flicker on every refresh.
+  const rawHeight = $derived(pluginCardHeight(plugin.manifest.height ?? 0, reportedHeight));
   let maxHeight = $state(pluginMaxHeight());
   const currentHeight = $derived(clampPluginHeight(rawHeight, maxHeight));
   // Tab plugins fill the whole tab area instead of using a manifest/resized height.
@@ -277,7 +280,7 @@
       const targetOrigin = getTargetOrigin();
       if (!targetOrigin || event.origin !== targetOrigin) return;
       if (event.data?.type === "plugin-resize") {
-        rawHeight = event.data.height;
+        reportedHeight = event.data.height;
         return;
       }
 
@@ -312,6 +315,7 @@
       unsubscribeMode();
       window.removeEventListener("message", handleMessage);
       window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("focus", handleViewportChange);
     };
   });
 </script>

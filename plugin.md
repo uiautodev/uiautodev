@@ -30,7 +30,7 @@ plugins/
   "description": "插件描述",     // 可选，在卡片中显示
   "homepage": "https://...",    // 可选，插件主页链接
   "main": "index.html",         // 可选，入口文件，默认 index.html
-  "height": 0,                  // 可选，iframe 初始高度（px）；不填时按内容自适应，最大不超过窗口/显示器较小高度的一半
+  "height": 0,                  // 可选，卡片最小高度（px）；内容更矮时保持该高度，内容更高时跟随内容，最大不超过窗口/显示器较小高度的一半；不填时完全按内容自适应
   "platforms": ["android"],     // 可选，支持的平台，空数组或不填表示全平台
 }
 ```
@@ -286,7 +286,9 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 
 插件 iframe 会自动根据内容高度调整大小，无需手动设置。使用 ResizeObserver 监听 `document.body` 变化，上报的是内容高度而不是 iframe 视口高度，因此内容变矮时卡片也会跟着缩回。
 
-卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，则需在 `plugin.json` 里声明 `height`，否则没有内容高度可上报。
+`plugin.json` 里的 `height` 是卡片的最小高度：内容比声明值矮时卡片保持声明高度（可用于在内容渲染前占位、避免首帧塌陷后再撑开），内容比声明值高时跟随内容高度。未声明时完全按内容自适应。
+
+卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，声明高度和内容高度都要受该上限约束，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，则需在 `plugin.json` 里声明 `height`，否则没有内容高度可上报。
 
 ## TypeScript 支持
 

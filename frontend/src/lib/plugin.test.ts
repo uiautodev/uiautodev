@@ -1,7 +1,7 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
 import { afterEach, expect, test } from "bun:test";
-import { clampPluginHeight, PLUGIN_MAX_HEIGHT_RATIO, pluginMaxHeight } from "./plugin";
+import { clampPluginHeight, PLUGIN_MAX_HEIGHT_RATIO, pluginCardHeight, pluginMaxHeight } from "./plugin";
 
 const globals = globalThis as { window?: unknown };
 
@@ -34,6 +34,31 @@ test("the cap follows the smaller of the display and the window", () => {
 
   globals.window = { screen: { height: 1440 } };
   expect(pluginMaxHeight()).toBe(720);
+});
+
+// A declared manifest height reserves space until the content renders. Treating
+// the first content report as the final height collapsed those cards to a
+// fraction of the declaration and grew them again (a visible flicker).
+test("the declared manifest height is a floor for reported content", () => {
+  expect(pluginCardHeight(400, 116)).toBe(400);
+  expect(pluginCardHeight(400, 0)).toBe(400);
+  expect(pluginCardHeight(400, 800)).toBe(800);
+});
+
+test("without a declaration the reported content height is used", () => {
+  expect(pluginCardHeight(0, 116)).toBe(116);
+  expect(pluginCardHeight(Number.NaN, 116)).toBe(116);
+  expect(pluginCardHeight(-10, 116)).toBe(116);
+});
+
+test("an invalid content report keeps the declared height", () => {
+  expect(pluginCardHeight(400, Number.NaN)).toBe(400);
+  expect(pluginCardHeight(400, -1)).toBe(400);
+});
+
+test("the cap still wins over a declared height", () => {
+  expect(clampPluginHeight(pluginCardHeight(400, 2000), 720)).toBe(720);
+  expect(clampPluginHeight(pluginCardHeight(100, 100), 720)).toBe(100);
 });
 
 test("heights below the cap are kept as reported", () => {

@@ -11,6 +11,7 @@
     tapDevice,
   } from "$lib/api/api.js";
   import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
+  import { clampPluginHeight, pluginMaxHeight } from "$lib/plugin.js";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { onScreenTap } from "$lib/stores/screen-events.js";
   import { getScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
@@ -29,7 +30,11 @@
   } = $props();
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  let currentHeight = $state(plugin.manifest.height ?? 0);
+  // Height declared by the manifest or reported by the plugin; unknown until one
+  // of them arrives, which is why clamping treats it as "not set".
+  let rawHeight = $state(plugin.manifest.height ?? 0);
+  let maxHeight = $state(pluginMaxHeight());
+  const currentHeight = $derived(clampPluginHeight(rawHeight, maxHeight));
   // Tab plugins fill the whole tab area instead of using a manifest/resized height.
   const isTab = $derived(plugin.manifest.display === "tab");
   let windowSearchParams = new URLSearchParams(window.location.search);
@@ -258,12 +263,18 @@
   }
 
   onMount(() => {
+    // The monitor height (and thus the cap) changes when the window moves to a
+    // display with a different resolution.
+    function handleViewportChange() {
+      maxHeight = pluginMaxHeight();
+    }
+
     function handleMessage(event: MessageEvent) {
       if (event.source !== iframeEl?.contentWindow) return;
       const targetOrigin = getTargetOrigin();
       if (!targetOrigin || event.origin !== targetOrigin) return;
       if (event.data?.type === "plugin-resize") {
-        currentHeight = event.data.height;
+        rawHeight = event.data.height;
         return;
       }
 
@@ -274,6 +285,7 @@
     }
 
     window.addEventListener("message", handleMessage);
+    window.addEventListener("resize", handleViewportChange);
     const unsubscribeTap = onScreenTap((event) => {
       if (event.deviceId !== deviceId) return;
       const targetOrigin = getTargetOrigin();
@@ -295,6 +307,7 @@
       unsubscribeTap();
       unsubscribeMode();
       window.removeEventListener("message", handleMessage);
+      window.removeEventListener("resize", handleViewportChange);
     };
   });
 </script>

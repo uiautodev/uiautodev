@@ -30,7 +30,7 @@ plugins/
   "description": "插件描述",     // 可选，在卡片中显示
   "homepage": "https://...",    // 可选，插件主页链接
   "main": "index.html",         // 可选，入口文件，默认 index.html
-  "height": 0,                  // 可选，iframe 初始高度（px）
+  "height": 0,                  // 可选，iframe 初始高度（px）；不填时按内容自适应，最大不超过显示器高度的 50%
   "platforms": ["android"],     // 可选，支持的平台，空数组或不填表示全平台
 }
 ```
@@ -285,6 +285,8 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 ## 自动高度
 
 插件 iframe 会自动根据内容高度调整大小，无需手动设置。使用 ResizeObserver 监听 `document.body` 变化。
+
+卡片模式下 iframe 高度上限为显示器高度的 50%，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。
 
 ## TypeScript 支持
 

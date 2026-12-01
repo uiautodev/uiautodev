@@ -172,6 +172,8 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	verbose := flag.Bool("verbose", false, "enable debug level logging")
 	disableDeviceListing := flag.Bool("disable-device-listing", false, "disable device listing endpoint for security reasons")
+	whitelistFile := flag.String("whitelist-file", "", "path to a device whitelist file, one device ID per line (# comments); empty allows all devices")
+	blacklistFile := flag.String("blacklist-file", "", "path to a device blacklist file, one device ID per line (# comments); a blacklisted device is hidden even when whitelisted")
 	cors := flag.Bool("cors", false, "enable CORS for cross-origin requests")
 	proxyLogPath := flag.String("proxy-log", "", "path to proxy log file (empty to disable logging)")
 	configDir := flag.String("config-dir", "", "directory holding config.json and the default plugin dir (default ~/.config/uiautodev); use it to isolate state between multiple servers")
@@ -206,7 +208,17 @@ func main() {
 		TLSCertFile:          *tlsCertFile,
 		TLSKeyFile:           *tlsKeyFile,
 		StartIOSWDAWatcher:   true,
+		WhitelistFile:        *whitelistFile,
+		BlacklistFile:        *blacklistFile,
 	}
+	// Load the lists here so a bad path exits with a clear error instead of
+	// starting a server whose restriction silently did nothing.
+	deviceAccess, err := webserver.LoadDeviceAccessFilter(cfg.WhitelistFile, cfg.BlacklistFile)
+	if err != nil {
+		slog.Error("failed to load device access lists", "error", err)
+		os.Exit(1)
+	}
+	cfg.DeviceAccess = deviceAccess
 	webserver.SetAudience(cfg.Audience)
 
 	// -config-dir and -plugin-dir isolate state between multiple servers.

@@ -45,12 +45,16 @@ func clusterDevicesHandler() echo.HandlerFunc {
 		if master != nil {
 			nodeID = master.NodeID()
 		}
+		filter := deviceAccessFrom(c)
 
 		devices := make([]cluster.Device, 0, len(snapshot.Devices))
 		// A requester whose chain already contains this node is this node
 		// itself (or a cycle): local devices would be duplicates.
 		if nodeID == "" || !visited[nodeID] {
 			for _, dev := range snapshot.Devices {
+				if !filter.Allowed(dev.ID) {
+					continue
+				}
 				if nodeID != "" {
 					dev.Chain = []string{nodeID}
 				}
@@ -60,7 +64,11 @@ func clusterDevicesHandler() echo.HandlerFunc {
 		// scope=all also returns devices aggregated from this node's own
 		// slaves; upstream masters request it when nested devices are enabled.
 		if c.QueryParam("scope") == "all" && master != nil {
-			devices = append(devices, master.RemoteDevicesFiltered("", visited)...)
+			for _, dev := range master.RemoteDevicesFiltered("", visited) {
+				if filter.Allowed(dev.ID) {
+					devices = append(devices, dev)
+				}
+			}
 		}
 		return c.JSON(http.StatusOK, APIResponse{
 			Code:    0,
@@ -70,6 +78,10 @@ func clusterDevicesHandler() echo.HandlerFunc {
 	}
 }
 
+// buildClusterSnapshot collects every local device for the cluster inventory.
+// The result is cached process-wide, so the device access filter is applied by
+// clusterDevicesHandler on each response instead of here: a slave with an allow
+// or deny list then reports only the permitted devices to its master.
 func buildClusterSnapshot() cluster.Snapshot {
 	devices := make([]cluster.Device, 0)
 	for _, deviceType := range allDeviceTypes() {

@@ -37,7 +37,7 @@ func TestGetDeviceFromArgs(t *testing.T) {
 					Arguments: tt.args,
 				},
 			}
-			_, err := getDeviceFromArgs(req)
+			_, err := getDeviceFromArgs(context.Background(), req)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("getDeviceFromArgs() error = %v, wantErr %v", err, tt.wantErr)
 			}

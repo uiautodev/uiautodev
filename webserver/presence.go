@@ -882,6 +882,14 @@ func presenceSnapshotHandler(c echo.Context) error {
 	if presenceEnabled() {
 		devices = presenceManagerInstance.Snapshot(&identity.Identity, identity.SessionID)
 	}
+	// Occupancy of hidden devices would leak their IDs, so drop them here even
+	// though the API that acquires them already rejects the request.
+	filter := deviceAccessFrom(c)
+	for deviceID := range devices {
+		if !filter.Allowed(deviceID) {
+			delete(devices, deviceID)
+		}
+	}
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "ok",
@@ -902,8 +910,11 @@ func presenceBatchPutHandler(c echo.Context) error {
 	}
 	if !presenceEnabled() {
 		result := make(map[string]Occupancy, len(req.Devices))
+		filter := deviceAccessFrom(c)
 		for deviceID := range req.Devices {
-			result[deviceID] = freeOccupancy(deviceID)
+			if filter.Allowed(deviceID) {
+				result[deviceID] = freeOccupancy(deviceID)
+			}
 		}
 		return c.JSONPretty(http.StatusOK, APIResponse{
 			Code:    0,
@@ -911,8 +922,12 @@ func presenceBatchPutHandler(c echo.Context) error {
 			Data:    map[string]any{"devices": result},
 		}, "  ")
 	}
+	filter := deviceAccessFrom(c)
 	result := make(map[string]Occupancy, len(req.Devices))
 	for deviceID, entry := range req.Devices {
+		if !filter.Allowed(deviceID) {
+			continue
+		}
 		mode := entry.Mode
 		if mode == "" {
 			mode = AccessModeControl

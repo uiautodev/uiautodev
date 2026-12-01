@@ -32,7 +32,7 @@
 - Go：定义 `type Xxx string` + `const` 常量 + `Valid()` 校验；持久化、API 和比较都使用该类型，不要到处重复写 `"preempt"` 这类字面量。
 - TypeScript：`export const XXX_LIST = [...] as const` + `export type Xxx = (typeof XXX_LIST)[number]`；下拉框选项直接从该数组生成，不要另写一份。
 - 前后端的枚举取值必须保持一致；新增、删除或重命名取值时，两边同步修改，并更新设置界面文案、i18n 与相关文档。
-- 示例（设备占用相关）：`ConflictPolicy`（preempt | exclusive）、`DeviceAccessMode`（control | view）、`IdleTimeout`（1m | 5m | 10m | 30m | 1h）、`OccupancyState`（free | mine | shared | viewing | busy | preempted）。
+- 示例（设备占用相关）：`ConflictPolicy`（preempt | exclusive）、`DeviceAccessMode`（control | readonly）、`IdleTimeout`（1m | 5m | 10m | 30m | 1h）、`OccupancyState`（free | mine | shared | readonly | busy | preempted）。
 
 # 其他
 

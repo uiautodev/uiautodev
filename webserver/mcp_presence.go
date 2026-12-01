@@ -121,12 +121,12 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 		return presenceManagerInstance.AcquireAuto(deviceID, *identity, mcpRemote, mcpUA)
 	}
 
-	if mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); ok && mode == AccessModeView {
+	if mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); ok && mode == AccessModeReadOnly {
 		occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 		return occ, &PresenceError{
 			Status:    http.StatusForbidden,
-			Code:      "read_only",
-			Message:   "view-only session cannot control the device",
+			Code:      "readonly",
+			Message:   "read-only session cannot control the device",
 			Occupancy: occ,
 		}
 	}
@@ -134,7 +134,7 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 }
 
 // mcpPresenceErrorResult converts a presence error into a structured tool error
-// so agents can react to device_busy / read_only / preempted.
+// so agents can react to device_busy / readonly / preempted.
 func mcpPresenceErrorResult(err *PresenceError) *mcp.CallToolResult {
 	payload := map[string]any{
 		"code":      err.Code,
@@ -158,7 +158,7 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if raw, ok := req.GetArguments()[argMode].(string); ok && raw != "" {
 		mode = DeviceAccessMode(raw)
 		if !mode.Valid() {
-			return nil, fmt.Errorf("invalid mode %q, valid values: control, view", raw)
+			return nil, fmt.Errorf("invalid mode %q, valid values: control, readonly", raw)
 		}
 	}
 	takeover, _ := req.GetArguments()[argTakeover].(bool)
@@ -199,8 +199,8 @@ func registerMCPPresenceTools(
 		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; set takeover=true to preempt the current controller when the conflict policy allows it. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
-			mcp.Enum(string(AccessModeControl), string(AccessModeView)),
-			mcp.Description("control (default) acquires control, view joins as a read-only observer."),
+			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
+			mcp.Description("control (default) acquires control, readonly joins as a read-only observer."),
 		),
 		mcp.WithBoolean(argTakeover,
 			mcp.Description("Take the device over from the current controller. Only honored when the conflict policy is preempt."),

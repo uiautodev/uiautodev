@@ -13,7 +13,7 @@ test("own and free devices have no occupancy label", () => {
 });
 
 test("read-only and other people's sessions keep a label", () => {
-  expect(presenceLabelKey("viewing")).toBe("presence.state.viewing");
+  expect(presenceLabelKey("readonly")).toBe("presence.state.readonly");
   expect(presenceLabelKey("busy")).toBe("presence.state.busy");
   expect(presenceLabelKey("preempted")).toBe("presence.state.preempted");
 });

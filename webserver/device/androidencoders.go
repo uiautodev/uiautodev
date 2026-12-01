@@ -37,13 +37,13 @@ func ListAndroidEncoders(deviceID string) (*EncoderList, error) {
 		return nil, fmt.Errorf("only android devices support encoders")
 	}
 
-	service, err := NewScrcpyService(info.Serial, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	service, err := NewScrcpyService(ctx, info.Serial, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	return service.ListEncoders(ctx)
 }
 

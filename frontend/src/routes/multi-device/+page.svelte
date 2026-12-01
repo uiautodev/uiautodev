@@ -29,15 +29,15 @@
   let colCount = $state(4);
   let occupancy: Record<string, Occupancy> = $state({});
   // Devices the user switched to observing. The 30s heartbeat must renew them
-  // in view mode: asking for control again would return busy and flip the
+  // in read-only mode: asking for control again would return busy and flip the
   // running stream back to the placeholder.
   let observedIds: Record<string, true> = $state({});
   let timers: Array<ReturnType<typeof setInterval>> = [];
 
   const mineId = $derived(identityStore.me?.id ?? "");
 
-  function modeFor(deviceId: string): "control" | "view" {
-    return observedIds[deviceId] ? "view" : "control";
+  function modeFor(deviceId: string): "control" | "readonly" {
+    return observedIds[deviceId] ? "readonly" : "control";
   }
 
   async function refreshPresence() {
@@ -48,7 +48,7 @@
     if (ids.size === 0) return;
     try {
       const entries = Object.fromEntries(
-        Array.from(ids).map((id) => [id, { mode: modeFor(id) as "control" | "view" }]),
+        Array.from(ids).map((id) => [id, { mode: modeFor(id) as "control" | "readonly" }]),
       );
       occupancy = { ...occupancy, ...(await putPresenceBatch(entries)) };
     } catch (e) {
@@ -60,7 +60,7 @@
     if (identityStore.me?.presence_enabled === false) return;
     observedIds[deviceId] = true;
     try {
-      const result = await putPresenceBatch({ [deviceId]: { mode: "view" } });
+      const result = await putPresenceBatch({ [deviceId]: { mode: "readonly" } });
       occupancy = { ...occupancy, ...result };
     } catch (e) {
       console.error("failed to observe device", e);

@@ -19,7 +19,7 @@ func useAudience(t *testing.T, audience Audience) {
 
 // The desktop app is a single-user client: device presence is always off there,
 // even when the stored configuration enables it, so the webview and plugin
-// iframes never compete for a device (which used to surface as read_only).
+// iframes never compete for a device (which used to surface as readonly).
 func TestDesktopAudienceDisablesPresence(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceServer)
@@ -115,7 +115,7 @@ func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 	useAudience(t, AudienceDesktop)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
-	body := `{"devices":{"a-desktop-batch-1":{"mode":"control"},"a-desktop-batch-2":{"mode":"view"}}}`
+	body := `{"devices":{"a-desktop-batch-1":{"mode":"control"},"a-desktop-batch-2":{"mode":"readonly"}}}`
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

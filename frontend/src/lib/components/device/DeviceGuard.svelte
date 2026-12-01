@@ -66,7 +66,7 @@
     }
     if (status === 403 && next) {
       blocked = null;
-      mode = "view";
+      mode = "readonly";
       ready = true;
       emit(next);
       return;
@@ -167,7 +167,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  {#if mode === "view" && ready}
+  {#if mode === "readonly" && ready}
     <div
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
       <Eye class="size-4" />
@@ -214,7 +214,7 @@
           <Card.Footer class="flex flex-wrap justify-end gap-2">
             <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
             {#if blocked.can_observe}
-              <Button variant="secondary" onclick={() => enter("view")} disabled={pending}>
+              <Button variant="secondary" onclick={() => enter("readonly")} disabled={pending}>
                 <Eye class="size-4 mr-1" />
                 {$t("presence.observeOnly")}
               </Button>

@@ -22,24 +22,24 @@ import (
 
 func TestDeviceAccessFilterAllowed(t *testing.T) {
 	tests := []struct {
-		name  string
-		allow []string
-		deny  []string
-		id    string
-		want  bool
+		name      string
+		whitelist []string
+		blacklist []string
+		id        string
+		want      bool
 	}{
 		{name: "empty filter allows all", id: "a-x", want: true},
-		{name: "allow list hit", allow: []string{"a-x", "i-y"}, id: "i-y", want: true},
-		{name: "allow list miss", allow: []string{"a-x"}, id: "a-z", want: false},
-		{name: "deny list hit without allow", deny: []string{"a-x"}, id: "a-x", want: false},
-		{name: "deny list miss without allow", deny: []string{"a-x"}, id: "a-z", want: true},
-		{name: "deny wins over allow", allow: []string{"a-x"}, deny: []string{"a-x"}, id: "a-x", want: false},
+		{name: "whitelist hit", whitelist: []string{"a-x", "i-y"}, id: "i-y", want: true},
+		{name: "whitelist miss", whitelist: []string{"a-x"}, id: "a-z", want: false},
+		{name: "blacklist hit without whitelist", blacklist: []string{"a-x"}, id: "a-x", want: false},
+		{name: "blacklist miss without whitelist", blacklist: []string{"a-x"}, id: "a-z", want: true},
+		{name: "blacklist wins over whitelist", whitelist: []string{"a-x"}, blacklist: []string{"a-x"}, id: "a-x", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			filter := newDeviceAccessFilter(tt.allow, tt.deny)
+			filter := newDeviceAccessFilter(tt.whitelist, tt.blacklist)
 			assert.Equal(t, tt.want, filter.Allowed(tt.id))
-			assert.Equal(t, len(tt.allow) > 0 || len(tt.deny) > 0, filter.Restricted())
+			assert.Equal(t, len(tt.whitelist) > 0 || len(tt.blacklist) > 0, filter.Restricted())
 		})
 	}
 
@@ -50,26 +50,26 @@ func TestDeviceAccessFilterAllowed(t *testing.T) {
 
 func TestLoadDeviceAccessFilter(t *testing.T) {
 	dir := t.TempDir()
-	allowPath := filepath.Join(dir, "allow.txt")
-	require.NoError(t, os.WriteFile(allowPath, []byte(
-		"# allowed devices\n\na-SERIAL\r\ni-UDID # inline comment\na-SERIAL\n"), 0o600))
-	denyPath := filepath.Join(dir, "deny.txt")
-	require.NoError(t, os.WriteFile(denyPath, []byte("i-UDID\n"), 0o600))
+	whitelistPath := filepath.Join(dir, "whitelist.txt")
+	require.NoError(t, os.WriteFile(whitelistPath, []byte(
+		"# whitelisted devices\n\na-SERIAL\r\ni-UDID # inline comment\na-SERIAL\n"), 0o600))
+	blacklistPath := filepath.Join(dir, "blacklist.txt")
+	require.NoError(t, os.WriteFile(blacklistPath, []byte("i-UDID\n"), 0o600))
 
-	filter, err := LoadDeviceAccessFilter(allowPath, denyPath)
+	filter, err := LoadDeviceAccessFilter(whitelistPath, blacklistPath)
 	require.NoError(t, err)
-	allow, deny := filter.counts()
-	assert.Equal(t, 2, allow, "duplicate IDs are folded into one entry")
-	assert.Equal(t, 1, deny)
+	whitelist, blacklist := filter.counts()
+	assert.Equal(t, 2, whitelist, "duplicate IDs are folded into one entry")
+	assert.Equal(t, 1, blacklist)
 	assert.True(t, filter.Allowed("a-SERIAL"))
-	assert.False(t, filter.Allowed("i-UDID"), "deny wins over allow")
-	assert.False(t, filter.Allowed("h-OTHER"), "allow list is exclusive")
+	assert.False(t, filter.Allowed("i-UDID"), "blacklist wins over whitelist")
+	assert.False(t, filter.Allowed("h-OTHER"), "whitelist is exclusive")
 
 	_, err = LoadDeviceAccessFilter(filepath.Join(dir, "missing.txt"), "")
 	require.Error(t, err, "an unreadable list must fail the start")
 
-	// Deny-only configuration from files keeps every other device available.
-	filter, err = LoadDeviceAccessFilter("", denyPath)
+	// Blacklist-only configuration from files keeps every other device available.
+	filter, err = LoadDeviceAccessFilter("", blacklistPath)
 	require.NoError(t, err)
 	assert.False(t, filter.Allowed("i-UDID"))
 	assert.True(t, filter.Allowed("a-SERIAL"))

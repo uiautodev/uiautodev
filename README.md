@@ -77,8 +77,8 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 | `-name <name>` | 机器 hostname | 从节点显示名称（可选） |
 | `-master-insecure` | | 跳过 master 证书校验（master 使用自签名证书时） |
 | `-disable-device-listing` | | 禁用设备列表接口（安全加固） |
-| `-allow-devices <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |
-| `-deny-devices <file>` | | 设备黑名单文件，每行一个设备 ID；命中的设备对列表、详情、操作、MCP 和集群聚合都不可见 |
+| `-whitelist-file <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |
+| `-blacklist-file <file>` | | 设备黑名单文件，每行一个设备 ID；命中的设备对列表、详情、操作、MCP 和集群聚合都不可见 |
 | `-verbose` | | 开启 debug 日志 |
 | `-version` | | 打印版本号并退出 |
 
@@ -92,7 +92,7 @@ uiautodev-server -addr :8080 -open
 
 ### 设备访问名单
 
-`-allow-devices` / `-deny-devices` 指向纯文本文件，每行一个完整设备 ID（如 `a-SERIAL`、`i-UDID`），
+`-whitelist-file` / `-blacklist-file` 指向纯文本文件，每行一个完整设备 ID（如 `a-SERIAL`、`i-UDID`），
 `#` 之后的内容和空行会被忽略。文件在启动时读取一次，修改后需要重启；文件不存在或不可读时
 服务会直接退出，避免限制没有生效却无人察觉。
 
@@ -104,7 +104,7 @@ uiautodev-server -addr :8080 -open
   `r-<slave>-<local>`。
 
 ```text
-# allow-devices.txt
+# whitelist.txt
 a-1234567890        # Pixel 8
 i-00008101-000A1B2C # iPhone
 ```

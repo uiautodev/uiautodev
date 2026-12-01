@@ -91,7 +91,7 @@ Notes:
 - For direct ADB, the master connects to the host from the slave URL on the adbkit port, so the slave firewall must allow the master IP on the adbkit port range (adbkit listens on `:<port>`). If the slave URL goes through a reverse proxy, make sure the adbkit ports of that host are reachable too, or use an address that reaches the slave directly.
 - `HTTP` transmits Basic Auth credentials in plain text; use HTTPS in production (`-tls-addr` / `-tls-cert` / `-tls-key`) or a TLS reverse proxy.
 - The slave cannot use `-disable-device-listing`, otherwise the master cannot aggregate its devices.
-- A slave can restrict access with `-allow-devices` / `-deny-devices` by device ID; the master then only aggregates the permitted devices. On a master, filter remote devices with their global ID `r-<slave>-<local>`.
+- A slave can restrict access with `-whitelist-file` / `-blacklist-file` by device ID; the master then only aggregates the permitted devices. On a master, filter remote devices with their global ID `r-<slave>-<local>`.
 
 ## Remote adb connect
 

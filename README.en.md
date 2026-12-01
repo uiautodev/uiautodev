@@ -77,8 +77,8 @@ WebDriverAgent, Xcode build or code signing is involved.
 | `-name <name>` | machine hostname | Display name of the slave (optional) |
 | `-master-insecure` | | Skip master certificate verification (when the master uses a self-signed certificate) |
 | `-disable-device-listing` | | Disable the device listing API (security hardening) |
-| `-allow-devices <file>` | | File listing the device IDs to expose, one per line (`#` comments and blank lines ignored); empty means all devices |
-| `-deny-devices <file>` | | File listing device IDs to hide, one per line; a denied device is invisible to the list, details, operations, MCP and cluster aggregation |
+| `-whitelist-file <file>` | | Device whitelist file, one ID per line (`#` comments and blank lines ignored); empty means all devices |
+| `-blacklist-file <file>` | | Device blacklist file, one ID per line; a blacklisted device is invisible to the list, details, operations, MCP and cluster aggregation |
 | `-verbose` | | Enable debug logging |
 | `-version` | | Print the version and exit |
 
@@ -92,20 +92,20 @@ uiautodev-server -addr :8080 -open
 
 ### Device access lists
 
-`-allow-devices` and `-deny-devices` point at plain text files with one full device ID per line
+`-whitelist-file` and `-blacklist-file` point at plain text files with one full device ID per line
 (e.g. `a-SERIAL`, `i-UDID`). `#` starts a comment and blank lines are ignored. The files are read
 once at startup, so a change requires a restart; a missing or unreadable file makes the server exit
 instead of silently running without the restriction.
 
-- An empty allow list means no restriction; an empty deny list hides nothing.
-- IDs are matched exactly and the deny list wins over the allow list.
+- An empty whitelist means no restriction; an empty blacklist hides nothing.
+- IDs are matched exactly and the blacklist wins over the whitelist.
 - The lists cover the device list, device details, operations, screenshots and screen streams,
   `/proxy/devices/...`, the MCP tools and the cluster snapshot; a hidden device returns `403`.
 - A slave with a list only reports the permitted devices to its master. On a master, filter remote
   devices with their global ID `r-<slave>-<local>`.
 
 ```text
-# allow-devices.txt
+# whitelist.txt
 a-1234567890        # Pixel 8
 i-00008101-000A1B2C # iPhone
 ```

@@ -91,7 +91,7 @@ Master 在 Web 设置页「远程节点」中选择「Master 直连」，填写�
 - 直连 ADB 时，Master 会用 Slave URL 的 host 加上 adbkit 端口去连接，因此 Slave 防火墙需要对 Master IP 放行 adbkit 端口范围（adbkit 监听 `:<port>`）。如果 Slave URL 经过反向代理，请确保该 host 的 adbkit 端口同样可达，或改用能直达 Slave 的地址。
 - `HTTP` 会以明文传输 Basic Auth 凭据；生产环境建议使用 HTTPS（`-tls-addr` / `-tls-cert` / `-tls-key`）或 TLS 反向代理。
 - Slave 不能使用 `-disable-device-listing`，否则 Master 无法聚合设备。
-- Slave 可以用 `-allow-devices` / `-deny-devices` 按设备 ID 限制访问，Master 只会聚合到通过名单的设备；Master 端要过滤远端设备时使用全局 ID `r-<slave>-<local>`。
+- Slave 可以用 `-whitelist-file` / `-blacklist-file` 按设备 ID 限制访问，Master 只会聚合到通过名单的设备；Master 端要过滤远端设备时使用全局 ID `r-<slave>-<local>`。
 
 ## 远程 adb connect
 

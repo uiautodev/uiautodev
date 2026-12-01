@@ -364,8 +364,8 @@ type ServerConfig struct {
 	Quit                 func()              `json:"-"`        // Exits the desktop app after installing an update
 	OnLocaleChange       func(string)        `json:"-"`        // Rebuilds native menus after the UI language changes
 	StartIOSWDAWatcher   bool                `json:"-"`        // Starts WebDriverAgent for connected iOS devices in the background
-	AllowDevicesFile     string              `json:"-"`        // Path to the device allow list file (empty means all devices)
-	DenyDevicesFile      string              `json:"-"`        // Path to the device deny list file (empty means no denied device)
+	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
+	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
 }
 
@@ -427,7 +427,7 @@ func setupMiddleware(e *echo.Echo, config ServerConfig) {
 		slog.Info("JWT cookie auth enabled", "users", len(config.AuthUsers))
 	}
 
-	// Device allow/deny lists are enforced after authentication so a rejected
+	// Device access lists are enforced after authentication so a rejected
 	// caller cannot probe which IDs exist, and before presence so a hidden
 	// device never creates a session.
 	e.Use(deviceAccessMiddleware(config.DeviceAccess))
@@ -445,20 +445,20 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		config.Audience = AudienceServer
 	}
 
-	// Load the device allow/deny lists before any route is registered so a
+	// Load the device access list files before any route is registered so a
 	// misconfigured path fails the start instead of leaving devices exposed.
 	// Callers that want a graceful exit load the filter themselves and pass it
 	// in DeviceAccess (the standalone server does that).
 	if config.DeviceAccess == nil {
-		filter, err := LoadDeviceAccessFilter(config.AllowDevicesFile, config.DenyDevicesFile)
+		filter, err := LoadDeviceAccessFilter(config.WhitelistFile, config.BlacklistFile)
 		if err != nil {
 			slog.Error("failed to load device access lists; refusing to start", "error", err)
 			panic(err)
 		}
 		config.DeviceAccess = filter
 	}
-	if allow, deny := config.DeviceAccess.counts(); allow > 0 || deny > 0 {
-		slog.Info("device access list enabled", "allow", allow, "deny", deny)
+	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
+		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}
 
 	configureUpdateClient(config)

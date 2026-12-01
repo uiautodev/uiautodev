@@ -15,42 +15,42 @@ import (
 //
 // Exact device IDs are matched: "a-SERIAL", "i-UDID" and, for devices
 // aggregated from a slave, the global form "r-<slave>-<local>". A nil filter
-// allows every device. An empty allow list means "all devices except the denied
-// ones"; an entry in the deny list always wins.
+// allows every device. An empty whitelist means "all devices except the
+// blacklisted ones"; an entry in the blacklist always wins.
 type DeviceAccessFilter struct {
-	allow map[string]struct{}
-	deny  map[string]struct{}
+	whitelist map[string]struct{}
+	blacklist map[string]struct{}
 }
 
-// LoadDeviceAccessFilter reads the allow and deny list files. Either path may
-// be empty, which yields an empty list. A configured but unreadable file is an
-// error: silently ignoring it would leave devices exposed while the operator
+// LoadDeviceAccessFilter reads the whitelist and blacklist files. Either path
+// may be empty, which yields an empty list. A configured but unreadable file is
+// an error: silently ignoring it would leave devices exposed while the operator
 // believes they are restricted.
-func LoadDeviceAccessFilter(allowFile, denyFile string) (*DeviceAccessFilter, error) {
-	allow, err := readDeviceIDFile(allowFile)
+func LoadDeviceAccessFilter(whitelistFile, blacklistFile string) (*DeviceAccessFilter, error) {
+	whitelist, err := readDeviceIDFile(whitelistFile)
 	if err != nil {
-		return nil, fmt.Errorf("allow devices list: %w", err)
+		return nil, fmt.Errorf("whitelist file: %w", err)
 	}
-	deny, err := readDeviceIDFile(denyFile)
+	blacklist, err := readDeviceIDFile(blacklistFile)
 	if err != nil {
-		return nil, fmt.Errorf("deny devices list: %w", err)
+		return nil, fmt.Errorf("blacklist file: %w", err)
 	}
-	return newDeviceAccessFilter(allow, deny), nil
+	return newDeviceAccessFilter(whitelist, blacklist), nil
 }
 
-func newDeviceAccessFilter(allow, deny []string) *DeviceAccessFilter {
+func newDeviceAccessFilter(whitelist, blacklist []string) *DeviceAccessFilter {
 	filter := &DeviceAccessFilter{
-		allow: make(map[string]struct{}, len(allow)),
-		deny:  make(map[string]struct{}, len(deny)),
+		whitelist: make(map[string]struct{}, len(whitelist)),
+		blacklist: make(map[string]struct{}, len(blacklist)),
 	}
-	for _, id := range allow {
+	for _, id := range whitelist {
 		if id = strings.TrimSpace(id); id != "" {
-			filter.allow[id] = struct{}{}
+			filter.whitelist[id] = struct{}{}
 		}
 	}
-	for _, id := range deny {
+	for _, id := range blacklist {
 		if id = strings.TrimSpace(id); id != "" {
-			filter.deny[id] = struct{}{}
+			filter.blacklist[id] = struct{}{}
 		}
 	}
 	return filter
@@ -91,26 +91,26 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 	if f == nil {
 		return true
 	}
-	if _, denied := f.deny[deviceID]; denied {
+	if _, blacklisted := f.blacklist[deviceID]; blacklisted {
 		return false
 	}
-	if len(f.allow) == 0 {
+	if len(f.whitelist) == 0 {
 		return true
 	}
-	_, allowed := f.allow[deviceID]
-	return allowed
+	_, whitelisted := f.whitelist[deviceID]
+	return whitelisted
 }
 
 // Restricted reports whether the filter hides at least one device.
 func (f *DeviceAccessFilter) Restricted() bool {
-	return f != nil && (len(f.allow) > 0 || len(f.deny) > 0)
+	return f != nil && (len(f.whitelist) > 0 || len(f.blacklist) > 0)
 }
 
-func (f *DeviceAccessFilter) counts() (allow, deny int) {
+func (f *DeviceAccessFilter) counts() (whitelist, blacklist int) {
 	if f == nil {
 		return 0, 0
 	}
-	return len(f.allow), len(f.deny)
+	return len(f.whitelist), len(f.blacklist)
 }
 
 // deviceAccessContextKey carries the filter to handlers that only receive an

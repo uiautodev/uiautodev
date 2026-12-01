@@ -30,7 +30,7 @@ type ScrcpyService struct {
 	extraArgs []string // additional arguments to pass to scrcpy server
 }
 
-func NewScrcpyService(serial string, extraArgs []string) (*ScrcpyService, error) {
+func NewScrcpyService(ctx context.Context, serial string, extraArgs []string) (*ScrcpyService, error) {
 	client := getAdbClient()
 	device := client.Device(adb.DeviceWithSerial(serial))
 
@@ -38,19 +38,21 @@ func NewScrcpyService(serial string, extraArgs []string) (*ScrcpyService, error)
 	// re-enumeration or a host wake-up is common, so ask the adb server to
 	// reconnect the device once and give it a moment before giving up. Both
 	// host queries get a short timeout so a wedged adb server cannot pin the
-	// stream handler for the client's 30 second default.
-	hostCommand := func(command string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), deviceStateTimeout)
+	// stream handler for the client's 30 second default, and ctx makes the wait
+	// stop when the client goes away instead of reconnecting a device nobody is
+	// watching anymore.
+	hostCommand := func(ctx context.Context, command string) (string, error) {
+		queryCtx, cancel := context.WithTimeout(ctx, deviceStateTimeout)
 		defer cancel()
-		payload, err := client.SendHostCommandContext(ctx, "host-serial:"+serial+":"+command)
+		payload, err := client.SendHostCommandContext(queryCtx, "host-serial:"+serial+":"+command)
 		return string(payload), err
 	}
-	err := waitUntilDeviceReady(serial, func() (string, error) {
-		return hostCommand("get-state")
-	}, func() error {
-		_, err := hostCommand("reconnect")
+	err := waitUntilDeviceReady(ctx, serial, func(ctx context.Context) (string, error) {
+		return hostCommand(ctx, "get-state")
+	}, func(ctx context.Context) error {
+		_, err := hostCommand(ctx, "reconnect")
 		return err
-	}, time.Sleep)
+	}, waitForRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -67,9 +69,12 @@ func NewScrcpyService(serial string, extraArgs []string) (*ScrcpyService, error)
 }
 
 const (
-	// deviceReadyAttempts is how many times the scrcpy start path checks the
-	// device state before failing the stream.
-	deviceReadyAttempts = 4
+	// deviceReadyTimeout is the total budget for the device state check. A
+	// transport that adb reconnect destroyed for a USB device needs 1-3 seconds
+	// to enumerate again, so the check polls until this deadline instead of a
+	// short fixed number of attempts; a too small window gives up in the middle
+	// of the recovery and the client keeps showing a reconnect loop.
+	deviceReadyTimeout = 5 * time.Second
 	// deviceReadyDelay is the pause between state checks, giving the adb server
 	// time to reconnect a device it was asked to kick.
 	deviceReadyDelay = 300 * time.Millisecond
@@ -77,22 +82,25 @@ const (
 	deviceStateTimeout = 3 * time.Second
 )
 
-// waitUntilDeviceReady blocks until the device reports a usable adb state. The
-// first failed check calls reconnect once so a stale offline transport can
-// recover by itself; the returned error keeps the underlying adb error instead
-// of hiding it, which is what made "device is not ok" impossible to diagnose.
+// waitUntilDeviceReady blocks until the device reports a usable adb state or
+// ctx expires. The first failed check asks the adb server to recreate the
+// device transport when the reported state says the transport itself is broken;
+// the returned error keeps the underlying adb error instead of hiding it, which
+// is what made "device is not ok" impossible to diagnose.
 func waitUntilDeviceReady(
+	ctx context.Context,
 	serial string,
-	state func() (string, error),
-	reconnect func() error,
-	sleep func(time.Duration),
+	state func(context.Context) (string, error),
+	reconnect func(context.Context) error,
+	wait func(context.Context, time.Duration) error,
 ) error {
+	ctx, cancel := context.WithTimeout(ctx, deviceReadyTimeout)
+	defer cancel()
+
 	var lastErr error
-	for attempt := 0; attempt < deviceReadyAttempts; attempt++ {
-		if attempt > 0 {
-			sleep(deviceReadyDelay)
-		}
-		current, err := state()
+	reconnected := false
+	for {
+		current, err := state(ctx)
 		current = strings.TrimSpace(current)
 		if err == nil && deviceStateUsable(current) {
 			return nil
@@ -102,35 +110,82 @@ func waitUntilDeviceReady(
 		} else {
 			lastErr = fmt.Errorf("device is %s", current)
 		}
-		if attempt == 0 && reconnect != nil {
-			if reconnectErr := reconnect(); reconnectErr != nil {
-				slog.Debug("requesting adb reconnect failed", "serial", serial, "err", reconnectErr)
+		if ctx.Err() != nil {
+			// The client closed the tab or switched devices: stop instead of
+			// finishing a recovery whose reconnect would still hit the device.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err()
 			}
+			break
+		}
+		if !reconnected && reconnect != nil && deviceStateNeedsReconnect(current, err) {
+			reconnected = true
+			if reconnectErr := reconnect(ctx); reconnectErr != nil {
+				slog.Warn("requesting adb reconnect failed", "serial", serial, "err", reconnectErr)
+				lastErr = fmt.Errorf("%w (adb reconnect failed: %v)", lastErr, reconnectErr)
+			}
+		}
+		if waitErr := wait(ctx, deviceReadyDelay); waitErr != nil {
+			if errors.Is(waitErr, context.Canceled) {
+				return waitErr
+			}
+			break
 		}
 	}
 	return fmt.Errorf("device %s is not ready: %w", serial, lastErr)
+}
+
+// waitForRetry pauses between device state checks and stops as soon as the
+// request context is done.
+func waitForRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// deviceStateNeedsReconnect reports whether asking the adb server to recreate
+// the device transport can plausibly fix what the state check reported. The
+// reconnect destroys and rebuilds the whole transport, which takes down every
+// other adb session on that device (a running uiautomator/instrumentation job,
+// another tab's scrcpy stream), so a slow adb server, a request the client
+// canceled, or a device that is gone must not trigger it.
+func deviceStateNeedsReconnect(state string, err error) bool {
+	if err != nil {
+		if isTimeoutError(err) {
+			return false
+		}
+		message := strings.ToLower(err.Error())
+		for _, fatal := range []string{"not found", "no permissions", "insufficient permissions", "more than one device", "still connecting"} {
+			if strings.Contains(message, fatal) {
+				return false
+			}
+		}
+		return true
+	}
+	switch state {
+	case "offline", "unauthorized":
+		return true
+	}
+	return false
+}
+
+// isTimeoutError reports whether err came from a deadline. The adb client
+// surfaces a timeout either as context.DeadlineExceeded or as the socket
+// deadline error; both satisfy net.Error with Timeout() == true.
+func isTimeoutError(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // deviceStateUsable reports whether an adb connection state allows starting the
 // scrcpy server.
 func deviceStateUsable(state string) bool {
 	return state == "device" || state == "online"
-}
-
-// scrcpyCloseReason flattens an error into a single line and truncates it for a
-// websocket close frame, which is limited to 123 bytes of UTF-8.
-func scrcpyCloseReason(err error) string {
-	var b strings.Builder
-	for _, r := range err.Error() {
-		if r < 0x20 || r == 0x7f {
-			r = ' '
-		}
-		if b.Len()+utf8.RuneLen(r) > 120 {
-			break
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func (s *ScrcpyService) Wait() error {
@@ -373,13 +428,13 @@ func (w *WebsocketRWWrapper) Write(p []byte) (n int, err error) {
 	return n, err
 }
 
-func handleAndroidScrcpyWebSocket(conn *websocket.Conn, serial string, extraArgs []string, readOnly bool) error {
+func handleAndroidScrcpyWebSocket(ctx context.Context, conn *websocket.Conn, serial string, extraArgs []string, readOnly bool) error {
 	// 1. push scrcpy.jar to device
 	// 2. start scrcpy server on device
 	// 3. forward port
 	// 4. start scrcpy client and connect to forwarded port
 	// 5. relay data between websocket and scrcpy client
-	scrcpyService, err := NewScrcpyService(serial, extraArgs)
+	scrcpyService, err := NewScrcpyService(ctx, serial, extraArgs)
 	if err != nil {
 		closeWithReason(conn, err)
 		return err
@@ -392,16 +447,40 @@ func handleAndroidScrcpyWebSocket(conn *websocket.Conn, serial string, extraArgs
 	defer scrcpyService.Stop()
 	err2 := scrcpyService.Wait()
 	slog.Info("scrcpy websocket service exited", "err", err2)
-	if err2 != nil {
+	if err2 != nil && !clientClosed(err2) {
 		closeWithReason(conn, err2)
 	} else {
-		// The scrcpy server exited on its own (for example after rejecting the
-		// requested video encoder) without a pipe error to report.
-		closeWithReason(conn, errors.New("scrcpy server stopped"))
+		// A stream that ended on its own (the tab was closed, the server exited
+		// after the last frame) is not a failure: use the normal close code so
+		// the client keeps showing the retry countdown, not an error.
+		closeNormal(conn)
 	}
 	conn.Close()
 	return nil
 }
+
+// clientClosed reports whether err is the websocket close handshake the client
+// started, for example when the tab is closed or the screen component unmounts.
+// That is a normal end of the stream, not something to report as a failure.
+func clientClosed(err error) bool {
+	var closeErr *websocket.CloseError
+	if !errors.As(err, &closeErr) {
+		return false
+	}
+	switch closeErr.Code {
+	case websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived:
+		return true
+	}
+	return false
+}
+
+// Known causes are sent as stable tokens and translated by the client, so a
+// localized dashboard never mixes an English adb message into the page.
+const (
+	closeReasonDeviceOffline      = "device_offline"
+	closeReasonDeviceUnauthorized = "device_unauthorized"
+	closeReasonDeviceMissing      = "device_missing"
+)
 
 // closeWithReason tells the client why the stream could not start instead of
 // letting the stream reconnect forever with no explanation. Failures are
@@ -412,4 +491,48 @@ func closeWithReason(conn *websocket.Conn, err error) {
 		websocket.FormatCloseMessage(websocket.CloseTryAgainLater, scrcpyCloseReason(err)),
 		time.Now().Add(time.Second),
 	)
+}
+
+// closeNormal ends a stream that finished without an error, for example when the
+// scrcpy server exits after the client went away. A reason here would be
+// rendered as "reconnect failed: ..." before the first retry even starts.
+func closeNormal(conn *websocket.Conn) {
+	_ = conn.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+		time.Now().Add(time.Second),
+	)
+}
+
+// scrcpyCloseReason turns err into a close reason known to the client. The ones
+// it can translate become tokens; everything else is flattened and truncated to
+// fit the 123 byte close frame so a new failure stays diagnosable.
+func scrcpyCloseReason(err error) string {
+	message := err.Error()
+	lower := strings.ToLower(message)
+	switch {
+	case strings.Contains(lower, "unauthorized"):
+		return closeReasonDeviceUnauthorized
+	case strings.Contains(lower, "offline"):
+		return closeReasonDeviceOffline
+	case strings.Contains(lower, "not found"):
+		return closeReasonDeviceMissing
+	}
+	return flattenCloseReason(message, 120)
+}
+
+// flattenCloseReason replaces line breaks and truncates a message for a
+// websocket close frame, which is limited to 123 bytes of UTF-8.
+func flattenCloseReason(message string, limit int) string {
+	var b strings.Builder
+	for _, r := range message {
+		if r < 0x20 || r == 0x7f {
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > limit {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

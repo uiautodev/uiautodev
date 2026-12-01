@@ -11,6 +11,7 @@
   import type { ScreenHandler, VideoEncoderSelection } from "./types";
   import Screen from "./screen.svelte";
   import { ScrcpyDeviceControlClient } from "./scrcpy";
+  import { closeReasonI18nKey } from "./close-reason";
   import { WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
   import { baseWSURL, getDeviceEncoders, type TapPoint } from "$lib/api/api.js";
   import type { DeviceEncoder } from "$lib/api/schemas.js";
@@ -151,10 +152,13 @@
   }
 
   // describeClose turns the server's close reason into the text shown under
-  // the reconnect countdown.
+  // the reconnect countdown: known causes are translated, anything else is
+  // shown as the server reported it.
   function describeClose(client: ScrcpyDeviceControlClient): string {
     const reason = client.lastCloseReason;
-    return reason ? $t("screen.status.reconnectReason", { values: { reason } }) : "";
+    if (!reason) return "";
+    const key = closeReasonI18nKey(reason);
+    return key ? $t(key) : $t("screen.status.reconnectReason", { values: { reason } });
   }
 
   let wsURL = $derived.by(() => {

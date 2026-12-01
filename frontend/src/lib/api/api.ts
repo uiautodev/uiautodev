@@ -28,6 +28,8 @@ import type {
   DeviceAccessMode,
   AccessConfig,
   AccessConfigResponse,
+  ApiToken,
+  ApiTokenRole,
 } from "./schemas";
 
 export type DumpBackend = "yadb" | "uiautomator";
@@ -424,23 +426,29 @@ export async function rotateClusterSlaveToken(token: string, id: string): Promis
   return res.data;
 }
 
-// --- MCP ---
+// --- API tokens ---
 
-export async function getMCPToken(managementToken = ""): Promise<string> {
-  const res = await api.get<{ token: string }>(
-    "/api/v1/mcp/token",
-    managementToken ? { headers: { Authorization: `Bearer ${managementToken}` } } : {},
-  );
-  return res.data.token;
+export async function listTokens(token: string): Promise<ApiToken[]> {
+  const res = await api.get<ApiToken[]>("/api/v1/tokens", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data ?? [];
 }
 
-export async function setMCPToken(token: string, mcpToken: string): Promise<string> {
-  const res = await api.put<{ token: string }>(
-    "/api/v1/mcp/token",
-    { token: mcpToken },
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  return res.data.token;
+export async function createToken(
+  token: string,
+  input: { name: string; role: ApiTokenRole },
+): Promise<ApiToken> {
+  const res = await api.post<ApiToken>("/api/v1/tokens", input, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function deleteToken(token: string, id: string): Promise<void> {
+  await api.delete(`/api/v1/tokens/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
 }
 
 // --- OpenAI provider config ---

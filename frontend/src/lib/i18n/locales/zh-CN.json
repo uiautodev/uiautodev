@@ -56,7 +56,7 @@
       "plugin": "插件",
       "ai": "OpenAI",
       "jev": "Jev",
-      "mcp": "MCP",
+      "token": "Token",
       "cluster": "远程节点",
       "update": "更新",
       "access": "访问与占用"
@@ -76,16 +76,38 @@
       "restartTimeout": "更新已安装，但等待应用重启超时，请手动重启。"
     }
   },
+  "token": {
+    "title": "API Token",
+    "desc": "Token 代表一个使用者身份，可用于调用 MCP 和其他 API。管理员 token 可以直接抢占使用中的设备，普通 token 只能使用空闲设备或观察。",
+    "nameLabel": "名称",
+    "namePlaceholder": "例如：张三的 MacBook",
+    "roleLabel": "角色",
+    "role": {
+      "admin": "管理员",
+      "user": "普通用户"
+    },
+    "roleHint": {
+      "admin": "可以直接抢占使用中的设备，不受冲突策略限制。",
+      "user": "只能使用没有被占用的设备，不能抢占。"
+    },
+    "create": "创建 Token",
+    "creating": "创建中...",
+    "count": "共 {count} 个 Token",
+    "loading": "加载中...",
+    "empty": "还没有 Token。创建一个 Token 用于 MCP 或 API 调用。",
+    "loadFailed": "加载 Token 失败",
+    "createFailed": "创建 Token 失败",
+    "deleteFailed": "删除 Token 失败",
+    "deleteConfirm": "确定删除 Token「{name}」？使用它的客户端将立即无法访问。",
+    "delete": "删除",
+    "copy": "复制 Token",
+    "duplicateName": "名称已存在",
+    "usageHint": "在请求头中携带 Authorization: Bearer <token>，或在 MCP 客户端地址后追加 ?token=<token>。"
+  },
   "mcp": {
-    "title": "MCP 配置",
-    "desc": "MCP（Model Context Protocol）使用一个独立的长期 token，与登录凭据无关。",
-    "tokenLabel": "MCP Token",
-    "tokenPlaceholder": "留空表示不启用 MCP token 鉴权",
-    "generate": "随机生成",
-    "emptyHint": "留空时：MCP 完全开放；启用 -auth 时启动会自动生成 token。修改后立即生效，无需重启。",
-    "cardNoTokenHint": "未配置 MCP token，MCP 接口当前完全开放。请到设置页配置 token，或使用 -auth 启动以自动生成。",
+    "cardNoTokenHint": "还没有 API Token，MCP 接口当前完全开放。请到设置页的 Token 页创建，或继续使用登录鉴权。",
     "piHint": "写入 .pi/mcp.json（项目）或 ~/.pi/agent/mcp.json（全局）；配置内容如下。",
-    "tokenLockedHint": "MCP Token 需要管理密码。请先在设置页解锁，再回到本页查看。",
+    "tokenLockedHint": "API Token 需要管理密码。请先在设置页解锁，再回到本页查看。",
     "openSettings": "去设置页"
   },
   "cluster": {
@@ -484,7 +506,8 @@
       "proxy": "代理认证",
       "login": "登录",
       "anonymous": "匿名",
-      "mcp": "MCP Token"
+      "mcp": "MCP Token",
+      "token": "API Token"
     }
   },
   "access": {

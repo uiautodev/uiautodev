@@ -270,8 +270,18 @@ export type ServerConfig = {
 
 // --- Identity and presence ---
 
-export const AUTH_SOURCE_LIST = ["proxy", "login", "mcp", "anonymous"] as const;
+export const AUTH_SOURCE_LIST = ["proxy", "login", "mcp", "token", "anonymous"] as const;
 export type AuthSource = (typeof AUTH_SOURCE_LIST)[number];
+
+export const API_TOKEN_ROLES = ["admin", "user"] as const;
+export type ApiTokenRole = (typeof API_TOKEN_ROLES)[number];
+
+export interface ApiToken {
+    id: string;
+    name: string;
+    role: ApiTokenRole;
+    token: string;
+}
 
 export const CONFLICT_POLICY_LIST = ["preempt", "exclusive"] as const;
 export type ConflictPolicy = (typeof CONFLICT_POLICY_LIST)[number];

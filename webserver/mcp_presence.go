@@ -130,7 +130,7 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 			Occupancy: occ,
 		}
 	}
-	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, false, mcpRemote, mcpUA)
+	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, mcpRemote, mcpUA)
 }
 
 // mcpPresenceErrorResult converts a presence error into a structured tool error
@@ -196,14 +196,14 @@ func registerMCPPresenceTools(
 	deviceIDOption func() mcp.ToolOption,
 ) {
 	addTool(mcp.NewTool(toolAcquireDevice,
-		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; set takeover=true to preempt the current controller when the conflict policy allows it. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device."),
+		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens can preempt the current controller directly, while user tokens can never preempt. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
 			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
 			mcp.Description("control (default) acquires control, readonly joins as a read-only observer."),
 		),
 		mcp.WithBoolean(argTakeover,
-			mcp.Description("Take the device over from the current controller. Only honored when the conflict policy is preempt."),
+			mcp.Description("Take the device over from the current controller. Honored for admin tokens; user tokens can never preempt."),
 		),
 	), mcpAcquireDeviceHandler)
 

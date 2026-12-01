@@ -28,6 +28,7 @@ import type {
   DeviceAccessMode,
   AccessConfig,
   AccessConfigResponse,
+  APIDocCatalog,
 } from "./schemas";
 
 export type DumpBackend = "yadb" | "uiautomator";
@@ -625,3 +626,61 @@ api.interceptors.response.use(
     return Promise.reject(error);
   },
 );
+
+// --- API documentation ---
+
+/** Fetch the route catalog rendered by the /docs page. */
+export async function getAPIDocs(): Promise<APIDocCatalog> {
+  const res = await api.get<APIDocCatalog>("/api/v1/docs");
+  return res.data;
+}
+
+export interface APIRequestInput {
+  method: string;
+  path: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface APIRequestResult {
+  status: number;
+  statusText: string;
+  durationMs: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+// The docs client keeps raw responses (including non-2xx ones) so the docs page
+// can show exactly what the server returned instead of unwrapping APIResponse.
+const docsClient = axios.create({
+  baseURL,
+  validateStatus: () => true,
+  transformResponse: [(data) => data],
+});
+
+/** Send a request from the docs "Try it out" panel. */
+export async function sendDocsRequest(input: APIRequestInput): Promise<APIRequestResult> {
+  const headers: Record<string, string> = {
+    ...(api.defaults.headers.common as Record<string, string>),
+    ...input.headers,
+  };
+  if (input.body) {
+    headers["Content-Type"] ??= "application/json";
+  }
+  const started = performance.now();
+  const response = await docsClient.request<string>({
+    method: input.method === "ANY" ? "GET" : input.method,
+    url: input.path,
+    params: input.query,
+    headers,
+    data: input.body,
+  });
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    durationMs: Math.round(performance.now() - started),
+    headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [key, String(value)])),
+    body: typeof response.data === "string" ? response.data : JSON.stringify(response.data ?? "", null, 2),
+  };
+}

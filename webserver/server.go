@@ -514,6 +514,8 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/healthz", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
+	e.GET("/api/v1/docs", apiDocsHandler(e))
+	e.GET("/api/v1/docs/openapi.json", openAPISpecHandler(e))
 	e.GET("/api/v1/config", configHandler(config))
 	e.GET("/api/v1/me", meHandler)
 	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))

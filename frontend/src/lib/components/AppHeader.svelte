@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { Layers, Maximize2, Minimize2, Settings, Smartphone } from "lucide-svelte";
+  import { BookOpenText, Layers, Maximize2, Minimize2, Settings, Smartphone } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import { openExternalURL } from "$lib/compat";
   import GithubIcon from "$lib/components/icons/github.svelte";
@@ -25,27 +25,49 @@
 <header class="shrink-0 border-b border-border bg-card py-2">
   <div class="{container} flex items-center">
     <div class="flex items-center gap-1">
-      <Button variant={active === "device" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/")}>
-        <Smartphone class="size-4 mr-1" />
-        {$t("home.title")}
+      <Button
+        variant={active === "device" ? "secondary" : "ghost"}
+        size="sm"
+        aria-label={$t("home.title")}
+        onclick={() => goto("/")}>
+        <Smartphone class="size-4 mr-1 max-sm:mr-0" />
+        <span class="max-sm:hidden">{$t("home.title")}</span>
       </Button>
 
       <Button
         variant={active === "groupControl" ? "secondary" : "ghost"}
         size="sm"
+        aria-label={$t("home.groupControl")}
         onclick={() => goto("/multi-device")}>
-        <Layers class="size-4 mr-1" />
-        {$t("home.groupControl")}
+        <Layers class="size-4 mr-1 max-sm:mr-0" />
+        <span class="max-sm:hidden">{$t("home.groupControl")}</span>
       </Button>
 
-      <Button variant={active === "mcp" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/mcp")}>
-        <McpIcon class="size-4 mr-1" />
-        {$t("home.mcp")}
+      <Button
+        variant={active === "mcp" ? "secondary" : "ghost"}
+        size="sm"
+        aria-label={$t("home.mcp")}
+        onclick={() => goto("/mcp")}>
+        <McpIcon class="size-4 mr-1 max-sm:mr-0" />
+        <span class="max-sm:hidden">{$t("home.mcp")}</span>
       </Button>
 
-      <Button variant={active === "config" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/config")}>
-        <Settings class="size-4 mr-1" />
-        {$t("home.config")}
+      <Button
+        variant={active === "docs" ? "secondary" : "ghost"}
+        size="sm"
+        aria-label={$t("home.apiDocs")}
+        onclick={() => goto("/docs")}>
+        <BookOpenText class="size-4 mr-1 max-sm:mr-0" />
+        <span class="max-sm:hidden">{$t("home.apiDocs")}</span>
+      </Button>
+
+      <Button
+        variant={active === "config" ? "secondary" : "ghost"}
+        size="sm"
+        aria-label={$t("home.config")}
+        onclick={() => goto("/config")}>
+        <Settings class="size-4 mr-1 max-sm:mr-0" />
+        <span class="max-sm:hidden">{$t("home.config")}</span>
       </Button>
     </div>
     <div class="ml-auto flex items-center gap-2">

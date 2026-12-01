@@ -294,7 +294,8 @@
       "demo": "Demo",
       "unknown": "Unknown"
     },
-    "nested": "Nested"
+    "nested": "Nested",
+    "apiDocs": "API Docs"
   },
   "device": {
     "back": "Back",
@@ -518,5 +519,65 @@
     "allowObservers": "Allow observers",
     "allowObserversHint": "Other users can watch the screen and read the UI tree in read-only mode.",
     "configFile": "Config file:"
+  },
+  "docs": {
+    "title": "API Docs",
+    "subtitle": "Every endpoint registered by the running server, grouped for browsing and searchable, with requests you can send right here.",
+    "loading": "Loading API documentation...",
+    "loadFailed": "Failed to load API documentation: {error}",
+    "searchPlaceholder": "Search paths, summaries or groups, e.g. devices, tap",
+    "endpointCount": "{count} endpoints",
+    "noResult": "No matching endpoints",
+    "params": "Parameters",
+    "name": "Name",
+    "location": "In",
+    "type": "Type",
+    "required": "Required",
+    "description": "Description",
+    "yes": "Yes",
+    "no": "No",
+    "requestBody": "Request body",
+    "responses": "Responses",
+    "paramIn": {
+      "path": "Path",
+      "query": "Query",
+      "header": "Header"
+    },
+    "auth": {
+      "public": "Public",
+      "session": "Session",
+      "management": "Management",
+      "mcp": "MCP Token",
+      "desktopToken": "Desktop token",
+      "slaveToken": "Slave token"
+    },
+    "tags": {
+      "system": "System",
+      "access": "Access",
+      "devices": "Devices",
+      "apps": "Apps",
+      "ui": "UI automation",
+      "stream": "Streams",
+      "plugins": "Plugins",
+      "market": "Market",
+      "openai": "OpenAI",
+      "jev": "Jev",
+      "mcp": "MCP",
+      "cluster": "Cluster",
+      "proxy": "Proxy"
+    },
+    "tryIt": {
+      "hint": "The request is sent with your current session and cookies.",
+      "managementHint": "This endpoint needs the management password; the session token from the settings page is attached automatically.",
+      "tokenHint": "This endpoint needs a token. Obtain one with another tool before calling it.",
+      "noToken": "No management session yet. Verify the management password on the settings page first.",
+      "missingParam": "Fill in the {name} parameter",
+      "send": "Send request",
+      "sending": "Sending...",
+      "confirmTitle": "Send this request?",
+      "confirmDesc": "This is not a GET request and may modify data or trigger an operation.",
+      "unsupported": "This endpoint uses a multipart upload or a catch-all route, so it cannot be sent from this page yet.",
+      "streamUnsupported": "WebSocket / streaming endpoints cannot be sent from this page yet."
+    }
   }
 }

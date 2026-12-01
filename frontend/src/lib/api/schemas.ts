@@ -349,3 +349,92 @@ export interface AccessConfigResponse {
     config: AccessConfig;
     config_file: string;
 }
+
+// --- API documentation ---
+
+export const DOC_TAG_LIST = [
+    "system",
+    "access",
+    "devices",
+    "apps",
+    "ui",
+    "stream",
+    "plugins",
+    "market",
+    "openai",
+    "jev",
+    "mcp",
+    "cluster",
+    "proxy",
+] as const;
+export type DocTag = (typeof DOC_TAG_LIST)[number];
+
+export const DOC_AUTH_LIST = ["public", "session", "management", "mcp", "desktop_token", "slave_token"] as const;
+export type DocAuth = (typeof DOC_AUTH_LIST)[number];
+
+export const DOC_TRANSPORT_LIST = ["http", "websocket", "stream"] as const;
+export type DocTransport = (typeof DOC_TRANSPORT_LIST)[number];
+
+export const DOC_PARAM_LOCATION_LIST = ["path", "query", "header"] as const;
+export type DocParamLocation = (typeof DOC_PARAM_LOCATION_LIST)[number];
+
+export const DOC_VALUE_TYPE_LIST = ["string", "integer", "number", "boolean", "object", "array"] as const;
+export type DocValueType = (typeof DOC_VALUE_TYPE_LIST)[number];
+
+export interface APIDocParam {
+    name: string;
+    in: DocParamLocation;
+    type: DocValueType;
+    required: boolean;
+    description?: string;
+    default?: unknown;
+    enum?: string[];
+    example?: unknown;
+}
+
+export interface APIDocField {
+    name: string;
+    type: DocValueType;
+    required: boolean;
+    description?: string;
+    enum?: string[];
+}
+
+export interface APIDocBody {
+    content_type: string;
+    description?: string;
+    fields?: APIDocField[];
+    example?: unknown;
+}
+
+export interface APIDocResponse {
+    status: number;
+    description?: string;
+    example?: unknown;
+}
+
+export interface APIDocEndpoint {
+    method: string;
+    path: string;
+    tag: DocTag;
+    summary: string;
+    description?: string;
+    auth: DocAuth;
+    transport: DocTransport;
+    params?: APIDocParam[];
+    body?: APIDocBody;
+    responses?: APIDocResponse[];
+    deprecated?: boolean;
+}
+
+export interface APIDocTag {
+    key: DocTag;
+    description: string;
+}
+
+export interface APIDocCatalog {
+    version: string;
+    generated_at: string;
+    tags: APIDocTag[];
+    endpoints: APIDocEndpoint[];
+}

@@ -4,6 +4,8 @@
 
 API: https://uiautodev.apifox.cn/
 
+本地服务启动后访问 http://localhost:33299/docs 可以查看当前版本自动生成的接口文档（数据来自实际注册的路由），OpenAPI 描述文件位于 `/api/v1/docs/openapi.json`。
+
 ```sh
 # 新克隆项目后直接跑即可：make dev 会先补齐 Go 模块、前端依赖、
 # 生成的 version.go / plugin.schema.json 以及 wails bindings（可重复执行）

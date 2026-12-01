@@ -3,8 +3,8 @@ import type { DeviceAccessMode } from "$lib/api/schemas";
 export const EMBED_PLATFORM_LIST = ["android", "ios", "harmony", "demo"] as const;
 export type EmbedPlatform = (typeof EMBED_PLATFORM_LIST)[number];
 
-// The read-only mode is called `readonly` in the embed URL so the permission is
-// obvious to whoever builds the iframe; the presence API still calls it `view`.
+// The read-only mode is called `readonly` in both the embed URL and the
+// presence API, so the permission is obvious to whoever builds the iframe.
 export const EMBED_MODE_LIST = ["readonly", "control"] as const;
 export type EmbedMode = (typeof EMBED_MODE_LIST)[number];
 
@@ -27,7 +27,7 @@ export function isEmbedMode(value: string | null): value is EmbedMode {
 }
 
 export function accessModeFor(mode: EmbedMode): DeviceAccessMode {
-  return mode === "control" ? "control" : "view";
+  return mode === "control" ? "control" : "readonly";
 }
 
 /**

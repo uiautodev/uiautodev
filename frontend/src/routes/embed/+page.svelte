@@ -32,7 +32,7 @@
 
   const onlineDevices = $derived(devices.filter(isDeviceOnline));
   const presenceEnabled = $derived(identityStore.me?.presence_enabled !== false);
-  // Read-only embeds hold a view session so the server rejects control even if
+  // Read-only embeds hold a read-only session so the server rejects control even if
   // someone manipulates the page. Control mode lets the stream auto-acquire.
   const tracksPresence = $derived(identityReady && readOnly && presenceEnabled);
 
@@ -63,7 +63,7 @@
       occupancyById = { ...occupancyById, ...result };
       presenceError = false;
     } catch (error) {
-      console.error("failed to acquire embed view sessions", error);
+      console.error("failed to acquire embed read-only sessions", error);
       presenceError = true;
     }
   }
@@ -110,7 +110,7 @@
     }
   });
 
-  // Read-only embeds hold a view session for every visible device. Presence
+  // Read-only embeds hold a read-only session for every visible device. Presence
   // also changes the device-list payload, so only a different device set needs
   // another batch; the heartbeat renews the sessions.
   $effect(() => {
@@ -136,7 +136,7 @@
 
   onMount(() => {
     // /me only decides whether occupancy applies, so the device list does not
-    // wait for it; the view sessions start as soon as identity is known.
+    // wait for it; the read-only sessions start as soon as identity is known.
     void identityStore.ensure().finally(() => (identityReady = true));
 
     heartbeat = setInterval(() => {

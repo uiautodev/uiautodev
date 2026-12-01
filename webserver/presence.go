@@ -19,14 +19,14 @@ const (
 	OccupancyFree      OccupancyState = "free"
 	OccupancyMine      OccupancyState = "mine"
 	OccupancyShared    OccupancyState = "shared"
-	OccupancyViewing   OccupancyState = "viewing"
+	OccupancyReadOnly  OccupancyState = "readonly"
 	OccupancyBusy      OccupancyState = "busy"
 	OccupancyPreempted OccupancyState = "preempted"
 )
 
 // OccupancyStateList lists every supported occupancy state.
 var OccupancyStateList = []OccupancyState{
-	OccupancyFree, OccupancyMine, OccupancyShared, OccupancyViewing, OccupancyBusy, OccupancyPreempted,
+	OccupancyFree, OccupancyMine, OccupancyShared, OccupancyReadOnly, OccupancyBusy, OccupancyPreempted,
 }
 
 // Valid reports whether the state is one of the supported values.
@@ -236,7 +236,7 @@ func (m *PresenceManager) Acquire(
 		}
 	}
 
-	if mode == AccessModeView && !cfg.AllowObservers {
+	if mode == AccessModeReadOnly && !cfg.AllowObservers {
 		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
 		m.mu.Unlock()
 		return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "observers are disabled", Occupancy: occ}
@@ -321,7 +321,7 @@ func (m *PresenceManager) AcquireAuto(
 		return occ, nil
 	}
 	if err.Code == "device_busy" && getAccessConfig().Presence.AllowObservers {
-		return m.Acquire(deviceID, identity, AccessModeView, false, remote, ua)
+		return m.Acquire(deviceID, identity, AccessModeReadOnly, false, remote, ua)
 	}
 	return occ, err
 }
@@ -445,7 +445,7 @@ func (m *PresenceManager) occupancyLocked(
 	}
 
 	controlByID := make(map[string][]*presenceSession)
-	viewByID := make(map[string][]*presenceSession)
+	readOnlyByID := make(map[string][]*presenceSession)
 	var earliest *time.Time
 	for _, session := range device.sessions {
 		if session.Mode == AccessModeControl {
@@ -455,12 +455,12 @@ func (m *PresenceManager) occupancyLocked(
 				earliest = &started
 			}
 		} else {
-			viewByID[session.Identity.ID] = append(viewByID[session.Identity.ID], session)
+			readOnlyByID[session.Identity.ID] = append(readOnlyByID[session.Identity.ID], session)
 		}
 	}
 
 	occ.Occupants = occupantsFrom(controlByID)
-	occ.Observers = occupantsFrom(viewByID)
+	occ.Observers = occupantsFrom(readOnlyByID)
 	occ.InUse = len(occ.Occupants) > 0
 	occ.Since = earliest
 
@@ -469,7 +469,7 @@ func (m *PresenceManager) occupancyLocked(
 		selfID = self.ID
 	}
 	myControl := controlByID[selfID]
-	myView := viewByID[selfID]
+	myReadOnly := readOnlyByID[selfID]
 
 	switch {
 	case len(myControl) > 0:
@@ -479,8 +479,8 @@ func (m *PresenceManager) occupancyLocked(
 		} else {
 			occ.State = OccupancyMine
 		}
-	case len(myView) > 0:
-		occ.State = OccupancyViewing
+	case len(myReadOnly) > 0:
+		occ.State = OccupancyReadOnly
 	case occ.InUse:
 		occ.State = OccupancyBusy
 	}
@@ -677,7 +677,7 @@ func RegisterStreamConn(ctx context.Context, conn *websocket.Conn) func() {
 	return presenceManagerInstance.RegisterStreamConn(ctx, conn)
 }
 
-// StreamReadOnly reports whether the stream request belongs to a view-only
+// StreamReadOnly reports whether the stream request belongs to a read-only
 // session. The scrcpy and screen-frames websockets are bidirectional, so the
 // device layer must drop input messages from observers instead of relying on the
 // frontend to disable controls.
@@ -687,7 +687,7 @@ func StreamReadOnly(ctx context.Context) bool {
 		return false
 	}
 	mode, ok := presenceManagerInstance.Mode(ref.DeviceID, ref.SessionID)
-	return ok && mode == AccessModeView
+	return ok && mode == AccessModeReadOnly
 }
 
 // isControlRequest reports whether the request mutates or controls a device.
@@ -786,13 +786,13 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// not control actions, but AcquireAuto would otherwise turn the
 			// session into a controller and let it send input despite the
 			// read-only handshake.
-			if hasSession && mode == AccessModeView {
+			if hasSession && mode == AccessModeReadOnly {
 				if isControlRequest(c) {
 					occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 					return writePresenceError(c, &PresenceError{
 						Status:    http.StatusForbidden,
-						Code:      "read_only",
-						Message:   "view-only session cannot control the device",
+						Code:      "readonly",
+						Message:   "read-only session cannot control the device",
 						Occupancy: occ,
 					})
 				}

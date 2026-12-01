@@ -71,7 +71,7 @@
 | `free` | 无人控制、无人观察 |
 | `mine` | 我是唯一控制者 |
 | `shared` | 我所在的身份有多个控制会话 |
-| `viewing` | 我是观察者 |
+| `readonly` | 我是观察者 |
 | `busy` | 他人控制中 |
 | `preempted` | 我的会话刚被抢占 |
 
@@ -103,8 +103,8 @@
 |---|---|---|
 | 设备信息、`/meta`、截图、screens、uitree、window/size、encoders、apps 列表、clipboard GET | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被服务端丢弃 | ✅ |
-| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、apps start/stop、`POST apps`（上传安装包） | ❌ 403 `read_only` | ✅ |
-| `/proxy/devices/:id/*` | ❌ 403 `read_only` | ✅ |
+| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、apps start/stop、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
+| `/proxy/devices/:id/*` | ❌ 403 `readonly` | ✅ |
 
 `allow_observers=false` 时，被占用设备的读接口也返回 423。
 
@@ -115,8 +115,8 @@
 MCP 使用 `mcp_token` 认证，请求身份固定为 `mcp:admin`（显示名 `MCP`），占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
-- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `read_only`，他人控制返回 `device_busy`。
-- `acquire_device(device_id, mode=control|view, takeover=false)`：显式申请设备。
+- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`。
+- `acquire_device(device_id, mode=control|readonly, takeover=false)`：显式申请设备。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 只有一个共享 token，所有 MCP 客户端共用 `mcp:admin` 身份；需要按人区分时应使用不同实例。
 
@@ -136,7 +136,7 @@ MCP 使用 `mcp_token` 认证，请求身份固定为 `mcp:admin`（显示名 `M
 | HTTP | 场景 |
 |---|---|
 | 401 | `require_identity=true` 且匿名的 API / 设备流请求 |
-| 403 | 观察者调用控制接口（`read_only`） |
+| 403 | 观察者调用控制接口（`readonly`） |
 | 409 | 会话已被抢占（`preempted`，带 notice） |
 | 423 | 设备被他人控制（`device_busy`，带 Occupancy） |
 

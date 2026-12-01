@@ -7,7 +7,7 @@ test("embed defaults to android in read-only mode", () => {
   expect(parseEmbedParams(new URLSearchParams())).toEqual({
     platform: "android",
     mode: "readonly",
-    accessMode: "view",
+    accessMode: "readonly",
   });
 });
 
@@ -17,21 +17,21 @@ test("every supported platform is accepted", () => {
   }
 });
 
-test("mode=control grants control, mode=readonly only views", () => {
+test("mode=control grants control, mode=readonly is read-only", () => {
   expect(parseEmbedParams(new URLSearchParams("mode=control")).accessMode).toBe("control");
-  expect(parseEmbedParams(new URLSearchParams("mode=readonly")).accessMode).toBe("view");
+  expect(parseEmbedParams(new URLSearchParams("mode=readonly")).accessMode).toBe("readonly");
 });
 
-// A misspelled or legacy value must never widen the permission: `view` was the
-// working name during planning and now falls back to read-only as well.
+// A misspelled value must never widen the permission: an unknown mode falls
+// back to read-only as well.
 test("unknown platform and mode values fall back to the safe defaults", () => {
-  const params = parseEmbedParams(new URLSearchParams("platform=windows&mode=view"));
+  const params = parseEmbedParams(new URLSearchParams("platform=windows&mode=observe"));
   expect(params.platform).toBe("android");
   expect(params.mode).toBe("readonly");
-  expect(params.accessMode).toBe("view");
+  expect(params.accessMode).toBe("readonly");
 });
 
 test("accessModeFor maps the embed mode to a presence access level", () => {
-  expect(accessModeFor("readonly")).toBe("view");
+  expect(accessModeFor("readonly")).toBe("readonly");
   expect(accessModeFor("control")).toBe("control");
 });

@@ -111,7 +111,7 @@ func terminalDimension(c echo.Context, name string) uint16 {
 }
 
 // serveTerminal pumps frames in both directions until the remote shell exits
-// or the browser goes away. View-only sessions keep reading output but cannot
+// or the browser goes away. Read-only sessions keep reading output but cannot
 // inject input.
 func serveTerminal(ws *websocket.Conn, session TerminalSession, readOnly bool) {
 	defer session.Close()

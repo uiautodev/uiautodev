@@ -33,14 +33,14 @@
 
   const deviceId = page.params.id as string;
   const title = page.url.searchParams.get("title") ?? deviceId;
-  const initialMode: DeviceAccessMode = page.url.searchParams.get("mode") === "view" ? "view" : "control";
+  const initialMode: DeviceAccessMode = page.url.searchParams.get("mode") === "readonly" ? "readonly" : "control";
 
   // 从 store 派生 device
   const device = $derived(deviceStore.deviceInfo);
   const isVertical = $derived(layoutStore.value === "vertical");
   const isHorizontal = $derived(!isVertical);
   let presence = $state<Occupancy | null>(null);
-  const readOnly = $derived(presence?.state === "viewing");
+  const readOnly = $derived(presence?.state === "readonly");
   const mineId = $derived(identityStore.me?.id ?? "");
 
   function goBack() {

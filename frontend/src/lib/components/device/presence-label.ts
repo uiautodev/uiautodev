@@ -8,8 +8,8 @@ import type { OccupancyState } from "$lib/api/schemas";
  */
 export function presenceLabelKey(state: OccupancyState | undefined): string | null {
   switch (state) {
-    case "viewing":
-      return "presence.state.viewing";
+    case "readonly":
+      return "presence.state.readonly";
     case "busy":
       return "presence.state.busy";
     case "preempted":

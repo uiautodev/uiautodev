@@ -95,12 +95,12 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	// Read-only tools join as an observer.
 	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
 	require.Nil(t, perr)
-	assert.Equal(t, OccupancyViewing, occ.State)
+	assert.Equal(t, OccupancyReadOnly, occ.State)
 
 	// An observer cannot call control tools.
 	_, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
 	require.NotNil(t, perr)
-	assert.Equal(t, "read_only", perr.Code)
+	assert.Equal(t, "readonly", perr.Code)
 
 	// Explicit takeover moves control to the MCP identity and evicts bob.
 	acquireReq := mcp.CallToolRequest{}
@@ -141,7 +141,7 @@ func TestMCPAcquireTool(t *testing.T) {
 	admin := testMCPIdentity(mcpIdentityID, "sess-admin")
 	req := mcp.CallToolRequest{}
 	req.Params.Name = toolAcquireDevice
-	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeView)}
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeReadOnly)}
 
 	result, err := mcpAcquireDeviceHandler(mcpContextWithTestIdentity(admin), req)
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestMCPAcquireTool(t *testing.T) {
 	require.NotEmpty(t, result.Content)
 	text, ok := result.Content[0].(mcp.TextContent)
 	require.True(t, ok, "expected a text result")
-	assert.True(t, strings.Contains(text.Text, `"state":"viewing"`), text.Text)
+	assert.True(t, strings.Contains(text.Text, `"state":"readonly"`), text.Text)
 
 	// Invalid mode is rejected as a tool error.
 	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: "observe"}
@@ -249,7 +249,7 @@ func TestRequireIdentityDoesNotBlockMCPToken(t *testing.T) {
 
 // TestMCPToolGateRejectsControlToolsOverTransport covers the gate end to end: a
 // control tool called from the real streamable HTTP transport must fail with
-// device_busy when another identity holds the device and with read_only when the
+// device_busy when another identity holds the device and with readonly when the
 // MCP session is observing.
 func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	isolateConfig(t)
@@ -296,11 +296,11 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	require.True(t, result.IsError, "tap should be refused while the device is busy: %+v", result.Content)
 	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"device_busy"`)
 
-	// The MCP session joins as an observer; control tools are read_only.
+	// The MCP session joins as an observer; control tools are readonly.
 	presenceManagerInstance.ReleaseDevice(deviceID)
 	acquire := mcp.CallToolRequest{}
 	acquire.Params.Name = toolAcquireDevice
-	acquire.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeView)}
+	acquire.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeReadOnly)}
 	acquired, err := mcpClient.CallTool(ctx, acquire)
 	require.NoError(t, err)
 	require.False(t, acquired.IsError, acquired.Content)
@@ -308,7 +308,7 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	result, err = mcpClient.CallTool(ctx, tap)
 	require.NoError(t, err)
 	require.True(t, result.IsError, "an observer must not control the device: %+v", result.Content)
-	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"read_only"`)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
 }
 
 // TestMCPToolCallCarriesIdentity exercises the real streamable HTTP transport to

@@ -5,6 +5,7 @@ A desktop app and web server for controlling Android, iOS and HarmonyOS phones f
 Key features:
 
 - View and control Android / iOS / HarmonyOS phone screens from your computer, with multi-device group control
+- Embed a device screen into another page with an iframe, either read-only or controllable
 - UI hierarchy tree, XPath queries, app management with package upload and install, and device clipboard
 - MCP server: let AI and automation clients operate devices directly
 - Plugin extensibility and a web server you can use from any browser
@@ -149,6 +150,29 @@ When several people share one server, uiautodev can reuse the identity provided 
 - Configure it under Settings → Access & Presence, or edit `config.json` directly
 
 The desktop app is a single-user client and always runs without device presence; its settings page hides the presence options. The feature only applies to a standalone server. See [docs/access-and-presence.md](docs/access-and-presence.md) for the full reference (configuration, permission matrix, oauth2-proxy example).
+
+## Embedding a device view
+
+A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed`:
+
+```html
+<iframe
+  src="https://uiautodev.example.com/device/a-1234567890/embed?mode=readonly"
+  style="width: 360px; height: 640px; border: 0">
+</iframe>
+```
+
+The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `h-` HarmonyOS,
+`d-` demo). The embedded page has no navigation bar or footer and fits the iframe size.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `mode` | `readonly` | `readonly` only streams the screen; `control` lets visitors operate the device inside the iframe |
+
+- `mode=readonly` holds a read-only session for the device, renewed by a heartbeat and released when the page is closed.
+- Read-only is also enforced by the server: input events sent over `scrcpy` / `frames` are dropped for observers.
+- A read-only embed never shows "take over" / "request control" buttons; use the full device page to gain control.
+- When someone else controls the device and observers are not allowed, the embed shows "device is in use" with the current occupant.
 
 ## MCP authentication
 

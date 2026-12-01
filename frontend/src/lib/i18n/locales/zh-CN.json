@@ -446,6 +446,9 @@
       "apply": "应用"
     }
   },
+  "embed": {
+    "loadFailed": "设备信息加载失败"
+  },
   "presence": {
     "state": {
       "free": "空闲",
@@ -458,6 +461,7 @@
     "observers": "观察者",
     "busyTitle": "设备使用中",
     "busyDesc": "你可以等待对方释放、仅观察，或直接抢占。",
+    "busyEmbed": "这台设备当前正被其他人使用。",
     "inUseBy": "当前由 {name} 控制",
     "freeHint": "空闲超时后会自动释放设备。",
     "cancel": "返回设备列表",

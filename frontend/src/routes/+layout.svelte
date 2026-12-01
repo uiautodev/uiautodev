@@ -25,9 +25,9 @@
 
   const version = $derived(serverConfig?.version ?? "unknown");
 
-  // The embed route is iframed into another site: leave the site footer out so
-  // the frame only contains the device grid.
-  const isEmbed = $derived(page.url.pathname === `${base}/embed` || page.url.pathname.startsWith(`${base}/embed/`));
+  // The embed routes (/device/<id>/embed) are iframed into another site: leave
+  // the site footer out so the frame only contains the device screen.
+  const isEmbed = $derived(/^\/device\/[^/]+\/embed\/?$/.test(page.url.pathname.slice(base.length)));
 
   function openExternalLinkAnchor(e: MouseEvent) {
     if (!isWailsEnv()) return;

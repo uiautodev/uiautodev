@@ -3,18 +3,11 @@
 import { expect, test } from "bun:test";
 import { accessModeFor, parseEmbedParams } from "./embed";
 
-test("embed defaults to android in read-only mode", () => {
+test("embed defaults to read-only mode", () => {
   expect(parseEmbedParams(new URLSearchParams())).toEqual({
-    platform: "android",
     mode: "readonly",
     accessMode: "readonly",
   });
-});
-
-test("every supported platform is accepted", () => {
-  for (const platform of ["android", "ios", "harmony", "demo"]) {
-    expect(parseEmbedParams(new URLSearchParams(`platform=${platform}`)).platform).toBe(platform);
-  }
 });
 
 test("mode=control grants control, mode=readonly is read-only", () => {
@@ -24,9 +17,8 @@ test("mode=control grants control, mode=readonly is read-only", () => {
 
 // A misspelled value must never widen the permission: an unknown mode falls
 // back to read-only as well.
-test("unknown platform and mode values fall back to the safe defaults", () => {
-  const params = parseEmbedParams(new URLSearchParams("platform=windows&mode=observe"));
-  expect(params.platform).toBe("android");
+test("an unknown mode falls back to the safe default", () => {
+  const params = parseEmbedParams(new URLSearchParams("mode=observe"));
   expect(params.mode).toBe("readonly");
   expect(params.accessMode).toBe("readonly");
 });

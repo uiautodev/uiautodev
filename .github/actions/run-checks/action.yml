@@ -33,4 +33,4 @@ runs:
         cd frontend
         bun install --frozen-lockfile
         bun run check
-        bun test
+        bun run test

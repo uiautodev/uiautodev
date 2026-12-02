@@ -118,6 +118,10 @@ main() {
 
     generate_version
     if [ "${SKIP_BINARIES:-0}" = "1" ]; then
+        if [ ! -d binaries/darwin ] || [ ! -d binaries/windows ]; then
+            log "${YELLOW}SKIP_BINARIES=1 but binaries/darwin or binaries/windows is missing; run ./scripts/download-binaries.sh all first${NC}"
+            exit 1
+        fi
         log "${YELLOW}Skipping binaries download (SKIP_BINARIES=1)${NC}"
     else
         ./scripts/download-binaries.sh all

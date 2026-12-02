@@ -91,8 +91,12 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 `S3_*` / `R2_*` 环境变量，没有时从 `~/.config/rclone/rclone.conf` 的 `r2` remote 读取，所以本机不需要装 rclone。
 构建所需的 `binaries/` 用 `scripts/download-binaries.sh all` 拉取（本地构建会自动调用，CI 同样使用该脚本），
 从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。脚本会在 `binaries/<target>/.stamp` 里记录
-adb/ios/hdc 的版本号，版本没变且文件齐全时直接复用、不重复下载；需要强制重新拉取时加 `--force`
-（或 `FORCE_BINARIES=1`），本地打包想完全跳过这一步可以 `SKIP_BINARIES=1 ./build.sh`。
+缓存格式版本、adb/ios/hdc 的版本号和每个文件的 sha256，版本与内容都没变时直接复用、不重复下载；
+解压先落到 `binaries/` 下的临时目录再整体 `mv` 就位，`.stamp` 也先写临时文件再 `mv`，并用
+`binaries/.lock` 串行化并发构建；命中缓存时 darwin 会补回被复制或恢复丢失的可执行位。改动下载/解压
+逻辑（新增辅助程序、换归档布局等）时要同步递增脚本里的 `CACHE_VERSION`，让旧缓存整体失效。需要强制
+重新拉取时加 `--force`（或 `FORCE_BINARIES=1`），本地打包想完全跳过这一步可以
+`SKIP_BINARIES=1 ./build.sh`（会先检查 `binaries/darwin`、`binaries/windows` 是否存在）。
 
 `r2:uiautodev/binaries/` 按辅助程序和版本分目录，每个平台一个压缩包，供桌面端打包和服务端按需下载：
 

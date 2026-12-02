@@ -2,6 +2,7 @@ package webserver
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -823,6 +824,20 @@ func RegisterStreamConn(ctx context.Context, conn *websocket.Conn) func() {
 	return presenceManagerInstance.RegisterStreamConn(ctx, conn)
 }
 
+// RegisterProxiedStreamConn ties a connection the master forwards to a slave to
+// the request's presence session. A proxied websocket never reaches the device
+// stream hook on either side, so closing the tunnel connection is what ends the
+// stream when the session is preempted or released.
+func RegisterProxiedStreamConn(ctx context.Context, conn net.Conn) func() {
+	ref := presenceSessionFromContext(ctx)
+	if ref == nil {
+		return nil
+	}
+	return presenceManagerInstance.attachStream(ref, func(string) {
+		_ = conn.Close()
+	})
+}
+
 // StreamReadOnly reports whether the stream request belongs to a read-only
 // session. The scrcpy and screen-frames websockets are bidirectional, so the
 // device layer must drop input messages from observers instead of relying on the
@@ -915,15 +930,18 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			if c.Request().Method == http.MethodOptions {
 				return next(c)
 			}
-			cfg := getAccessConfig().Presence
-			if !cfg.Enabled {
-				return next(c)
-			}
+			// The tunnel marker and the forwarded mode are independent of local
+			// presence: a slave with presence disabled still has to keep an
+			// upstream master's observers read-only.
 			if isClusterPeerRequest(c) {
 				if cluster.ProxiedReadOnly(c.Request()) {
 					ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
 					c.SetRequest(c.Request().WithContext(ctx))
 				}
+				return next(c)
+			}
+			cfg := getAccessConfig().Presence
+			if !cfg.Enabled {
 				return next(c)
 			}
 			identity, ok := identityFrom(c)

@@ -833,17 +833,43 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 		}
 	})
 	e.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 1)
 	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
 		return c.NoContent(http.StatusOK)
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
-	req.RemoteAddr = "127.0.0.1:41000"
-	req.Header.Set("X-Uiautodev-Cluster-Proxy", "node-master")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusLocked {
-		t.Fatalf("a plain cluster header must not bypass presence, got %d", rec.Code)
+	request := func() int {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
+		req.RemoteAddr = "127.0.0.1:41000"
+		req.Header.Set(cluster.PresenceModeHeader, cluster.PresenceModeReadOnly)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := request(); code != http.StatusLocked {
+		t.Fatalf("a plain presence-mode header must not bypass presence, got %d", code)
+	}
+	select {
+	case <-readOnlyStates:
+		t.Fatalf("the rejected request must not reach the handler")
+	default:
+	}
+
+	// Once the device is free the header must still be ignored: only a real
+	// read-only session (or a tunnel request) marks the stream read-only.
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	if code := request(); code != http.StatusOK {
+		t.Fatalf("expected the free device to be acquired, got %d", code)
+	}
+	select {
+	case readOnly := <-readOnlyStates:
+		if readOnly {
+			t.Fatalf("a plain presence-mode header must not mark the stream read-only")
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("the handler was not called")
 	}
 }
 

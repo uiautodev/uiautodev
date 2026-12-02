@@ -1,11 +1,15 @@
 package cluster
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -52,10 +56,83 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 	}
 }
 
+func isMediaRequest(path string) bool {
+	return strings.HasPrefix(path, "/stream/") || strings.HasPrefix(path, "/proxy/devices/")
+}
+
+// proxiedStreamHook lets the web layer attach an outbound slave connection to
+// the caller's presence session. The reverse proxy owns the websocket, so the
+// device stream hook never sees it.
+var proxiedStreamHook struct {
+	mu sync.RWMutex
+	fn func(ctx context.Context, conn net.Conn) func()
+}
+
+// SetProxiedStreamHook installs the hook that tracks connections proxied to a
+// slave. Passing nil removes it.
+func SetProxiedStreamHook(fn func(ctx context.Context, conn net.Conn) func()) {
+	proxiedStreamHook.mu.Lock()
+	proxiedStreamHook.fn = fn
+	proxiedStreamHook.mu.Unlock()
+}
+
+func registerProxiedStream(ctx context.Context, conn net.Conn) func() {
+	proxiedStreamHook.mu.RLock()
+	fn := proxiedStreamHook.fn
+	proxiedStreamHook.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx, conn)
+}
+
+// trackedConn unregisters the presence stream when the transport closes the
+// tunnel connection.
+type trackedConn struct {
+	net.Conn
+	unregister func()
+	once       sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.unregister)
+	return err
+}
+
+// trackProxiedStream wraps a transport so every connection it opens for a media
+// stream is registered with the presence hook. Without this, preempting or
+// releasing a remote session would leave its already-open screen or terminal
+// websocket writable.
+func trackProxiedStream(transport http.RoundTripper) http.RoundTripper {
+	base, ok := transport.(*http.Transport)
+	if !ok {
+		return transport
+	}
+	dial := base.DialContext
+	if dial == nil {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dial = dialer.DialContext
+	}
+	clone := base.Clone()
+	clone.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		unregister := registerProxiedStream(ctx, conn)
+		if unregister == nil {
+			return conn, nil
+		}
+		return &trackedConn{Conn: conn, unregister: unregister}, nil
+	}
+	return clone
+}
+
 func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error {
 	kind := SessionControl
 	path := c.Request().URL.Path
-	if strings.HasPrefix(path, "/stream/") || strings.HasPrefix(path, "/proxy/devices/") {
+	if isMediaRequest(path) {
 		kind = SessionMedia
 	}
 	if !m.slaveOnline(slaveID) {
@@ -65,6 +142,9 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 
 	base, direct := m.slaveBaseURL(slaveID)
 	transport := m.proxyTransport(slaveID, kind, direct != nil, c.Request().Method, path)
+	if isMediaRequest(path) {
+		transport = trackProxiedStream(transport)
+	}
 	var target *url.URL
 	if direct != nil {
 		parsed, err := url.Parse(base)

@@ -163,9 +163,12 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	}
 
 	// setupMiddleware must resolve the token before the login middleware: with
-	// -auth enabled the same request without a token is rejected.
-	assert.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/api/v1/devices?platform=android", "", "").Code)
-	assert.Equal(t, http.StatusOK, request(http.MethodGet, "/api/v1/devices?platform=android", admin.Token, "").Code)
+	// -auth enabled the same request without a token is rejected. /api/v1/me is
+	// hardware-independent, so this also runs on CI runners without adb.
+	assert.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/api/v1/me", "", "").Code)
+	me := request(http.MethodGet, "/api/v1/me", admin.Token, "")
+	require.Equal(t, http.StatusOK, me.Code, me.Body.String())
+	assert.Contains(t, me.Body.String(), `"auth_source": "token"`)
 
 	// Tool metadata remains public even with login auth enabled.
 	assert.Equal(t, http.StatusOK, request(http.MethodGet, "/mcp/tools", "", "").Code)

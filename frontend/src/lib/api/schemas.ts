@@ -335,6 +335,8 @@ export interface Occupancy {
     can_takeover: boolean;
     can_observe: boolean;
     notice?: PresenceNotice;
+    /** Deadline of the caller's own session: max(ttl lease, last_seen + idle_timeout). */
+    expires_at?: string;
 }
 
 export interface AccessAuthConfig {

@@ -287,7 +287,9 @@ func TestPresenceReleaseGrace(t *testing.T) {
 	}
 	manager.Release("a-1", alice.SessionID)
 
-	manager.sweep(now.Add(releaseGrace - time.Second))
+	// Fixed seconds instead of releaseGrace so a regression back to 30s fails
+	// here: the device must still be held at 9s and released at 11s.
+	manager.sweep(now.Add(9 * time.Second))
 	if len(released) != 0 {
 		t.Fatalf("device released inside the grace period")
 	}
@@ -307,11 +309,11 @@ func TestPresenceReleaseGrace(t *testing.T) {
 	releaseAt := now.Add(50 * time.Second)
 	manager.now = func() time.Time { return releaseAt }
 	manager.Release("a-1", alice.SessionID)
-	manager.sweep(releaseAt.Add(releaseGrace - time.Second))
+	manager.sweep(releaseAt.Add(9 * time.Second))
 	if len(released) != 0 {
 		t.Fatalf("device released too early: grace should restart from the last release")
 	}
-	manager.sweep(releaseAt.Add(releaseGrace + time.Second))
+	manager.sweep(releaseAt.Add(11 * time.Second))
 	if len(released) != 1 {
 		t.Fatalf("expected one release after grace, got %v", released)
 	}

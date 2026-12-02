@@ -240,6 +240,153 @@ func TestPresenceObserversDisabled(t *testing.T) {
 	}
 }
 
+// TestPresenceLeaseOutlivesIdleTimeout pins the lease semantics of ttl: inside
+// the lease the sweeper must not reap a session even without a single request
+// (idle_timeout alone would), and once the lease expires the plain idle rule
+// takes over again.
+func TestPresenceLeaseOutlivesIdleTimeout(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	var released []string
+	manager.onIdle = func(deviceID string) { released = append(released, deviceID) }
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	occ, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", 2*time.Hour)
+	if err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+	leaseUntil := now.Add(2 * time.Hour)
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(leaseUntil) {
+		t.Fatalf("expected expires_at at the lease deadline, got %+v", occ.ExpiresAt)
+	}
+
+	// 90 seconds without any request: the idle rule alone would already reap
+	// the session, the lease must keep it alive.
+	manager.sweep(now.Add(90 * time.Second))
+	if _, ok := manager.Mode("a-1", alice.SessionID); !ok {
+		t.Fatalf("session was reaped inside its lease")
+	}
+	if len(released) != 0 {
+		t.Fatalf("device released inside a lease: %v", released)
+	}
+
+	// The lease expired and lastSeen is two hours old, far past the idle
+	// timeout, so the first sweep after the deadline reaps the session.
+	later := leaseUntil.Add(time.Second)
+	manager.now = func() time.Time { return later }
+	manager.sweep(later)
+	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
+		t.Fatalf("session must be reaped once its lease expired")
+	}
+	if len(released) != 1 || released[0] != "a-1" {
+		t.Fatalf("expected a-1 release after the lease, got %v", released)
+	}
+}
+
+// TestPresenceHeartbeatKeepsLeaseDeadline covers the interaction of ttl and
+// heartbeats: a re-acquire without ttl must neither extend nor clear an
+// existing lease, and after the lease expires the refreshed lastSeen buys
+// exactly one idle_timeout window.
+func TestPresenceHeartbeatKeepsLeaseDeadline(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	var released []string
+	manager.onIdle = func(deviceID string) { released = append(released, deviceID) }
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	leaseUntil := now.Add(30 * time.Minute)
+	if _, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", 30*time.Minute); err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+
+	// A heartbeat 20 minutes in refreshes lastSeen but must not move the lease.
+	heart := now.Add(20 * time.Minute)
+	manager.now = func() time.Time { return heart }
+	occ, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua")
+	if err != nil {
+		t.Fatalf("heartbeat failed: %v", err)
+	}
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(leaseUntil) {
+		t.Fatalf("heartbeat must keep the lease deadline, got %+v", occ.ExpiresAt)
+	}
+
+	// After the lease expired, the same heartbeat keeps the session alive via
+	// lastSeen: expires_at falls back to lastSeen + idle_timeout.
+	afterLease := leaseUntil.Add(time.Minute)
+	manager.now = func() time.Time { return afterLease }
+	occ, err = manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua")
+	if err != nil {
+		t.Fatalf("heartbeat after lease failed: %v", err)
+	}
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(afterLease.Add(time.Minute)) {
+		t.Fatalf("expected expires_at from the idle rule, got %+v", occ.ExpiresAt)
+	}
+
+	manager.sweep(afterLease.Add(30 * time.Second))
+	if _, ok := manager.Mode("a-1", alice.SessionID); !ok {
+		t.Fatalf("session reaped before its refreshed idle timeout")
+	}
+	manager.sweep(afterLease.Add(61 * time.Second))
+	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
+		t.Fatalf("session must be reaped one idle timeout after the lease ended")
+	}
+	if len(released) != 1 || released[0] != "a-1" {
+		t.Fatalf("expected one release after the idle window, got %v", released)
+	}
+}
+
+// TestPresenceLeaseRenewedByExplicitTTL: passing ttl again moves the deadline;
+// that is the only way to extend a lease.
+func TestPresenceLeaseRenewedByExplicitTTL(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	if _, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", 10*time.Minute); err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+
+	renewedAt := now.Add(5 * time.Minute)
+	manager.now = func() time.Time { return renewedAt }
+	occ, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", time.Hour)
+	if err != nil {
+		t.Fatalf("renew failed: %v", err)
+	}
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(renewedAt.Add(time.Hour)) {
+		t.Fatalf("expected the renewed lease deadline, got %+v", occ.ExpiresAt)
+	}
+
+	// The first lease would have expired at now+10m; the renewed one keeps the
+	// session alive well past it.
+	manager.sweep(now.Add(20 * time.Minute))
+	if _, ok := manager.Mode("a-1", alice.SessionID); !ok {
+		t.Fatalf("session reaped although its renewed lease is active")
+	}
+}
+
 func TestPresenceIdleSweepReleasesDevice(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	now := time.Now()
@@ -629,6 +776,171 @@ func decodeOccupancy(t *testing.T, rec *httptest.ResponseRecorder) Occupancy {
 	return body.Data
 }
 
+// TestPresencePutWithTTL covers the ttl field of the presence API: a valid Go
+// duration establishes a lease reported back as expires_at, invalid or
+// non-positive values are rejected with 400, and omitting ttl keeps the lease.
+func TestPresencePutWithTTL(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const deviceID = "a-1-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	put := func(ua, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	before := time.Now()
+	rec := put("browser-a", `{"mode":"control","ttl":"2h"}`)
+	occ := decodeOccupancy(t, rec)
+	if occ.State != OccupancyMine {
+		t.Fatalf("expected control, got %s", occ.State)
+	}
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at for a leased session")
+	}
+	leaseUntil := before.Add(2 * time.Hour)
+	if occ.ExpiresAt.Before(leaseUntil.Add(-time.Second)) || occ.ExpiresAt.After(leaseUntil.Add(time.Second)) {
+		t.Fatalf("expected expires_at at now+2h, got %v", occ.ExpiresAt)
+	}
+
+	// A plain heartbeat without ttl must keep the lease instead of dropping it.
+	occ = decodeOccupancy(t, put("browser-a", `{"mode":"control"}`))
+	if occ.ExpiresAt == nil || occ.ExpiresAt.Before(leaseUntil) {
+		t.Fatalf("heartbeat must keep the lease deadline, got %v", occ.ExpiresAt)
+	}
+
+	// An empty ttl is also "keep the current lease".
+	occ = decodeOccupancy(t, put("browser-a", `{"mode":"control","ttl":""}`))
+	if occ.ExpiresAt == nil || occ.ExpiresAt.Before(leaseUntil) {
+		t.Fatalf("empty ttl must keep the lease deadline, got %v", occ.ExpiresAt)
+	}
+
+	for _, body := range []string{
+		`{"ttl":"soon"}`,                // not a duration
+		`{"ttl":"-5m"}`,                 // non-positive
+		`{"ttl":"25h"}`,                 // above the 24h cap
+		`{"ttl":0}`,                     // not a string
+		`{"ttl":"2h","mode":"observe"}`, // invalid mode still rejected
+	} {
+		if rec := put("browser-a", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Another caller's busy occupancy carries no expires_at: only the caller's
+	// own session has one.
+	blocked := put("browser-b", `{"mode":"control"}`)
+	if blocked.Code != http.StatusLocked {
+		t.Fatalf("expected 423 for the second caller, got %d %s", blocked.Code, blocked.Body.String())
+	}
+	var busyBody struct {
+		Data Occupancy `json:"data"`
+	}
+	if err := json.Unmarshal(blocked.Body.Bytes(), &busyBody); err != nil {
+		t.Fatalf("decode busy occupancy: %v", err)
+	}
+	if busyBody.Data.ExpiresAt != nil {
+		t.Fatalf("busy occupancy must not carry expires_at, got %v", busyBody.Data.ExpiresAt)
+	}
+}
+
+// TestPresenceBatchPutWithTTL applies the same ttl validation to the batch
+// endpoint and reports the lease of every acquired device.
+func TestPresenceBatchPutWithTTL(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const deviceID = "a-1-batch-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	batch := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("User-Agent", "browser-a")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := batch(`{"devices":{"` + deviceID + `":{"mode":"control","ttl":"90m"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Devices map[string]Occupancy `json:"devices"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode batch response: %v", err)
+	}
+	occ := body.Data.Devices[deviceID]
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at in the batch response, got %s", rec.Body.String())
+	}
+
+	if rec := batch(`{"devices":{"` + deviceID + `":{"ttl":"2h0"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an invalid batch ttl, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPresenceBatchInvalidEntryHasNoSideEffects: the batch endpoint validates
+// every entry before acquiring any, so one bad ttl must not leave the devices
+// iterated before it acquired in random map order.
+func TestPresenceBatchInvalidEntryHasNoSideEffects(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const validID = "a-1-batch-side-effect"
+	const invalidID = "a-2-batch-side-effect"
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(validID)
+		presenceManagerInstance.ReleaseDevice(invalidID)
+	})
+
+	body := `{"devices":{` +
+		`"` + validID + `":{"mode":"control","ttl":"30m"},` +
+		`"` + invalidID + `":{"mode":"control","ttl":"not-a-duration"}}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
+	req.RemoteAddr = "198.51.100.7:4321"
+	req.Header.Set("User-Agent", "browser-a")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for the invalid entry, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Neither device may have a session: validation must run before acquire.
+	snap := httptest.NewRequest(http.MethodGet, "/api/v1/presence", nil)
+	snap.RemoteAddr = "198.51.100.7:4321"
+	snap.Header.Set("User-Agent", "browser-a")
+	snapRec := httptest.NewRecorder()
+	e.ServeHTTP(snapRec, snap)
+	if snapRec.Code != http.StatusOK {
+		t.Fatalf("snapshot failed: %d %s", snapRec.Code, snapRec.Body.String())
+	}
+	var snapBody struct {
+		Data struct {
+			Devices map[string]Occupancy `json:"devices"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(snapRec.Body.Bytes(), &snapBody); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	for _, deviceID := range []string{validID, invalidID} {
+		if _, ok := snapBody.Data.Devices[deviceID]; ok {
+			t.Fatalf("device %s was acquired despite the rejected batch", deviceID)
+		}
+	}
+}
+
 // decodeSnapshot extracts the occupancy of device a-1 from a snapshot response.
 func decodeSnapshot(t *testing.T, rec *httptest.ResponseRecorder) Occupancy {
 	t.Helper()
@@ -670,6 +982,35 @@ func TestPresenceReleaseKicksStreams(t *testing.T) {
 	}
 	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
 		t.Fatalf("session should be gone after release")
+	}
+}
+
+// TestPresenceExpiresAtOmittedWhileStreaming: an open stream exempts the
+// session from reaping regardless of any deadline, so reporting expires_at
+// would make clients think a streaming session is about to expire.
+func TestPresenceExpiresAtOmittedWhileStreaming(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	alice := testIdentity("anon:alice", "sess-a")
+	occ, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", time.Hour)
+	if err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at without a stream")
+	}
+
+	ref := &presenceSessionRef{DeviceID: "a-1", SessionID: alice.SessionID}
+	unregister := manager.attachStream(ref, func(string) {})
+	if unregister == nil {
+		t.Fatalf("expected a registered stream")
+	}
+	if occ := manager.Occupancy("a-1", &alice.Identity, alice.SessionID); occ.ExpiresAt != nil {
+		t.Fatalf("streaming session must not report expires_at, got %v", occ.ExpiresAt)
+	}
+
+	unregister()
+	if occ := manager.Occupancy("a-1", &alice.Identity, alice.SessionID); occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at again after the stream closed")
 	}
 }
 

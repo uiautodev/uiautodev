@@ -81,6 +81,7 @@
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
 - 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。
+- 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl` 表示沿用当前租约：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能延长。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；如果同设备上还有别的身份在观察，宽限到期只关闭离开身份的转发端口，不会断开仍在使用的观察者。释放会同时关闭该会话的 WebSocket 流。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
 - 设备仍被该身份的会话占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变；另一个身份（例如观察者）的会话不会延长已释放身份的端口，也不会阻止该身份的端口在宽限期后被关闭。
@@ -110,11 +111,13 @@ BASE=https://uiautodev.example.com
 DEVICE=a-1234567890
 TOKEN=your-ci-token
 
-# 1. 占用设备；被他人控制时返回 423，可带 takeover:true 抢占
+# 1. 占用设备并声明租约；被他人控制时返回 423，可带 takeover:true 抢占。
+#    ttl 是显式租约：租约期内即使不心跳也不会因 idle_timeout 被回收，
+#    到期后按 lastSeen + idle_timeout 的空闲规则回收。
 curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"control"}'
+  -d '{"mode":"control","ttl":"2h"}'
 
 # 2. 取 adb 地址；占用期间同一身份重复调用会返回同一个端口
 curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
@@ -122,6 +125,7 @@ curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
 
 # 3. 后台续期；间隔必须小于 presence.idle_timeout（默认 10m，最小 1m）。
 #    这里用 30s，即使配置成 1m 也不会在两次续期之间被回收。
+#    省略 ttl 即沿用第 1 步的租约：心跳不会延长也不会清除它。
 RENEW_INTERVAL=30
 ( while sleep "$RENEW_INTERVAL"; do
     curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
@@ -142,7 +146,9 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 
 注意事项：
 
-- `idle_timeout` 仍然是有效的资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`；示例的 30s 对最小 `1m` 配置也安全）。
+- 未申请租约时，`idle_timeout` 仍是资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`；示例的 30s 对最小 `1m` 配置也安全）。申请了 `ttl` 租约后以租约为准：租约期内即使完全没有请求也不会回收。
+- `ttl` 本身有 24 小时上限（超过返回 400），但租约仍然可以远长于 `idle_timeout`。运维估算设备何时自动释放时，要按 `max(租约截止, lastSeen + idle_timeout)` 计算，而不是只看 `idle_timeout`；进程崩溃且从未申请租约的会话才会按 `idle_timeout` 自动回收。
+- 需要「不心跳也保住设备」的场景（例如长跑任务不想维护续期进程）用 `ttl` 声明显式租约：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
 - CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
 - 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按冲突策略抢占。
@@ -177,7 +183,7 @@ MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
 - 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（管理员 token 会直接抢占并升级只读会话，普通 token 不会）。
-- `acquire_device(device_id, mode=control|readonly, takeover=false)`：显式申请设备；`takeover=true` 仅对管理员 token 或 `preempt` 策略下的登录/代理身份生效。
+- `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 仅对管理员 token 或 `preempt` 策略下的登录/代理身份生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 沿用当前租约，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
@@ -191,8 +197,8 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
 | DELETE | `/api/v1/tokens/:id` | 删除 API token（管理密码保护） |
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
-| GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期 |
-| PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期 / 释放 |
+| GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
+| PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
 | GET | `/api/v1/devices/:id/connect` | 取 adb 地址（占用期间同一身份不变） |
 | DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
 

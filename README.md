@@ -142,7 +142,7 @@ i-00008101-000A1B2C # iPhone
 - 设备占用按活跃续期，空闲超时后释放；冲突策略支持「允许抢占」或「不允许抢占」
 - 观察者可以看画面、截图、UI 树，但不能操作设备
 - 参数在设置页「访问与占用」中修改，也可以手写 `config.json`
-- CI 需要稳定的 adb 地址时：先 `PUT .../presence` 占用，`GET .../connect` 取地址（占用期间不变），按小于 `idle_timeout` 的间隔续期，用完 `DELETE .../presence` 释放；完整脚本见 [CI 中使用设备](docs/access-and-presence.md#ci-中使用设备)
+- CI 需要稳定的 adb 地址时：先 `PUT .../presence` 占用（可带 `ttl` 声明显式租约，租约期内不因空闲回收，上限 24 小时），`GET .../connect` 取地址（占用期间不变），按小于 `idle_timeout` 的间隔续期，用完 `DELETE .../presence` 释放；完整脚本见 [CI 中使用设备](docs/access-and-presence.md#ci-中使用设备)
 
 桌面端是单用户客户端，始终关闭设备占用，设置页也不显示占用相关选项；该功能只在单独部署的 server 上生效。完整说明（配置项、权限矩阵、oauth2-proxy 示例）见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 

@@ -367,7 +367,9 @@ func TestADBRelay(t *testing.T) {
 		return c.NoContent(http.StatusNotImplemented)
 	})
 	masterEcho.DELETE("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
-		return c.NoContent(http.StatusNotImplemented)
+		// The middleware releases the slave endpoint and then delegates the
+		// response to the host's handler, which also drops presence sessions.
+		return c.NoContent(http.StatusOK)
 	})
 	masterEcho.Use(master.DeviceRouteMiddleware())
 	masterServer := httptest.NewServer(masterEcho)

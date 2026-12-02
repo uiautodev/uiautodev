@@ -508,6 +508,32 @@ func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path stri
 	return req, nil
 }
 
+// PresenceModeHeader carries the caller's occupancy mode for requests the
+// master forwards to a slave. Bidirectional streams must be enforced on the
+// slave, which cannot resolve the master's presence session by itself.
+const PresenceModeHeader = "X-Uiautodev-Presence-Mode"
+
+// PresenceModeReadOnly is the header value for observer sessions.
+const PresenceModeReadOnly = "readonly"
+
+// ProxiedReadOnly reports whether a forwarded request belongs to an observer.
+func ProxiedReadOnly(r *http.Request) bool {
+	return r.Header.Get(PresenceModeHeader) == PresenceModeReadOnly
+}
+
+type presenceReadOnlyKey struct{}
+
+// WithPresenceReadOnly marks the request as belonging to an observer session.
+func WithPresenceReadOnly(ctx context.Context, readOnly bool) context.Context {
+	return context.WithValue(ctx, presenceReadOnlyKey{}, readOnly)
+}
+
+// PresenceReadOnly reports whether the request belongs to an observer session.
+func PresenceReadOnly(ctx context.Context) bool {
+	readOnly, _ := ctx.Value(presenceReadOnlyKey{}).(bool)
+	return readOnly
+}
+
 func (m *Master) slaveOnline(slaveID string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -526,6 +552,8 @@ type apiEnvelope struct {
 type slaveResponseError struct {
 	Status  int
 	Message string
+	// Data is the slave's error payload, e.g. the occupancy of a busy device.
+	Data json.RawMessage
 }
 
 func (e *slaveResponseError) Error() string {
@@ -553,14 +581,14 @@ func (m *Master) getJSON(ctx context.Context, slaveID, path string, out any) err
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		return &slaveResponseError{Status: resp.StatusCode, Message: envelope.Message}
+		return &slaveResponseError{Status: resp.StatusCode, Message: envelope.Message, Data: envelope.Data}
 	}
 	if envelope.Code != 0 {
 		status := envelope.Code
 		if status < 400 || status > 599 {
 			status = http.StatusBadGateway
 		}
-		return &slaveResponseError{Status: status, Message: envelope.Message}
+		return &slaveResponseError{Status: status, Message: envelope.Message, Data: envelope.Data}
 	}
 	if out != nil && len(envelope.Data) > 0 {
 		return json.Unmarshal(envelope.Data, out)

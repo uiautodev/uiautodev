@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -307,4 +308,125 @@ ready:
 	require.NotNil(t, found)
 	assert.False(t, found.SlaveOnline)
 	assert.True(t, found.Disabled)
+}
+
+// TestRemoteConnectSurvivesSlavePresence reproduces a slave that runs its own
+// presence manager. The master's internal /connect call has no caller cookie of
+// its own, so without trusting cluster traffic the slave sees a different user
+// and used to refuse the connect as a misleading 404.
+func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
+	useTempConfig(t)
+
+	const (
+		slaveID = "presenceslave"
+		secret  = "presence-secret" // pragma: allowlist secret
+		localID = "a-presence"
+	)
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Presence LAN",
+		TokenHash: cluster.HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+
+	masterEcho := CreateEchoServerWithConfig(ServerConfig{
+		NodeID:            "node-master",
+		Audience:          AudienceServer,
+		DisablePluginAuth: true,
+	})
+	server := httptest.NewServer(masterEcho)
+	defer server.Close()
+	defer func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	}()
+
+	globalID := cluster.GlobalDeviceID(slaveID, localID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(globalID) })
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(localID) })
+
+	slaveEcho := echo.New()
+	slaveEcho.Use(identityMiddleware())
+	slaveEcho.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 4)
+	slaveEcho.GET("/api/v1/devices/:device_id/window/size", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0, "message": "ok",
+			"data": map[string]any{"width": 100, "height": 200},
+		})
+	})
+	slaveEcho.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0, "message": "ok",
+			"data": map[string]any{"type": "tcp", "transport": "adb", "endpoint": "127.0.0.1:5555"},
+		})
+	})
+	slaveEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
+		return c.JSON(http.StatusOK, map[string]any{"code": 0, "message": "ok", "data": map[string]any{}})
+	})
+
+	agent, err := cluster.NewAgent(cluster.AgentConfig{
+		MasterURL: server.URL,
+		Token:     cluster.NewToken(slaveID, secret),
+		Name:      "Presence LAN",
+		NodeID:    "node-slave",
+	}, slaveEcho)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent.Start(ctx)
+	defer agent.Stop()
+
+	getWithUA := func(path, userAgent string) *http.Response {
+		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("User-Agent", userAgent)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	const controllerUA = "Mozilla/5.0 (cluster test)"
+	get := func(path string) *http.Response {
+		// A browser user agent differs from the internal Go client one; the
+		// slave used to turn that difference into a second, read-only identity.
+		return getWithUA(path, controllerUA)
+	}
+
+	waitForCondition(t, 5*time.Second, func() bool {
+		resp := get("/api/v1/devices/" + globalID + "/window/size")
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+
+	resp := get("/api/v1/devices/" + globalID + "/connect")
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Code int `json:"code"`
+		Data struct {
+			Endpoint  string `json:"endpoint"`
+			Transport string `json:"transport"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, 0, body.Code)
+	assert.Equal(t, "adb", body.Data.Transport)
+	assert.NotEmpty(t, body.Data.Endpoint)
+
+	// The controller keeps a writable stream.
+	streamResp := get("/stream/devices/" + globalID + "/screen/frames")
+	require.Equal(t, http.StatusOK, streamResp.StatusCode)
+	_ = streamResp.Body.Close()
+	assert.False(t, <-readOnlyStates, "the controller stream must stay writable")
+
+	// An observer must stay read-only even though the slave skipped its own
+	// presence check for the forwarded stream.
+	streamResp = getWithUA("/stream/devices/"+globalID+"/screen/frames", "Mozilla/5.0 (observer test)")
+	require.Equal(t, http.StatusOK, streamResp.StatusCode)
+	_ = streamResp.Body.Close()
+	assert.True(t, <-readOnlyStates, "an observer stream must stay read-only")
 }

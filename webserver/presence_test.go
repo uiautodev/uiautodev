@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/webserver/cluster"
 )
 
 func testIdentity(id, session string) requestIdentity {
@@ -804,5 +806,54 @@ func TestIsControlRequest(t *testing.T) {
 		if got := isControlRequest(c); got != tc.want {
 			t.Errorf("%s %s: got %v want %v", tc.method, tc.path, got, tc.want)
 		}
+	}
+}
+
+// TestPresenceMiddlewareRejectsPlainClusterHeaders keeps a plain HTTP header
+// from bypassing presence: only the authenticated cluster tunnel is trusted,
+// because reverse proxies may forward client-supplied headers.
+func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-cluster-plain"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	owner := testIdentity("anon:owner", "sess-owner")
+	if _, err := presenceManagerInstance.Acquire(deviceID, owner, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("acquire failed: %v", err)
+	}
+
+	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			identity := testIdentity("login:master", "sess-master")
+			identity.Anonymous = false
+			identity.Source = AuthSourceLogin
+			c.Set(identityContextKey, &identity)
+			return next(c)
+		}
+	})
+	e.Use(presenceMiddleware(presenceManagerInstance))
+	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
+	req.RemoteAddr = "127.0.0.1:41000"
+	req.Header.Set("X-Uiautodev-Cluster-Proxy", "node-master")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusLocked {
+		t.Fatalf("a plain cluster header must not bypass presence, got %d", rec.Code)
+	}
+}
+
+// TestStreamReadOnlyHonorsClusterFlag covers the flag the master forwards for
+// remote observers, since the slave cannot resolve the master's session.
+func TestStreamReadOnlyHonorsClusterFlag(t *testing.T) {
+	if StreamReadOnly(context.Background()) {
+		t.Fatalf("requests without a session are not read-only")
+	}
+	if !StreamReadOnly(cluster.WithPresenceReadOnly(context.Background(), true)) {
+		t.Fatalf("the cluster read-only flag must mark the stream read-only")
 	}
 }

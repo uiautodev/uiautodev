@@ -1,8 +1,11 @@
 package cluster
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,4 +96,206 @@ func TestProxyAppliesInstallTimeoutOnlyToAppUploads(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadGateway, status("/api/v1/devices/"+globalID+"/apps"))
 	assert.Equal(t, http.StatusOK, status("/api/v1/devices/"+globalID+"/actions/tap"))
+}
+
+// newDirectTestMaster registers a direct-mode slave that points at slaveURL.
+func newDirectTestMaster(t *testing.T, slaveURL string) *Master {
+	t.Helper()
+	master := NewMaster(newMemoryStore(), MasterConfig{Version: "test"})
+	t.Cleanup(master.Close)
+	record := SlaveRecord{ID: "s9", Name: "test", Mode: SlaveModeDirect, Direct: &DirectConfig{URL: slaveURL}}
+	master.mu.Lock()
+	master.slaves["s9"] = &slaveState{record: record, directOnline: true, directClient: newDirectClient(record)}
+	master.mu.Unlock()
+	return master
+}
+
+func TestWithTunnelRequestMarksContext(t *testing.T) {
+	assert.False(t, IsTunnelRequest(context.Background()))
+
+	var marked bool
+	withTunnelRequest(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		marked = IsTunnelRequest(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+
+	assert.True(t, marked)
+}
+
+// TestRemotePresenceStaysOnMaster makes sure remote occupancy updates the
+// master's presence manager instead of being forwarded to the slave, which
+// would leave the master's session hanging until its idle timeout.
+func TestRemotePresenceStaysOnMaster(t *testing.T) {
+	var proxied atomic.Int32
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{}}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	local := func(c echo.Context) error { return c.NoContent(http.StatusNoContent) }
+	e.PUT("/api/v1/devices/:device_id/presence", local)
+	e.DELETE("/api/v1/devices/:device_id/presence", local)
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	globalID := GlobalDeviceID("s9", "a-1")
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		req, err := http.NewRequest(method, server.URL+"/api/v1/devices/"+globalID+"/presence", nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	}
+	assert.Zero(t, proxied.Load(), "presence requests must not reach the slave")
+}
+
+// TestRemoteDisconnectReleasesSlaveAndMaster verifies DELETE /connect closes the
+// slave endpoint and still runs the master's handler so its own sessions drop.
+func TestRemoteDisconnectReleasesSlaveAndMaster(t *testing.T) {
+	var proxied atomic.Int32
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{}}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	e.DELETE("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.NoContent(http.StatusNoContent)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodDelete, server.URL+"/api/v1/devices/"+GlobalDeviceID("s9", "a-1")+"/connect", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode, "the master handler must still run")
+	assert.Equal(t, int32(1), proxied.Load(), "the slave endpoint must be released")
+}
+
+// TestRemoteConnectPropagatesSlaveRefusal proves a busy slave is reported as
+// busy instead of the old misleading 404 "device not found".
+func TestRemoteConnectPropagatesSlaveRefusal(t *testing.T) {
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusLocked)
+		_, _ = w.Write([]byte(`{"code":423,"message":"device_busy","data":{"state":"busy"}}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.NoContent(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/v1/devices/" + GlobalDeviceID("s9", "a-1") + "/connect")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusLocked, resp.StatusCode)
+	var body struct {
+		Code    int            `json:"code"`
+		Message string         `json:"message"`
+		Data    map[string]any `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, http.StatusLocked, body.Code)
+	assert.Equal(t, "device_busy", body.Message)
+	assert.Equal(t, "busy", body.Data["state"])
+}
+
+// TestProxyForwardsPresenceMode keeps remote observers read-only: the slave
+// skips its own presence check for cluster traffic, so the master must pass the
+// caller's mode along for bidirectional streams.
+func TestProxyForwardsPresenceMode(t *testing.T) {
+	var gotMode string
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMode = r.Header.Get(PresenceModeHeader)
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{}}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if c.Request().Header.Get("X-Test-Readonly") == "1" {
+				ctx := WithPresenceReadOnly(c.Request().Context(), true)
+				c.SetRequest(c.Request().WithContext(ctx))
+			}
+			return next(c)
+		}
+	})
+	e.Use(master.DeviceRouteMiddleware())
+	e.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	url := server.URL + "/stream/devices/" + GlobalDeviceID("s9", "a-1") + "/screen/frames"
+	do := func(readOnly, spoofed bool) {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		require.NoError(t, err)
+		if readOnly {
+			req.Header.Set("X-Test-Readonly", "1")
+		}
+		if spoofed {
+			req.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+	}
+
+	// A client cannot hand itself a read-only header through the master.
+	do(false, true)
+	assert.Empty(t, gotMode)
+
+	do(true, false)
+	assert.Equal(t, PresenceModeReadOnly, gotMode)
+}
+
+// TestRemoteConnectKeepsNotFoundForMissingDevices keeps 404 meaning "no such
+// device" so callers can still tell it apart from a presence refusal.
+func TestRemoteConnectKeepsNotFoundForMissingDevices(t *testing.T) {
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"code":404,"message":"device not found"}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.NoContent(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/v1/devices/" + GlobalDeviceID("s9", "a-1") + "/connect")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	var body struct {
+		Message string `json:"message"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, "device not found", body.Message)
 }

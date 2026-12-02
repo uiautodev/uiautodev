@@ -25,7 +25,9 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 			}
 			path := c.Request().URL.Path
 			switch {
-			case strings.HasSuffix(path, "/meta"):
+			case strings.HasSuffix(path, "/meta") || strings.HasSuffix(path, "/presence"):
+				// Occupancy and metadata are tracked by the master so its own
+				// presence sessions stay authoritative for remote devices.
 				return next(c)
 			case path == "/api/v1/devices/"+deviceID && c.Request().Method == http.MethodGet:
 				// Let the master's handler synthesize the response with the
@@ -36,7 +38,10 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 				case http.MethodGet:
 					return m.handleRemoteConnect(c, slaveID, localID)
 				case http.MethodDelete:
-					return m.handleRemoteDisconnect(c, slaveID, localID)
+					// Release the slave's endpoint, then run the master's
+					// handler so the master-side presence sessions go away too.
+					m.releaseRemoteConnect(slaveID, localID)
+					return next(c)
 				default:
 					return writeAPI(c, http.StatusMethodNotAllowed, 405, "method not allowed", nil)
 				}
@@ -84,6 +89,10 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			}
 			pr.Out.URL.Path = targetPath
 			pr.Out.URL.RawPath = ""
+			pr.Out.Header.Del(PresenceModeHeader)
+			if PresenceReadOnly(pr.In.Context()) {
+				pr.Out.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
+			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Real-IP")
@@ -100,18 +109,22 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			writeJSON(w, http.StatusBadGateway, 502, "slave request failed: "+err.Error())
+			writeJSON(w, http.StatusBadGateway, 502, "slave request failed: "+err.Error(), nil)
 		},
 	}
 	proxy.ServeHTTP(c.Response(), c.Request())
 	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status, code int, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+func writeJSON(w http.ResponseWriter, status, code int, message string, data json.RawMessage) {
+	payload := map[string]any{
 		"code":    code,
 		"message": message,
-	})
+	}
+	if len(data) != 0 {
+		payload["data"] = data
+	}
+	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/webserver/cluster"
 )
 
 // OccupancyState describes the caller's relationship to a device.
@@ -826,6 +828,9 @@ func RegisterStreamConn(ctx context.Context, conn *websocket.Conn) func() {
 // device layer must drop input messages from observers instead of relying on the
 // frontend to disable controls.
 func StreamReadOnly(ctx context.Context) bool {
+	if cluster.PresenceReadOnly(ctx) {
+		return true
+	}
 	ref := presenceSessionFromContext(ctx)
 	if ref == nil {
 		return false
@@ -871,6 +876,18 @@ func isPresenceEndpoint(c echo.Context) bool {
 	return strings.HasSuffix(c.Request().URL.Path, "/presence")
 }
 
+// isClusterPeerRequest reports whether an upstream master forwarded the request
+// over the authenticated cluster tunnel. The master enforces device presence for
+// its own users, so the slave must not apply a second check: it sees only the
+// master's transport (no caller cookie) and would treat every master user as a
+// different, read-only identity.
+//
+// Only the tunnel marker is trusted. A plain HTTP header cannot be authenticated
+// on a direct-mode slave, and reverse proxies commonly forward client headers.
+func isClusterPeerRequest(c echo.Context) bool {
+	return cluster.IsTunnelRequest(c.Request().Context())
+}
+
 // isPassiveRequest reports device requests that must not claim a device by
 // themselves, such as editing metadata from the device list. They still refresh
 // an existing session.
@@ -900,6 +917,13 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			}
 			cfg := getAccessConfig().Presence
 			if !cfg.Enabled {
+				return next(c)
+			}
+			if isClusterPeerRequest(c) {
+				if cluster.ProxiedReadOnly(c.Request()) {
+					ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
+					c.SetRequest(c.Request().WithContext(ctx))
+				}
 				return next(c)
 			}
 			identity, ok := identityFrom(c)
@@ -947,6 +971,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 					c.Set(presenceCtxKey, ref)
 					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					ctx = cluster.WithPresenceReadOnly(ctx, true)
 					c.SetRequest(c.Request().WithContext(ctx))
 					return next(c)
 				}
@@ -958,6 +983,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 					c.Set(presenceCtxKey, ref)
 					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
 					c.SetRequest(c.Request().WithContext(ctx))
 				}
 				return next(c)
@@ -980,6 +1006,8 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 			c.Set(presenceCtxKey, ref)
 			ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+			mode, _ = manager.Mode(deviceID, identity.SessionID)
+			ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

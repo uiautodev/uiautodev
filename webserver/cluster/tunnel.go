@@ -120,7 +120,10 @@ func withTunnelRequest(next http.Handler) http.Handler {
 	})
 }
 
-func isTunnelRequest(ctx context.Context) bool {
+// IsTunnelRequest reports whether the request arrived over the cluster tunnel.
+// The tunnel is authenticated by the slave token, so this traffic comes from an
+// upstream master that already applied its own device presence rules.
+func IsTunnelRequest(ctx context.Context) bool {
 	marked, _ := ctx.Value(tunnelRequestContextKey{}).(bool)
 	return marked
 }

@@ -184,6 +184,13 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 		return
 	}
 	item := actual.(*deviceCacheItem)
+	// A cluster proxy only exposes the slave's whole-device DELETE /connect.
+	// Calling it here would evict every user of that slave device, so drop the
+	// master-side entry and leave whole-device release to ReleaseDevice.
+	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() {
+		dm.cache.CompareAndDelete(key, item)
+		return
+	}
 	if dm.cache.CompareAndDelete(key, item) {
 		item.device.ReleaseDeviceConnect()
 	}

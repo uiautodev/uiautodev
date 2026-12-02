@@ -329,7 +329,7 @@ type evictionRecord struct {
 | 页面卸载 / `pagehide` | `DELETE .../presence`，最后一个会话离开后进入 10 秒宽限，期间有人进入则取消；若设备上仍有其他身份的观察者，到期只释放离开身份的端口 |
 | 空闲超时（10 分钟） | 清扫会话，设备空了立即释放；设备仍被其他身份使用时只关闭超时身份的端口 |
 | `DELETE /api/v1/devices/:id/connect` | 强制释放整台设备（所有会话），只用于集群和单人强制清理 |
-| 被抢占 | 只移除被抢占的控制会话，资源直接移交新控制者，不关端口 |
+| 被抢占 | 移除被抢占的控制会话，资源直接移交新控制者；被抢占身份按「设备 + 身份」进入 10 秒宽限，到期关闭其转发端口 |
 
 `onIdle` 调用现有 `deviceManagerInstance.ReleaseDevice(deviceID)`，只关闭 adbkit 的 tcpusb 本地转发端口，不执行 `adb disconnect`。
 
@@ -337,7 +337,8 @@ type evictionRecord struct {
 
 - `presence.enabled=true`：改为长兜底（8 小时），实际释放由 presence 驱动；过期清理前按「设备 + 该缓存条目的身份」查询 `PresenceManager.HasSessions`，该身份仍有会话才续期。另一个身份的观察会话不会让已释放身份的端口无限期存活。
 - `presence.enabled=true`：缓存 key 从 deviceID 改为「身份 ID + deviceID」。同一身份重入复用原端口；换一个身份取同一台设备时先释放该设备其它身份的缓存并关闭旧端口，再分配新端口，避免上一个人干扰下一个人。
-- 某身份离开但设备仍被其他身份的观察者占用时，`PresenceManager` 按「设备 + 身份」记录宽限；到期后只调用 `deviceCacheManager.ReleaseOwner(deviceID, identityID)` 关闭该身份的端口，另一个身份仍可继续使用。空闲超时删除某身份的最后一个会话时同样只释放该身份的端口。
+- 某身份离开但设备仍被其他身份的观察者占用时，`PresenceManager` 按「设备 + 身份」记录宽限；到期后只调用 `deviceCacheManager.ReleaseOwner(deviceID, identityID)` 关闭该身份的端口，另一个身份仍可继续使用。空闲超时删除某身份的最后一个会话时同样只释放该身份的端口；被抢占的身份也进入同一宽限，避免旧端口继续可用。
+- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。`ReleaseOwner` 对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。slave 侧能否按身份隔离仍受 master 转发请求身份的限制。
 - 缓存的查表/新建、`AcquireDeviceConnect` 和 `ReleaseDeviceConnect` 由同一 deviceID 的 `deviceLocks` 互斥锁串行化，防止换人时的关闭动作与对方进行中的 `/connect` 并发操作 adbkit 字段；`AndroidDevice` 的 adbkit 字段另有互斥锁。锁带引用计数，最后一个使用者退出后从 map 删除，随机 device_id 不会累积锁条目。
 - `presence.enabled=false`：保持现有一小时行为和按 deviceID 的缓存，接口不做任何拦截。
 - 顺手修复 `deviceCacheItem.deadline` 无锁读写的竞态。
@@ -354,7 +355,7 @@ CI 不新增端点，复用显式占用接口：
 
 1. `PUT /api/v1/devices/:id/presence` 且 `mode=control` 占用设备；请求带固定 Bearer token，身份会话因此稳定。
 2. `GET /api/v1/devices/:id/connect` 取 adb 地址；占用期间同一身份重复调用返回同一端口（缓存 key 为身份 + deviceID）。
-3. 自动化运行期间按小于 `idle_timeout` 的间隔重复 `PUT .../presence` 续期，并放在后台进程里；文档示例用 `trap ... EXIT` 在成功、失败或取消时停止续期并 `DELETE .../presence`。
+3. 自动化运行期间按小于 `idle_timeout` 的间隔重复 `PUT .../presence` 续期，并放在后台进程里；文档示例用 30s 间隔（对最小 1m 配置也安全）和 `trap ... EXIT` 在成功、失败或取消时停止续期并 `DELETE .../presence`。
 4. 完成后 `DELETE .../presence`：最后一个会话离开 10 秒后关闭端口；同一身份在宽限内重入仍复用原端口，换一个身份则关闭旧端口并分配新端口。
 5. `DELETE .../connect` 只用于集群和单人强制清理，它会驱逐整台设备的所有会话，不写进 CI 流程。
 

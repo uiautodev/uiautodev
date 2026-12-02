@@ -98,7 +98,7 @@
 | 已被控制，`exclusive` | 423，`can_takeover=false` |
 | 观察者 | 不参与冲突，`allow_observers=true` 时随时加入 |
 
-抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开。
+抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开；其转发端口在 10 秒宽限后关闭，被驱逐方不能再通过 adb 继续操作设备。
 
 ## CI 中使用设备
 
@@ -120,8 +120,10 @@ curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
 curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
   -H "Authorization: Bearer $TOKEN"
 
-# 3. 后台续期；trap 保证脚本成功、失败或被取消时都会释放设备
-( while sleep 300; do
+# 3. 后台续期；间隔必须小于 presence.idle_timeout（默认 10m，最小 1m）。
+#    这里用 30s，即使配置成 1m 也不会在两次续期之间被回收。
+RENEW_INTERVAL=30
+( while sleep "$RENEW_INTERVAL"; do
     curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
       -H "Authorization: Bearer $TOKEN" \
       -H 'Content-Type: application/json' \
@@ -140,7 +142,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 
 注意事项：
 
-- `idle_timeout` 仍然是有效的资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`）。
+- `idle_timeout` 仍然是有效的资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`；示例的 30s 对最小 `1m` 配置也安全）。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
 - CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
 - 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按冲突策略抢占。

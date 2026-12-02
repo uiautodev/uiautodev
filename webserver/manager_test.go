@@ -22,6 +22,20 @@ func (d *releaseCountingDevice) ReleaseDeviceConnect() error {
 	return nil
 }
 
+// remoteReleaseDevice marks the proxy endpoint; its ReleaseDeviceConnect would
+// release the whole slave device, so per-owner cleanup must not call it.
+type remoteReleaseDevice struct {
+	*device.DemoDevice
+	releases int
+}
+
+func (d *remoteReleaseDevice) IsRemoteDevice() bool { return true }
+
+func (d *remoteReleaseDevice) ReleaseDeviceConnect() error {
+	d.releases++
+	return nil
+}
+
 func newTestCacheItem(t *testing.T, deviceID, owner string, deadline time.Time) (*deviceCacheItem, *releaseCountingDevice) {
 	t.Helper()
 	fake := &releaseCountingDevice{DemoDevice: device.NewDemoDevice(deviceID)}
@@ -105,6 +119,28 @@ func TestDeviceCacheReleaseOwnerClosesOnlyThatIdentity(t *testing.T) {
 	}
 	if _, ok := dm.cache.Load(deviceCacheKey("d-test", "bob")); !ok {
 		t.Fatalf("bob's cache entry must survive")
+	}
+}
+
+func TestDeviceCacheReleaseOwnerSkipsRemoteDevice(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	remote := &remoteReleaseDevice{DemoDevice: device.NewDemoDevice("r-test")}
+	key := deviceCacheKey("r-test", "alice")
+	dm.cache.Store(key, &deviceCacheItem{
+		device:   &device.DeviceWrapper{Device: remote},
+		deadline: time.Now().Add(time.Hour),
+		timeout:  time.Hour,
+		deviceID: "r-test",
+		owner:    "alice",
+	})
+
+	dm.ReleaseOwner("r-test", "alice")
+
+	if remote.releases != 0 {
+		t.Fatalf("remote whole-device release must not run, got %d", remote.releases)
+	}
+	if _, ok := dm.cache.Load(key); ok {
+		t.Fatalf("local cache entry should be dropped")
 	}
 }
 

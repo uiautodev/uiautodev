@@ -296,8 +296,10 @@ func (m *PresenceManager) Acquire(
 				return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
 			}
 			by := occupantFromSessions(identity.Identity, 1, now)
+			evictedIdentities := make(map[string]struct{})
 			for _, session := range others {
 				delete(device.sessions, session.SessionID)
+				evictedIdentities[session.Identity.ID] = struct{}{}
 				m.evicted[session.SessionID] = evictionRecord{
 					DeviceID: deviceID,
 					Reason:   "preempted",
@@ -307,6 +309,15 @@ func (m *PresenceManager) Acquire(
 				for _, kick := range session.kicks {
 					kicks = append(kicks, kick)
 				}
+			}
+			// The preempted identity lost its device access; release its
+			// forwarding port after the same grace period as an explicit leave
+			// so it cannot keep operating the adb endpoint for eight hours.
+			for identityID := range evictedIdentities {
+				if m.hasIdentitySessionsLocked(deviceID, identityID) {
+					continue
+				}
+				m.emptyOwners[ownerRef{DeviceID: deviceID, IdentityID: identityID}] = now
 			}
 		}
 	}

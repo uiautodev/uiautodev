@@ -81,8 +81,10 @@
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
 - 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。
-- 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 30 秒宽限期；释放会同时关闭该会话的 WebSocket 流。
-- `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备。
+- 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；释放会同时关闭该会话的 WebSocket 流。
+- `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
+- 设备仍被占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变。
+- `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
 - `/api/v1/devices/:id/meta` 属于被动请求：只续期已有会话，不会因为修改备注而占用设备。
 
 冲突策略：
@@ -97,6 +99,45 @@
 | 观察者 | 不参与冲突，`allow_observers=true` 时随时加入 |
 
 抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开。
+
+## CI 中使用设备
+
+CI 里用「显式占用 + 定时续期 + 显式释放」三个已有接口即可，不需要新增端点。所有请求带同一个 `Authorization: Bearer <token>`，服务端会把它哈希成稳定的会话身份，这样每次请求都落在同一个占用会话上。
+
+```bash
+BASE=https://uiautodev.example.com
+DEVICE=a-1234567890
+TOKEN=your-ci-token
+
+# 1. 占用设备；被他人控制时返回 423，可带 takeover:true 抢占
+curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"control"}'
+
+# 2. 取 adb 地址；占用期间同一身份重复调用会返回同一个端口
+curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
+  -H "Authorization: Bearer $TOKEN"
+
+# 3. 自动化任务运行期间与测试命令并行执行，每 5 分钟续期一次
+while sleep 300; do
+  curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"mode":"control"}' >/dev/null || break
+done
+
+# 4. 用完释放；最后一个会话离开 10 秒后关闭转发端口
+curl -fsS -X DELETE "$BASE/api/v1/devices/$DEVICE/presence" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+注意事项：
+
+- `idle_timeout` 仍然是有效的资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`）。
+- `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
+- CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
+- 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按冲突策略抢占。
 
 ## 观察者权限
 
@@ -144,6 +185,8 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期 |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期 / 释放 |
+| GET | `/api/v1/devices/:id/connect` | 取 adb 地址（占用期间同一身份不变） |
+| DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
 
 `GET /api/v1/access/config` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
 

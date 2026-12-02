@@ -287,13 +287,13 @@ func TestPresenceReleaseGrace(t *testing.T) {
 	}
 	manager.Release("a-1", alice.SessionID)
 
-	manager.sweep(now.Add(10 * time.Second))
+	manager.sweep(now.Add(releaseGrace - time.Second))
 	if len(released) != 0 {
 		t.Fatalf("device released inside the grace period")
 	}
 
 	// Rejoining inside the grace period cancels the release.
-	rejoinAt := now.Add(20 * time.Second)
+	rejoinAt := now.Add(5 * time.Second)
 	manager.now = func() time.Time { return rejoinAt }
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("re-acquire failed: %v", err)
@@ -303,17 +303,38 @@ func TestPresenceReleaseGrace(t *testing.T) {
 		t.Fatalf("release was not cancelled by rejoining")
 	}
 
-	// The grace period restarts on the next release.
+	// The grace period restarts on the next release and is only 10 seconds.
 	releaseAt := now.Add(50 * time.Second)
 	manager.now = func() time.Time { return releaseAt }
 	manager.Release("a-1", alice.SessionID)
-	manager.sweep(now.Add(70 * time.Second))
+	manager.sweep(releaseAt.Add(releaseGrace - time.Second))
 	if len(released) != 0 {
 		t.Fatalf("device released too early: grace should restart from the last release")
 	}
-	manager.sweep(now.Add(81 * time.Second))
+	manager.sweep(releaseAt.Add(releaseGrace + time.Second))
 	if len(released) != 1 {
 		t.Fatalf("expected one release after grace, got %v", released)
+	}
+}
+
+func TestPresenceHasSessions(t *testing.T) {
+	manager := newTestPresenceManager(t)
+
+	if manager.HasSessions("a-1") {
+		t.Fatalf("unknown device must not report sessions")
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("acquire failed: %v", err)
+	}
+	if !manager.HasSessions("a-1") {
+		t.Fatalf("an occupied device must report a session")
+	}
+
+	manager.Release("a-1", alice.SessionID)
+	if manager.HasSessions("a-1") {
+		t.Fatalf("the grace period is not a session")
 	}
 }
 

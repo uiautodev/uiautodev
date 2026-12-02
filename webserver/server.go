@@ -185,9 +185,21 @@ func devicesHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// deviceCacheOwner returns the cache identity of the caller. Without presence
+// the device is cached by device ID only, matching the legacy behaviour.
+func deviceCacheOwner(c echo.Context) string {
+	if !presenceEnabled() {
+		return ""
+	}
+	if identity, ok := identityFrom(c); ok {
+		return identity.ID
+	}
+	return ""
+}
+
 func deviceConnectHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	dev, err := deviceManagerInstance.GetDevice(deviceId, deviceCacheTimeout())
+	dev, err := deviceManagerInstance.GetDevice(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,

@@ -8,6 +8,7 @@
 
 | 来源 | 条件 | 身份 |
 |---|---|---|
+| API Token | 请求带 `Authorization: Bearer <token>` 或 `?token=<token>` 且命中配置 | `token:<id>`（显示名为 token 名称） |
 | 可信反代头 | 直连对端 IP 在 `access.auth.trusted_proxies` 内 | `proxy:<user>` |
 | 内置登录 | `-auth` 的 JWT / Basic Auth 通过 | `login:<username>` |
 | 匿名 | 以上都没有 | `anon:<sessionID 前 8 位>` |
@@ -24,7 +25,7 @@
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
 - 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认不信任任何代理。
 - 兜底会话把身份算进 hash：经同一反代或同一台机器访问的两个登录用户即使 IP 和 User-Agent 相同，也不会共用 presence 会话。
-- `require_identity=true` 时匿名的 API / 设备流请求返回 401；`/api/v1/me`、前端静态资源与 `/mcp/`（单独用 MCP token 认证）不受影响。
+- `require_identity=true` 时匿名的 API / 设备流请求返回 401；`/api/v1/me` 与前端静态资源不受影响，携带有效 API token 的请求视为已登录身份。
 
 支持的请求头：`X-Forwarded-User` / `X-Auth-Request-User`（必需其一）、`X-Forwarded-Email` / `X-Auth-Request-Email`、`X-Forwarded-Preferred-Username`、`X-Forwarded-Groups`、`X-Forwarded-Avatar`。
 
@@ -110,23 +111,36 @@
 
 观察者的只读在服务端生效，而不只依赖前端 `control=false`：`scrcpy` 与 `frames` 是双向 WebSocket，服务端会丢弃观察者发来的输入消息，所以观察者无法通过该连接操作设备。
 
+## API Token
+
+Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 API。
+
+- 在设置页「Token」中创建：名称必填且唯一，角色为 `admin` 或 `user`；token 由服务端生成（`ua-` 前缀），列表中可直接复制或删除。
+- 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。命中后身份为 `token:<id>`，显示名为 token 名称。
+- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；即使会话先以只读观察者加入，后续控制请求也会升级并抢占。`user` token 永远不能抢占，只能使用空闲设备或只读观察。
+- 浏览器登录、可信代理身份保持原有策略：`preempt` 下带 `takeover=true` 才能抢占，`exclusive` 下不能抢占。
+- token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改 `api_tokens` 后下一次请求即生效，无需重启。
+- `GET/POST /api/v1/tokens`、`DELETE /api/v1/tokens/:id` 受管理密码保护；创建时服务端生成 token，不接受客户端指定。
+
 ## MCP
 
-MCP 使用 `mcp_token` 认证，请求身份固定为 `mcp:admin`（显示名 `MCP`），占用与冲突规则和 Web 端一致。
+MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
-- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`。
-- `acquire_device(device_id, mode=control|readonly, takeover=false)`：显式申请设备。
+- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（管理员 token 会直接抢占并升级只读会话，普通 token 不会）。
+- `acquire_device(device_id, mode=control|readonly, takeover=false)`：显式申请设备；`takeover=true` 仅对管理员 token 或 `preempt` 策略下的登录/代理身份生效。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
-- 只有一个共享 token，所有 MCP 客户端共用 `mcp:admin` 身份；需要按人区分时应使用不同实例。
+- 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
-`mcp_token` 在设置页「MCP 配置」中管理。`GET /api/v1/mcp/token` 受管理密码保护，MCP 页面需要先在设置页解锁才能显示 token；`/mcp/tools` 的工具元数据本身是公开的。
+MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。配置了任意 API token 后，没有 token 的 MCP 请求必须带登录身份（`-auth` 或可信代理），否则返回 401；没有配置任何 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
 
 ## 接口与错误码
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/me` | 当前身份 |
+| GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
+| DELETE | `/api/v1/tokens/:id` | 删除 API token（管理密码保护） |
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期 |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期 / 释放 |

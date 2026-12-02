@@ -25,6 +25,9 @@ var authExemptPaths = []string{
 	"/plugin-runtime.d.ts",
 	"/plugin.schema.json",
 	"/api/v1/cluster/connect",
+	// MCP tool metadata stays public so clients and the MCP settings page can
+	// list available tools before they hold a credential.
+	"/mcp/tools",
 }
 
 func isAuthExempt(path string) bool {
@@ -124,12 +127,10 @@ func JWTAuthMiddleware(authUsers []string, jwtSecret []byte) echo.MiddlewareFunc
 				return next(c)
 			}
 
-			// /mcp/ is governed by the MCP token middleware when a token is
-			// configured. Only fall back to login auth when no MCP token is set.
-			if strings.HasPrefix(c.Request().URL.Path, "/mcp/") {
-				if token, err := getMCPToken(); err == nil && token != "" {
-					return next(c)
-				}
+			// The API token middleware runs first and already authenticated the
+			// caller; the login middleware must not ask for a JWT on top.
+			if _, ok := identityFrom(c); ok {
+				return next(c)
 			}
 
 			// Try JWT cookie first

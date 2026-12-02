@@ -169,17 +169,18 @@ i-00008101-000A1B2C # iPhone
 - 设备被他人控制且不允许观察时，嵌入页显示「设备使用中」和当前占用者。
 - `presence.allow_observers=false` 时只读嵌入一律不可用（空闲设备也一样），页面提示「只读观察不可用」。
 
-## MCP 认证
+## API Token 与 MCP 认证
 
-MCP（Model Context Protocol）使用一个**独立的长期 token**，与登录凭据（`-auth` 的账号密码 / JWT）无关。
+Token 代表一个使用者身份，可用于调用 MCP 和其他 API。
 
-- 在 Web 设置页「MCP 配置」中填写或随机生成，也可直接编辑 `config.json` 的 `mcp_token` 字段。
-- 启用了 `-auth` 时，若 `mcp_token` 为空会在启动时**自动随机生成**（`ua-` 前缀）。
-- 客户端通过 `?token=<mcp_token>` 或 `Authorization: Bearer <mcp_token>` 访问 `/mcp/*`。
-- 为空时：若启用了 `-auth`，`/mcp/*` 回退为登录鉴权（JWT / Basic）；否则 `/mcp/*` 完全开放。
-- 修改后立即生效，无需重启；需要轮换时在设置页重新生成并保存即可。
+- 在 Web 设置页「Token」中创建：填写名称并选择 `admin` / `user` 角色，不需要时可以删除；token 由服务端生成（`ua-` 前缀），列表中可直接复制。
+- 调用 API 时使用 `Authorization: Bearer <token>`；MCP 客户端还可在 `/mcp/*` 地址后追加 `?token=<token>`（该 query 形式不接受用于其他 API）。
+- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；`user` token 只能使用未被占用的设备，不能抢占，设备被占用时可以只读观察（若 `allow_observers=true`）。
+- 未携带 token 时：已配置任意 API token 的 MCP 请求需要登录身份（`-auth` 的 JWT / Basic 或可信代理），否则返回 401（`/mcp/tools` 仍公开）；没有配置任何 token 时，启用 `-auth` 则沿用登录鉴权，否则 API 与 MCP 保持开放。
+- 旧版本的 `config.json` 中的 `mcp_token` 会在启动时自动迁移为名为 `MCP` 的管理员 token，并清空旧字段。
+- token 以明文保存在 `config.json` 的 `api_tokens` 中；删除最后一个管理员 token 后普通 token 将无法再抢占设备。修改后立即生效，无需重启。
 
-MCP 请求使用该 token 时身份为 `mcp:admin`，占用、抢占、空闲释放与 Web 端一致；通过 `acquire_device` / `release_device` 申请与释放设备，其余设备工具会自动申请会话。详见 [docs/access-and-presence.md](docs/access-and-presence.md)。
+MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，占用、抢占、空闲释放与 Web 端一致；通过 `acquire_device` / `release_device` 申请与释放设备，其余设备工具会自动申请会话。详见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 
 ## 打赏支持
 

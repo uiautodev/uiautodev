@@ -7,7 +7,7 @@
   import Input from "$lib/components/ui/input/input.svelte";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import { cn } from "$lib/utils.js";
-  import { Bot, Network, Plug, Puzzle, RefreshCw, Scale, Unplug, ArrowUpCircle, ShieldCheck } from "lucide-svelte";
+  import { Bot, Network, KeyRound, Puzzle, RefreshCw, Scale, Unplug, ArrowUpCircle, ShieldCheck } from "lucide-svelte";
   import { getManagementAuthStatus, loginManagementAuth, setupManagementAuth } from "$lib/api/api.js";
   import { CopyButton } from "$lib/components/ui/copy-button";
   import { t } from "svelte-i18n";
@@ -15,7 +15,7 @@
   import PluginSettings from "$lib/components/settings/PluginSettings.svelte";
   import AISettings from "$lib/components/settings/AISettings.svelte";
   import JevSettings from "$lib/components/settings/JevSettings.svelte";
-  import MCPSettings from "$lib/components/settings/MCPSettings.svelte";
+  import TokenSettings from "$lib/components/settings/TokenSettings.svelte";
   import ClusterSettings from "$lib/components/settings/ClusterSettings.svelte";
   import AccessSettings from "$lib/components/settings/AccessSettings.svelte";
   import UpdateSettings from "$lib/components/settings/UpdateSettings.svelte";
@@ -35,7 +35,7 @@
   // Tab ids double as URL hashes so existing deep links keep working. Panels
   // stay mounted (bits-ui only hides the inactive ones), which preserves
   // unsaved form input and avoids refetching settings on every switch.
-  const TABS = ["plugin", "ai", "jev", "mcp", "cluster", "access", "update"] as const;
+  const TABS = ["plugin", "ai", "jev", "token", "cluster", "access", "update"] as const;
   let tab = $state<string>("plugin");
 
   // Keep the original vertical settings navigation: each entry is a tab styled
@@ -280,9 +280,9 @@
               <Scale />
               {$t("config.nav.jev")}
             </Tabs.Trigger>
-            <Tabs.Trigger value="mcp" class={navItem}>
-              <Plug />
-              {$t("config.nav.mcp")}
+            <Tabs.Trigger value="token" class={navItem}>
+              <KeyRound />
+              {$t("config.nav.token")}
             </Tabs.Trigger>
             <Tabs.Trigger value="cluster" class={navItem}>
               <Network />
@@ -306,8 +306,8 @@
           <Tabs.Content value="jev" class="min-w-0">
             <JevSettings {token} onAuthExpired={resetAuth} />
           </Tabs.Content>
-          <Tabs.Content value="mcp" class="min-w-0">
-            <MCPSettings {token} onAuthExpired={resetAuth} />
+          <Tabs.Content value="token" class="min-w-0">
+            <TokenSettings {token} onAuthExpired={resetAuth} />
           </Tabs.Content>
           <Tabs.Content value="cluster" class="min-w-0">
             <ClusterSettings {token} onAuthExpired={resetAuth} />

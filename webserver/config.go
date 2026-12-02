@@ -2,9 +2,11 @@ package webserver
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +16,54 @@ import (
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/cluster"
+)
+
+// TokenRole controls what an API token is allowed to do.
+type TokenRole string
+
+const (
+	// TokenRoleAdmin tokens may preempt devices that other users control.
+	TokenRoleAdmin TokenRole = "admin"
+	// TokenRoleUser tokens may only use idle devices and never preempt.
+	TokenRoleUser TokenRole = "user"
+)
+
+// TokenRoleList lists every supported token role.
+var TokenRoleList = []TokenRole{TokenRoleAdmin, TokenRoleUser}
+
+// Valid reports whether the role is one of the supported values.
+func (r TokenRole) Valid() bool {
+	switch r {
+	case TokenRoleAdmin, TokenRoleUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// APIToken is a named credential that authenticates API and MCP requests. The
+// token is stored in plain text so the settings page can show it again for
+// copying; config.json is already the trust boundary for all other secrets.
+type APIToken struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Role  TokenRole `json:"role"`
+	Token string    `json:"token"`
+}
+
+const (
+	// maxAPITokenNameLen bounds the user-visible token name.
+	maxAPITokenNameLen = 64
+	// apiTokenPrefix prefixes every generated token.
+	apiTokenPrefix = "ua-"
+	// legacyMCPTokenName is the name given to a token migrated from the old
+	// single mcp_token field.
+	legacyMCPTokenName = "MCP"
+)
+
+var (
+	errTokenNameExists = errors.New("token name already exists")
+	errTokenNotFound   = errors.New("token not found")
 )
 
 // PluginRecord is the persisted per-plugin state: the enabled flag plus the
@@ -109,9 +159,11 @@ type appConfig struct {
 	// it follows the same config dir as the rest of the app state (and honors
 	// -config-dir isolation).
 	JWTSecret string `json:"jwt_secret,omitempty"`
-	// MCPToken is the long-lived, user-configurable token that guards /mcp/.
-	// Empty means no MCP token: MCP then falls back to the login auth when
-	// configured, or stays open otherwise.
+	// APITokens are the named credentials that authenticate API and MCP
+	// requests. Each request acts as token:<id> with the token's display name.
+	APITokens []APIToken `json:"api_tokens,omitempty"`
+	// MCPToken is the legacy single MCP token. It is migrated into APITokens as
+	// an admin token on load and then cleared.
 	MCPToken string `json:"mcp_token,omitempty"`
 	// DeviceMeta holds per-device user metadata (e.g. a remark) keyed by device id.
 	DeviceMeta map[string]DeviceMeta `json:"device_meta,omitempty"`
@@ -146,7 +198,29 @@ const (
 var (
 	configMu   sync.Mutex
 	configFile string // explicit config path override (for tests)
+
+	// apiTokensCache mirrors the persisted token list so authenticating a
+	// request does not re-read and unmarshal config.json under configMu. It is
+	// invalidated by every config write and by SetConfigFile, and revalidated
+	// against the file's mtime/size so hand edits take effect without a restart.
+	apiTokensCache        []APIToken
+	apiTokensCacheValid   bool
+	apiTokensCachePath    string
+	apiTokensCacheModTime time.Time
+	apiTokensCacheSize    int64
+	apiTokensCacheExists  bool
 )
+
+// invalidateAPITokenCacheLocked drops the token cache. Caller must hold
+// configMu.
+func invalidateAPITokenCacheLocked() {
+	apiTokensCache = nil
+	apiTokensCacheValid = false
+	apiTokensCachePath = ""
+	apiTokensCacheModTime = time.Time{}
+	apiTokensCacheSize = 0
+	apiTokensCacheExists = false
+}
 
 // SetConfigFile overrides the config file path (for tests). Passing an empty
 // string restores the default resolution under the user config dir.
@@ -154,6 +228,7 @@ func SetConfigFile(path string) {
 	configMu.Lock()
 	defer configMu.Unlock()
 	configFile = path
+	invalidateAPITokenCacheLocked()
 	ResetAccessConfigCache()
 }
 
@@ -202,6 +277,7 @@ func fileExists(path string) bool {
 // successful write to the preferred config.json, the legacy file is removed so
 // existing setups migrate to the new file.
 func saveConfigLocked(path string, cfg appConfig) error {
+	invalidateAPITokenCacheLocked()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -241,6 +317,7 @@ func loadConfigLocked() (appConfig, error) {
 	if cfg.Plugins == nil {
 		cfg.Plugins = make(map[string]PluginRecord)
 	}
+	normalizeAPITokens(&cfg)
 	return cfg, nil
 }
 
@@ -400,63 +477,219 @@ func setMarketSource(url string) error {
 	})
 }
 
-// getMCPToken returns the configured MCP token. An empty string means no MCP
-// token is configured.
-func getMCPToken() (string, error) {
-	cfg, err := loadConfig()
-	if err != nil {
-		return "", err
-	}
-	return cfg.MCPToken, nil
-}
+// apiTokenCharset is the alphabet used for generated API tokens.
+const apiTokenCharset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-// mcpTokenCharset is the alphabet used for generated MCP tokens.
-const mcpTokenCharset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-
-// generateMCPToken returns a short random MCP token prefixed with "ua-".
-func generateMCPToken() (string, error) {
+// generateAPIToken returns a random API token prefixed with "ua-".
+func generateAPIToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	for i, v := range b {
-		b[i] = mcpTokenCharset[int(v)%len(mcpTokenCharset)]
+		b[i] = apiTokenCharset[int(v)%len(apiTokenCharset)]
 	}
-	return "ua-" + string(b), nil
+	return apiTokenPrefix + string(b), nil
 }
 
-// loadOrCreateMCPToken returns the configured MCP token, generating and
-// persisting a new one when it is missing. It is used when login auth is
-// enabled so /mcp/ is always guarded.
-func loadOrCreateMCPToken() (string, error) {
+// newAPITokenID returns a random 16 character hex id for a token record.
+func newAPITokenID() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return hashShort("token")
+	}
+	return hex.EncodeToString(buf)
+}
+
+// normalizeAPITokens migrates the legacy single mcp_token field into an admin
+// APIToken. It mutates the in-memory config only; migrateLegacyMCPToken
+// persists the result on startup.
+func normalizeAPITokens(cfg *appConfig) {
+	legacy := strings.TrimSpace(cfg.MCPToken)
+	cfg.MCPToken = ""
+	if legacy == "" {
+		return
+	}
+	for _, token := range cfg.APITokens {
+		if token.Token == legacy {
+			return
+		}
+	}
+	name := legacyMCPTokenName
+	for tokenNameExists(cfg.APITokens, name, "") {
+		name += " (legacy)"
+	}
+	cfg.APITokens = append(cfg.APITokens, APIToken{
+		ID:    "mcp-" + hashShort(legacy),
+		Name:  name,
+		Role:  TokenRoleAdmin,
+		Token: legacy,
+	})
+}
+
+// migrateLegacyMCPToken persists the legacy mcp_token migration performed by
+// loadConfigLocked. It only writes when the file still has an mcp_token, so a
+// read-only or externally mounted config is not rewritten on every start.
+func migrateLegacyMCPToken() error {
+	configMu.Lock()
+	defer configMu.Unlock()
+
+	data, err := os.ReadFile(resolveConfigPathLocked())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var probe struct {
+		MCPToken string `json:"mcp_token"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	if strings.TrimSpace(probe.MCPToken) == "" {
+		return nil
+	}
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		return err
+	}
+	return saveConfigLocked(writeConfigPathLocked(), cfg)
+}
+
+// tokenNameExists reports whether another token already uses name
+// (case-insensitively), ignoring the record with excludeID.
+func tokenNameExists(tokens []APIToken, name, excludeID string) bool {
+	for _, token := range tokens {
+		if token.ID == excludeID {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(token.Name), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// apiTokensLocked returns a copy of the configured tokens, reading config.json
+// only when the cache is cold or the file changed underneath it. Caller must
+// hold configMu.
+func apiTokensLocked() ([]APIToken, error) {
+	path := resolveConfigPathLocked()
+	if apiTokensCacheValid && apiTokensCachePath == path {
+		info, statErr := os.Stat(path)
+		switch {
+		case statErr == nil && apiTokensCacheExists &&
+			info.ModTime().Equal(apiTokensCacheModTime) && info.Size() == apiTokensCacheSize:
+			return append([]APIToken(nil), apiTokensCache...), nil
+		case os.IsNotExist(statErr) && !apiTokensCacheExists:
+			return append([]APIToken(nil), apiTokensCache...), nil
+		}
+	}
+
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		return nil, err
+	}
+	apiTokensCache = append([]APIToken(nil), cfg.APITokens...)
+	apiTokensCachePath = path
+	apiTokensCacheValid = true
+	if info, statErr := os.Stat(path); statErr == nil {
+		apiTokensCacheExists = true
+		apiTokensCacheModTime = info.ModTime()
+		apiTokensCacheSize = info.Size()
+	} else {
+		apiTokensCacheExists = false
+	}
+	return append([]APIToken(nil), apiTokensCache...), nil
+}
+
+// getAPITokens returns the configured API tokens.
+func getAPITokens() ([]APIToken, error) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	return apiTokensLocked()
+}
+
+// createAPIToken generates and persists a named token with the given role.
+func createAPIToken(name string, role TokenRole) (APIToken, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return APIToken{}, errors.New("name is required")
+	}
+	if len(name) > maxAPITokenNameLen {
+		return APIToken{}, errors.New("name is too long")
+	}
+	if !role.Valid() {
+		return APIToken{}, errors.New("invalid role")
+	}
+
 	configMu.Lock()
 	defer configMu.Unlock()
 
 	cfg, err := loadConfigLocked()
 	if err != nil {
-		return "", err
+		return APIToken{}, err
 	}
-	if cfg.MCPToken != "" {
-		return cfg.MCPToken, nil
+	if tokenNameExists(cfg.APITokens, name, "") {
+		return APIToken{}, errTokenNameExists
 	}
-
-	token, err := generateMCPToken()
+	value, err := generateAPIToken()
 	if err != nil {
-		return "", fmt.Errorf("generate mcp token: %w", err)
+		return APIToken{}, fmt.Errorf("generate api token: %w", err)
 	}
-	cfg.MCPToken = token // pragma: allowlist secret
+	created := APIToken{
+		ID:    newAPITokenID(),
+		Name:  name,
+		Role:  role,
+		Token: value,
+	}
+	cfg.APITokens = append(cfg.APITokens, created)
 	if err := saveConfigLocked(writeConfigPathLocked(), cfg); err != nil {
-		return "", fmt.Errorf("persist mcp token: %w", err)
+		return APIToken{}, err
 	}
-	slog.Info("MCP token generated and saved", "path", writeConfigPathLocked())
-	return token, nil
+	return created, nil
 }
 
-// setMCPToken persists the MCP token. An empty token disables MCP token auth.
-func setMCPToken(token string) error {
-	return mutateConfig(func(cfg *appConfig) {
-		cfg.MCPToken = token
-	})
+// deleteAPIToken removes the token with the given id.
+func deleteAPIToken(id string) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		return err
+	}
+	for i, token := range cfg.APITokens {
+		if token.ID == id {
+			cfg.APITokens = append(cfg.APITokens[:i], cfg.APITokens[i+1:]...)
+			return saveConfigLocked(writeConfigPathLocked(), cfg)
+		}
+	}
+	return errTokenNotFound
+}
+
+// findAPIToken returns the token record matching value, comparing every stored
+// token in constant time so a timing side channel does not reveal a prefix.
+func findAPIToken(value string) (APIToken, bool, error) {
+	if value == "" {
+		return APIToken{}, false, nil
+	}
+	configMu.Lock()
+	defer configMu.Unlock()
+	tokens, err := apiTokensLocked()
+	if err != nil {
+		return APIToken{}, false, err
+	}
+	var found APIToken
+	matched := false
+	for _, token := range tokens {
+		if subtle.ConstantTimeCompare([]byte(token.Token), []byte(value)) == 1 && !matched {
+			found = token
+			matched = true
+		}
+	}
+	return found, matched, nil
 }
 
 // getDeviceMetas returns the per-device metadata keyed by device id. A missing

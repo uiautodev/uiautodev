@@ -175,17 +175,18 @@ The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `
 - When someone else controls the device and observers are not allowed, the embed shows "device is in use" with the current occupant.
 - `presence.allow_observers=false` makes read-only embeds unavailable for every device (idle ones too) and the page says observing is unavailable.
 
-## MCP authentication
+## API tokens and MCP authentication
 
-MCP (Model Context Protocol) uses a **separate long-lived token**, independent of the login credentials (`-auth` username/password or JWT).
+A token represents one user identity and can call MCP and other APIs.
 
-- Set or randomly generate it under "MCP settings" in the Web settings page, or edit `mcp_token` in `config.json` directly.
-- When `-auth` is enabled and `mcp_token` is empty, one is **generated automatically** at startup (with a `ua-` prefix).
-- Clients access `/mcp/*` with `?token=<mcp_token>` or `Authorization: Bearer <mcp_token>`.
-- When it is empty: if `-auth` is enabled, `/mcp/*` falls back to login auth (JWT / Basic); otherwise `/mcp/*` is fully open.
-- Changes take effect immediately, no restart needed; rotate it by regenerating and saving in the settings page.
+- Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
+- Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
+- `admin` tokens may preempt devices that are in use, regardless of `presence.conflict_policy`; `user` tokens may only use idle devices and can never preempt. A busy device can still be observed read-only when `allow_observers=true`.
+- Without a token: once any API token is configured, MCP requests need a login identity (`-auth` JWT / Basic or a trusted proxy) and otherwise return 401 (`/mcp/tools` stays public); with no tokens configured, `-auth` keeps using login auth, otherwise the API and MCP stay open.
+- A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.
+- Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves user tokens unable to preempt. Changes take effect immediately, no restart needed.
 
-Requests authenticated with the token act as `mcp:admin` and follow the same occupancy, takeover and idle rules as the Web UI. Use `acquire_device` / `release_device` to claim and release devices; other device tools acquire a session automatically. See [docs/access-and-presence.md](docs/access-and-presence.md).
+MCP requests authenticated with a token act as `token:<id>` with the token name as the display name and follow the same occupancy, takeover and idle rules as the Web UI. Use `acquire_device` / `release_device` to claim and release devices; other device tools acquire a session automatically. See [docs/access-and-presence.md](docs/access-and-presence.md).
 
 ## Sponsor
 

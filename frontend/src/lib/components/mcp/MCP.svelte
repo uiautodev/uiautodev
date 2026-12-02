@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, baseURL, getMCPToken } from "$lib/api/api.js";
+  import { api, baseURL, listTokens } from "$lib/api/api.js";
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as InputGroup from "$lib/components/ui/input-group/index.js";
@@ -43,7 +43,10 @@
 
   onMount(async () => {
     try {
-      mcpToken = await getMCPToken(managementAuth.token);
+      // Prefer an admin token so the generated client config can control and
+      // take over devices; fall back to the first token of any role.
+      const tokens = await listTokens(managementAuth.token);
+      mcpToken = (tokens.find((token) => token.role === "admin") ?? tokens[0])?.token ?? "";
     } catch (e) {
       if ((e as { response?: { status?: number } })?.response?.status === 401) {
         tokenLocked = true;
@@ -163,7 +166,7 @@
         class="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         <Lock class="size-4 shrink-0" />
         <span class="min-w-0 flex-1">{$t("mcp.tokenLockedHint")}</span>
-        <Button href="/config#mcp" variant="outline" size="sm">{$t("mcp.openSettings")}</Button>
+        <Button href="/config#token" variant="outline" size="sm">{$t("mcp.openSettings")}</Button>
       </div>
     {:else if !mcpToken}
       <p class="text-xs text-amber-600 dark:text-amber-400 mb-4">{$t("mcp.cardNoTokenHint")}</p>

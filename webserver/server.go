@@ -421,6 +421,11 @@ func setupMiddleware(e *echo.Echo, config ServerConfig) {
 		}))
 	}
 
+	// API tokens are resolved before login auth: a valid token authenticates the
+	// request on its own, while unknown Bearer values fall through to JWT /
+	// management session handling below.
+	e.Use(apiTokenAuthMiddleware())
+
 	// JWT cookie auth middleware - only enabled if AuthUsers is configured
 	if len(config.AuthUsers) > 0 && config.JWTSecretBytes != nil { // pragma: allowlist secret
 		e.Use(JWTAuthMiddleware(config.AuthUsers, config.JWTSecretBytes))
@@ -487,13 +492,13 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 			panic(err)
 		}
 		config.JWTSecretBytes = jwtSecretBytes // pragma: allowlist secret
+	}
 
-		// With login auth enabled, /mcp/ should be guarded: ensure an MCP token
-		// exists, generating one on first start. A failure is non-fatal — /mcp/
-		// then falls back to login auth.
-		if _, err := loadOrCreateMCPToken(); err != nil {
-			slog.Error("failed to initialize MCP token; /mcp/ will fall back to login auth", "error", err)
-		}
+	// Migrate the legacy single mcp_token into a named admin API token. This
+	// runs on every start (it is a no-op once migrated) so tokens survive even
+	// when login auth is not enabled.
+	if err := migrateLegacyMCPToken(); err != nil {
+		slog.Error("failed to migrate legacy MCP token", "error", err)
 	}
 
 	e := echo.New()
@@ -506,6 +511,11 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// Identity resolution runs after the optional JWT auth so it can reuse the
 	// username it sets, then presence auto-sessions device requests.
 	e.Use(identityMiddleware())
+	// Every MCP caller (token, login, proxy or anonymous) must reach the tool
+	// handlers with the resolved identity, and named tokens keep the old
+	// mcp_token gate on /mcp/*.
+	e.Use(mcpIdentityMiddleware())
+	e.Use(mcpTokenGateMiddleware())
 	device.SetStreamConnHook(RegisterStreamConn)
 	device.SetStreamReadOnlyHook(StreamReadOnly)
 	e.Use(presenceMiddleware(presenceManagerInstance))
@@ -528,8 +538,9 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/update", updateInfoHandler())
 	e.POST("/api/v1/update", updateApplyHandler(), managementAuthMiddleware(config))
 	e.GET("/api/v1/update/status", updateStatusHandler())
-	e.GET("/api/v1/mcp/token", mcpTokenGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/mcp/token", mcpTokenSetHandler, managementAuthMiddleware(config))
+	e.GET("/api/v1/tokens", tokensListHandler, managementAuthMiddleware(config))
+	e.POST("/api/v1/tokens", tokensCreateHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/tokens/:id", tokensDeleteHandler, managementAuthMiddleware(config))
 	if !config.DisableDeviceListing {
 		e.GET("/api/v1/devices", devicesHandler)
 		e.GET("/stream/devices", deviceListStreamHandler)
@@ -573,7 +584,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// Only register /mcp/* (not the exact /mcp path) so the standalone server's
 	// frontend /mcp page route is not shadowed. All MCP endpoints live under
 	// /mcp/ (sse, message, http).
-	e.Any("/mcp/*", mcpHandler, MCPAuthMiddleware())
+	e.Any("/mcp/*", mcpHandler)
 	// e.Any("/proxy/*", echo.WrapHandler(http.HandlerFunc(handleProxy)))
 
 	// Plugin routes

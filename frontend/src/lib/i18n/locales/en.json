@@ -56,7 +56,7 @@
       "plugin": "Plugins",
       "ai": "OpenAI",
       "jev": "Jev",
-      "mcp": "MCP",
+      "token": "Tokens",
       "cluster": "Remote Nodes",
       "update": "Update",
       "access": "Access & Presence"
@@ -76,16 +76,38 @@
       "restartTimeout": "The update was installed but the app did not come back in time. Please restart it manually."
     }
   },
+  "token": {
+    "title": "API Tokens",
+    "desc": "A token represents one user identity and can call MCP and other APIs. Admin tokens may preempt devices that are in use; user tokens can only use idle devices or observe.",
+    "nameLabel": "Name",
+    "namePlaceholder": "e.g. Alice's MacBook",
+    "roleLabel": "Role",
+    "role": {
+      "admin": "Admin",
+      "user": "User"
+    },
+    "roleHint": {
+      "admin": "May preempt devices that are in use, regardless of the conflict policy.",
+      "user": "May only use idle devices and can never preempt."
+    },
+    "create": "Create token",
+    "creating": "Creating...",
+    "count": "{count} token(s)",
+    "loading": "Loading...",
+    "empty": "No tokens yet. Create one for MCP or API clients.",
+    "loadFailed": "Failed to load tokens",
+    "createFailed": "Failed to create the token",
+    "deleteFailed": "Failed to delete the token",
+    "deleteConfirm": "Delete token \"{name}\"? Clients using it lose access immediately.",
+    "delete": "Delete",
+    "copy": "Copy token",
+    "duplicateName": "That name is already in use",
+    "usageHint": "Send Authorization: Bearer <token>, or append ?token=<token> to the MCP client URL."
+  },
   "mcp": {
-    "title": "MCP Settings",
-    "desc": "MCP (Model Context Protocol) uses a separate long-lived token, independent of the login credentials.",
-    "tokenLabel": "MCP Token",
-    "tokenPlaceholder": "Leave empty to disable MCP token auth",
-    "generate": "Generate random",
-    "emptyHint": "When empty: MCP is fully open. With -auth enabled, a token is generated automatically on startup. Changes take effect immediately, no restart needed.",
-    "cardNoTokenHint": "No MCP token configured, so the MCP endpoint is open. Configure a token in Settings, or start with -auth to generate one automatically.",
+    "cardNoTokenHint": "No API tokens yet, so the MCP endpoint is open. Create one on the Tokens settings tab, or keep using login auth.",
     "piHint": "Written to .pi/mcp.json (project) or ~/.pi/agent/mcp.json (global); configuration below.",
-    "tokenLockedHint": "The MCP token requires the management password. Unlock it in Settings, then come back to this page.",
+    "tokenLockedHint": "API tokens require the admin password. Unlock the settings page, then come back to this page.",
     "openSettings": "Open settings"
   },
   "cluster": {
@@ -484,7 +506,8 @@
       "proxy": "Proxy",
       "login": "Login",
       "anonymous": "Anonymous",
-      "mcp": "MCP token"
+      "mcp": "MCP token",
+      "token": "API token"
     }
   },
   "access": {

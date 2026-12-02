@@ -199,6 +199,32 @@ func (m *PresenceManager) Eviction(deviceID, sessionID string) *Notice {
 	return &Notice{Reason: record.Reason, By: occ, At: record.At}
 }
 
+// tokenRoleAllowsTakeover reports whether an API token role overrides the
+// global conflict policy. Admin tokens may always preempt; user tokens never
+// may. The second return value is false for non-token identities, which keep
+// the configured policy.
+func tokenRoleAllowsTakeover(identity *Identity) (allowed, decided bool) {
+	if identity == nil {
+		return false, false
+	}
+	switch identity.TokenRole {
+	case TokenRoleAdmin:
+		return true, true
+	case TokenRoleUser:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// canTakeover reports whether the caller may preempt a device in use.
+func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
+	if allowed, decided := tokenRoleAllowsTakeover(identity); decided {
+		return allowed
+	}
+	return cfg.ConflictPolicy == ConflictPolicyPreempt
+}
+
 // Acquire creates or refreshes a session, optionally taking the device over
 // from the current controller.
 func (m *PresenceManager) Acquire(
@@ -251,7 +277,7 @@ func (m *PresenceManager) Acquire(
 			others = append(others, session)
 		}
 		if len(others) > 0 {
-			if !takeover || cfg.ConflictPolicy != ConflictPolicyPreempt {
+			if !takeover || !canTakeover(&identity.Identity, cfg) {
 				occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
 				m.mu.Unlock()
 				return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
@@ -485,7 +511,7 @@ func (m *PresenceManager) occupancyLocked(
 		occ.State = OccupancyBusy
 	}
 
-	if occ.InUse && !occ.Mine && cfg.ConflictPolicy == ConflictPolicyPreempt {
+	if occ.InUse && !occ.Mine && canTakeover(self, cfg) {
 		occ.CanTakeover = true
 	}
 	if record, ok := m.evicted[sessionID]; ok && record.DeviceID == deviceID {
@@ -785,23 +811,27 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// An observer must stay an observer. Stream and info requests are
 			// not control actions, but AcquireAuto would otherwise turn the
 			// session into a controller and let it send input despite the
-			// read-only handshake.
+			// read-only handshake. Admin tokens are the exception: a control
+			// request upgrades their observer session by taking the device over.
 			if hasSession && mode == AccessModeReadOnly {
 				if isControlRequest(c) {
-					occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-					return writePresenceError(c, &PresenceError{
-						Status:    http.StatusForbidden,
-						Code:      "readonly",
-						Message:   "read-only session cannot control the device",
-						Occupancy: occ,
-					})
+					if identity.TokenRole != TokenRoleAdmin {
+						occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
+						return writePresenceError(c, &PresenceError{
+							Status:    http.StatusForbidden,
+							Code:      "readonly",
+							Message:   "read-only session cannot control the device",
+							Occupancy: occ,
+						})
+					}
+				} else {
+					manager.Touch(deviceID, identity.SessionID)
+					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
+					c.Set(presenceCtxKey, ref)
+					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					c.SetRequest(c.Request().WithContext(ctx))
+					return next(c)
 				}
-				manager.Touch(deviceID, identity.SessionID)
-				ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
-				c.Set(presenceCtxKey, ref)
-				ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
-				c.SetRequest(c.Request().WithContext(ctx))
-				return next(c)
 			}
 
 			if isPassiveRequest(c) {
@@ -819,7 +849,9 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			ua := c.Request().UserAgent()
 			var perr *PresenceError
 			if isControlRequest(c) {
-				_, perr = manager.Acquire(deviceID, *identity, AccessModeControl, false, remote, ua)
+				// Admin tokens take a busy device directly instead of waiting for
+				// an explicit takeover request.
+				_, perr = manager.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, remote, ua)
 			} else {
 				_, perr = manager.AcquireAuto(deviceID, *identity, remote, ua)
 			}

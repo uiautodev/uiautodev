@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testMCPAdminID = "mcp:admin"
+
 func testMCPIdentity(id, session string) *requestIdentity {
 	return &requestIdentity{
 		Identity:  Identity{ID: id, Name: id},
@@ -29,49 +31,68 @@ func mcpContextWithTestIdentity(identity *requestIdentity) context.Context {
 	return context.WithValue(context.Background(), mcpIdentityContextKey{}, identity)
 }
 
-func TestMCPAuthMiddlewareInjectsAdminIdentity(t *testing.T) {
-	isolateConfig(t)
-	require.NoError(t, setMCPToken("admin-token"))
-	t.Cleanup(func() { _ = setMCPToken("") })
+func TestMCPTokenRolesControlTakeover(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-mcp-roles"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
-	e := echo.New()
-	e.Use(identityMiddleware())
-	e.GET("/mcp/whoami", func(c echo.Context) error {
-		identity, ok := identityFrom(c)
-		if !ok {
-			return c.JSON(http.StatusInternalServerError, map[string]any{"error": "missing identity"})
-		}
-		ctxIdentity := mcpIdentityFromContext(c.Request().Context())
-		return c.JSON(http.StatusOK, map[string]any{
-			"id":        identity.ID,
-			"name":      identity.Name,
-			"source":    identity.Source,
-			"session":   identity.SessionID,
-			"anonymous": identity.Anonymous,
-			"ctx_id":    ctxIdentity.ID,
-		})
-	}, MCPAuthMiddleware())
-
-	do := func() map[string]any {
-		req := httptest.NewRequest(http.MethodGet, "/mcp/whoami?token=admin-token", nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var body map[string]any
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		return body
+	bob := testMCPIdentity("anon:bob", "sess-bob")
+	if _, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true); perr != nil {
+		t.Fatalf("bob acquire failed: %+v", perr)
 	}
 
-	first := do()
-	assert.Equal(t, mcpIdentityID, first["id"])
-	assert.Equal(t, mcpIdentityName, first["name"])
-	assert.Equal(t, string(AuthSourceMCP), first["source"])
-	assert.Equal(t, false, first["anonymous"])
-	assert.Equal(t, mcpIdentityID, first["ctx_id"])
-	assert.NotEmpty(t, first["session"])
+	user := testMCPIdentity("token:user", "sess-user")
+	user.TokenRole = TokenRoleUser
+	user.Source = AuthSourceToken
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(user), deviceID, true)
+	if perr == nil || perr.Code != "device_busy" {
+		t.Fatalf("expected device_busy for user token, got %+v", perr)
+	}
+	if occ.CanTakeover {
+		t.Fatalf("user token must not be offered takeover")
+	}
 
-	second := do()
-	assert.Equal(t, first["session"], second["session"], "the token should yield a stable session")
+	admin := testMCPIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	if perr != nil {
+		t.Fatalf("admin token should preempt directly, got %+v", perr)
+	}
+	if occ.State != OccupancyMine {
+		t.Fatalf("expected admin to own the device, got %s", occ.State)
+	}
+	if notice := presenceManagerInstance.Eviction(deviceID, bob.SessionID); notice == nil {
+		t.Fatalf("expected bob to be evicted")
+	}
+}
+
+func TestMCPAdminTokenUpgradesReadOnlySession(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-mcp-admin-upgrade"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	bob := testMCPIdentity("anon:bob", "sess-bob")
+	if _, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true); perr != nil {
+		t.Fatalf("bob acquire failed: %+v", perr)
+	}
+
+	admin := testMCPIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
+	require.Nil(t, perr)
+	require.Equal(t, OccupancyReadOnly, occ.State)
+
+	// A later control tool must upgrade the observer session instead of
+	// returning readonly, taking the device over from bob.
+	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	require.Nil(t, perr)
+	require.Equal(t, OccupancyMine, occ.State)
+	if notice := presenceManagerInstance.Eviction(deviceID, bob.SessionID); notice == nil {
+		t.Fatalf("expected bob to be evicted")
+	}
 }
 
 func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
@@ -80,7 +101,7 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
 	bob := testMCPIdentity("anon:bob", "sess-bob")
-	admin := testMCPIdentity(mcpIdentityID, "sess-admin")
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
 
 	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true)
 	require.Nil(t, perr)
@@ -138,7 +159,7 @@ func TestMCPAcquireTool(t *testing.T) {
 	const deviceID = "a-mcp-acquire"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
-	admin := testMCPIdentity(mcpIdentityID, "sess-admin")
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
 	req := mcp.CallToolRequest{}
 	req.Params.Name = toolAcquireDevice
 	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeReadOnly)}
@@ -164,7 +185,7 @@ func TestMCPPresenceDisabled(t *testing.T) {
 	_, err := setAccessConfig(cfg)
 	require.NoError(t, err)
 
-	admin := testMCPIdentity(mcpIdentityID, "sess-admin")
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
 	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), "a-mcp-disabled", true)
 	require.Nil(t, perr)
 	assert.Equal(t, OccupancyFree, occ.State)
@@ -205,20 +226,21 @@ func TestMCPToolsIncludePresenceTools(t *testing.T) {
 	assert.Contains(t, names, toolReleaseDevice)
 }
 
-// TestRequireIdentityDoesNotBlockMCPToken keeps require_identity from locking
-// out legitimate MCP clients: their token is an identity source of its own and
-// MCPAuthMiddleware runs after the global identity middleware.
-func TestRequireIdentityDoesNotBlockMCPToken(t *testing.T) {
-	isolateConfig(t)
-	require.NoError(t, setMCPToken("u1u-required"))
-	t.Cleanup(func() { _ = setMCPToken("") })
+// TestRequireIdentityDoesNotBlockAPIToken keeps require_identity from locking
+// out legitimate MCP clients: an API token is an identity source of its own and
+// the token middleware runs before the identity middleware.
+func TestRequireIdentityDoesNotBlockAPIToken(t *testing.T) {
+	useTempConfig(t)
+	token, err := createAPIToken("required", TokenRoleAdmin)
+	require.NoError(t, err)
 
 	cfg := defaultAccessConfig()
 	cfg.Auth.RequireIdentity = true
-	_, err := setAccessConfig(cfg)
+	_, err = setAccessConfig(cfg)
 	require.NoError(t, err)
 
 	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
 	e.Use(identityMiddleware())
 	e.GET("/api/v1/devices", func(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
@@ -229,7 +251,7 @@ func TestRequireIdentityDoesNotBlockMCPToken(t *testing.T) {
 			return c.JSON(http.StatusInternalServerError, map[string]any{"error": "no identity"})
 		}
 		return c.JSON(http.StatusOK, map[string]string{"id": identity.ID})
-	}, MCPAuthMiddleware())
+	})
 
 	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices", nil)
 	apiRec := httptest.NewRecorder()
@@ -237,14 +259,14 @@ func TestRequireIdentityDoesNotBlockMCPToken(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, apiRec.Code, apiRec.Body.String())
 
 	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp/http", strings.NewReader("{}"))
-	mcpReq.Header.Set("Authorization", "Bearer u1u-required")
+	mcpReq.Header.Set("Authorization", "Bearer "+token.Token)
 	mcpRec := httptest.NewRecorder()
 	e.ServeHTTP(mcpRec, mcpReq)
 	require.Equal(t, http.StatusOK, mcpRec.Code, mcpRec.Body.String())
 
 	var body map[string]string
 	require.NoError(t, json.Unmarshal(mcpRec.Body.Bytes(), &body))
-	assert.Equal(t, mcpIdentityID, body["id"])
+	assert.Equal(t, "token:"+token.ID, body["id"])
 }
 
 // TestMCPToolGateRejectsControlToolsOverTransport covers the gate end to end: a
@@ -253,22 +275,24 @@ func TestRequireIdentityDoesNotBlockMCPToken(t *testing.T) {
 // MCP session is observing.
 func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	isolateConfig(t)
-	require.NoError(t, setMCPToken("u1u-gate"))
+	token, err := createAPIToken("u1u-gate", TokenRoleUser)
+	require.NoError(t, err)
 	const deviceID = "a-mcp-gate"
 	t.Cleanup(func() {
-		_ = setMCPToken("")
+		_ = deleteAPIToken(token.ID)
 		presenceManagerInstance.ReleaseDevice(deviceID)
 	})
 
 	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
 	e.Use(identityMiddleware())
-	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)), MCPAuthMiddleware())
+	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)))
 	srv := httptest.NewServer(e)
 	defer srv.Close()
 
 	mcpClient, err := client.NewStreamableHttpClient(
 		srv.URL+"/mcp/http",
-		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer u1u-gate"}),
+		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + token.Token}),
 	)
 	require.NoError(t, err)
 
@@ -311,26 +335,78 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
 }
 
+// TestMCPLoginIdentityEnforcesPresence guards the regression where only token
+// requests carried an MCP identity: a login user used to bypass occupancy and
+// could control a device another identity was using.
+func TestMCPLoginIdentityEnforcesPresence(t *testing.T) {
+	isolateConfig(t)
+	const deviceID = "a-mcp-login-gate"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	e := echo.New()
+	// Stand-in for the login middleware, which only sets "username".
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Set("username", "alice")
+			return next(c)
+		}
+	})
+	e.Use(identityMiddleware())
+	e.Use(mcpIdentityMiddleware())
+	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)))
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+
+	mcpClient, err := client.NewStreamableHttpClient(srv.URL + "/mcp/http")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, mcpClient.Start(ctx))
+	_, err = mcpClient.Initialize(ctx, mcp.InitializeRequest{
+		Params: mcp.InitializeParams{
+			ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
+			ClientInfo:      mcp.Implementation{Name: "login-presence-test", Version: "1.0.0"},
+		},
+	})
+	require.NoError(t, err)
+
+	bob := testIdentity("anon:bob", "sess-bob")
+	_, perr := presenceManagerInstance.Acquire(deviceID, bob, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	tap := mcp.CallToolRequest{}
+	tap.Params.Name = "tap"
+	tap.Params.Arguments = map[string]any{argDeviceID: deviceID, "x": 1.0, "y": 2.0}
+	result, err := mcpClient.CallTool(ctx, tap)
+	require.NoError(t, err)
+	require.True(t, result.IsError, "a login MCP caller must not bypass device occupancy: %+v", result.Content)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"device_busy"`)
+}
+
 // TestMCPToolCallCarriesIdentity exercises the real streamable HTTP transport to
-// make sure the identity injected by MCPAuthMiddleware reaches tool handlers.
+// make sure the identity injected by the API token middleware reaches tool
+// handlers.
 func TestMCPToolCallCarriesIdentity(t *testing.T) {
 	isolateConfig(t)
-	require.NoError(t, setMCPToken("e2e-token"))
+	token, err := createAPIToken("e2e", TokenRoleUser)
+	require.NoError(t, err)
 	const deviceID = "a-mcp-e2e"
 	t.Cleanup(func() {
-		_ = setMCPToken("")
+		_ = deleteAPIToken(token.ID)
 		presenceManagerInstance.ReleaseDevice(deviceID)
 	})
 
 	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
 	e.Use(identityMiddleware())
-	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)), MCPAuthMiddleware())
+	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)))
 	srv := httptest.NewServer(e)
 	defer srv.Close()
 
 	mcpClient, err := client.NewStreamableHttpClient(
 		srv.URL+"/mcp/http",
-		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer e2e-token"}),
+		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + token.Token}),
 	)
 	require.NoError(t, err)
 
@@ -352,6 +428,6 @@ func TestMCPToolCallCarriesIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.IsError, result.Content)
 
-	occ := presenceManagerInstance.Occupancy(deviceID, &Identity{ID: mcpIdentityID}, hashShort("e2e-token"))
+	occ := presenceManagerInstance.Occupancy(deviceID, &Identity{ID: "token:" + token.ID}, hashShort(token.Token))
 	assert.Equal(t, OccupancyMine, occ.State)
 }

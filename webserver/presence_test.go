@@ -115,6 +115,68 @@ func TestPresenceExclusivePolicyRejectsTakeover(t *testing.T) {
 	}
 }
 
+func TestPresenceAdminTokenTakesOverUnderExclusivePolicy(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("alice acquire failed: %v", err)
+	}
+
+	occ, err := manager.Acquire("a-1", admin, AccessModeControl, false, "ip", "ua")
+	if err == nil || err.Code != "device_busy" {
+		t.Fatalf("expected busy without takeover, got %+v", err)
+	}
+	if !occ.CanTakeover {
+		t.Fatalf("admin token should be offered takeover under exclusive policy")
+	}
+
+	occ, err = manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua")
+	if err != nil {
+		t.Fatalf("admin takeover failed: %v", err)
+	}
+	if !occ.Mine {
+		t.Fatalf("expected admin to own the device, got %+v", occ)
+	}
+}
+
+func TestPresenceUserTokenNeverTakesOver(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	alice := testIdentity("anon:alice", "sess-a")
+	user := testIdentity("token:user", "sess-user")
+	user.TokenRole = TokenRoleUser
+	user.Source = AuthSourceToken
+
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("alice acquire failed: %v", err)
+	}
+
+	occ, err := manager.Acquire("a-1", user, AccessModeControl, true, "ip", "ua")
+	if err == nil || err.Code != "device_busy" {
+		t.Fatalf("expected busy, got %+v", err)
+	}
+	if occ.CanTakeover {
+		t.Fatalf("user tokens must never be offered takeover")
+	}
+
+	occ, err = manager.Acquire("a-1", user, AccessModeReadOnly, false, "ip", "ua")
+	if err != nil {
+		t.Fatalf("user observer acquire failed: %v", err)
+	}
+	if occ.State != OccupancyReadOnly {
+		t.Fatalf("expected readonly, got %s", occ.State)
+	}
+}
+
 func TestPresenceObserverKeepsController(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	alice := testIdentity("anon:alice", "sess-a")

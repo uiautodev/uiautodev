@@ -25,6 +25,7 @@ const (
 	AuthSourceProxy     AuthSource = "proxy"
 	AuthSourceLogin     AuthSource = "login"
 	AuthSourceMCP       AuthSource = "mcp"
+	AuthSourceToken     AuthSource = "token"
 	AuthSourceAnonymous AuthSource = "anonymous"
 )
 
@@ -36,6 +37,9 @@ type Identity struct {
 	Groups    []string `json:"groups,omitempty"`
 	AvatarURL string   `json:"avatar_url,omitempty"`
 	Anonymous bool     `json:"anonymous"`
+	// TokenRole is set when the identity came from an API token. It is never
+	// serialized so occupancy listings do not expose token roles.
+	TokenRole TokenRole `json:"-"`
 }
 
 // requestIdentity couples an Identity with the session ID and its source.
@@ -223,26 +227,30 @@ func identityRequiredPath(path string) bool {
 }
 
 // identityMiddleware resolves the caller identity, issues the anonymous session
-// cookie and enforces require_identity on API traffic.
+// cookie and enforces require_identity on API traffic. An identity already
+// resolved by the API token middleware is left untouched.
 func identityMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			cfg := getAccessConfig()
-			identity := resolveIdentity(c, cfg)
-			c.Set(identityContextKey, identity)
+			identity, ok := identityFrom(c)
+			if !ok {
+				identity = resolveIdentity(c, cfg)
+				c.Set(identityContextKey, identity)
 
-			// Keep the anonymous session stable across tabs and requests. A
-			// cookie is only issued when the client has none.
-			if _, err := c.Cookie(sessionCookieName); err != nil && extractBearerToken(c) == "" {
-				c.SetCookie(&http.Cookie{
-					Name:     sessionCookieName,
-					Value:    identity.SessionID,
-					Path:     "/",
-					HttpOnly: true,
-					SameSite: http.SameSiteLaxMode,
-					Secure:   c.Scheme() == "https",
-					MaxAge:   sessionCookieMaxAge,
-				})
+				// Keep the anonymous session stable across tabs and requests. A
+				// cookie is only issued when the client has none.
+				if _, err := c.Cookie(sessionCookieName); err != nil && extractBearerToken(c) == "" {
+					c.SetCookie(&http.Cookie{
+						Name:     sessionCookieName,
+						Value:    identity.SessionID,
+						Path:     "/",
+						HttpOnly: true,
+						SameSite: http.SameSiteLaxMode,
+						Secure:   c.Scheme() == "https",
+						MaxAge:   sessionCookieMaxAge,
+					})
+				}
 			}
 
 			if cfg.Auth.RequireIdentity && identity.Anonymous && identityRequiredPath(c.Request().URL.Path) {

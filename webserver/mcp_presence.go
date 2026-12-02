@@ -122,15 +122,20 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 	}
 
 	if mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); ok && mode == AccessModeReadOnly {
-		occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-		return occ, &PresenceError{
-			Status:    http.StatusForbidden,
-			Code:      "readonly",
-			Message:   "read-only session cannot control the device",
-			Occupancy: occ,
+		if identity.TokenRole != TokenRoleAdmin {
+			occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
+			return occ, &PresenceError{
+				Status:    http.StatusForbidden,
+				Code:      "readonly",
+				Message:   "read-only session cannot control the device",
+				Occupancy: occ,
+			}
 		}
+		// An admin token that joined as an observer upgrades by taking the
+		// device over instead of staying stuck in the readonly state.
+		return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, true, mcpRemote, mcpUA)
 	}
-	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, false, mcpRemote, mcpUA)
+	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, mcpRemote, mcpUA)
 }
 
 // mcpPresenceErrorResult converts a presence error into a structured tool error
@@ -196,14 +201,14 @@ func registerMCPPresenceTools(
 	deviceIDOption func() mcp.ToolOption,
 ) {
 	addTool(mcp.NewTool(toolAcquireDevice,
-		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; set takeover=true to preempt the current controller when the conflict policy allows it. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device."),
+		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens can preempt the current controller directly, while user tokens can never preempt. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
 			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
 			mcp.Description("control (default) acquires control, readonly joins as a read-only observer."),
 		),
 		mcp.WithBoolean(argTakeover,
-			mcp.Description("Take the device over from the current controller. Only honored when the conflict policy is preempt."),
+			mcp.Description("Take the device over from the current controller. Honored for admin tokens; user tokens can never preempt."),
 		),
 	), mcpAcquireDeviceHandler)
 

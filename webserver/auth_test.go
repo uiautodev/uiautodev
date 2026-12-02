@@ -40,6 +40,7 @@ func newAuthTestServer(t *testing.T, users []string, secret []byte) *echo.Echo {
 	t.Helper()
 	isolateConfig(t)
 	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
 	e.Use(JWTAuthMiddleware(users, secret))
 	e.GET("/healthz", func(c echo.Context) error {
 		return c.String(http.StatusOK, "ok")
@@ -110,19 +111,12 @@ func TestJWTAuthMiddleware(t *testing.T) {
 		assert.Equal(t, http.StatusOK, do(req).Code)
 	})
 
-	t.Run("mcp falls back to login auth when no mcp token", func(t *testing.T) {
+	t.Run("mcp falls back to login auth when no api token", func(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, do(httptest.NewRequest(http.MethodGet, "/mcp/sse", nil)).Code)
 
 		req := httptest.NewRequest(http.MethodGet, "/mcp/sse", nil)
 		req.SetBasicAuth("alice", "secret")
 		assert.Equal(t, http.StatusOK, do(req).Code)
-	})
-
-	t.Run("mcp is skipped by login auth when mcp token is set", func(t *testing.T) {
-		require.NoError(t, setMCPToken("mcp-token"))
-		t.Cleanup(func() { _ = setMCPToken("") })
-
-		assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodGet, "/mcp/sse", nil)).Code)
 	})
 
 	t.Run("token signed with another secret is rejected", func(t *testing.T) {

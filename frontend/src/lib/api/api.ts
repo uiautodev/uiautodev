@@ -587,6 +587,14 @@ const inWails = isWailsEnv();
 
 export const baseURL = inWails ? "http://localhost:44944" : "";
 
+/**
+ * Absolute origin for display purposes (cURL snippets, links). The web build
+ * serves the dashboard itself, so an empty baseURL means "this page".
+ */
+export function absoluteBaseURL(): string {
+  return baseURL || window.location.origin;
+}
+
 function getWSURL() {
   if (inWails) {
     return baseURL.replace(/^http/, "ws");
@@ -659,8 +667,16 @@ const docsClient = axios.create({
   transformResponse: [(data) => data],
 });
 
+/** A docs request stops on its own; an endpoint that never answers must not
+ * leave the panel "sending" forever. */
+export const DOCS_REQUEST_TIMEOUT_MS = 30_000;
+
 /** Send a request from the docs "Try it out" panel. */
-export async function sendDocsRequest(input: APIRequestInput): Promise<APIRequestResult> {
+export async function sendDocsRequest(
+  input: APIRequestInput,
+  signal?: AbortSignal,
+  timeoutMs: number = DOCS_REQUEST_TIMEOUT_MS,
+): Promise<APIRequestResult> {
   const headers: Record<string, string> = {
     ...(api.defaults.headers.common as Record<string, string>),
     ...input.headers,
@@ -675,6 +691,8 @@ export async function sendDocsRequest(input: APIRequestInput): Promise<APIReques
     params: input.query,
     headers,
     data: input.body,
+    signal,
+    timeout: timeoutMs,
   });
   return {
     status: response.status,

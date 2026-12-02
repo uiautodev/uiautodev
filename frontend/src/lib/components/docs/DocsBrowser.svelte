@@ -133,7 +133,7 @@
                   ? 'bg-secondary text-secondary-foreground'
                   : 'text-muted-foreground hover:bg-muted'}"
                 onclick={() => jumpTo(tag.key)}>
-                <span>{$t(`docs.tags.${tag.key}`)}</span>
+                <span>{tag.label}</span>
                 <span class="font-mono text-xs opacity-70">{count}</span>
               </button>
             {/if}
@@ -150,7 +150,7 @@
         {#each groups as group (group.tag.key)}
           <section id={`docs-tag-${group.tag.key}`} class="scroll-mt-4">
             <div class="mb-2 flex items-baseline gap-2">
-              <h2 class="text-base font-semibold text-foreground">{$t(`docs.tags.${group.tag.key}`)}</h2>
+              <h2 class="text-base font-semibold text-foreground">{group.tag.label}</h2>
               <span class="text-xs text-muted-foreground">{group.tag.description}</span>
               <span class="ms-auto font-mono text-xs text-muted-foreground">{group.endpoints.length}</span>
             </div>

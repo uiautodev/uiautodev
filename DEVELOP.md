@@ -4,7 +4,20 @@
 
 API: https://uiautodev.apifox.cn/
 
-本地服务启动后访问 http://localhost:33299/docs 可以查看当前版本自动生成的接口文档（数据来自实际注册的路由），OpenAPI 描述文件位于 `/api/v1/docs/openapi.json`。
+本地服务启动后访问 http://localhost:33299/docs 可以查看接口文档，OpenAPI 描述文件位于 `/api/v1/docs/openapi.json`。
+
+接口文档没有单独的清单文件：路由在哪注册，文档就在哪。新增接口时只要在 `webserver/api_routes.go` 里写一行 `docRoutes` 调用，摘要、参数、请求体和响应都跟着这行走，`/docs` 与 OpenAPI 自动生效：
+
+```go
+docs.GET("/api/v1/devices/:device_id/apps", appsListHandler, "列出应用", DocAuthSession).
+	params(docPathParam("device_id", docDeviceIDDescription)).
+	resp(docOK(map[string]any{"apps": []any{}}))
+```
+
+- 分组只有 4 个，由路径推断（`docTagForPath`），调用处不用写；分组名和说明由后端下发给前端，前端不再为每个分组维护翻译。
+- 方法、路径、路径参数（`:name`）、分组和 OpenAPI 结构都是自动生成的；摘要、说明和示例是给人看的文本，必须就近写。
+- 查询参数、请求体、响应示例用 `params` / `body` / `resp` 就地声明。
+- 别的包自己注册的路由（`cluster.Master.RegisterRoutes`）用 `docs.document(...)` 补文档；`api_docs_test.go` 会检查文档和真实路由不能脱节。
 
 ```sh
 # 新克隆项目后直接跑即可：make dev 会先补齐 Go 模块、前端依赖、

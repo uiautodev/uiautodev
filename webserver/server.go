@@ -438,6 +438,13 @@ func CreateEchoServer() *echo.Echo {
 }
 
 func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
+	e, _ := createEchoServer(config)
+	return e
+}
+
+// createEchoServer builds the server and returns the documentation registry it
+// filled in, so tests can check the catalog against the real route table.
+func createEchoServer(config ServerConfig) (*echo.Echo, *docRoutes) {
 	config.Version = version.Version
 	config.BuildTime = version.BuildTime
 	config.GitCommit = version.GitCommit
@@ -511,112 +518,8 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.Use(presenceMiddleware(presenceManagerInstance))
 
 	// Routes
-	e.GET("/healthz", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
-	})
-	e.GET("/api/v1/docs", apiDocsHandler(e))
-	e.GET("/api/v1/docs/openapi.json", openAPISpecHandler(e))
-	e.GET("/api/v1/config", configHandler(config))
-	e.GET("/api/v1/me", meHandler)
-	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))
-	e.GET("/api/v1/presence", presenceSnapshotHandler)
-	e.PUT("/api/v1/presence", presenceBatchPutHandler)
-	e.PUT("/api/v1/devices/:device_id/presence", presencePutHandler)
-	e.DELETE("/api/v1/devices/:device_id/presence", presenceDeleteHandler)
-	e.GET("/api/v1/locale", localeGetHandler())
-	e.PUT("/api/v1/locale", localePutHandler(config))
-	e.GET("/api/v1/version/latest", versionLatestHandler())
-	e.GET("/api/v1/update", updateInfoHandler())
-	e.POST("/api/v1/update", updateApplyHandler(), managementAuthMiddleware(config))
-	e.GET("/api/v1/update/status", updateStatusHandler())
-	e.GET("/api/v1/mcp/token", mcpTokenGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/mcp/token", mcpTokenSetHandler, managementAuthMiddleware(config))
-	if !config.DisableDeviceListing {
-		e.GET("/api/v1/devices", devicesHandler)
-		e.GET("/stream/devices", deviceListStreamHandler)
-	}
-	e.GET("/api/v1/devices/:device_id", deviceInfoHandler)
-	e.GET("/api/v1/devices/:device_id/meta", deviceMetaGetHandler)
-	e.PUT("/api/v1/devices/:device_id/meta", deviceMetaPutHandler)
-	e.DELETE("/api/v1/devices/:device_id/meta", deviceMetaDeleteHandler)
-	e.GET("/api/v1/devices/:device_id/screenshot", deviceScreenshotHandler)
-	e.GET("/api/v1/devices/:device_id/screens", deviceScreensHandler)
-	e.GET("/api/v1/devices/:device_id/clipboard", deviceClipboardGetHandler)
-	e.PUT("/api/v1/devices/:device_id/clipboard", deviceClipboardPutHandler)
-	e.GET("/api/v1/devices/:device_id/window/size", deviceWindowSizeHandler)
-	e.GET("/api/v1/devices/:device_id/encoders", deviceEncodersHandler)
-	e.GET("/api/v1/devices/:device_id/apps", appsListHandler)
-	e.POST("/api/v1/devices/:device_id/apps", appInstallHandler)
-	e.GET("/api/v1/devices/:device_id/apps/current", appCurrentHandler)
-	e.POST("/api/v1/devices/:device_id/apps/:app_id/start", appStartHandler)
-	e.POST("/api/v1/devices/:device_id/apps/:app_id/stop", appStopHandler)
-	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
-	// Deprecated: use /uitree instead. Kept for backward compatibility.
-	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)
-	e.GET("/api/v1/devices/:device_id/connect", deviceConnectHandler)
-	e.DELETE("/api/v1/devices/:device_id/connect", deviceDeleteHandler)
-	e.POST("/api/v1/devices/:device_id/shell", deviceShellHandler)
-	e.POST("/api/v1/devices/:device_id/actions/tap", deviceTapHandler)
-	e.POST("/api/v1/devices/:device_id/actions/swipe", deviceSwipeHandler)
-	e.POST("/api/v1/devices/:device_id/actions/press_key", devicePressKeyHandler)
-	e.POST("/api/v1/devices/:device_id/actions/input_text", deviceInputTextHandler)
-	e.POST("/api/v1/devices/:device_id/actions/clear_text", deviceClearTextHandler)
-	e.GET("/stream/devices/:device_id/screen/scrcpy", device.WSScrcpyHandler)
-	e.GET("/stream/devices/:device_id/screen/mjpeg", device.MJPEGHandler)
-	e.GET("/stream/devices/:device_id/screen/frames", device.WSScreenFramesHandler)
-	e.GET("/stream/devices/:device_id/terminal", device.WSTerminalHandler)
-	// UI tree routes
-	e.POST("/api/v1/ui/xpath_query", uiXPathQueryHandler)
-	e.POST("/api/v1/ui/xml", uiXMLHandler)
-	e.Any("/proxy/request/*", proxyRequestHandler)
-	e.Any("/proxy/devices/:device_id/:socket_addr/*", deviceProxyHandler)
-	mcpHandler := echo.WrapHandler(buildSSEServer(config.DisableDeviceListing))
-	// Only register /mcp/* (not the exact /mcp path) so the standalone server's
-	// frontend /mcp page route is not shadowed. All MCP endpoints live under
-	// /mcp/ (sse, message, http).
-	e.Any("/mcp/*", mcpHandler, MCPAuthMiddleware())
-	// e.Any("/proxy/*", echo.WrapHandler(http.HandlerFunc(handleProxy)))
-
-	// Plugin routes
-	e.GET("/api/v1/plugins", pluginsHandler)
-	e.POST("/api/v1/plugins", pluginInstallHandler, managementAuthMiddleware(config))
-	e.GET("/api/v1/plugins/auth", managementAuthStatusHandler)
-	e.POST("/api/v1/plugins/auth", managementAuthLoginHandler)
-	e.POST("/api/v1/plugins/auth/setup", managementAuthSetupHandler)
-	e.PUT("/api/v1/plugins/:id", pluginSetEnabledHandler, managementAuthMiddleware(config))
-	e.DELETE("/api/v1/plugins/:id", pluginUninstallHandler, managementAuthMiddleware(config))
-
-	// Plugin market routes (client side of the registry, guarded by management auth)
-	e.GET("/api/v1/market/plugins", marketListHandler(), managementAuthMiddleware(config))
-	e.POST("/api/v1/market/plugins/:id/install", marketInstallHandler(), managementAuthMiddleware(config))
-	e.GET("/api/v1/market/source", marketSourceGetHandler(), managementAuthMiddleware(config))
-	e.PUT("/api/v1/market/source", marketSourcePutHandler(), managementAuthMiddleware(config))
-
-	// OpenAI provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/openai/config", openaiConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/openai/config", openaiConfigPutHandler, managementAuthMiddleware(config))
-	e.POST("/api/v1/openai/models", openaiModelsHandler, managementAuthMiddleware(config))
-	// Chat completions proxy for plugins (open to plugins, no session token).
-	e.POST("/api/v1/openai/chat/completions", openAIChatCompletionsHandler)
-
-	// Jev provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/jev/config", jevConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/jev/config", jevConfigPutHandler, managementAuthMiddleware(config))
-	// Jev decision proxy for plugins (open to plugins, no session token).
-	e.POST("/api/v1/jev/decisions", jevDecisionsHandler)
-
-	// Serve plugin runtime type declarations and schema
-	e.GET("/plugin-runtime.d.ts", serveRuntimeDTS)
-	e.GET("/plugin.schema.json", servePluginSchema)
-
-	// Serve plugin runtime JS (must be registered before the catch-all)
-	e.GET("/plugins/:id/__runtime.js", func(c echo.Context) error {
-		return GetPluginManager().serveRuntimeJS(c, c.Param("id"))
-	})
-
-	// Serve plugin static files from multiple directories (catch-all)
-	e.GET("/plugins/:id/*", GetPluginManager().FileHandler())
+	docs := newDocRoutes(e)
+	registerAPIRoutes(e, docs, config)
 
 	if previous := getActiveClusterMaster(); previous != nil {
 		previous.Close()
@@ -650,9 +553,42 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	}
 	master.RegisterRoutes(e, clusterAuth)
 	e.Use(master.DeviceRouteMiddleware())
-	e.GET("/api/v1/cluster/devices", clusterDevicesHandler())
-	e.GET("/api/v1/cluster/info", clusterInfoHandler())
-	return e
+	// The cluster package registers its own routes, so their documentation is
+	// attached here instead of at the registration call.
+	docs.document(http.MethodGet, cluster.ConnectPath, "从节点接入", DocAuthSlaveToken).
+		desc("从节点向主节点发起隧道连接，Token 由主节点的从节点配置页签发。").
+		resp(DocResponse{Status: 101, Description: "升级为隧道连接"})
+	docs.document(http.MethodGet, "/api/v1/cluster/slaves", "列出从节点", DocAuthManagement).
+		resp(docOK(map[string]any{"slaves": []any{}}))
+	docs.document(http.MethodPost, "/api/v1/cluster/slaves", "添加从节点", DocAuthManagement).
+		body(docJSONBody("", []DocField{
+			docField("name", DocTypeString, true, "从节点名称"),
+			docEnumField("mode", DocTypeString, false, "接入模式，默认为 push", "push", "direct"),
+			docField("direct", DocTypeObject, false, "直连配置 {url, username, password, insecure_tls}"),
+			docField("include_nested", DocTypeBoolean, false, "是否聚合从节点的下游设备"),
+		}, map[string]any{"name": "办公室", "mode": "direct"})).
+		resp(docOK(map[string]any{"slave": map[string]any{"id": "slave-1", "name": "办公室"}}))
+	docs.document(http.MethodPatch, "/api/v1/cluster/slaves/:slave_id", "更新从节点", DocAuthManagement).
+		params(docPathParam("slave_id", "从节点 ID")).
+		body(docJSONBody("", []DocField{
+			docField("name", DocTypeString, false, "新名称"),
+			docField("disabled", DocTypeBoolean, false, "是否停用"),
+			docField("direct", DocTypeObject, false, "直连配置，仅直连模式可改"),
+			docField("include_nested", DocTypeBoolean, false, "是否聚合下游设备"),
+		}, map[string]any{"name": "办公室-2"})).
+		resp(docOK(map[string]any{"id": "slave-1", "name": "办公室-2"}))
+	docs.document(http.MethodDelete, "/api/v1/cluster/slaves/:slave_id", "删除从节点", DocAuthManagement).
+		params(docPathParam("slave_id", "从节点 ID")).
+		resp(docOK(nil))
+	docs.document(http.MethodPost, "/api/v1/cluster/slaves/:slave_id/rotate-token", "轮换从节点 Token", DocAuthManagement).
+		desc("仅推送模式可用，旧连接会断开并需要新 Token 重连。").
+		params(docPathParam("slave_id", "从节点 ID")).
+		resp(docOK(map[string]any{"slave": map[string]any{"id": "slave-1"}, "token": "slave-1.secret"}))
+	docs.GET("/api/v1/cluster/devices", clusterDevicesHandler(), "聚合集群设备", DocAuthSession).
+		resp(docOK(map[string]any{"devices": []any{}}))
+	docs.GET("/api/v1/cluster/info", clusterInfoHandler(), "读取集群信息", DocAuthSession).
+		resp(docOK(map[string]any{"node_id": "node-1", "version": "1.0.0"}))
+	return e, docs
 }
 
 // apiTokenHeader carries the per-process desktop API token.

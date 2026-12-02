@@ -16,37 +16,32 @@ import (
 // DocTag groups related endpoints in the API documentation.
 type DocTag string
 
+// Four groups are enough to browse the API; a finer split only adds labels to
+// translate and keep in sync. The group of a route is inferred from its path
+// (docTagForPath), so registering a route never needs a tag argument.
 const (
-	DocTagSystem  DocTag = "system"
-	DocTagAccess  DocTag = "access"
-	DocTagDevices DocTag = "devices"
-	DocTagApps    DocTag = "apps"
-	DocTagUI      DocTag = "ui"
-	DocTagStream  DocTag = "stream"
-	DocTagPlugins DocTag = "plugins"
-	DocTagMarket  DocTag = "market"
-	DocTagOpenAI  DocTag = "openai"
-	DocTagJev     DocTag = "jev"
-	DocTagMCP     DocTag = "mcp"
-	DocTagCluster DocTag = "cluster"
-	DocTagProxy   DocTag = "proxy"
+	DocTagSystem       DocTag = "system"
+	DocTagDevices      DocTag = "devices"
+	DocTagPlugins      DocTag = "plugins"
+	DocTagIntegrations DocTag = "integrations"
 )
 
 // DocTagList lists every documentation group.
 var DocTagList = []DocTag{
 	DocTagSystem,
-	DocTagAccess,
 	DocTagDevices,
-	DocTagApps,
-	DocTagUI,
-	DocTagStream,
 	DocTagPlugins,
-	DocTagMarket,
-	DocTagOpenAI,
-	DocTagJev,
-	DocTagMCP,
-	DocTagCluster,
-	DocTagProxy,
+	DocTagIntegrations,
+}
+
+// docTags is the ordered group list sent to the UI. Label and description are
+// display text served by the backend, so the dashboard does not carry a
+// translation per group.
+var docTags = []DocTagInfo{
+	{Key: DocTagSystem, Label: "系统", Description: "服务信息、身份、配置、更新与集群"},
+	{Key: DocTagDevices, Label: "设备", Description: "设备发现、控制、应用与界面操作"},
+	{Key: DocTagPlugins, Label: "插件", Description: "插件安装、插件市场与运行时资源"},
+	{Key: DocTagIntegrations, Label: "集成", Description: "OpenAI、Jev、MCP 与 HTTP 代理"},
 }
 
 // Valid reports whether the tag is a supported group.
@@ -59,9 +54,11 @@ func (t DocTag) Valid() bool {
 	return false
 }
 
-// DocTagInfo describes one documentation group.
+// DocTagInfo describes one documentation group. Label is the short name shown
+// in the sidebar, Description the one-line explanation next to the section.
 type DocTagInfo struct {
 	Key         DocTag `json:"key"`
+	Label       string `json:"label"`
 	Description string `json:"description"`
 }
 
@@ -233,45 +230,34 @@ type DocCatalog struct {
 	Endpoints   []DocEndpoint `json:"endpoints"`
 }
 
-// newDoc starts an endpoint definition; the helper methods below keep the
-// registry readable.
-func newDoc(method, path string, tag DocTag, auth DocAuth, summary string) DocEndpoint {
-	return DocEndpoint{
-		Method:    strings.ToUpper(method),
-		Path:      path,
-		Tag:       tag,
-		Auth:      auth,
-		Transport: DocTransportHTTP,
-		Summary:   summary,
-	}
-}
-
-func (d DocEndpoint) desc(description string) DocEndpoint {
+// The chained helpers fill in the documentation of a route that docRoutes
+// already registered.
+func (d *DocEndpoint) desc(description string) *DocEndpoint {
 	d.Description = description
 	return d
 }
 
-func (d DocEndpoint) params(params ...DocParam) DocEndpoint {
+func (d *DocEndpoint) params(params ...DocParam) *DocEndpoint {
 	d.Params = append(d.Params, params...)
 	return d
 }
 
-func (d DocEndpoint) body(body *DocBody) DocEndpoint {
+func (d *DocEndpoint) body(body *DocBody) *DocEndpoint {
 	d.Body = body
 	return d
 }
 
-func (d DocEndpoint) resp(responses ...DocResponse) DocEndpoint {
+func (d *DocEndpoint) resp(responses ...DocResponse) *DocEndpoint {
 	d.Responses = append(d.Responses, responses...)
 	return d
 }
 
-func (d DocEndpoint) websocket() DocEndpoint {
+func (d *DocEndpoint) websocket() *DocEndpoint {
 	d.Transport = DocTransportWebSocket
 	return d
 }
 
-func (d DocEndpoint) stream() DocEndpoint {
+func (d *DocEndpoint) stream() *DocEndpoint {
 	d.Transport = DocTransportStream
 	return d
 }
@@ -311,23 +297,18 @@ type docTagPrefixRule struct {
 
 // docTagPrefixRules is ordered from the most specific prefix to the least.
 var docTagPrefixRules = []docTagPrefixRule{
-	{"/api/v1/access", DocTagAccess},
-	{"/api/v1/presence", DocTagAccess},
-	{"/api/v1/devices/", DocTagDevices},
-	{"/api/v1/devices", DocTagDevices},
-	{"/api/v1/ui", DocTagUI},
-	{"/api/v1/mcp", DocTagMCP},
 	{"/api/v1/plugins", DocTagPlugins},
-	{"/api/v1/market", DocTagMarket},
-	{"/api/v1/openai", DocTagOpenAI},
-	{"/api/v1/jev", DocTagJev},
-	{"/api/v1/cluster", DocTagCluster},
-	{"/api/v1", DocTagSystem},
-	{"/stream", DocTagStream},
-	{"/proxy", DocTagProxy},
-	{"/mcp", DocTagMCP},
-	{"/plugins", DocTagPlugins},
-	{"/plugin-", DocTagPlugins},
+	{"/api/v1/market", DocTagPlugins},
+	{"/plugin", DocTagPlugins},
+	{"/api/v1/openai", DocTagIntegrations},
+	{"/api/v1/jev", DocTagIntegrations},
+	{"/api/v1/mcp", DocTagIntegrations},
+	{"/mcp", DocTagIntegrations},
+	{"/proxy", DocTagIntegrations},
+	{"/api/v1/devices", DocTagDevices},
+	{"/stream", DocTagDevices},
+	{"/api/v1/ui", DocTagDevices},
+	{"/", DocTagSystem},
 }
 
 // docMethodRank orders the methods inside a group.
@@ -358,10 +339,10 @@ var anyRouteMethods = []string{
 	http.MethodDelete,
 }
 
-// buildDocsCatalog merges the registered Echo routes with their metadata. Routes
-// without metadata still appear, so the catalog can never silently omit an
-// endpoint.
-func buildDocsCatalog(e *echo.Echo) DocCatalog {
+// buildDocsCatalog merges the registered Echo routes with the documentation
+// captured at registration. A route without metadata still appears, so the
+// catalog can never silently omit an endpoint.
+func buildDocsCatalog(e *echo.Echo, docs *docRoutes) DocCatalog {
 	catalog := DocCatalog{
 		Version:     version.Version,
 		GeneratedAt: time.Now().UTC(),
@@ -372,9 +353,11 @@ func buildDocsCatalog(e *echo.Echo) DocCatalog {
 		return catalog
 	}
 
-	metadata := make(map[string]DocEndpoint, len(apiEndpointDocs))
-	for _, endpoint := range apiEndpointDocs {
-		metadata[docKey(endpoint.Method, normalizeDocPath(endpoint.Path))] = endpoint
+	metadata := make(map[string]DocEndpoint)
+	if docs != nil {
+		for key, endpoint := range docs.byKey {
+			metadata[key] = *endpoint
+		}
 	}
 
 	routesByPath := map[string]map[string]bool{}
@@ -488,27 +471,27 @@ func withAutoPathParams(params []DocParam, path string) []DocParam {
 }
 
 // apiDocsHandler serves GET /api/v1/docs.
-func apiDocsHandler(e *echo.Echo) echo.HandlerFunc {
+func apiDocsHandler(docs *docRoutes) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		return c.JSONPretty(http.StatusOK, APIResponse{
 			Code:    0,
 			Message: "ok",
-			Data:    buildDocsCatalog(e),
+			Data:    buildDocsCatalog(docs.e, docs),
 		}, "  ")
 	}
 }
 
 // openAPISpecHandler serves GET /api/v1/docs/openapi.json.
-func openAPISpecHandler(e *echo.Echo) echo.HandlerFunc {
+func openAPISpecHandler(docs *docRoutes) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		return c.JSONPretty(http.StatusOK, buildOpenAPISpec(e), "  ")
+		return c.JSONPretty(http.StatusOK, buildOpenAPISpec(docs), "  ")
 	}
 }
 
 // buildOpenAPISpec renders the catalog as an OpenAPI 3.1 document so external
 // tools can consume the same documentation.
-func buildOpenAPISpec(e *echo.Echo) map[string]any {
-	catalog := buildDocsCatalog(e)
+func buildOpenAPISpec(docs *docRoutes) map[string]any {
+	catalog := buildDocsCatalog(docs.e, docs)
 
 	tags := make([]map[string]any, 0, len(catalog.Tags))
 	for _, tag := range catalog.Tags {

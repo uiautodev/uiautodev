@@ -352,21 +352,7 @@ export interface AccessConfigResponse {
 
 // --- API documentation ---
 
-export const DOC_TAG_LIST = [
-    "system",
-    "access",
-    "devices",
-    "apps",
-    "ui",
-    "stream",
-    "plugins",
-    "market",
-    "openai",
-    "jev",
-    "mcp",
-    "cluster",
-    "proxy",
-] as const;
+export const DOC_TAG_LIST = ["system", "devices", "plugins", "integrations"] as const;
 export type DocTag = (typeof DOC_TAG_LIST)[number];
 
 export const DOC_AUTH_LIST = ["public", "session", "management", "mcp", "desktop_token", "slave_token"] as const;
@@ -429,6 +415,8 @@ export interface APIDocEndpoint {
 
 export interface APIDocTag {
     key: DocTag;
+    /** Short display name, served by the backend so the UI needs no translation per group. */
+    label: string;
     description: string;
 }
 

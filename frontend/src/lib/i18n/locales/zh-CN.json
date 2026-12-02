@@ -522,10 +522,10 @@
   },
   "docs": {
     "title": "API 文档",
-    "subtitle": "这里列出当前服务注册的所有接口，可按分组浏览、搜索，并直接在页面里发送请求。",
-    "loading": "正在加载接口文档...",
-    "loadFailed": "加载接口文档失败：{error}",
-    "searchPlaceholder": "搜索路径、摘要或分组，例如 devices、tap",
+    "subtitle": "这里列出服务实际注册的接口，可按分组浏览、搜索，并直接发送请求。",
+    "loading": "正在加载接口文档…",
+    "loadFailed": "接口文档加载失败：{error}",
+    "searchPlaceholder": "搜索路径、说明或分组，例如 devices、tap",
     "endpointCount": "共 {count} 个接口",
     "noResult": "没有匹配的接口",
     "params": "参数",
@@ -534,50 +534,20 @@
     "type": "类型",
     "required": "必填",
     "description": "说明",
-    "yes": "是",
-    "no": "否",
     "requestBody": "请求体",
     "responses": "响应",
-    "paramIn": {
-      "path": "路径",
-      "query": "查询",
-      "header": "请求头"
-    },
-    "auth": {
-      "public": "公开",
-      "session": "登录会话",
-      "management": "管理密码",
-      "mcp": "MCP Token",
-      "desktopToken": "桌面 Token",
-      "slaveToken": "节点 Token"
-    },
-    "tags": {
-      "system": "系统",
-      "access": "访问控制",
-      "devices": "设备",
-      "apps": "应用",
-      "ui": "UI 自动化",
-      "stream": "实时流",
-      "plugins": "插件",
-      "market": "插件市场",
-      "openai": "OpenAI",
-      "jev": "Jev",
-      "mcp": "MCP",
-      "cluster": "集群",
-      "proxy": "代理"
-    },
     "tryIt": {
-      "hint": "页面会使用当前登录态直接发送请求。",
-      "managementHint": "该接口需要管理密码，发送时会自动带上当前配置页的会话 Token。",
-      "tokenHint": "该接口需要 Token，请先在其他工具中获取后再调用。",
-      "noToken": "当前没有管理会话，请先在设置页验证管理密码。",
-      "missingParam": "请填写参数 {name}",
+      "hint": "请求会带上当前登录态；需要管理密码或 Token 的接口请先在对应页面获取。",
       "send": "发送请求",
-      "sending": "发送中...",
-      "confirmTitle": "确认发送请求？",
-      "confirmDesc": "这是非 GET 请求，可能会真实修改数据或触发操作。",
-      "unsupported": "该接口使用 multipart 上传或通配路由，暂不支持在页面内发送。",
-      "streamUnsupported": "WebSocket / 流式接口暂不支持在页面内发送。"
+      "sending": "发送中…",
+      "confirmTitle": "确定发送这个请求？",
+      "confirmDesc": "这不是 GET 请求，可能会修改数据或触发操作。",
+      "missingParam": "请填写 {name} 参数",
+      "noToken": "还没有管理会话，请先在设置页验证管理密码。",
+      "unsupported": "该接口使用文件上传或通配路由，暂不支持在此发送。",
+      "streamUnsupported": "WebSocket / 流式接口暂不支持在此发送。",
+      "cancel": "取消",
+      "cancelled": "请求已取消"
     }
   }
 }

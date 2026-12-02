@@ -4,16 +4,18 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
 )
 
 // buildDocsTestServer returns a server with every default route registered and
-// management auth disabled so no test needs a password.
-func buildDocsTestServer(t *testing.T) *echo.Echo {
+// management auth disabled so no test needs a password, plus the documentation
+// registry those registrations filled in.
+func buildDocsTestServer(t *testing.T) (*echo.Echo, *docRoutes) {
 	t.Helper()
-	return CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true})
+	return createEchoServer(ServerConfig{DisablePluginAuth: true})
 }
 
 // registeredDocKeys mirrors buildDocsCatalog's grouping so the test can assert
@@ -58,8 +60,8 @@ func registeredDocKeys(e *echo.Echo) map[string]bool {
 }
 
 func TestAPIDocsCoverEveryRegisteredRoute(t *testing.T) {
-	e := buildDocsTestServer(t)
-	catalog := buildDocsCatalog(e)
+	e, docs := buildDocsTestServer(t)
+	catalog := buildDocsCatalog(e, docs)
 
 	documented := make(map[string]bool, len(catalog.Endpoints))
 	for _, endpoint := range catalog.Endpoints {
@@ -72,24 +74,21 @@ func TestAPIDocsCoverEveryRegisteredRoute(t *testing.T) {
 	}
 }
 
+// Documentation is captured by the registration call itself, so the registry
+// can only go stale through document(), which describes routes another package
+// registers.
 func TestAPIDocsMetadataHasNoStaleEntries(t *testing.T) {
-	e := buildDocsTestServer(t)
+	e, docs := buildDocsTestServer(t)
 	registered := registeredDocKeys(e)
 
-	seen := map[string]bool{}
-	for _, endpoint := range apiEndpointDocs {
-		key := docKey(endpoint.Method, normalizeDocPath(endpoint.Path))
-		if seen[key] {
-			t.Errorf("duplicate documentation entry for %s", key)
-		}
-		seen[key] = true
+	for key := range docs.byKey {
 		if !registered[key] {
-			t.Errorf("documentation entry %s does not match any registered route", key)
+			t.Errorf("documented entry %s does not match any registered route", key)
 		}
 	}
 	for key := range registered {
-		if _, ok := seen[key]; !ok {
-			t.Errorf("route %s has no metadata; add it to apiEndpointDocs", key)
+		if _, ok := docs.documented(strings.SplitN(key, " ", 2)[0], strings.SplitN(key, " ", 2)[1]); !ok {
+			t.Errorf("route %s has no documentation; register it through docRoutes", key)
 		}
 	}
 }
@@ -102,11 +101,12 @@ func TestAPIDocsMetadataIsValid(t *testing.T) {
 		if docTags[i].Key != tag {
 			t.Errorf("docTags[%d] is %q, want %q", i, docTags[i].Key, tag)
 		}
-		if docTags[i].Description == "" {
-			t.Errorf("tag %q has no description", tag)
+		if docTags[i].Label == "" || docTags[i].Description == "" {
+			t.Errorf("tag %q needs a label and a description", tag)
 		}
 	}
-	for _, endpoint := range apiEndpointDocs {
+	_, docs := buildDocsTestServer(t)
+	for _, endpoint := range docs.byKey {
 		key := docKey(endpoint.Method, normalizeDocPath(endpoint.Path))
 		if endpoint.Summary == "" {
 			t.Errorf("%s: summary is required", key)
@@ -142,7 +142,7 @@ func TestAPIDocsMetadataIsValid(t *testing.T) {
 }
 
 func TestAPIDocsEndpoint(t *testing.T) {
-	e := buildDocsTestServer(t)
+	e, _ := buildDocsTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/docs", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -166,6 +166,22 @@ func TestAPIDocsEndpoint(t *testing.T) {
 	if len(envelope.Data.Tags) == 0 {
 		t.Fatal("expected documentation tags")
 	}
+	for _, tag := range envelope.Data.Tags {
+		if tag.Label == "" {
+			t.Errorf("tag %q has no label; the dashboard shows it without translating", tag.Key)
+		}
+	}
+	// Every endpoint must land in one of the served groups, or the dashboard
+	// drops it from the sidebar and the section list.
+	known := map[DocTag]bool{}
+	for _, tag := range envelope.Data.Tags {
+		known[tag.Key] = true
+	}
+	for _, endpoint := range envelope.Data.Endpoints {
+		if !known[endpoint.Tag] {
+			t.Errorf("%s %s uses tag %q which is not in the catalog", endpoint.Method, endpoint.Path, endpoint.Tag)
+		}
+	}
 
 	found := false
 	for _, endpoint := range envelope.Data.Endpoints {
@@ -180,7 +196,7 @@ func TestAPIDocsEndpoint(t *testing.T) {
 }
 
 func TestOpenAPISpecEndpoint(t *testing.T) {
-	e := buildDocsTestServer(t)
+	e, _ := buildDocsTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/docs/openapi.json", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -205,6 +221,37 @@ func TestOpenAPISpecEndpoint(t *testing.T) {
 	} {
 		if _, ok := spec.Paths[path]; !ok {
 			t.Errorf("expected %s in the OpenAPI paths", path)
+		}
+	}
+}
+
+// The group of a route is inferred from its path: the registration call does
+// not carry a tag, so these rules are what keeps the sidebar readable.
+func TestDocTagForPath(t *testing.T) {
+	cases := []struct {
+		path string
+		want DocTag
+	}{
+		{"/healthz", DocTagSystem},
+		{"/api/v1/config", DocTagSystem},
+		{"/api/v1/cluster/slaves/:slave_id", DocTagSystem},
+		{"/api/v1/devices/:device_id/apps/:app_id/start", DocTagDevices},
+		{"/api/v1/ui/xpath_query", DocTagDevices},
+		{"/stream/devices/:device_id/screen/mjpeg", DocTagDevices},
+		{"/api/v1/plugins", DocTagPlugins},
+		{"/api/v1/market/plugins", DocTagPlugins},
+		{"/plugin-runtime.d.ts", DocTagPlugins},
+		{"/plugin.schema.json", DocTagPlugins},
+		{"/plugins/:id/*", DocTagPlugins},
+		{"/api/v1/openai/config", DocTagIntegrations},
+		{"/api/v1/jev/decisions", DocTagIntegrations},
+		{"/api/v1/mcp/token", DocTagIntegrations},
+		{"/mcp/*", DocTagIntegrations},
+		{"/proxy/request/*", DocTagIntegrations},
+	}
+	for _, test := range cases {
+		if got := docTagForPath(test.path); got != test.want {
+			t.Errorf("docTagForPath(%q) = %q, want %q", test.path, got, test.want)
 		}
 	}
 }

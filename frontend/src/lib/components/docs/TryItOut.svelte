@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { t } from "svelte-i18n";
   import Input from "$lib/components/ui/input/input.svelte";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
@@ -37,6 +38,7 @@
   let confirmOpen = $state(false);
   let error = $state("");
   let result = $state<APIRequestResult>();
+  let controller: AbortController | undefined;
 
   const prettyBody = $derived.by(() => {
     if (!result) return "";
@@ -86,9 +88,16 @@
     return headers;
   }
 
+  function cancel() {
+    controller?.abort();
+  }
+
+  onDestroy(() => controller?.abort());
+
   async function execute() {
     error = "";
     result = undefined;
+    controller = new AbortController();
     try {
       const path = buildPath();
       const query = buildQuery();
@@ -101,11 +110,13 @@
         }
       }
       sending = true;
-      result = await sendDocsRequest({ method: endpoint.method, path, query, headers, body });
+      result = await sendDocsRequest({ method: endpoint.method, path, query, headers, body }, controller.signal);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      const aborted = cause instanceof DOMException && cause.name === "AbortError";
+      error = aborted ? $t("docs.tryIt.cancelled") : cause instanceof Error ? cause.message : String(cause);
     } finally {
       sending = false;
+      controller = undefined;
     }
   }
 
@@ -119,15 +130,7 @@
 </script>
 
 <div class="mt-3 rounded-lg border border-border bg-muted/30 p-3">
-  <p class="mb-3 text-xs text-muted-foreground">
-    {#if endpoint.auth === "management"}
-      {$t("docs.tryIt.managementHint")}
-    {:else if endpoint.auth === "mcp" || endpoint.auth === "slave_token"}
-      {$t("docs.tryIt.tokenHint")}
-    {:else}
-      {$t("docs.tryIt.hint")}
-    {/if}
-  </p>
+  <p class="mb-3 text-xs text-muted-foreground">{$t("docs.tryIt.hint")}</p>
 
   {#if params.length > 0}
     <div class="mb-3 grid gap-2 sm:grid-cols-2">
@@ -158,6 +161,9 @@
     <Button size="sm" onclick={request} disabled={sending}>
       {sending ? $t("docs.tryIt.sending") : $t("docs.tryIt.send")}
     </Button>
+    {#if sending}
+      <Button size="sm" variant="outline" onclick={cancel}>{$t("docs.tryIt.cancel")}</Button>
+    {/if}
     {#if !managementAuth.token && endpoint.auth === "management"}
       <span class="text-xs text-amber-600 dark:text-amber-400">{$t("docs.tryIt.noToken")}</span>
     {/if}

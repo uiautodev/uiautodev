@@ -2,7 +2,7 @@
   import { t } from "svelte-i18n";
   import { ChevronDown } from "lucide-svelte";
   import { CopyButton } from "$lib/components/ui/copy-button/index.js";
-  import { baseURL } from "$lib/api/api.js";
+  import { absoluteBaseURL } from "$lib/api/api.js";
   import type { APIDocEndpoint, APIDocField, APIDocParam } from "$lib/api/schemas.js";
   import MethodBadge from "./MethodBadge.svelte";
   import TryItOut from "./TryItOut.svelte";
@@ -10,15 +10,6 @@
   let { endpoint }: { endpoint: APIDocEndpoint } = $props();
 
   let expanded = $state(false);
-
-  const authKeys: Record<string, string> = {
-    public: "docs.auth.public",
-    session: "docs.auth.session",
-    management: "docs.auth.management",
-    mcp: "docs.auth.mcp",
-    desktop_token: "docs.auth.desktopToken",
-    slave_token: "docs.auth.slaveToken",
-  };
 
   const authClass = $derived(
     endpoint.auth === "public"
@@ -33,7 +24,7 @@
   );
 
   const curl = $derived.by(() => {
-    const url = `${baseURL}${endpoint.path}`;
+    const url = `${absoluteBaseURL()}${endpoint.path}`;
     const lines = [`curl -X ${endpoint.method === "ANY" ? "GET" : endpoint.method} '${url}'`];
     if (endpoint.auth === "management") {
       lines.push(`  -H 'Authorization: Bearer <management-token>'`);
@@ -79,8 +70,8 @@
       </div>
       <p class="mt-0.5 text-sm text-muted-foreground">{endpoint.summary}</p>
     </div>
-    <span class="mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-[10px] {authClass}">
-      {$t(authKeys[endpoint.auth] ?? "docs.auth.public")}
+    <span class="mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] {authClass}">
+      {endpoint.auth}
     </span>
     <ChevronDown
       class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform {expanded ? 'rotate-180' : ''}" />
@@ -109,11 +100,9 @@
               {#each endpoint.params as param (param.in + param.name)}
                 <tr class="border-t border-border">
                   <td class="px-2 py-1.5 font-mono text-foreground">{param.name}</td>
-                  <td class="px-2 py-1.5 text-muted-foreground">{$t(`docs.paramIn.${param.in}`)}</td>
+                  <td class="px-2 py-1.5 font-mono text-muted-foreground">{param.in}</td>
                   <td class="px-2 py-1.5 font-mono text-muted-foreground">{paramTypeLabel(param)}</td>
-                  <td class="px-2 py-1.5 text-muted-foreground">
-                    {param.required ? $t("docs.yes") : $t("docs.no")}
-                  </td>
+                  <td class="px-2 py-1.5 text-muted-foreground">{param.required ? "*" : ""}</td>
                   <td class="px-2 py-1.5 text-muted-foreground">{param.description ?? ""}</td>
                 </tr>
               {/each}
@@ -145,7 +134,7 @@
                   <tr class="border-t border-border">
                     <td class="px-2 py-1.5 font-mono text-foreground">{field.name}</td>
                     <td class="px-2 py-1.5 font-mono text-muted-foreground">{paramTypeLabel(field)}</td>
-                    <td class="px-2 py-1.5 text-muted-foreground">{field.required ? $t("docs.yes") : $t("docs.no")}</td>
+                    <td class="px-2 py-1.5 text-muted-foreground">{field.required ? "*" : ""}</td>
                     <td class="px-2 py-1.5 text-muted-foreground">{field.description ?? ""}</td>
                   </tr>
                 {/each}

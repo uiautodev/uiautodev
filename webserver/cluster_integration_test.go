@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -307,4 +310,323 @@ ready:
 	require.NotNil(t, found)
 	assert.False(t, found.SlaveOnline)
 	assert.True(t, found.Disabled)
+}
+
+// TestRemoteConnectSurvivesSlavePresence reproduces a slave that runs its own
+// presence manager. The master's internal /connect call has no caller cookie of
+// its own, so without trusting cluster traffic the slave sees a different user
+// and used to refuse the connect as a misleading 404.
+func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
+	useTempConfig(t)
+
+	const (
+		slaveID = "presenceslave"
+		secret  = "presence-secret" // pragma: allowlist secret
+		localID = "a-presence"
+	)
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Presence LAN",
+		TokenHash: cluster.HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+
+	masterEcho := CreateEchoServerWithConfig(ServerConfig{
+		NodeID:            "node-master",
+		Audience:          AudienceServer,
+		DisablePluginAuth: true,
+	})
+	server := httptest.NewServer(masterEcho)
+	defer server.Close()
+	defer func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	}()
+
+	globalID := cluster.GlobalDeviceID(slaveID, localID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(globalID) })
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(localID) })
+
+	slaveEcho := echo.New()
+	slaveEcho.Use(identityMiddleware())
+	slaveEcho.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 4)
+	slaveEcho.GET("/api/v1/devices/:device_id/window/size", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0, "message": "ok",
+			"data": map[string]any{"width": 100, "height": 200},
+		})
+	})
+	slaveEcho.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0, "message": "ok",
+			"data": map[string]any{"type": "tcp", "transport": "adb", "endpoint": "127.0.0.1:5555"},
+		})
+	})
+	slaveEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
+		return c.JSON(http.StatusOK, map[string]any{"code": 0, "message": "ok", "data": map[string]any{}})
+	})
+
+	agent, err := cluster.NewAgent(cluster.AgentConfig{
+		MasterURL: server.URL,
+		Token:     cluster.NewToken(slaveID, secret),
+		Name:      "Presence LAN",
+		NodeID:    "node-slave",
+	}, slaveEcho)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent.Start(ctx)
+	defer agent.Stop()
+
+	getWithUA := func(path, userAgent string) *http.Response {
+		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("User-Agent", userAgent)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	const controllerUA = "Mozilla/5.0 (cluster test)"
+	get := func(path string) *http.Response {
+		// A browser user agent differs from the internal Go client one; the
+		// slave used to turn that difference into a second, read-only identity.
+		return getWithUA(path, controllerUA)
+	}
+
+	waitForCondition(t, 5*time.Second, func() bool {
+		resp := get("/api/v1/devices/" + globalID + "/window/size")
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+
+	resp := get("/api/v1/devices/" + globalID + "/connect")
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Code int `json:"code"`
+		Data struct {
+			Endpoint  string `json:"endpoint"`
+			Transport string `json:"transport"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, 0, body.Code)
+	assert.Equal(t, "adb", body.Data.Transport)
+	assert.NotEmpty(t, body.Data.Endpoint)
+
+	// The controller keeps a writable stream.
+	streamResp := get("/stream/devices/" + globalID + "/screen/frames")
+	require.Equal(t, http.StatusOK, streamResp.StatusCode)
+	_ = streamResp.Body.Close()
+	assert.False(t, <-readOnlyStates, "the controller stream must stay writable")
+
+	// An observer must stay read-only even though the slave skipped its own
+	// presence check for the forwarded stream.
+	streamResp = getWithUA("/stream/devices/"+globalID+"/screen/frames", "Mozilla/5.0 (observer test)")
+	require.Equal(t, http.StatusOK, streamResp.StatusCode)
+	_ = streamResp.Body.Close()
+	assert.True(t, <-readOnlyStates, "an observer stream must stay read-only")
+}
+
+// TestForwardedReadOnlySurvivesDisabledSlavePresence covers a direct-mode
+// slave that turned presence off, which the docs recommend for single-user
+// servers. The forwarded mode header must still keep the master's observers
+// read-only even though the slave tracks no sessions of its own.
+func TestForwardedReadOnlySurvivesDisabledSlavePresence(t *testing.T) {
+	useTempConfig(t)
+	cfg := getAccessConfig()
+	cfg.Presence.Enabled = false
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	const (
+		slaveID = "readonlyslave"
+		secret  = "readonly-secret" // pragma: allowlist secret
+	)
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Readonly LAN",
+		TokenHash: cluster.HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+
+	master := cluster.NewMaster(store, cluster.MasterConfig{NodeID: "node-master"})
+	defer master.Close()
+	masterEcho := echo.New()
+	master.RegisterRoutes(masterEcho, nil)
+	masterEcho.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	})
+	masterEcho.Use(master.DeviceRouteMiddleware())
+	masterEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		return c.NoContent(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(masterEcho)
+	defer server.Close()
+
+	slaveEcho := echo.New()
+	slaveEcho.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 1)
+	slaveEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
+		return c.JSON(http.StatusOK, map[string]any{"code": 0, "message": "ok", "data": map[string]any{}})
+	})
+
+	agent, err := cluster.NewAgent(cluster.AgentConfig{
+		MasterURL: server.URL,
+		Token:     cluster.NewToken(slaveID, secret),
+		Name:      "Readonly LAN",
+		NodeID:    "node-slave",
+	}, slaveEcho)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent.Start(ctx)
+	defer agent.Stop()
+
+	globalID := cluster.GlobalDeviceID(slaveID, "a-readonly")
+	streamURL := server.URL + "/stream/devices/" + globalID + "/screen/frames"
+	var resp *http.Response
+	waitForCondition(t, 5*time.Second, func() bool {
+		var err error
+		resp, err = http.Get(streamURL)
+		if err != nil {
+			return false
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return false
+		}
+		return true
+	})
+	defer resp.Body.Close()
+
+	select {
+	case readOnly := <-readOnlyStates:
+		assert.True(t, readOnly, "a forwarded observer stream must stay read-only with slave presence disabled")
+	case <-time.After(2 * time.Second):
+		t.Fatal("the slave stream handler was not called")
+	}
+}
+
+// TestRemoteStreamClosesWhenPresenceReleased makes sure a remote screen stream
+// is attached to the master's presence session: releasing or preempting that
+// session must close the already-open tunnel connection, otherwise the old
+// observer could keep sending input.
+func TestRemoteStreamClosesWhenPresenceReleased(t *testing.T) {
+	useTempConfig(t)
+
+	const (
+		slaveID = "kickslave"
+		secret  = "kick-secret" // pragma: allowlist secret
+		localID = "a-kick"
+	)
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Kick LAN",
+		TokenHash: cluster.HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+
+	masterEcho := CreateEchoServerWithConfig(ServerConfig{
+		NodeID:            "node-master",
+		Audience:          AudienceServer,
+		DisablePluginAuth: true,
+	})
+	server := httptest.NewServer(masterEcho)
+	defer server.Close()
+	defer func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	}()
+
+	slaveEcho := echo.New()
+	slaveEcho.GET("/api/v1/cluster/devices", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0,
+			"data": cluster.Snapshot{Devices: []cluster.Device{{
+				ID:       localID,
+				Platform: "demo",
+				Props:    map[string]any{"serial": "demo", "model": "Kick Demo"},
+			}}},
+		})
+	})
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	connected := make(chan struct{}, 1)
+	slaveEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		ws, err := upgrader.Upgrade(c.Response(), c.Request(), nil)
+		if err != nil {
+			return err
+		}
+		defer ws.Close()
+		connected <- struct{}{}
+		for {
+			if _, _, err := ws.NextReader(); err != nil {
+				return nil
+			}
+		}
+	})
+
+	agent, err := cluster.NewAgent(cluster.AgentConfig{
+		MasterURL: server.URL,
+		Token:     cluster.NewToken(slaveID, secret),
+		Name:      "Kick LAN",
+		NodeID:    "node-slave",
+	}, slaveEcho)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent.Start(ctx)
+	defer agent.Stop()
+
+	globalID := cluster.GlobalDeviceID(slaveID, localID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(globalID) })
+	waitForCondition(t, 5*time.Second, func() bool {
+		master := getActiveClusterMaster()
+		if master == nil {
+			return false
+		}
+		for _, dev := range master.RemoteDevices("demo") {
+			if dev.ID == globalID {
+				return true
+			}
+		}
+		return false
+	})
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + globalID + "/screen/frames"
+	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if wsResp != nil {
+		defer wsResp.Body.Close()
+	}
+	require.NoError(t, err)
+	defer ws.Close()
+
+	select {
+	case <-connected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the slave stream was not opened")
+	}
+
+	presenceManagerInstance.ReleaseDevice(globalID)
+	_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, _, err = ws.ReadMessage()
+	require.Error(t, err, "releasing the presence session must close the remote stream")
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatal("the remote stream stayed open until the read deadline")
+	}
 }

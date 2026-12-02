@@ -3,6 +3,7 @@ package webserver
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/webserver/cluster"
 )
 
 // OccupancyState describes the caller's relationship to a device.
@@ -872,11 +875,28 @@ func RegisterStreamConn(ctx context.Context, conn *websocket.Conn) func() {
 	return presenceManagerInstance.RegisterStreamConn(ctx, conn)
 }
 
+// RegisterProxiedStreamConn ties a connection the master forwards to a slave to
+// the request's presence session. A proxied websocket never reaches the device
+// stream hook on either side, so closing the tunnel connection is what ends the
+// stream when the session is preempted or released.
+func RegisterProxiedStreamConn(ctx context.Context, conn net.Conn) func() {
+	ref := presenceSessionFromContext(ctx)
+	if ref == nil {
+		return nil
+	}
+	return presenceManagerInstance.attachStream(ref, func(string) {
+		_ = conn.Close()
+	})
+}
+
 // StreamReadOnly reports whether the stream request belongs to a read-only
 // session. The scrcpy and screen-frames websockets are bidirectional, so the
 // device layer must drop input messages from observers instead of relying on the
 // frontend to disable controls.
 func StreamReadOnly(ctx context.Context) bool {
+	if cluster.PresenceReadOnly(ctx) {
+		return true
+	}
 	ref := presenceSessionFromContext(ctx)
 	if ref == nil {
 		return false
@@ -922,6 +942,18 @@ func isPresenceEndpoint(c echo.Context) bool {
 	return strings.HasSuffix(c.Request().URL.Path, "/presence")
 }
 
+// isClusterPeerRequest reports whether an upstream master forwarded the request
+// over the authenticated cluster tunnel. The master enforces device presence for
+// its own users, so the slave must not apply a second check: it sees only the
+// master's transport (no caller cookie) and would treat every master user as a
+// different, read-only identity.
+//
+// Only the tunnel marker is trusted. A plain HTTP header cannot be authenticated
+// on a direct-mode slave, and reverse proxies commonly forward client headers.
+func isClusterPeerRequest(c echo.Context) bool {
+	return cluster.IsTunnelRequest(c.Request().Context())
+}
+
 // isPassiveRequest reports device requests that must not claim a device by
 // themselves, such as editing metadata from the device list. They still refresh
 // an existing session.
@@ -947,6 +979,16 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				return next(c)
 			}
 			if c.Request().Method == http.MethodOptions {
+				return next(c)
+			}
+			// The tunnel marker and the forwarded mode are independent of local
+			// presence: a slave with presence disabled still has to keep an
+			// upstream master's observers read-only.
+			if isClusterPeerRequest(c) {
+				if cluster.ProxiedReadOnly(c.Request()) {
+					ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
+					c.SetRequest(c.Request().WithContext(ctx))
+				}
 				return next(c)
 			}
 			cfg := getAccessConfig().Presence
@@ -998,6 +1040,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 					c.Set(presenceCtxKey, ref)
 					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					ctx = cluster.WithPresenceReadOnly(ctx, true)
 					c.SetRequest(c.Request().WithContext(ctx))
 					return next(c)
 				}
@@ -1009,6 +1052,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 					c.Set(presenceCtxKey, ref)
 					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+					ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
 					c.SetRequest(c.Request().WithContext(ctx))
 				}
 				return next(c)
@@ -1031,6 +1075,8 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
 			c.Set(presenceCtxKey, ref)
 			ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
+			mode, _ = manager.Mode(deviceID, identity.SessionID)
+			ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

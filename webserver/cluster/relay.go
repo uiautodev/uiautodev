@@ -458,13 +458,23 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 	if err != nil {
 		var responseErr *slaveResponseError
 		if errors.As(err, &responseErr) && responseErr.Status >= 400 && responseErr.Status < 500 {
-			m.relays.CloseDevice(deviceID)
-			return writeAPI(c, http.StatusNotFound, 404, "device not found", nil)
+			if responseErr.Status == http.StatusNotFound {
+				m.relays.CloseDevice(deviceID)
+				return writeAPI(c, http.StatusNotFound, 404, "device not found", nil)
+			}
+			// Surface the slave's real refusal (device busy, read-only, denied)
+			// instead of pretending the device does not exist.
+			message := responseErr.Message
+			if message == "" {
+				message = http.StatusText(responseErr.Status)
+			}
+			writeJSON(c.Response(), responseErr.Status, responseErr.Status, message, responseErr.Data)
+			return nil
 		}
 		return writeAPI(c, http.StatusBadGateway, 502, "failed to connect slave device: "+err.Error(), nil)
 	}
 	requesterIP := requestIP(c)
-	r, err := m.relays.GetOrCreate(deviceID, slaveID, localID, endpoint, requesterIP, isTunnelRequest(ctx))
+	r, err := m.relays.GetOrCreate(deviceID, slaveID, localID, endpoint, requesterIP, IsTunnelRequest(ctx))
 	if err != nil {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = m.slaveDisconnect(releaseCtx, slaveID, localID)
@@ -483,14 +493,17 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 	return writeAPI(c, http.StatusOK, 0, "ok", info)
 }
 
-func (m *Master) handleRemoteDisconnect(c echo.Context, slaveID, localID string) error {
+// releaseRemoteConnect best-effort releases the slave's whole-device adb
+// endpoint and the master's relay. The master's own DELETE /connect handler
+// still runs afterwards so the master-side presence sessions are removed too.
+func (m *Master) releaseRemoteConnect(slaveID, localID string) {
 	deviceID := GlobalDeviceID(slaveID, localID)
 	m.relays.CloseDevice(deviceID)
-	ctx := c.Request().Context()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	if err := m.slaveDisconnect(ctx, slaveID, localID); err != nil {
 		slog.Warn("cluster: failed to release slave connect endpoint", "device", deviceID, "error", err)
 	}
-	return writeAPI(c, http.StatusOK, 0, "ok", nil)
 }
 
 func (m *Master) slaveConnect(ctx context.Context, slaveID, localID string) (string, error) {

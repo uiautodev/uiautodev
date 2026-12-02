@@ -1,11 +1,15 @@
 package cluster
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -25,7 +29,9 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 			}
 			path := c.Request().URL.Path
 			switch {
-			case strings.HasSuffix(path, "/meta"):
+			case strings.HasSuffix(path, "/meta") || strings.HasSuffix(path, "/presence"):
+				// Occupancy and metadata are tracked by the master so its own
+				// presence sessions stay authoritative for remote devices.
 				return next(c)
 			case path == "/api/v1/devices/"+deviceID && c.Request().Method == http.MethodGet:
 				// Let the master's handler synthesize the response with the
@@ -36,7 +42,10 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 				case http.MethodGet:
 					return m.handleRemoteConnect(c, slaveID, localID)
 				case http.MethodDelete:
-					return m.handleRemoteDisconnect(c, slaveID, localID)
+					// Release the slave's endpoint, then run the master's
+					// handler so the master-side presence sessions go away too.
+					m.releaseRemoteConnect(slaveID, localID)
+					return next(c)
 				default:
 					return writeAPI(c, http.StatusMethodNotAllowed, 405, "method not allowed", nil)
 				}
@@ -47,10 +56,83 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 	}
 }
 
+func isMediaRequest(path string) bool {
+	return strings.HasPrefix(path, "/stream/") || strings.HasPrefix(path, "/proxy/devices/")
+}
+
+// proxiedStreamHook lets the web layer attach an outbound slave connection to
+// the caller's presence session. The reverse proxy owns the websocket, so the
+// device stream hook never sees it.
+var proxiedStreamHook struct {
+	mu sync.RWMutex
+	fn func(ctx context.Context, conn net.Conn) func()
+}
+
+// SetProxiedStreamHook installs the hook that tracks connections proxied to a
+// slave. Passing nil removes it.
+func SetProxiedStreamHook(fn func(ctx context.Context, conn net.Conn) func()) {
+	proxiedStreamHook.mu.Lock()
+	proxiedStreamHook.fn = fn
+	proxiedStreamHook.mu.Unlock()
+}
+
+func registerProxiedStream(ctx context.Context, conn net.Conn) func() {
+	proxiedStreamHook.mu.RLock()
+	fn := proxiedStreamHook.fn
+	proxiedStreamHook.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx, conn)
+}
+
+// trackedConn unregisters the presence stream when the transport closes the
+// tunnel connection.
+type trackedConn struct {
+	net.Conn
+	unregister func()
+	once       sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.unregister)
+	return err
+}
+
+// trackProxiedStream wraps a transport so every connection it opens for a media
+// stream is registered with the presence hook. Without this, preempting or
+// releasing a remote session would leave its already-open screen or terminal
+// websocket writable.
+func trackProxiedStream(transport http.RoundTripper) http.RoundTripper {
+	base, ok := transport.(*http.Transport)
+	if !ok {
+		return transport
+	}
+	dial := base.DialContext
+	if dial == nil {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dial = dialer.DialContext
+	}
+	clone := base.Clone()
+	clone.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		unregister := registerProxiedStream(ctx, conn)
+		if unregister == nil {
+			return conn, nil
+		}
+		return &trackedConn{Conn: conn, unregister: unregister}, nil
+	}
+	return clone
+}
+
 func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error {
 	kind := SessionControl
 	path := c.Request().URL.Path
-	if strings.HasPrefix(path, "/stream/") || strings.HasPrefix(path, "/proxy/devices/") {
+	if isMediaRequest(path) {
 		kind = SessionMedia
 	}
 	if !m.slaveOnline(slaveID) {
@@ -60,6 +142,9 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 
 	base, direct := m.slaveBaseURL(slaveID)
 	transport := m.proxyTransport(slaveID, kind, direct != nil, c.Request().Method, path)
+	if isMediaRequest(path) {
+		transport = trackProxiedStream(transport)
+	}
 	var target *url.URL
 	if direct != nil {
 		parsed, err := url.Parse(base)
@@ -84,6 +169,10 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			}
 			pr.Out.URL.Path = targetPath
 			pr.Out.URL.RawPath = ""
+			pr.Out.Header.Del(PresenceModeHeader)
+			if PresenceReadOnly(pr.In.Context()) {
+				pr.Out.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
+			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Real-IP")
@@ -100,18 +189,22 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			writeJSON(w, http.StatusBadGateway, 502, "slave request failed: "+err.Error())
+			writeJSON(w, http.StatusBadGateway, 502, "slave request failed: "+err.Error(), nil)
 		},
 	}
 	proxy.ServeHTTP(c.Response(), c.Request())
 	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status, code int, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+func writeJSON(w http.ResponseWriter, status, code int, message string, data json.RawMessage) {
+	payload := map[string]any{
 		"code":    code,
 		"message": message,
-	})
+	}
+	if len(data) != 0 {
+		payload["data"] = data
+	}
+	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
 }

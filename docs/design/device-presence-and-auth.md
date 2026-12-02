@@ -362,7 +362,7 @@ else:                 now - LastSeen > idle 才回收
 - `presence.enabled=true`：缓存 key 从 deviceID 改为「身份 ID + deviceID」。同一身份重入复用原端口；换一个身份取同一台设备时先释放该设备其它身份的缓存并关闭旧端口，再分配新端口，避免上一个人干扰下一个人。
 - 某身份离开但设备仍被其他身份的观察者占用时，`PresenceManager` 按「设备 + 身份」记录宽限；到期后只调用 `deviceCacheManager.ReleaseOwner(deviceID, identityID)` 关闭该身份的端口，另一个身份仍可继续使用。空闲超时删除某身份的最后一个会话时同样只释放该身份的端口。
 - 抢占不走宽限：被驱逐身份的会话被移除后立即调用 `ReleaseOwner` 关闭其转发端口，因为它已经失去控制权；10 秒宽限只服务于显式离开时的浏览器刷新。
-- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。`ReleaseOwner` 对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。slave 侧能否按身份隔离仍受 master 转发请求身份的限制。
+- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。`ReleaseOwner` 对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。远端设备的占用只记录在 master：`PUT/DELETE .../presence` 与 `GET/DELETE .../connect` 在 `DeviceRouteMiddleware` 里被拦截，不会把 master 的会话写到 slave。经鉴权隧道转发的请求在 slave 上跳过 presence（master 已按真实用户判定），转发双向流时额外带 `X-Uiautodev-Presence-Mode: readonly` 让 slave 继续丢弃观察者的输入；slave 的 4xx 原样透传，只有 404 才映射成 `device not found`。direct 模式没有可鉴权的转发通道，因此不信任标记，仍执行自身检查。
 - 缓存的查表/新建、`AcquireDeviceConnect` 和 `ReleaseDeviceConnect` 由同一 deviceID 的 `deviceLocks` 互斥锁串行化，防止换人时的关闭动作与对方进行中的 `/connect` 并发操作 adbkit 字段；`AndroidDevice` 的 adbkit 字段另有互斥锁。锁带引用计数，最后一个使用者退出后从 map 删除，随机 device_id 不会累积锁条目。
 - `presence.enabled=false`：保持现有一小时行为和按 deviceID 的缓存，接口不做任何拦截。
 - 顺手修复 `deviceCacheItem.deadline` 无锁读写的竞态。

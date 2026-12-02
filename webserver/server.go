@@ -531,6 +531,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.Use(mcpTokenGateMiddleware())
 	device.SetStreamConnHook(RegisterStreamConn)
 	device.SetStreamReadOnlyHook(StreamReadOnly)
+	cluster.SetProxiedStreamHook(RegisterProxiedStreamConn)
 	e.Use(presenceMiddleware(presenceManagerInstance))
 
 	// Routes

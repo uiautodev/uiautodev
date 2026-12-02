@@ -202,6 +202,16 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET | `/api/v1/devices/:id/connect` | 取 adb 地址（占用期间同一身份不变） |
 | DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
 
+### 集群中的远端设备
+
+远端设备（ID 形如 `r-<slave>-<local>`）的占用由 master 负责，slave 只执行 API：
+
+- `PUT/DELETE .../presence`、`GET/DELETE .../connect` 命中远端设备时，占用会话始终记录在 master 上，不再转发给 slave。因此 `DELETE .../presence` 会立即释放 master 侧会话，不会像以前那样被转发到 slave 而让占用一直悬挂到 `idle_timeout`。
+- slave 只信任经过鉴权隧道的转发请求（push 模式），这类请求会跳过 slave 自身的占用检查；master 已经按真实用户判定过占用，否则 master 的内部请求在 slave 上只是另一个匿名身份，会把 `/connect` 判成 `device_busy`。
+- 为了让远端观察者仍然只读，master 会为转发请求带 `X-Uiautodev-Presence-Mode: readonly`，slave 的流处理器据此丢弃输入；控制者的流不受影响。
+- slave 返回的 4xx 会原样透传（例如 423 `device_busy` 带 Occupancy），只有真正的 404 才会变成 `device not found`，避免把占用冲突误报成"设备不存在"。
+- direct 模式的 slave 没有可鉴权的转发通道，因此不信任任何标记，仍会执行自身的占用检查。direct 部署建议在 slave 上关闭 `presence.enabled`，或接受 `/connect` 可能返回 423（现在会如实返回，而不是 404）。
+
 `GET /api/v1/access/config` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
 
 | HTTP | 场景 |

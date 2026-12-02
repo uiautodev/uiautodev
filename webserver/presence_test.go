@@ -410,7 +410,7 @@ func TestPresenceReleaseOwnerWithObserver(t *testing.T) {
 	}
 }
 
-func TestPresencePreemptionReleasesEvictedOwner(t *testing.T) {
+func TestPresencePreemptionReleasesEvictedOwnerImmediately(t *testing.T) {
 	dm := NewDeviceCacheManager()
 	aliceItem, aliceDevice := newTestCacheItem(t, "a-1", "anon:alice", time.Now().Add(time.Hour))
 	dm.cache.Store(deviceCacheKey("a-1", "anon:alice"), aliceItem)
@@ -431,13 +431,12 @@ func TestPresencePreemptionReleasesEvictedOwner(t *testing.T) {
 		t.Fatalf("bob takeover failed: %v", err)
 	}
 
-	manager.sweep(now.Add(9 * time.Second))
-	if aliceDevice.releases != 0 {
-		t.Fatalf("evicted owner released inside the grace period")
+	if aliceDevice.releases != 1 {
+		t.Fatalf("evicted owner's port must close immediately, got %d", aliceDevice.releases)
 	}
 	manager.sweep(now.Add(11 * time.Second))
 	if aliceDevice.releases != 1 {
-		t.Fatalf("evicted owner's port must close after the grace, got %d", aliceDevice.releases)
+		t.Fatalf("evicted owner's port must close only once, got %d", aliceDevice.releases)
 	}
 	if !manager.HasSessions("a-1", bob.Identity.ID) {
 		t.Fatalf("new controller session must survive")

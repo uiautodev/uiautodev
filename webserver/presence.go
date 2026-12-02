@@ -251,6 +251,7 @@ func (m *PresenceManager) Acquire(
 	now := m.now()
 
 	var kicks []func(string)
+	var ownerReleases []ownerRef
 
 	m.mu.Lock()
 	if !cfg.Enabled {
@@ -310,14 +311,14 @@ func (m *PresenceManager) Acquire(
 					kicks = append(kicks, kick)
 				}
 			}
-			// The preempted identity lost its device access; release its
-			// forwarding port after the same grace period as an explicit leave
-			// so it cannot keep operating the adb endpoint for eight hours.
+			// The preempted identity lost its device access immediately, so its
+			// forwarding port must close right away instead of waiting for the
+			// grace period that only protects browser reloads.
 			for identityID := range evictedIdentities {
 				if m.hasIdentitySessionsLocked(deviceID, identityID) {
 					continue
 				}
-				m.emptyOwners[ownerRef{DeviceID: deviceID, IdentityID: identityID}] = now
+				ownerReleases = append(ownerReleases, ownerRef{DeviceID: deviceID, IdentityID: identityID})
 			}
 		}
 	}
@@ -357,6 +358,14 @@ func (m *PresenceManager) Acquire(
 
 	for _, kick := range kicks {
 		kick("device taken over by " + identity.Name)
+	}
+	for _, ref := range ownerReleases {
+		if !m.claimOwnerRelease(ref) {
+			continue
+		}
+		if m.onOwnerIdle != nil {
+			m.onOwnerIdle(ref.DeviceID, ref.IdentityID)
+		}
 	}
 	return occ, nil
 }

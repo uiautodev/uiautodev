@@ -335,6 +335,55 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
 }
 
+// TestMCPLoginIdentityEnforcesPresence guards the regression where only token
+// requests carried an MCP identity: a login user used to bypass occupancy and
+// could control a device another identity was using.
+func TestMCPLoginIdentityEnforcesPresence(t *testing.T) {
+	isolateConfig(t)
+	const deviceID = "a-mcp-login-gate"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	e := echo.New()
+	// Stand-in for the login middleware, which only sets "username".
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Set("username", "alice")
+			return next(c)
+		}
+	})
+	e.Use(identityMiddleware())
+	e.Use(mcpIdentityMiddleware())
+	e.Any("/mcp/*", echo.WrapHandler(buildSSEServer(false)))
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+
+	mcpClient, err := client.NewStreamableHttpClient(srv.URL + "/mcp/http")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, mcpClient.Start(ctx))
+	_, err = mcpClient.Initialize(ctx, mcp.InitializeRequest{
+		Params: mcp.InitializeParams{
+			ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
+			ClientInfo:      mcp.Implementation{Name: "login-presence-test", Version: "1.0.0"},
+		},
+	})
+	require.NoError(t, err)
+
+	bob := testIdentity("anon:bob", "sess-bob")
+	_, perr := presenceManagerInstance.Acquire(deviceID, bob, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	tap := mcp.CallToolRequest{}
+	tap.Params.Name = "tap"
+	tap.Params.Arguments = map[string]any{argDeviceID: deviceID, "x": 1.0, "y": 2.0}
+	result, err := mcpClient.CallTool(ctx, tap)
+	require.NoError(t, err)
+	require.True(t, result.IsError, "a login MCP caller must not bypass device occupancy: %+v", result.Content)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"device_busy"`)
+}
+
 // TestMCPToolCallCarriesIdentity exercises the real streamable HTTP transport to
 // make sure the identity injected by the API token middleware reaches tool
 // handlers.

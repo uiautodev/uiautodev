@@ -119,7 +119,7 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 - 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。命中后身份为 `token:<id>`，显示名为 token 名称。
 - `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；即使会话先以只读观察者加入，后续控制请求也会升级并抢占。`user` token 永远不能抢占，只能使用空闲设备或只读观察。
 - 浏览器登录、可信代理身份保持原有策略：`preempt` 下带 `takeover=true` 才能抢占，`exclusive` 下不能抢占。
-- token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段。
+- token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改 `api_tokens` 后下一次请求即生效，无需重启。
 - `GET/POST /api/v1/tokens`、`DELETE /api/v1/tokens/:id` 受管理密码保护；创建时服务端生成 token，不接受客户端指定。
 
 ## MCP
@@ -132,7 +132,7 @@ MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
-MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。没有 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
+MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。配置了任意 API token 后，没有 token 的 MCP 请求必须带登录身份（`-auth` 或可信代理），否则返回 401；没有配置任何 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
 
 ## 接口与错误码
 

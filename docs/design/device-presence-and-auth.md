@@ -248,7 +248,7 @@ const (
 - `signout_url`：空、站内相对路径或 http(s) URL。
 - 枚举值必须在白名单内。
 - `require_identity=true` 且 `trusted_proxies` 为空时允许保存，但设置页显示警告（此时只有已登录用户能通过）。
-- `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录鉴权自行认证，否则合法 MCP 客户端会被提前 401。
+- `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录/可信代理身份自行认证，否则合法 MCP 客户端会被提前 401。配置了任意 API token 后，匿名 `/mcp/*` 返回 401（`/mcp/tools` 除外），保留旧 `mcp_token` 的门禁。
 
 ### 5.8 设置界面
 
@@ -618,3 +618,4 @@ type Notice struct {
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
 - 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 30 秒宽限期。
 - MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，其他设备工具在读/控制两类上自动申请会话，语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。
+- 所有 MCP 来源（token、登录、可信代理、匿名）都会把 `identityMiddleware` 解析出的身份写入工具处理器的 context，避免登录/匿名请求绕过占用与只读检查。

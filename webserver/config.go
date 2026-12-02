@@ -201,9 +201,14 @@ var (
 
 	// apiTokensCache mirrors the persisted token list so authenticating a
 	// request does not re-read and unmarshal config.json under configMu. It is
-	// invalidated by every config write and by SetConfigFile.
-	apiTokensCache      []APIToken
-	apiTokensCacheValid bool
+	// invalidated by every config write and by SetConfigFile, and revalidated
+	// against the file's mtime/size so hand edits take effect without a restart.
+	apiTokensCache        []APIToken
+	apiTokensCacheValid   bool
+	apiTokensCachePath    string
+	apiTokensCacheModTime time.Time
+	apiTokensCacheSize    int64
+	apiTokensCacheExists  bool
 )
 
 // invalidateAPITokenCacheLocked drops the token cache. Caller must hold
@@ -211,6 +216,10 @@ var (
 func invalidateAPITokenCacheLocked() {
 	apiTokensCache = nil
 	apiTokensCacheValid = false
+	apiTokensCachePath = ""
+	apiTokensCacheModTime = time.Time{}
+	apiTokensCacheSize = 0
+	apiTokensCacheExists = false
 }
 
 // SetConfigFile overrides the config file path (for tests). Passing an empty
@@ -563,17 +572,35 @@ func tokenNameExists(tokens []APIToken, name, excludeID string) bool {
 }
 
 // apiTokensLocked returns a copy of the configured tokens, reading config.json
-// only when the cache is cold. Caller must hold configMu.
+// only when the cache is cold or the file changed underneath it. Caller must
+// hold configMu.
 func apiTokensLocked() ([]APIToken, error) {
-	if apiTokensCacheValid {
-		return append([]APIToken(nil), apiTokensCache...), nil
+	path := resolveConfigPathLocked()
+	if apiTokensCacheValid && apiTokensCachePath == path {
+		info, statErr := os.Stat(path)
+		switch {
+		case statErr == nil && apiTokensCacheExists &&
+			info.ModTime().Equal(apiTokensCacheModTime) && info.Size() == apiTokensCacheSize:
+			return append([]APIToken(nil), apiTokensCache...), nil
+		case os.IsNotExist(statErr) && !apiTokensCacheExists:
+			return append([]APIToken(nil), apiTokensCache...), nil
+		}
 	}
+
 	cfg, err := loadConfigLocked()
 	if err != nil {
 		return nil, err
 	}
 	apiTokensCache = append([]APIToken(nil), cfg.APITokens...)
+	apiTokensCachePath = path
 	apiTokensCacheValid = true
+	if info, statErr := os.Stat(path); statErr == nil {
+		apiTokensCacheExists = true
+		apiTokensCacheModTime = info.ModTime()
+		apiTokensCacheSize = info.Size()
+	} else {
+		apiTokensCacheExists = false
+	}
 	return append([]APIToken(nil), apiTokensCache...), nil
 }
 

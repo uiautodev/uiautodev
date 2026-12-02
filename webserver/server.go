@@ -511,6 +511,11 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// Identity resolution runs after the optional JWT auth so it can reuse the
 	// username it sets, then presence auto-sessions device requests.
 	e.Use(identityMiddleware())
+	// Every MCP caller (token, login, proxy or anonymous) must reach the tool
+	// handlers with the resolved identity, and named tokens keep the old
+	// mcp_token gate on /mcp/*.
+	e.Use(mcpIdentityMiddleware())
+	e.Use(mcpTokenGateMiddleware())
 	device.SetStreamConnHook(RegisterStreamConn)
 	device.SetStreamReadOnlyHook(StreamReadOnly)
 	e.Use(presenceMiddleware(presenceManagerInstance))

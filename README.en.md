@@ -182,7 +182,7 @@ A token represents one user identity and can call MCP and other APIs.
 - Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
 - Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
 - `admin` tokens may preempt devices that are in use, regardless of `presence.conflict_policy`; `user` tokens may only use idle devices and can never preempt. A busy device can still be observed read-only when `allow_observers=true`.
-- Without a token: `-auth` keeps using login auth (JWT / Basic), otherwise the API and MCP stay open.
+- Without a token: once any API token is configured, MCP requests need a login identity (`-auth` JWT / Basic or a trusted proxy) and otherwise return 401 (`/mcp/tools` stays public); with no tokens configured, `-auth` keeps using login auth, otherwise the API and MCP stay open.
 - A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.
 - Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves user tokens unable to preempt. Changes take effect immediately, no restart needed.
 

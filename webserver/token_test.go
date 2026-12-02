@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -66,6 +67,34 @@ func TestCreateAPITokenValidation(t *testing.T) {
 
 	_, err = createAPIToken(strings.Repeat("x", maxAPITokenNameLen+1), TokenRoleUser)
 	assert.Error(t, err)
+}
+
+// TestAPITokenCacheSeesExternalConfigChange keeps the README promise that token
+// edits take effect immediately: writing config.json outside the API must
+// invalidate the authentication cache.
+func TestAPITokenCacheSeesExternalConfigChange(t *testing.T) {
+	path := useTempConfig(t)
+	_, err := createAPIToken("Alice", TokenRoleAdmin)
+	require.NoError(t, err)
+
+	tokens, err := getAPITokens()
+	require.NoError(t, err)
+	require.Len(t, tokens, 1)
+
+	external := `{"api_tokens":[{"id":"external","name":"External","role":"admin","token":"ua-external-token"}]}`
+	require.NoError(t, os.WriteFile(path, []byte(external), 0600))
+	future := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(path, future, future))
+
+	tokens, err = getAPITokens()
+	require.NoError(t, err)
+	require.Len(t, tokens, 1)
+	assert.Equal(t, "External", tokens[0].Name)
+
+	found, ok, err := findAPIToken("ua-external-token")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "external", found.ID)
 }
 
 func TestLegacyMCPTokenMigration(t *testing.T) {

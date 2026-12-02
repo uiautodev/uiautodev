@@ -176,7 +176,7 @@ Token 代表一个使用者身份，可用于调用 MCP 和其他 API。
 - 在 Web 设置页「Token」中创建：填写名称并选择 `admin` / `user` 角色，不需要时可以删除；token 由服务端生成（`ua-` 前缀），列表中可直接复制。
 - 调用 API 时使用 `Authorization: Bearer <token>`；MCP 客户端还可在 `/mcp/*` 地址后追加 `?token=<token>`（该 query 形式不接受用于其他 API）。
 - `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；`user` token 只能使用未被占用的设备，不能抢占，设备被占用时可以只读观察（若 `allow_observers=true`）。
-- 未携带 token 时：启用 `-auth` 则沿用登录鉴权（JWT / Basic），否则 API 与 MCP 保持开放。
+- 未携带 token 时：已配置任意 API token 的 MCP 请求需要登录身份（`-auth` 的 JWT / Basic 或可信代理），否则返回 401（`/mcp/tools` 仍公开）；没有配置任何 token 时，启用 `-auth` 则沿用登录鉴权，否则 API 与 MCP 保持开放。
 - 旧版本的 `config.json` 中的 `mcp_token` 会在启动时自动迁移为名为 `MCP` 的管理员 token，并清空旧字段。
 - token 以明文保存在 `config.json` 的 `api_tokens` 中；删除最后一个管理员 token 后普通 token 将无法再抢占设备。修改后立即生效，无需重启。
 

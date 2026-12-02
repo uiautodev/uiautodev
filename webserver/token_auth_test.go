@@ -196,6 +196,110 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	assert.Equal(t, AccessModeControl, mode)
 }
 
+func TestMCPIdentityMiddlewareCarriesEveryIdentitySource(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
+	_, err := setAccessConfig(cfg)
+	require.NoError(t, err)
+
+	e := echo.New()
+	// Stand-in for the login middleware, which only sets "username".
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if user := c.Request().Header.Get("X-Test-User"); user != "" {
+				c.Set("username", user)
+			}
+			return next(c)
+		}
+	})
+	e.Use(identityMiddleware())
+	e.Use(mcpIdentityMiddleware())
+	e.GET("/mcp/whoami", func(c echo.Context) error {
+		identity, ok := identityFrom(c)
+		if !ok {
+			return c.NoContent(http.StatusInternalServerError)
+		}
+		contextIdentity := mcpIdentityFromContext(c.Request().Context())
+		if contextIdentity == nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "missing MCP identity"})
+		}
+		return c.JSON(http.StatusOK, map[string]string{
+			"identity": identity.ID,
+			"context":  contextIdentity.ID,
+			"source":   string(identity.Source),
+		})
+	})
+
+	request := func(req *http.Request) map[string]string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		assert.Equal(t, body["identity"], body["context"], "MCP handlers must see the resolved identity")
+		return body
+	}
+
+	anonymous := request(httptest.NewRequest(http.MethodGet, "/mcp/whoami", nil))
+	assert.Equal(t, string(AuthSourceAnonymous), anonymous["source"])
+
+	login := httptest.NewRequest(http.MethodGet, "/mcp/whoami", nil)
+	login.Header.Set("X-Test-User", "alice")
+	assert.Equal(t, "login:alice", request(login)["identity"])
+
+	proxy := httptest.NewRequest(http.MethodGet, "/mcp/whoami", nil)
+	proxy.RemoteAddr = "127.0.0.1:1234"
+	proxy.Header.Set("X-Forwarded-User", "bob")
+	assert.Equal(t, "proxy:bob", request(proxy)["identity"])
+}
+
+func TestMCPTokenGateRequiresAuthWhenTokensConfigured(t *testing.T) {
+	useTempConfig(t)
+	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
+	// Stand-in for the login middleware.
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if user := c.Request().Header.Get("X-Test-User"); user != "" {
+				c.Set("username", user)
+			}
+			return next(c)
+		}
+	})
+	e.Use(identityMiddleware())
+	e.Use(mcpIdentityMiddleware())
+	e.Use(mcpTokenGateMiddleware())
+	e.Any("/mcp/http", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	e.GET("/mcp/tools", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+
+	do := func(req *http.Request) int {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// No tokens configured: an open deployment stays open.
+	assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodPost, "/mcp/http", nil)))
+
+	token, err := createAPIToken("gate", TokenRoleAdmin)
+	require.NoError(t, err)
+
+	// Once tokens exist, anonymous MCP is rejected even without -auth, while
+	// tool metadata stays public.
+	assert.Equal(t, http.StatusUnauthorized, do(httptest.NewRequest(http.MethodPost, "/mcp/http", nil)))
+	assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodGet, "/mcp/tools", nil)))
+
+	withToken := httptest.NewRequest(http.MethodPost, "/mcp/http", nil)
+	withToken.Header.Set("Authorization", "Bearer "+token.Token)
+	assert.Equal(t, http.StatusOK, do(withToken))
+
+	login := httptest.NewRequest(http.MethodPost, "/mcp/http", nil)
+	login.Header.Set("X-Test-User", "alice")
+	assert.Equal(t, http.StatusOK, do(login), "a logged-in user must not need an API token")
+}
+
 func TestAPITokenAuthConfigError(t *testing.T) {
 	path := useTempConfig(t)
 	require.NoError(t, os.WriteFile(path, []byte("{not-json"), 0600))

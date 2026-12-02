@@ -3,7 +3,11 @@
 # 下载打包所需的 adb / ios / hdc 压缩包并解压到 ./binaries/<target>。
 #
 # 用法:
-#   scripts/download-binaries.sh [darwin|windows|all]
+#   scripts/download-binaries.sh [darwin|windows|all] [--force]
+#
+# 每个 target 解压成功后会写一个 .stamp（记录 adb/ios/hdc 版本）。下次运行时如果
+# .stamp 与当前版本一致且所需文件齐全，就跳过下载；加 --force 或设置
+# FORCE_BINARIES=1 强制重新下载。
 #
 # 归档统一放在 https://dl.uiauto.dev/binaries 下，按辅助程序和版本分目录：
 #   adb/<version>/adb-<platform>.zip
@@ -51,7 +55,35 @@ fetch_zip() {
     rm -f "$archive"
 }
 
+# Version fingerprint written next to the extracted files, so an unchanged
+# version directory can be reused on the next run instead of re-downloading.
+expected_stamp() {
+    echo "adb=$ADB_VERSION ios=$IOS_VERSION hdc=$HDC_VERSION"
+}
+
+up_to_date() {
+    local target="$1"
+    shift
+    local stamp="$DEST/$target/.stamp"
+    local file
+    [ -f "$stamp" ] || return 1
+    [ "$(cat "$stamp")" = "$(expected_stamp)" ] || return 1
+    for file in "$@"; do
+        [ -s "$DEST/$target/$file" ] || return 1
+    done
+    return 0
+}
+
+write_stamp() {
+    expected_stamp > "$DEST/$1/.stamp"
+}
+
 download_darwin() {
+    if [ "$FORCE" != 1 ] && up_to_date darwin adb ios hdc libusb_shared.dylib; then
+        echo "darwin binaries up to date ($(expected_stamp)), skipping download"
+        return 0
+    fi
+
     fetch_zip "adb/$ADB_VERSION/adb-darwin.zip" darwin
     fetch_zip "ios/$IOS_VERSION/ios-darwin.zip" darwin
     fetch_zip "hdc/$HDC_VERSION/hdc-darwin-arm64.zip" darwin-arm64
@@ -65,15 +97,30 @@ download_darwin() {
         -output "$DEST/darwin/libusb_shared.dylib"
     chmod +x "$DEST/darwin/adb" "$DEST/darwin/ios" "$DEST/darwin/hdc"
     rm -rf "$DEST/darwin-arm64" "$DEST/darwin-amd64"
+    write_stamp darwin
 }
 
 download_windows() {
+    if [ "$FORCE" != 1 ] && up_to_date windows adb.exe AdbWinApi.dll AdbWinUsbApi.dll hdc.exe ios.exe libusb_shared.dll; then
+        echo "windows binaries up to date ($(expected_stamp)), skipping download"
+        return 0
+    fi
+
     fetch_zip "adb/$ADB_VERSION/adb-windows-amd64.zip" windows
     fetch_zip "ios/$IOS_VERSION/ios-windows-amd64.zip" windows
     fetch_zip "hdc/$HDC_VERSION/hdc-windows-amd64.zip" windows
+    write_stamp windows
 }
 
-target="${1:-}"
+target=""
+FORCE="${FORCE_BINARIES:-0}"
+for arg in "$@"; do
+    case "$arg" in
+        -f|--force) FORCE=1 ;;
+        darwin|windows|all) target="$arg" ;;
+        *) usage ;;
+    esac
+done
 if [ -z "$target" ]; then
     case "$(uname -s)" in
         Darwin) target=darwin ;;

@@ -90,7 +90,9 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 上传产物由 `cmd/release upload` 完成（AWS SDK，S3 兼容）：`./upload.sh` 上传，凭据优先读
 `S3_*` / `R2_*` 环境变量，没有时从 `~/.config/rclone/rclone.conf` 的 `r2` remote 读取，所以本机不需要装 rclone。
 构建所需的 `binaries/` 用 `scripts/download-binaries.sh all` 拉取（本地构建会自动调用，CI 同样使用该脚本），
-从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。
+从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。脚本会在 `binaries/<target>/.stamp` 里记录
+adb/ios/hdc 的版本号，版本没变且文件齐全时直接复用、不重复下载；需要强制重新拉取时加 `--force`
+（或 `FORCE_BINARIES=1`），本地打包想完全跳过这一步可以 `SKIP_BINARIES=1 ./build.sh`。
 
 `r2:uiautodev/binaries/` 按辅助程序和版本分目录，每个平台一个压缩包，供桌面端打包和服务端按需下载：
 

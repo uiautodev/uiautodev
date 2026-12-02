@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/utils"
@@ -54,6 +55,9 @@ func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 type AndroidDevice struct {
 	serial string
 
+	// adbkitMu guards the forwarding server fields: the cache may release and
+	// re-acquire the same device from different goroutines.
+	adbkitMu     sync.Mutex
 	adbkitServer *tcpusb.Server
 	adbkitPort   int // Track the port used for adbkit
 }
@@ -614,9 +618,17 @@ func androidKeyName(keyName KeyName) (string, bool) {
 }
 
 func (d *AndroidDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
+	d.adbkitMu.Lock()
+	defer d.adbkitMu.Unlock()
+	return d.acquireDeviceConnectLocked()
+}
+
+// acquireDeviceConnectLocked starts the tcpusb bridge once per device. Caller
+// holds adbkitMu so a concurrent release cannot close the new port.
+func (d *AndroidDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error) {
 	if d.adbkitServer != nil {
 		slog.Debug("adbkit server already running", "serial", d.serial)
-		return d.genDeviceConnectInfo(), nil
+		return d.genDeviceConnectInfoLocked(), nil
 	}
 
 	// Get a free port for the adbkit server
@@ -634,10 +646,11 @@ func (d *AndroidDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	}
 	d.adbkitServer = server
 	d.adbkitPort = port
-	return d.genDeviceConnectInfo(), nil
+	return d.genDeviceConnectInfoLocked(), nil
 }
 
-func (d *AndroidDevice) genDeviceConnectInfo() *DeviceConnectInfo {
+// genDeviceConnectInfoLocked reads the port. Caller holds adbkitMu.
+func (d *AndroidDevice) genDeviceConnectInfoLocked() *DeviceConnectInfo {
 	return &DeviceConnectInfo{
 		Type:      "tcp",
 		Transport: "adb",
@@ -646,6 +659,8 @@ func (d *AndroidDevice) genDeviceConnectInfo() *DeviceConnectInfo {
 }
 
 func (d *AndroidDevice) ReleaseDeviceConnect() error {
+	d.adbkitMu.Lock()
+	defer d.adbkitMu.Unlock()
 	if d.adbkitServer == nil {
 		slog.Debug("No adbkit server to close", "serial", d.serial)
 		return nil

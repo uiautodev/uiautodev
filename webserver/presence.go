@@ -361,14 +361,23 @@ func (m *PresenceManager) Touch(deviceID, sessionID string) {
 	}
 }
 
-// HasSessions reports whether a device still has at least one presence session.
-// The device cache uses it to keep a forwarding port alive while the device is
-// occupied, even past the fallback cache timeout.
-func (m *PresenceManager) HasSessions(deviceID string) bool {
+// HasSessions reports whether an identity still has a presence session on the
+// device. The device cache uses it to keep that identity's forwarding port
+// alive while it is occupied, even past the fallback cache timeout; another
+// identity observing the device must not extend a released user's port.
+func (m *PresenceManager) HasSessions(deviceID, identityID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	device := m.devices[deviceID]
-	return device != nil && len(device.sessions) > 0
+	if device == nil {
+		return false
+	}
+	for _, session := range device.sessions {
+		if session.Identity.ID == identityID {
+			return true
+		}
+	}
+	return false
 }
 
 // Release removes one session and closes its streams. When the last session

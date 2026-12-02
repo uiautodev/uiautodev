@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -199,15 +200,15 @@ func deviceCacheOwner(c echo.Context) string {
 
 func deviceConnectHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	dev, err := deviceManagerInstance.GetDevice(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
+	connectInfo, err := deviceManagerInstance.AcquireConnect(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
 	if err != nil {
-		return c.JSONPretty(http.StatusBadRequest, APIResponse{
-			Code:    400,
-			Message: "invalid device: " + err.Error(),
-		}, "  ")
-	}
-	connectInfo, err := dev.AcquireDeviceConnect()
-	if err != nil {
+		var lookup *deviceLookupError
+		if errors.As(err, &lookup) {
+			return c.JSONPretty(http.StatusBadRequest, APIResponse{
+				Code:    400,
+				Message: "invalid device: " + err.Error(),
+			}, "  ")
+		}
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
 			Code:    500,
 			Message: "failed to connect device: " + err.Error(),

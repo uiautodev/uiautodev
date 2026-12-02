@@ -16,6 +16,10 @@ type deviceCacheItem struct {
 	deadline time.Time
 	timeout  time.Duration
 	deviceID string
+	// owner is the identity the forwarding port belongs to. Cleanup uses it to
+	// renew only the entry of an identity that still holds a presence session,
+	// so a released identity's tunnel is not kept alive by someone else.
+	owner string
 }
 
 func (item *deviceCacheItem) touch(now time.Time) {
@@ -32,9 +36,13 @@ func (item *deviceCacheItem) expired(now time.Time) bool {
 
 type deviceCacheManager struct {
 	cache sync.Map
-	// hasSessions reports whether presence still holds a session on the device.
-	// A nil hook means "not occupied"; tests replace it with a fake.
-	hasSessions func(deviceID string) bool
+	// deviceLocks serializes connect acquisition with cache release per device.
+	// Another identity may close the port from the request path, and that must
+	// not overlap the acquire the current user is performing.
+	deviceLocks sync.Map // deviceID -> *sync.Mutex
+	// hasSessions reports whether an identity still holds a presence session on
+	// the device. A nil hook means "not occupied"; tests replace it with a fake.
+	hasSessions func(deviceID, identityID string) bool
 }
 
 // NewDeviceCacheManager returns an empty cache. The process-wide instance wires
@@ -43,6 +51,16 @@ type deviceCacheManager struct {
 // manager without a goroutine.
 func NewDeviceCacheManager() *deviceCacheManager {
 	return &deviceCacheManager{}
+}
+
+// lockDevice serializes cache operations of one device and returns the unlock
+// function. Creating a device can block (a network serial runs `adb connect`),
+// so the lock is per device instead of process wide.
+func (dm *deviceCacheManager) lockDevice(deviceID string) func() {
+	actual, _ := dm.deviceLocks.LoadOrStore(deviceID, &sync.Mutex{})
+	mu := actual.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // deviceCacheKey scopes a cached forwarding port to the caller identity when
@@ -56,7 +74,37 @@ func deviceCacheKey(deviceID, owner string) string {
 	return owner + "\x00" + deviceID
 }
 
+// deviceLookupError marks a failure to create the device, as opposed to a
+// failure to open its forwarding port, so the connect handler keeps its
+// original 400/500 split.
+type deviceLookupError struct{ err error }
+
+func (e *deviceLookupError) Error() string { return e.err.Error() }
+func (e *deviceLookupError) Unwrap() error { return e.err }
+
+// AcquireConnect returns the forwarding endpoint of the device for the caller.
+// The cache lookup and AcquireDeviceConnect run under the device lock, so a new
+// identity can never close this port between the lookup and the acquire.
+func (dm *deviceCacheManager) AcquireConnect(deviceId, owner string, timeout time.Duration) (*device.DeviceConnectInfo, error) {
+	unlock := dm.lockDevice(deviceId)
+	defer unlock()
+	dev, err := dm.getDeviceLocked(deviceId, owner, timeout)
+	if err != nil {
+		return nil, &deviceLookupError{err: err}
+	}
+	return dev.AcquireDeviceConnect()
+}
+
+// GetDevice returns the cached device without acquiring its forwarding port.
 func (dm *deviceCacheManager) GetDevice(deviceId, owner string, timeout time.Duration) (*device.DeviceWrapper, error) {
+	unlock := dm.lockDevice(deviceId)
+	defer unlock()
+	return dm.getDeviceLocked(deviceId, owner, timeout)
+}
+
+// getDeviceLocked implements the cache lookup and eviction. Caller holds the
+// device lock.
+func (dm *deviceCacheManager) getDeviceLocked(deviceId, owner string, timeout time.Duration) (*device.DeviceWrapper, error) {
 	key := deviceCacheKey(deviceId, owner)
 	if actual, ok := dm.cache.Load(key); ok {
 		item := actual.(*deviceCacheItem)
@@ -67,7 +115,7 @@ func (dm *deviceCacheManager) GetDevice(deviceId, owner string, timeout time.Dur
 	// Another identity still has this device cached: release its forwarding
 	// port before opening a new one, so a new user never gets the previous
 	// user's port.
-	dm.releaseOwners(deviceId, key)
+	dm.releaseOwnersLocked(deviceId, key)
 
 	dev, err := device.NewDevice(deviceId)
 	if err != nil {
@@ -79,6 +127,7 @@ func (dm *deviceCacheManager) GetDevice(deviceId, owner string, timeout time.Dur
 		deadline: now.Add(timeout),
 		timeout:  timeout,
 		deviceID: deviceId,
+		owner:    owner,
 	}
 	actual, loaded := dm.cache.LoadOrStore(key, newItem)
 	if loaded {
@@ -90,12 +139,15 @@ func (dm *deviceCacheManager) GetDevice(deviceId, owner string, timeout time.Dur
 }
 
 func (dm *deviceCacheManager) ReleaseDevice(deviceId string) {
-	dm.releaseOwners(deviceId, "")
+	unlock := dm.lockDevice(deviceId)
+	defer unlock()
+	dm.releaseOwnersLocked(deviceId, "")
 }
 
-// releaseOwners closes every cached forwarding port of a device except the one
-// stored under keepKey (empty means all of them).
-func (dm *deviceCacheManager) releaseOwners(deviceId, keepKey string) {
+// releaseOwnersLocked closes every cached forwarding port of a device except
+// the one stored under keepKey (empty means all of them). Caller holds the
+// device lock.
+func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string) {
 	dm.cache.Range(func(key, value any) bool {
 		cacheKey := key.(string)
 		if cacheKey == keepKey {
@@ -126,14 +178,23 @@ func (dm *deviceCacheManager) cleanupExpiredDevices() {
 		if !item.expired(now) {
 			return true
 		}
+		unlock := dm.lockDevice(item.deviceID)
+		defer unlock()
+		// A request may have touched the entry while this sweep waited for the
+		// device lock; do not close a port that was just re-acquired.
+		if !item.expired(now) {
+			return true
+		}
 		// The 8 hour fallback must not close the port of a device that is still
-		// occupied: GET /connect has to keep returning the same endpoint until
-		// the presence session ends.
-		if occupied != nil && occupied(item.deviceID) {
+		// occupied by this identity: GET /connect has to keep returning the same
+		// endpoint until that presence session ends. Renewing by device would
+		// keep a released user's tunnel alive just because someone else observes
+		// the device.
+		if occupied != nil && occupied(item.deviceID, item.owner) {
 			item.touch(now)
 			return true
 		}
-		slog.Info("releasing expired device", "device_id", item.deviceID)
+		slog.Info("releasing expired device", "device_id", item.deviceID, "owner", item.owner)
 		if dm.cache.CompareAndDelete(cacheKey, item) {
 			item.device.ReleaseDeviceConnect()
 		}
@@ -154,8 +215,8 @@ func deviceCacheTimeout() time.Duration {
 var deviceManagerInstance = NewDeviceCacheManager()
 
 func init() {
-	deviceManagerInstance.hasSessions = func(deviceID string) bool {
-		return presenceManagerInstance.HasSessions(deviceID)
+	deviceManagerInstance.hasSessions = func(deviceID, identityID string) bool {
+		return presenceManagerInstance.HasSessions(deviceID, identityID)
 	}
 	go func() {
 		ticker := time.NewTicker(1 * time.Second)

@@ -320,7 +320,7 @@ func TestPresenceReleaseGrace(t *testing.T) {
 func TestPresenceHasSessions(t *testing.T) {
 	manager := newTestPresenceManager(t)
 
-	if manager.HasSessions("a-1") {
+	if manager.HasSessions("a-1", "anon:alice") {
 		t.Fatalf("unknown device must not report sessions")
 	}
 
@@ -328,12 +328,15 @@ func TestPresenceHasSessions(t *testing.T) {
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("acquire failed: %v", err)
 	}
-	if !manager.HasSessions("a-1") {
-		t.Fatalf("an occupied device must report a session")
+	if !manager.HasSessions("a-1", "anon:alice") {
+		t.Fatalf("an occupied device must report its session")
+	}
+	if manager.HasSessions("a-1", "anon:bob") {
+		t.Fatalf("another identity must not match alice's session")
 	}
 
 	manager.Release("a-1", alice.SessionID)
-	if manager.HasSessions("a-1") {
+	if manager.HasSessions("a-1", "anon:alice") {
 		t.Fatalf("the grace period is not a session")
 	}
 }

@@ -83,7 +83,7 @@
 - 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；释放会同时关闭该会话的 WebSocket 流。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
-- 设备仍被占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变。
+- 设备仍被该身份的会话占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变；另一个身份（例如观察者）的会话不会延长已释放身份的端口。
 - `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
 - `/api/v1/devices/:id/meta` 属于被动请求：只续期已有会话，不会因为修改备注而占用设备。
 
@@ -105,6 +105,7 @@
 CI 里用「显式占用 + 定时续期 + 显式释放」三个已有接口即可，不需要新增端点。所有请求带同一个 `Authorization: Bearer <token>`，服务端会把它哈希成稳定的会话身份，这样每次请求都落在同一个占用会话上。
 
 ```bash
+set -euo pipefail
 BASE=https://uiautodev.example.com
 DEVICE=a-1234567890
 TOKEN=your-ci-token
@@ -119,17 +120,22 @@ curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
 curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
   -H "Authorization: Bearer $TOKEN"
 
-# 3. 自动化任务运行期间与测试命令并行执行，每 5 分钟续期一次
-while sleep 300; do
-  curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
-    -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' \
-    -d '{"mode":"control"}' >/dev/null || break
-done
+# 3. 后台续期；trap 保证脚本成功、失败或被取消时都会释放设备
+( while sleep 300; do
+    curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
+      -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' \
+      -d '{"mode":"control"}' >/dev/null || exit 1
+  done ) &
+RENEW_PID=$!
+trap 'kill "$RENEW_PID" 2>/dev/null || true
+      wait "$RENEW_PID" 2>/dev/null || true
+      curl -fsS -X DELETE "$BASE/api/v1/devices/$DEVICE/presence" \
+        -H "Authorization: Bearer $TOKEN" >/dev/null || true' EXIT
 
-# 4. 用完释放；最后一个会话离开 10 秒后关闭转发端口
-curl -fsS -X DELETE "$BASE/api/v1/devices/$DEVICE/presence" \
-  -H "Authorization: Bearer $TOKEN"
+# 4. 在这里运行自动化任务；正常退出、报错或被取消时 trap 都会停止续期并释放。
+#    最后一个会话离开 10 秒后关闭转发端口。
+# your-ci-command
 ```
 
 注意事项：

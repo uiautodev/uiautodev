@@ -102,6 +102,12 @@ type devicePresence struct {
 	sessions map[string]*presenceSession
 }
 
+// ownerRef identifies the cached forwarding port of one identity on a device.
+type ownerRef struct {
+	DeviceID   string
+	IdentityID string
+}
+
 type evictionRecord struct {
 	DeviceID string
 	Reason   string
@@ -115,10 +121,16 @@ type PresenceManager struct {
 	mu         sync.Mutex
 	devices    map[string]*devicePresence
 	emptySince map[string]time.Time
-	evicted    map[string]evictionRecord
-	onIdle     func(deviceID string)
-	nextKickID int
-	now        func() time.Time
+	// emptyOwners tracks identities that left a device while other identities
+	// still hold sessions there, so only their forwarded port is released.
+	emptyOwners map[ownerRef]time.Time
+	evicted     map[string]evictionRecord
+	onIdle      func(deviceID string)
+	// onOwnerIdle releases one identity's cached port when that identity has no
+	// session left on the device but the device itself is still in use.
+	onOwnerIdle func(deviceID, identityID string)
+	nextKickID  int
+	now         func() time.Time
 
 	// beforeIdleRelease is a test seam that runs after the sweeper decided to
 	// release a device and before the idle claim is re-checked, so a concurrent
@@ -133,12 +145,13 @@ type PresenceManager struct {
 // lock) when a device becomes idle and its resource should be released.
 func NewPresenceManager(onIdle func(deviceID string)) *PresenceManager {
 	return &PresenceManager{
-		devices:    make(map[string]*devicePresence),
-		emptySince: make(map[string]time.Time),
-		evicted:    make(map[string]evictionRecord),
-		onIdle:     onIdle,
-		now:        time.Now,
-		stop:       make(chan struct{}),
+		devices:     make(map[string]*devicePresence),
+		emptySince:  make(map[string]time.Time),
+		emptyOwners: make(map[ownerRef]time.Time),
+		evicted:     make(map[string]evictionRecord),
+		onIdle:      onIdle,
+		now:         time.Now,
+		stop:        make(chan struct{}),
 	}
 }
 
@@ -324,6 +337,9 @@ func (m *PresenceManager) Acquire(
 	}
 	delete(m.evicted, identity.SessionID)
 	delete(m.emptySince, deviceID)
+	// Any new session means the identity is still using the device, so the
+	// cached port should survive until that session ends.
+	delete(m.emptyOwners, ownerRef{DeviceID: deviceID, IdentityID: identity.ID})
 
 	occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
 	m.mu.Unlock()
@@ -368,6 +384,12 @@ func (m *PresenceManager) Touch(deviceID, sessionID string) {
 func (m *PresenceManager) HasSessions(deviceID, identityID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.hasIdentitySessionsLocked(deviceID, identityID)
+}
+
+// hasIdentitySessionsLocked reports whether the identity still has a session
+// on the device. Caller must hold m.mu.
+func (m *PresenceManager) hasIdentitySessionsLocked(deviceID, identityID string) bool {
 	device := m.devices[deviceID]
 	if device == nil {
 		return false
@@ -404,6 +426,12 @@ func (m *PresenceManager) Release(deviceID, sessionID string) {
 		delete(m.devices, deviceID)
 		m.emptySince[deviceID] = now
 	}
+	// If the identity still has another session (another tab) the device stays
+	// its own; otherwise its port is released after the grace period even when
+	// an observer of another identity keeps the device entry alive.
+	if !m.hasIdentitySessionsLocked(deviceID, session.Identity.ID) {
+		m.emptyOwners[ownerRef{DeviceID: deviceID, IdentityID: session.Identity.ID}] = now
+	}
 	m.mu.Unlock()
 
 	// Without closing the streams a released session keeps its screen and input
@@ -429,6 +457,11 @@ func (m *PresenceManager) ReleaseDevice(deviceID string) {
 		delete(m.devices, deviceID)
 	}
 	delete(m.emptySince, deviceID)
+	for ref := range m.emptyOwners {
+		if ref.DeviceID == deviceID {
+			delete(m.emptyOwners, ref)
+		}
+	}
 	m.mu.Unlock()
 
 	for _, kick := range kicks {
@@ -571,10 +604,12 @@ func (m *PresenceManager) sweep(now time.Time) {
 
 	var kicks []func(string)
 	var releases []string
+	var ownerReleases []ownerRef
 
 	m.mu.Lock()
 	for deviceID, device := range m.devices {
 		idleReaped := false
+		idleIdentities := make(map[string]struct{})
 		for sessionID, session := range device.sessions {
 			// An open stream is activity: a session that keeps rendering must
 			// not be reaped just because it sends no HTTP requests.
@@ -584,6 +619,7 @@ func (m *PresenceManager) sweep(now time.Time) {
 			if now.Sub(session.LastSeen) > idle {
 				delete(device.sessions, sessionID)
 				idleReaped = true
+				idleIdentities[session.Identity.ID] = struct{}{}
 				for _, kick := range session.kicks {
 					kicks = append(kicks, kick)
 				}
@@ -591,11 +627,27 @@ func (m *PresenceManager) sweep(now time.Time) {
 		}
 		if len(device.sessions) == 0 {
 			delete(m.devices, deviceID)
+			for ref := range m.emptyOwners {
+				if ref.DeviceID == deviceID {
+					delete(m.emptyOwners, ref)
+				}
+			}
 			if idleReaped {
 				// Reaching the idle timeout releases the device immediately;
 				// only an explicit leave gets the grace period.
 				releases = append(releases, deviceID)
 			}
+			continue
+		}
+		// An identity whose last session was reaped must lose its port now,
+		// even though another identity still keeps the device in use.
+		for identityID := range idleIdentities {
+			if m.hasIdentitySessionsLocked(deviceID, identityID) {
+				continue
+			}
+			ref := ownerRef{DeviceID: deviceID, IdentityID: identityID}
+			delete(m.emptyOwners, ref)
+			ownerReleases = append(ownerReleases, ref)
 		}
 	}
 	for deviceID, since := range m.emptySince {
@@ -606,6 +658,16 @@ func (m *PresenceManager) sweep(now time.Time) {
 		if _, active := m.devices[deviceID]; !active {
 			releases = append(releases, deviceID)
 		}
+	}
+	for ref, since := range m.emptyOwners {
+		if now.Sub(since) < releaseGrace {
+			continue
+		}
+		delete(m.emptyOwners, ref)
+		if m.hasIdentitySessionsLocked(ref.DeviceID, ref.IdentityID) {
+			continue
+		}
+		ownerReleases = append(ownerReleases, ref)
 	}
 	for sessionID, record := range m.evicted {
 		if now.Sub(record.At) > evictionTTL {
@@ -631,6 +693,14 @@ func (m *PresenceManager) sweep(now time.Time) {
 			m.onIdle(deviceID)
 		}
 	}
+	for _, ref := range ownerReleases {
+		if !m.claimOwnerRelease(ref) {
+			continue
+		}
+		if m.onOwnerIdle != nil {
+			m.onOwnerIdle(ref.DeviceID, ref.IdentityID)
+		}
+	}
 }
 
 // claimIdleRelease re-checks under the lock that the device is still idle.
@@ -642,6 +712,15 @@ func (m *PresenceManager) claimIdleRelease(deviceID string) bool {
 	}
 	delete(m.emptySince, deviceID)
 	return true
+}
+
+// claimOwnerRelease re-checks that the identity did not rejoin before its
+// cached port is closed.
+func (m *PresenceManager) claimOwnerRelease(ref ownerRef) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.emptyOwners, ref)
+	return !m.hasIdentitySessionsLocked(ref.DeviceID, ref.IdentityID)
 }
 
 // presenceSessionRef identifies the session a request acts on.
@@ -1024,5 +1103,8 @@ var presenceManagerInstance = NewPresenceManager(func(deviceID string) {
 })
 
 func init() {
+	presenceManagerInstance.onOwnerIdle = func(deviceID, identityID string) {
+		deviceManagerInstance.ReleaseOwner(deviceID, identityID)
+	}
 	presenceManagerInstance.Start()
 }

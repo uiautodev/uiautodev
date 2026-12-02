@@ -273,6 +273,51 @@ func TestPresenceIdleSweepReleasesDevice(t *testing.T) {
 	}
 }
 
+func TestPresenceIdleSweepReleasesOnlyTimedOutOwner(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	var released []string
+	var owners []string
+	manager.onIdle = func(deviceID string) { released = append(released, deviceID) }
+	manager.onOwnerIdle = func(deviceID, identityID string) {
+		owners = append(owners, deviceID+"|"+identityID)
+	}
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	bob := testIdentity("anon:bob", "sess-b")
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("alice acquire failed: %v", err)
+	}
+
+	later := now.Add(2 * time.Minute)
+	manager.now = func() time.Time { return later }
+	if _, err := manager.Acquire("a-1", bob, AccessModeReadOnly, false, "ip", "ua"); err != nil {
+		t.Fatalf("bob observe failed: %v", err)
+	}
+	manager.sweep(later)
+
+	if len(released) != 0 {
+		t.Fatalf("observer keeps the device in use, got device releases %v", released)
+	}
+	if len(owners) != 1 || owners[0] != "a-1|anon:alice" {
+		t.Fatalf("expected only alice's port to be released, got %v", owners)
+	}
+	if !manager.HasSessions("a-1", bob.Identity.ID) {
+		t.Fatalf("observer session must survive the idle sweep")
+	}
+	if manager.HasSessions("a-1", alice.Identity.ID) {
+		t.Fatalf("timed out identity must lose its session")
+	}
+}
+
 func TestPresenceReleaseGrace(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	now := time.Now()
@@ -316,6 +361,80 @@ func TestPresenceReleaseGrace(t *testing.T) {
 	manager.sweep(releaseAt.Add(11 * time.Second))
 	if len(released) != 1 {
 		t.Fatalf("expected one release after grace, got %v", released)
+	}
+}
+
+// TestPresenceReleaseOwnerWithObserver covers a released user whose device is
+// still observed by someone else: only the released identity's cached port is
+// closed, and it is closed after the normal grace period instead of the eight
+// hour cache fallback.
+func TestPresenceReleaseOwnerWithObserver(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	aliceItem, aliceDevice := newTestCacheItem(t, "a-1", "anon:alice", time.Now().Add(time.Hour))
+	bobItem, bobDevice := newTestCacheItem(t, "a-1", "anon:bob", time.Now().Add(time.Hour))
+	dm.cache.Store(deviceCacheKey("a-1", "anon:alice"), aliceItem)
+	dm.cache.Store(deviceCacheKey("a-1", "anon:bob"), bobItem)
+
+	manager := newTestPresenceManager(t)
+	manager.onIdle = func(deviceID string) { dm.ReleaseDevice(deviceID) }
+	manager.onOwnerIdle = func(deviceID, identityID string) {
+		dm.ReleaseOwner(deviceID, identityID)
+	}
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	alice := testIdentity("anon:alice", "sess-a")
+	bob := testIdentity("anon:bob", "sess-b")
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("alice acquire failed: %v", err)
+	}
+	if _, err := manager.Acquire("a-1", bob, AccessModeReadOnly, false, "ip", "ua"); err != nil {
+		t.Fatalf("bob observe failed: %v", err)
+	}
+
+	manager.Release("a-1", alice.SessionID)
+	manager.sweep(now.Add(9 * time.Second))
+	if aliceDevice.releases != 0 || bobDevice.releases != 0 {
+		t.Fatalf("ports must stay open inside the grace period")
+	}
+
+	manager.sweep(now.Add(11 * time.Second))
+	if aliceDevice.releases != 1 {
+		t.Fatalf("released identity's port must close after the grace, got %d", aliceDevice.releases)
+	}
+	if bobDevice.releases != 0 {
+		t.Fatalf("observer's port must stay open, got %d", bobDevice.releases)
+	}
+	if !manager.HasSessions("a-1", bob.Identity.ID) {
+		t.Fatalf("observer session must survive the owner release")
+	}
+}
+
+func TestPresenceOwnerReleaseCancelledByRejoin(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	aliceItem, aliceDevice := newTestCacheItem(t, "a-1", "anon:alice", time.Now().Add(time.Hour))
+	dm.cache.Store(deviceCacheKey("a-1", "anon:alice"), aliceItem)
+
+	manager := newTestPresenceManager(t)
+	manager.onOwnerIdle = func(deviceID, identityID string) {
+		dm.ReleaseOwner(deviceID, identityID)
+	}
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	alice := testIdentity("anon:alice", "sess-a")
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("acquire failed: %v", err)
+	}
+	manager.Release("a-1", alice.SessionID)
+
+	manager.now = func() time.Time { return now.Add(5 * time.Second) }
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("re-acquire failed: %v", err)
+	}
+	manager.sweep(now.Add(11 * time.Second))
+	if aliceDevice.releases != 0 {
+		t.Fatalf("rejoining inside the grace must keep the port, got %d releases", aliceDevice.releases)
 	}
 }
 

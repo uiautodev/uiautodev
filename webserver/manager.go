@@ -34,12 +34,21 @@ func (item *deviceCacheItem) expired(now time.Time) bool {
 	return now.After(item.deadline)
 }
 
+// deviceLock is a reference-counted per-device mutex. The cache manager drops
+// the map entry once the last caller leaves so random device IDs from failed
+// /connect requests cannot grow the lock table without bound.
+type deviceLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type deviceCacheManager struct {
 	cache sync.Map
 	// deviceLocks serializes connect acquisition with cache release per device.
 	// Another identity may close the port from the request path, and that must
 	// not overlap the acquire the current user is performing.
-	deviceLocks sync.Map // deviceID -> *sync.Mutex
+	deviceLocksMu sync.Mutex
+	deviceLocks   map[string]*deviceLock
 	// hasSessions reports whether an identity still holds a presence session on
 	// the device. A nil hook means "not occupied"; tests replace it with a fake.
 	hasSessions func(deviceID, identityID string) bool
@@ -50,17 +59,35 @@ type deviceCacheManager struct {
 // variable (including the presence manager) is initialized; tests get a
 // manager without a goroutine.
 func NewDeviceCacheManager() *deviceCacheManager {
-	return &deviceCacheManager{}
+	return &deviceCacheManager{deviceLocks: make(map[string]*deviceLock)}
 }
 
 // lockDevice serializes cache operations of one device and returns the unlock
 // function. Creating a device can block (a network serial runs `adb connect`),
 // so the lock is per device instead of process wide.
 func (dm *deviceCacheManager) lockDevice(deviceID string) func() {
-	actual, _ := dm.deviceLocks.LoadOrStore(deviceID, &sync.Mutex{})
-	mu := actual.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	dm.deviceLocksMu.Lock()
+	if dm.deviceLocks == nil {
+		dm.deviceLocks = make(map[string]*deviceLock)
+	}
+	entry := dm.deviceLocks[deviceID]
+	if entry == nil {
+		entry = &deviceLock{}
+		dm.deviceLocks[deviceID] = entry
+	}
+	entry.refs++
+	dm.deviceLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		dm.deviceLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(dm.deviceLocks, deviceID)
+		}
+		dm.deviceLocksMu.Unlock()
+	}
 }
 
 // deviceCacheKey scopes a cached forwarding port to the caller identity when
@@ -142,6 +169,24 @@ func (dm *deviceCacheManager) ReleaseDevice(deviceId string) {
 	unlock := dm.lockDevice(deviceId)
 	defer unlock()
 	dm.releaseOwnersLocked(deviceId, "")
+}
+
+// ReleaseOwner closes the forwarding port cached for one identity only. It is
+// used when an identity leaves a device that another identity still observes:
+// the device itself stays, but the released user's port must not wait for the
+// eight hour fallback.
+func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
+	unlock := dm.lockDevice(deviceId)
+	defer unlock()
+	key := deviceCacheKey(deviceId, owner)
+	actual, ok := dm.cache.Load(key)
+	if !ok {
+		return
+	}
+	item := actual.(*deviceCacheItem)
+	if dm.cache.CompareAndDelete(key, item) {
+		item.device.ReleaseDeviceConnect()
+	}
 }
 
 // releaseOwnersLocked closes every cached forwarding port of a device except

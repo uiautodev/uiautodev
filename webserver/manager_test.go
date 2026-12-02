@@ -85,6 +85,47 @@ func TestDeviceCacheReleaseDeviceClosesEveryIdentity(t *testing.T) {
 	}
 }
 
+func TestDeviceCacheReleaseOwnerClosesOnlyThatIdentity(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	aliceItem, aliceDevice := newTestCacheItem(t, "d-test", "alice", time.Now().Add(time.Hour))
+	bobItem, bobDevice := newTestCacheItem(t, "d-test", "bob", time.Now().Add(time.Hour))
+	dm.cache.Store(deviceCacheKey("d-test", "alice"), aliceItem)
+	dm.cache.Store(deviceCacheKey("d-test", "bob"), bobItem)
+
+	dm.ReleaseOwner("d-test", "alice")
+
+	if aliceDevice.releases != 1 {
+		t.Fatalf("alice's port must close, got %d releases", aliceDevice.releases)
+	}
+	if bobDevice.releases != 0 {
+		t.Fatalf("bob's port must stay open, got %d releases", bobDevice.releases)
+	}
+	if _, ok := dm.cache.Load(deviceCacheKey("d-test", "alice")); ok {
+		t.Fatalf("alice's cache entry should be gone")
+	}
+	if _, ok := dm.cache.Load(deviceCacheKey("d-test", "bob")); !ok {
+		t.Fatalf("bob's cache entry must survive")
+	}
+}
+
+func TestDeviceCacheDropsDeviceLockEntries(t *testing.T) {
+	dm := NewDeviceCacheManager()
+
+	if _, err := dm.GetDevice("x-not-a-device", "alice", time.Hour); err == nil {
+		t.Fatalf("expected an invalid device ID to fail")
+	}
+	if _, err := dm.GetDevice("d-test", "alice", time.Hour); err != nil {
+		t.Fatalf("GetDevice failed: %v", err)
+	}
+
+	dm.deviceLocksMu.Lock()
+	entries := len(dm.deviceLocks)
+	dm.deviceLocksMu.Unlock()
+	if entries != 0 {
+		t.Fatalf("device locks must be dropped after use, got %d entries", entries)
+	}
+}
+
 func TestDeviceCacheCleanupKeepsOccupiedPort(t *testing.T) {
 	useTempConfig(t)
 	dm := NewDeviceCacheManager()
@@ -254,6 +295,22 @@ func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 	}
 	if len(devices) != 1 {
 		t.Fatalf("same token must reuse the cached device, created %d", len(devices))
+	}
+
+	// While alice still occupies the device, bob's /connect must be rejected by
+	// the presence middleware before the handler can evict alice's port.
+	bobReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
+	bobReq.Header.Set("Authorization", "Bearer token-bob")
+	bobRec := httptest.NewRecorder()
+	e.ServeHTTP(bobRec, bobReq)
+	if bobRec.Code != http.StatusLocked {
+		t.Fatalf("bob must be rejected with 423 while alice occupies the device, got %d %s", bobRec.Code, bobRec.Body.String())
+	}
+	if devices[0].released {
+		t.Fatalf("a rejected /connect must not close the occupant's port")
+	}
+	if len(devices) != 1 {
+		t.Fatalf("a rejected /connect must not create a device, got %d", len(devices))
 	}
 
 	// Releasing presence leaves the port in the 10s grace period. A different

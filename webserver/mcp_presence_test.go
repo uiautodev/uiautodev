@@ -189,8 +189,8 @@ func TestMCPAcquireDeviceTTL(t *testing.T) {
 	require.NotNil(t, occ.ExpiresAt)
 	assert.WithinDuration(t, before.Add(2*time.Hour), *occ.ExpiresAt, time.Minute)
 
-	// Invalid, non-positive and non-string ttl values are tool errors.
-	for _, raw := range []any{"soon", "-1h", 2} {
+	// Invalid, non-positive, above-cap and non-string ttl values are tool errors.
+	for _, raw := range []any{"soon", "-1h", "25h", 2} {
 		req.Params.Arguments = map[string]any{argDeviceID: deviceID, argTTL: raw}
 		_, err = mcpAcquireDeviceHandler(ctx, req)
 		require.Errorf(t, err, "ttl %v must be rejected", raw)

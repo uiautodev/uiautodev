@@ -219,7 +219,7 @@ func registerMCPPresenceTools(
 	deviceIDOption func() mcp.ToolOption,
 ) {
 	addTool(mcp.NewTool(toolAcquireDevice,
-		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens can preempt the current controller directly, while user tokens can never preempt. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\") sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl keeps the current lease."),
+		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens can preempt the current controller directly, while user tokens can never preempt. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\", capped at 24h) sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl keeps the current lease."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
 			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
@@ -229,7 +229,7 @@ func registerMCPPresenceTools(
 			mcp.Description("Take the device over from the current controller. Honored for admin tokens; user tokens can never preempt."),
 		),
 		mcp.WithString(argTTL,
-			mcp.Description("Explicit lease for this session, as a Go duration string such as \"2h\" or \"30m\". Inside the lease the session survives idle_timeout; after it expires the idle rule applies again. Omit to keep the current lease."),
+			mcp.Description("Explicit lease for this session, as a Go duration string such as \"2h\" or \"30m\". Inside the lease the session survives idle_timeout; after it expires the idle rule applies again. Capped at 24h. Omit to keep the current lease."),
 		),
 	), mcpAcquireDeviceHandler)
 

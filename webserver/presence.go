@@ -74,7 +74,9 @@ type Occupancy struct {
 	// ExpiresAt is when the caller's own session is due to be reaped: the
 	// later of its lease deadline and lastSeen + idle_timeout. It tells an
 	// API client when a lease has to be renewed. Omitted when the caller has
-	// no session on the device.
+	// no session on the device, or while that session has an open stream
+	// (the sweeper never reaps a streaming session, so the deadline would be
+	// misleading).
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -626,7 +628,9 @@ func (m *PresenceManager) occupancyLocked(
 	}
 	// The caller's own deadline is max(leaseUntil, lastSeen + idle): it is
 	// what the sweeper enforces and what a leased client must renew before.
-	if session := m.sessionLocked(deviceID, sessionID); session != nil {
+	// An open stream exempts the session from reaping regardless of this
+	// deadline, so reporting one would be a lie; omit it while streaming.
+	if session := m.sessionLocked(deviceID, sessionID); session != nil && session.streams == 0 {
 		expires := session.LastSeen.Add(cfg.IdleTimeout.Duration())
 		if session.LeaseUntil.After(expires) {
 			expires = session.LeaseUntil
@@ -1042,9 +1046,16 @@ type presencePutRequest struct {
 	TTL string `json:"ttl"`
 }
 
+// maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
+// to control a device (anonymous included) could pin it forever under the
+// exclusive policy, and a crashed CI process would never lose the device to the
+// idle sweeper. A day is long enough for real jobs; longer needs a manual
+// release or a new acquire after the lease ends.
+const maxLeaseTTL = 24 * time.Hour
+
 // parseLeaseTTL validates the ttl field of a presence request: empty means
 // "keep the current lease", any other value must parse as a positive Go
-// duration.
+// duration no longer than maxLeaseTTL.
 func parseLeaseTTL(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 0, nil
@@ -1055,6 +1066,9 @@ func parseLeaseTTL(raw string) (time.Duration, error) {
 	}
 	if ttl <= 0 {
 		return 0, fmt.Errorf("ttl must be a positive duration")
+	}
+	if ttl > maxLeaseTTL {
+		return 0, fmt.Errorf("ttl must not exceed %s", maxLeaseTTL)
 	}
 	return ttl, nil
 }
@@ -1163,7 +1177,16 @@ func presenceBatchPutHandler(c echo.Context) error {
 		}, "  ")
 	}
 	filter := deviceAccessFrom(c)
-	result := make(map[string]Occupancy, len(req.Devices))
+	// Validate every entry before acquiring anything: a rejected request must
+	// not leave the devices iterated before the bad entry acquired. Map
+	// iteration order would otherwise decide which devices stay occupied.
+	type batchEntry struct {
+		deviceID string
+		mode     DeviceAccessMode
+		takeover bool
+		ttl      time.Duration
+	}
+	entries := make([]batchEntry, 0, len(req.Devices))
 	for deviceID, entry := range req.Devices {
 		if !filter.Allowed(deviceID) {
 			continue
@@ -1179,12 +1202,16 @@ func presenceBatchPutHandler(c echo.Context) error {
 		if err != nil {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl for " + deviceID + ": " + err.Error()}, "  ")
 		}
-		occ, perr := presenceManagerInstance.acquire(deviceID, *identity, mode, entry.Takeover, clientIP(c), c.Request().UserAgent(), ttl)
+		entries = append(entries, batchEntry{deviceID: deviceID, mode: mode, takeover: entry.Takeover, ttl: ttl})
+	}
+	result := make(map[string]Occupancy, len(entries))
+	for _, entry := range entries {
+		occ, perr := presenceManagerInstance.acquire(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl)
 		if perr != nil {
-			result[deviceID] = perr.Occupancy
+			result[entry.deviceID] = perr.Occupancy
 			continue
 		}
-		result[deviceID] = occ
+		result[entry.deviceID] = occ
 	}
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,

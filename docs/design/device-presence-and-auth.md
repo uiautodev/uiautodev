@@ -320,7 +320,7 @@ type evictionRecord struct {
 1. 设备维度 HTTP 请求：`/api/v1/devices/:id/*`、`/stream/devices/:id/*`、`/proxy/devices/:id/*` 命中后刷新 `LastSeen`。
 2. 显式心跳：设备页每 30 秒 `PUT /api/v1/devices/:id/presence`；多设备页用批量 `PUT /api/v1/presence`，不用 N 个请求。
 3. WebSocket：流建立和断开时刷新 `LastSeen`；有流注册期间会话不参与空闲回收（持续出画面但没有任何 HTTP 请求也算活跃）。被抢占或 `DELETE .../presence` 释放时通过 `Kick` 主动关闭（关闭码 4001，reason 带原因）。
-4. 显式租约 `ttl`：`PUT .../presence` 请求体或 MCP `acquire_device` 的 `ttl` 参数（Go duration 字符串，如 `2h`）把会话的 `LeaseUntil` 设为 `now + ttl`。省略 `ttl` 沿用当前租约——心跳既不续租也不清除租约，只有再次显式携带 `ttl` 才能延长；非法或非正数返回 400（MCP 为工具错误）。
+4. 显式租约 `ttl`：`PUT .../presence` 请求体或 MCP `acquire_device` 的 `ttl` 参数（Go duration 字符串，如 `2h`）把会话的 `LeaseUntil` 设为 `now + ttl`。省略 `ttl` 沿用当前租约——心跳既不续租也不清除租约，只有再次显式携带 `ttl` 才能延长；非法、非正数或超过 24 小时上限返回 400（MCP 为工具错误）。
 
 页面不可见（`visibilitychange`）时停止心跳，让空闲超时自然生效。
 
@@ -340,6 +340,10 @@ else:                 now - LastSeen > idle 才回收
 ```
 
 即租约期内不因空闲回收，租约到期后回到普通空闲规则。`Occupancy.expires_at` 把调用方自己会话的这个期限返回给客户端（无会话时省略），便于决定何时续租。租约到期后客户端若持续心跳，会话因 `LastSeen` 刷新继续存活，这是「到期后按空闲规则回收」的预期语义。
+
+`ttl` 有 24 小时上限（`maxLeaseTTL`）：没有上限时，任何能占用设备的身份（包括匿名）都能在 `exclusive` 策略下把设备钉死到几乎永久，崩溃的 CI 也不会再被空闲清扫兜底；超过上限返回 400。运维估算自动释放时间时必须用 `max(租约截止, LastSeen + idle_timeout)`，`idle_timeout` 只对未申请租约的会话是上限。
+
+会话有活跃 WebSocket 流（`streams > 0`）时 `expires_at` 会被省略：清扫在流打开期间直接跳过该会话，返回任何截止时间都会误导客户端以为自己即将过期。流关闭后按 `max(LeaseUntil, LastSeen + idle)` 重新给出期限。
 
 ### 6.4 释放
 
@@ -366,7 +370,7 @@ else:                 now - LastSeen > idle 才回收
 ### 6.5 空闲清理
 
 - 清扫协程每 2 秒运行一次，空闲阈值从 AccessConfig 实时读取。
-- 会话级判定：`streams > 0` 不回收；`now < LeaseUntil`（ttl 租约内）不回收；否则 `now - LastSeen > idle` 回收，等价于 `expires_at = max(LeaseUntil, LastSeen + idle)`。
+- 会话级判定：`streams > 0` 不回收（此时 `expires_at` 省略，避免报告一个清扫并不执行的期限）；`now < LeaseUntil`（ttl 租约内）不回收；否则 `now - LastSeen > idle` 回收，等价于 `expires_at = max(LeaseUntil, LastSeen + idle)`。
 - 清理顺序：过期会话 → 空设备 → 触发 `onIdle` → 清理过期 `evicted` 记录。
 - 回调在锁外执行，避免死锁；调用前会在锁内再次确认设备仍然为空，避免刚被重新获取的会话被这次释放连带断开。
 
@@ -442,7 +446,7 @@ CI 不新增端点，复用显式占用接口：
 | PUT | `/api/v1/devices/:device_id/presence` | 单设备续期/获取，body `{"mode":"control","takeover":false,"ttl":"2h"}` |
 | DELETE | `/api/v1/devices/:device_id/presence` | 释放自己的会话 |
 
-`ttl` 为可选的 Go duration 字符串（如 `2h`、`30m`），建立或续签该会话的显式租约；省略沿用当前租约，非法或非正数返回 400。
+`ttl` 为可选的 Go duration 字符串（如 `2h`、`30m`），建立或续签该会话的显式租约；省略沿用当前租约，非法、非正数或超过 24 小时上限返回 400。有活跃 WebSocket 流时 `expires_at` 省略。
 
 响应统一为 `{"devices": {"<id>": Occupancy}}`（单设备接口直接返回 `Occupancy`）。
 
@@ -471,7 +475,7 @@ type Occupancy struct {
     CanTakeover bool           `json:"can_takeover"`
     CanObserve  bool           `json:"can_observe"`
     Notice      *Notice        `json:"notice,omitempty"`
-    ExpiresAt   *time.Time     `json:"expires_at,omitempty"` // 调用方自己会话的 max(租约, lastSeen+idle)
+    ExpiresAt   *time.Time     `json:"expires_at,omitempty"` // 调用方自己会话的 max(租约, lastSeen+idle)；有活跃流时省略
 }
 
 type Notice struct {

@@ -823,6 +823,7 @@ func TestPresencePutWithTTL(t *testing.T) {
 	for _, body := range []string{
 		`{"ttl":"soon"}`,                // not a duration
 		`{"ttl":"-5m"}`,                 // non-positive
+		`{"ttl":"25h"}`,                 // above the 24h cap
 		`{"ttl":0}`,                     // not a string
 		`{"ttl":"2h","mode":"observe"}`, // invalid mode still rejected
 	} {
@@ -888,6 +889,56 @@ func TestPresenceBatchPutWithTTL(t *testing.T) {
 	}
 }
 
+// TestPresenceBatchInvalidEntryHasNoSideEffects: the batch endpoint validates
+// every entry before acquiring any, so one bad ttl must not leave the devices
+// iterated before it acquired in random map order.
+func TestPresenceBatchInvalidEntryHasNoSideEffects(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const validID = "a-1-batch-side-effect"
+	const invalidID = "a-2-batch-side-effect"
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(validID)
+		presenceManagerInstance.ReleaseDevice(invalidID)
+	})
+
+	body := `{"devices":{` +
+		`"` + validID + `":{"mode":"control","ttl":"30m"},` +
+		`"` + invalidID + `":{"mode":"control","ttl":"not-a-duration"}}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
+	req.RemoteAddr = "198.51.100.7:4321"
+	req.Header.Set("User-Agent", "browser-a")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for the invalid entry, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Neither device may have a session: validation must run before acquire.
+	snap := httptest.NewRequest(http.MethodGet, "/api/v1/presence", nil)
+	snap.RemoteAddr = "198.51.100.7:4321"
+	snap.Header.Set("User-Agent", "browser-a")
+	snapRec := httptest.NewRecorder()
+	e.ServeHTTP(snapRec, snap)
+	if snapRec.Code != http.StatusOK {
+		t.Fatalf("snapshot failed: %d %s", snapRec.Code, snapRec.Body.String())
+	}
+	var snapBody struct {
+		Data struct {
+			Devices map[string]Occupancy `json:"devices"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(snapRec.Body.Bytes(), &snapBody); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	for _, deviceID := range []string{validID, invalidID} {
+		if _, ok := snapBody.Data.Devices[deviceID]; ok {
+			t.Fatalf("device %s was acquired despite the rejected batch", deviceID)
+		}
+	}
+}
+
 // decodeSnapshot extracts the occupancy of device a-1 from a snapshot response.
 func decodeSnapshot(t *testing.T, rec *httptest.ResponseRecorder) Occupancy {
 	t.Helper()
@@ -929,6 +980,35 @@ func TestPresenceReleaseKicksStreams(t *testing.T) {
 	}
 	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
 		t.Fatalf("session should be gone after release")
+	}
+}
+
+// TestPresenceExpiresAtOmittedWhileStreaming: an open stream exempts the
+// session from reaping regardless of any deadline, so reporting expires_at
+// would make clients think a streaming session is about to expire.
+func TestPresenceExpiresAtOmittedWhileStreaming(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	alice := testIdentity("anon:alice", "sess-a")
+	occ, err := manager.acquire("a-1", alice, AccessModeControl, false, "ip", "ua", time.Hour)
+	if err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at without a stream")
+	}
+
+	ref := &presenceSessionRef{DeviceID: "a-1", SessionID: alice.SessionID}
+	unregister := manager.attachStream(ref, func(string) {})
+	if unregister == nil {
+		t.Fatalf("expected a registered stream")
+	}
+	if occ := manager.Occupancy("a-1", &alice.Identity, alice.SessionID); occ.ExpiresAt != nil {
+		t.Fatalf("streaming session must not report expires_at, got %v", occ.ExpiresAt)
+	}
+
+	unregister()
+	if occ := manager.Occupancy("a-1", &alice.Identity, alice.SessionID); occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at again after the stream closed")
 	}
 }
 

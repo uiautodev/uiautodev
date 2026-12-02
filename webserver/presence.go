@@ -2,6 +2,7 @@ package webserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -70,6 +71,13 @@ type Occupancy struct {
 	CanTakeover bool           `json:"can_takeover"`
 	CanObserve  bool           `json:"can_observe"`
 	Notice      *Notice        `json:"notice,omitempty"`
+	// ExpiresAt is when the caller's own session is due to be reaped: the
+	// later of its lease deadline and lastSeen + idle_timeout. It tells an
+	// API client when a lease has to be renewed. Omitted when the caller has
+	// no session on the device, or while that session has an open stream
+	// (the sweeper never reaps a streaming session, so the deadline would be
+	// misleading).
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // PresenceError carries the HTTP status and occupancy for a rejected presence
@@ -92,6 +100,11 @@ type presenceSession struct {
 	Remote    string
 	UA        string
 	kicks     map[int]func(reason string)
+	// LeaseUntil is the deadline of the caller's explicit ttl lease. Before it
+	// the idle sweeper leaves the session alone even without any request;
+	// after it the regular idle_timeout rule applies again. The zero value
+	// means no lease was ever requested.
+	LeaseUntil time.Time
 	// streams counts the websocket streams attached to the session. A session
 	// with an open stream is activity even when it sends no HTTP requests, so
 	// the idle sweeper leaves it alone.
@@ -239,13 +252,29 @@ func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
 }
 
 // Acquire creates or refreshes a session, optionally taking the device over
-// from the current controller.
+// from the current controller. The session keeps whatever lease it already
+// holds; ttl > 0 (see acquire) establishes or renews an explicit lease.
 func (m *PresenceManager) Acquire(
 	deviceID string,
 	identity requestIdentity,
 	mode DeviceAccessMode,
 	takeover bool,
 	remote, ua string,
+) (Occupancy, *PresenceError) {
+	return m.acquire(deviceID, identity, mode, takeover, remote, ua, 0)
+}
+
+// acquire is Acquire with an explicit lease ttl. ttl > 0 sets the session's
+// lease deadline to now + ttl; ttl <= 0 leaves the existing lease untouched, so
+// a heartbeat that omits ttl neither extends nor clears a lease the caller
+// asked for earlier.
+func (m *PresenceManager) acquire(
+	deviceID string,
+	identity requestIdentity,
+	mode DeviceAccessMode,
+	takeover bool,
+	remote, ua string,
+	ttl time.Duration,
 ) (Occupancy, *PresenceError) {
 	cfg := getAccessConfig().Presence
 	now := m.now()
@@ -330,7 +359,7 @@ func (m *PresenceManager) Acquire(
 
 	existing := device.sessions[identity.SessionID]
 	if existing == nil {
-		device.sessions[identity.SessionID] = &presenceSession{
+		session := &presenceSession{
 			SessionID: identity.SessionID,
 			Identity:  identity.Identity,
 			Mode:      mode,
@@ -340,12 +369,19 @@ func (m *PresenceManager) Acquire(
 			UA:        ua,
 			kicks:     make(map[int]func(string)),
 		}
+		if ttl > 0 {
+			session.LeaseUntil = now.Add(ttl)
+		}
+		device.sessions[identity.SessionID] = session
 	} else {
 		existing.Mode = mode
 		existing.LastSeen = now
 		existing.Identity = identity.Identity
 		existing.Remote = remote
 		existing.UA = ua
+		if ttl > 0 {
+			existing.LeaseUntil = now.Add(ttl)
+		}
 	}
 	delete(m.evicted, identity.SessionID)
 	delete(m.emptySince, deviceID)
@@ -590,6 +626,17 @@ func (m *PresenceManager) occupancyLocked(
 		occ.State = OccupancyPreempted
 		occ.Notice = &Notice{Reason: record.Reason, By: record.By, At: record.At}
 	}
+	// The caller's own deadline is max(leaseUntil, lastSeen + idle): it is
+	// what the sweeper enforces and what a leased client must renew before.
+	// An open stream exempts the session from reaping regardless of this
+	// deadline, so reporting one would be a lie; omit it while streaming.
+	if session := m.sessionLocked(deviceID, sessionID); session != nil && session.streams == 0 {
+		expires := session.LastSeen.Add(cfg.IdleTimeout.Duration())
+		if session.LeaseUntil.After(expires) {
+			expires = session.LeaseUntil
+		}
+		occ.ExpiresAt = &expires
+	}
 	return occ
 }
 
@@ -636,7 +683,11 @@ func (m *PresenceManager) sweep(now time.Time) {
 			if session.streams > 0 {
 				continue
 			}
-			if now.Sub(session.LastSeen) > idle {
+			// A lease beats the idle rule: the session is reaped only after the
+			// lease expired AND it went idle, i.e. its effective deadline is
+			// max(leaseUntil, lastSeen + idle). A zero lease (never requested or
+			// expired long ago) leaves the plain idle rule in charge.
+			if now.After(session.LeaseUntil) && now.Sub(session.LastSeen) > idle {
 				delete(device.sessions, sessionID)
 				idleReaped = true
 				idleIdentities[session.Identity.ID] = struct{}{}
@@ -990,6 +1041,36 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 type presencePutRequest struct {
 	Mode     DeviceAccessMode `json:"mode"`
 	Takeover bool             `json:"takeover"`
+	// TTL is an optional Go duration string ("2h", "30m") requesting an
+	// explicit lease on the device. Empty keeps the session's current lease.
+	TTL string `json:"ttl"`
+}
+
+// maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
+// to control a device (anonymous included) could pin it forever under the
+// exclusive policy, and a crashed CI process would never lose the device to the
+// idle sweeper. A day is long enough for real jobs; longer needs a manual
+// release or a new acquire after the lease ends.
+const maxLeaseTTL = 24 * time.Hour
+
+// parseLeaseTTL validates the ttl field of a presence request: empty means
+// "keep the current lease", any other value must parse as a positive Go
+// duration no longer than maxLeaseTTL.
+func parseLeaseTTL(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	ttl, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, err
+	}
+	if ttl <= 0 {
+		return 0, fmt.Errorf("ttl must be a positive duration")
+	}
+	if ttl > maxLeaseTTL {
+		return 0, fmt.Errorf("ttl must not exceed %s", maxLeaseTTL)
+	}
+	return ttl, nil
 }
 
 // presenceBatchRequest is the body of the batch presence endpoint.
@@ -1023,7 +1104,11 @@ func presencePutHandler(c echo.Context) error {
 	if !req.Mode.Valid() {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid mode"}, "  ")
 	}
-	occ, perr := presenceManagerInstance.Acquire(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent())
+	ttl, err := parseLeaseTTL(req.TTL)
+	if err != nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
+	}
+	occ, perr := presenceManagerInstance.acquire(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl)
 	if perr != nil {
 		return writePresenceError(c, perr)
 	}
@@ -1092,7 +1177,16 @@ func presenceBatchPutHandler(c echo.Context) error {
 		}, "  ")
 	}
 	filter := deviceAccessFrom(c)
-	result := make(map[string]Occupancy, len(req.Devices))
+	// Validate every entry before acquiring anything: a rejected request must
+	// not leave the devices iterated before the bad entry acquired. Map
+	// iteration order would otherwise decide which devices stay occupied.
+	type batchEntry struct {
+		deviceID string
+		mode     DeviceAccessMode
+		takeover bool
+		ttl      time.Duration
+	}
+	entries := make([]batchEntry, 0, len(req.Devices))
 	for deviceID, entry := range req.Devices {
 		if !filter.Allowed(deviceID) {
 			continue
@@ -1104,12 +1198,20 @@ func presenceBatchPutHandler(c echo.Context) error {
 		if !mode.Valid() {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid mode for " + deviceID}, "  ")
 		}
-		occ, perr := presenceManagerInstance.Acquire(deviceID, *identity, mode, entry.Takeover, clientIP(c), c.Request().UserAgent())
+		ttl, err := parseLeaseTTL(entry.TTL)
+		if err != nil {
+			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl for " + deviceID + ": " + err.Error()}, "  ")
+		}
+		entries = append(entries, batchEntry{deviceID: deviceID, mode: mode, takeover: entry.Takeover, ttl: ttl})
+	}
+	result := make(map[string]Occupancy, len(entries))
+	for _, entry := range entries {
+		occ, perr := presenceManagerInstance.acquire(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl)
 		if perr != nil {
-			result[deviceID] = perr.Occupancy
+			result[entry.deviceID] = perr.Occupancy
 			continue
 		}
-		result[deviceID] = occ
+		result[entry.deviceID] = occ
 	}
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,

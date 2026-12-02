@@ -154,6 +154,49 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	assert.Equal(t, OccupancyMine, occ.State)
 }
 
+// TestMCPAcquireDeviceTTL covers the ttl argument of acquire_device: a valid
+// duration establishes the same lease as the HTTP API, an omitted ttl keeps the
+// current lease, and invalid values are rejected as tool errors.
+func TestMCPAcquireDeviceTTL(t *testing.T) {
+	isolateConfig(t)
+	const deviceID = "a-mcp-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
+	ctx := mcpContextWithTestIdentity(admin)
+
+	req := mcp.CallToolRequest{}
+	req.Params.Name = toolAcquireDevice
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argTTL: "2h"}
+
+	before := time.Now()
+	result, err := mcpAcquireDeviceHandler(ctx, req)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok, "expected a text result")
+	assert.Contains(t, text.Text, `"expires_at"`)
+
+	occ := presenceManagerInstance.Occupancy(deviceID, &admin.Identity, admin.SessionID)
+	require.NotNil(t, occ.ExpiresAt)
+	assert.WithinDuration(t, before.Add(2*time.Hour), *occ.ExpiresAt, time.Minute)
+
+	// A re-acquire without ttl keeps the lease instead of dropping it.
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID}
+	_, err = mcpAcquireDeviceHandler(ctx, req)
+	require.NoError(t, err)
+	occ = presenceManagerInstance.Occupancy(deviceID, &admin.Identity, admin.SessionID)
+	require.NotNil(t, occ.ExpiresAt)
+	assert.WithinDuration(t, before.Add(2*time.Hour), *occ.ExpiresAt, time.Minute)
+
+	// Invalid, non-positive, above-cap and non-string ttl values are tool errors.
+	for _, raw := range []any{"soon", "-1h", "25h", 2} {
+		req.Params.Arguments = map[string]any{argDeviceID: deviceID, argTTL: raw}
+		_, err = mcpAcquireDeviceHandler(ctx, req)
+		require.Errorf(t, err, "ttl %v must be rejected", raw)
+	}
+}
+
 func TestMCPAcquireTool(t *testing.T) {
 	isolateConfig(t)
 	const deviceID = "a-mcp-acquire"

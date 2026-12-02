@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -185,17 +186,29 @@ func devicesHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// deviceCacheOwner returns the cache identity of the caller. Without presence
+// the device is cached by device ID only, matching the legacy behaviour.
+func deviceCacheOwner(c echo.Context) string {
+	if !presenceEnabled() {
+		return ""
+	}
+	if identity, ok := identityFrom(c); ok {
+		return identity.ID
+	}
+	return ""
+}
+
 func deviceConnectHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	dev, err := deviceManagerInstance.GetDevice(deviceId, deviceCacheTimeout())
+	connectInfo, err := deviceManagerInstance.AcquireConnect(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
 	if err != nil {
-		return c.JSONPretty(http.StatusBadRequest, APIResponse{
-			Code:    400,
-			Message: "invalid device: " + err.Error(),
-		}, "  ")
-	}
-	connectInfo, err := dev.AcquireDeviceConnect()
-	if err != nil {
+		var lookup *deviceLookupError
+		if errors.As(err, &lookup) {
+			return c.JSONPretty(http.StatusBadRequest, APIResponse{
+				Code:    400,
+				Message: "invalid device: " + err.Error(),
+			}, "  ")
+		}
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
 			Code:    500,
 			Message: "failed to connect device: " + err.Error(),

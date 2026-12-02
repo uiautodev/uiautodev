@@ -205,7 +205,7 @@ const (
 | `access.auth.require_identity` | `false` |
 | `access.auth.signout_url` | `""` |
 
-释放宽限期固定 30 秒，不做配置。
+释放宽限期固定 10 秒，不做配置。
 
 ### 5.5 配置文件示例
 
@@ -326,17 +326,22 @@ type evictionRecord struct {
 
 | 触发 | 行为 |
 |---|---|
-| 页面卸载 / `pagehide` | `DELETE .../presence`，最后一个会话离开后进入 30 秒宽限，期间有人进入则取消 |
-| 空闲超时（10 分钟） | 清扫会话，设备空了立即释放 |
-| `DELETE /api/v1/devices/:id/connect` | 强制释放整台设备（所有会话） |
-| 被抢占 | 只移除被抢占的控制会话，资源直接移交新控制者，不关端口 |
+| 页面卸载 / `pagehide` | `DELETE .../presence`，最后一个会话离开后进入 10 秒宽限，期间有人进入则取消；若设备上仍有其他身份的观察者，到期只释放离开身份的端口 |
+| 空闲超时（10 分钟） | 清扫会话，设备空了立即释放；设备仍被其他身份使用时只关闭超时身份的端口 |
+| `DELETE /api/v1/devices/:id/connect` | 强制释放整台设备（所有会话），只用于集群和单人强制清理 |
+| 被抢占 | 移除被抢占的控制会话，资源直接移交新控制者；被抢占身份的转发端口立即关闭，不走 10 秒宽限 |
 
 `onIdle` 调用现有 `deviceManagerInstance.ReleaseDevice(deviceID)`，只关闭 adbkit 的 tcpusb 本地转发端口，不执行 `adb disconnect`。
 
-`deviceCacheManager` 的固定 1 小时超时：
+`deviceCacheManager` 的固定 1 小时超时与缓存 key：
 
-- `presence.enabled=true`：改为长兜底（8 小时），实际释放由 presence 驱动。
-- `presence.enabled=false`：保持现有一小时行为，接口不做任何拦截。
+- `presence.enabled=true`：改为长兜底（8 小时），实际释放由 presence 驱动；过期清理前按「设备 + 该缓存条目的身份」查询 `PresenceManager.HasSessions`，该身份仍有会话才续期。另一个身份的观察会话不会让已释放身份的端口无限期存活。
+- `presence.enabled=true`：缓存 key 从 deviceID 改为「身份 ID + deviceID」。同一身份重入复用原端口；换一个身份取同一台设备时先释放该设备其它身份的缓存并关闭旧端口，再分配新端口，避免上一个人干扰下一个人。
+- 某身份离开但设备仍被其他身份的观察者占用时，`PresenceManager` 按「设备 + 身份」记录宽限；到期后只调用 `deviceCacheManager.ReleaseOwner(deviceID, identityID)` 关闭该身份的端口，另一个身份仍可继续使用。空闲超时删除某身份的最后一个会话时同样只释放该身份的端口。
+- 抢占不走宽限：被驱逐身份的会话被移除后立即调用 `ReleaseOwner` 关闭其转发端口，因为它已经失去控制权；10 秒宽限只服务于显式离开时的浏览器刷新。
+- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。`ReleaseOwner` 对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。slave 侧能否按身份隔离仍受 master 转发请求身份的限制。
+- 缓存的查表/新建、`AcquireDeviceConnect` 和 `ReleaseDeviceConnect` 由同一 deviceID 的 `deviceLocks` 互斥锁串行化，防止换人时的关闭动作与对方进行中的 `/connect` 并发操作 adbkit 字段；`AndroidDevice` 的 adbkit 字段另有互斥锁。锁带引用计数，最后一个使用者退出后从 map 删除，随机 device_id 不会累积锁条目。
+- `presence.enabled=false`：保持现有一小时行为和按 deviceID 的缓存，接口不做任何拦截。
 - 顺手修复 `deviceCacheItem.deadline` 无锁读写的竞态。
 
 ### 6.5 空闲清理
@@ -344,6 +349,16 @@ type evictionRecord struct {
 - 清扫协程每 2 秒运行一次，空闲阈值从 AccessConfig 实时读取。
 - 清理顺序：过期会话 → 空设备 → 触发 `onIdle` → 清理过期 `evicted` 记录。
 - 回调在锁外执行，避免死锁；调用前会在锁内再次确认设备仍然为空，避免刚被重新获取的会话被这次释放连带断开。
+
+### 6.6 CI 流程
+
+CI 不新增端点，复用显式占用接口：
+
+1. `PUT /api/v1/devices/:id/presence` 且 `mode=control` 占用设备；请求带固定 Bearer token，身份会话因此稳定。
+2. `GET /api/v1/devices/:id/connect` 取 adb 地址；占用期间同一身份重复调用返回同一端口（缓存 key 为身份 + deviceID）。
+3. 自动化运行期间按小于 `idle_timeout` 的间隔重复 `PUT .../presence` 续期，并放在后台进程里；文档示例用 30s 间隔（对最小 1m 配置也安全）和 `trap ... EXIT` 在成功、失败或取消时停止续期并 `DELETE .../presence`。
+4. 完成后 `DELETE .../presence`：最后一个会话离开 10 秒后关闭端口；同一身份在宽限内重入仍复用原端口，换一个身份则关闭旧端口并分配新端口。
+5. `DELETE .../connect` 只用于集群和单人强制清理，它会驱逐整台设备的所有会话，不写进 CI 流程。
 
 ## 7. 冲突策略
 
@@ -578,7 +593,7 @@ type Notice struct {
   - `allow_observers=false` 时读接口 423。
 - 生命周期：
   - 空闲 10 分钟释放，`ReleaseDevice` 只触发一次；
-  - 显式离开 30 秒宽限，期间重连取消释放；
+  - 显式离开 10 秒宽限，期间重连取消释放；
   - `presence.enabled=false` 时保持旧行为。
 - 配置：
   - 非法 CIDR / 非法枚举返回 400；
@@ -601,7 +616,7 @@ type Notice struct {
 - `idle_timeout = 10m`
 - `allow_observers = true`
 - `presence.enabled = true`
-- 释放宽限 30 秒
+- 释放宽限 10 秒
 - 不做排队
 
 后续可考虑（本次不做）：
@@ -616,6 +631,6 @@ type Notice struct {
 - 所有新接口沿用现有 `{"code","message","data"}` 响应包裹，`data` 内才是本文档描述的结构。
 - `/api/v1/devices/:id/meta` 属于被动请求：只在已有会话时续期，不会因为修改备注而占用设备。
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
-- 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 30 秒宽限期。
+- 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 10 秒宽限期。
 - MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，其他设备工具在读/控制两类上自动申请会话，语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。
 - 所有 MCP 来源（token、登录、可信代理、匿名）都会把 `identityMiddleware` 解析出的身份写入工具处理器的 context，避免登录/匿名请求绕过占用与只读检查。

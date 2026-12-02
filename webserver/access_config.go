@@ -182,8 +182,9 @@ func (a *AccessConfig) UnmarshalJSON(data []byte) error {
 }
 
 // releaseGrace is the fixed delay between the last session leaving a device and
-// the device resource being released.
-const releaseGrace = 30 * time.Second
+// the device resource being released. It is short because the forwarding port
+// must be freed for the next user; it only covers a page reload.
+const releaseGrace = 10 * time.Second
 
 // evictionTTL bounds how long a preemption notice is kept.
 const evictionTTL = 2 * time.Minute

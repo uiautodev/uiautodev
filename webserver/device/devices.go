@@ -210,6 +210,13 @@ type DeviceWrapper struct {
 	Device
 }
 
+// RemoteDevice marks a device proxied from another node. Its
+// ReleaseDeviceConnect releases the whole device on the slave, so per-identity
+// cleanup must not call it.
+type RemoteDevice interface {
+	IsRemoteDevice() bool
+}
+
 func (ed *DeviceWrapper) Serial() string {
 	info := ed.Info()
 	return info.ID

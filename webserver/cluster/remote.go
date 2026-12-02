@@ -23,6 +23,8 @@ type remoteDevice struct {
 	globalID string
 }
 
+var _ device.RemoteDevice = (*remoteDevice)(nil)
+
 func newRemoteDevice(master *Master, slaveID, localID, globalID string) device.Device {
 	return &remoteDevice{
 		master:   master,
@@ -204,6 +206,10 @@ func (d *remoteDevice) AcquireDeviceConnect() (*device.DeviceConnectInfo, error)
 func (d *remoteDevice) ReleaseDeviceConnect() error {
 	return d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/connect", nil, nil)
 }
+
+// IsRemoteDevice marks the proxy so per-identity cleanup does not call the
+// slave's whole-device DELETE /connect endpoint.
+func (d *remoteDevice) IsRemoteDevice() bool { return true }
 
 func (d *remoteDevice) Connect(socketAddr string) (net.Conn, error) {
 	session := d.master.currentSession(d.slaveID, SessionMedia)

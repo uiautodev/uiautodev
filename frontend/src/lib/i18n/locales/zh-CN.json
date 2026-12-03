@@ -292,6 +292,7 @@
     "error": "API 文档加载失败",
     "request": "入参",
     "response": "出参",
+    "notes": "说明",
     "deprecated": "已废弃",
     "endpointCount": "{count} 个接口",
     "empty": "选择左侧目录查看下面的所有接口。",

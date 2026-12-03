@@ -256,6 +256,10 @@
                       <dd class="min-w-0">
                         <code class="break-words font-mono text-xs">{route.response}</code>
                       </dd>
+                      {#if route.notes}
+                        <dt class="text-muted-foreground">{$t("api.notes")}</dt>
+                        <dd class="min-w-0 text-xs">{route.notes}</dd>
+                      {/if}
                     </dl>
                   </article>
                 {/each}

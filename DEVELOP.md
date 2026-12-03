@@ -4,9 +4,13 @@
 
 API: https://uiautodev.apifox.cn/
 
-服务端内置的 API 文档页在 `/api`，由 Echo 路由注册和 handler 注释生成。面向 coding agent
+服务端内置的 API 文档页在 `/docs`，由 Echo 路由注册和 handler 注释生成。面向 coding agent
 的接口清单是同一次生成的 [docs/api.md](docs/api.md)；改动路由或注释后执行
 `go generate ./webserver`，`go test ./webserver/apidoc` 会检查生成结果是否已提交。
+
+生成器解析 `webserver`、`webserver/cluster`、`webserver/device` 中直接注册在 `e` 或
+`e.Group(...)` 上的路由，路径必须是字面量或同包常量。通过循环、包装函数或动态路径注册的
+路由不会被发现，覆盖测试会失败并提示检查注册方式。
 
 ```sh
 # 新克隆项目后直接跑即可：make dev 会先补齐 Go 模块、前端依赖、

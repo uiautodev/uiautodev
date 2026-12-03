@@ -60,6 +60,14 @@ var httpMethods = map[string]bool{
 	"PATCH": true, "DELETE": true,
 }
 
+// packageDirs are the packages whose functions may contain route handlers.
+// routeDirs are the packages whose files may register Echo routes; keeping the
+// two lists explicit makes an unsupported registration form visible in review.
+var (
+	packageDirs = []string{"webserver", "webserver/cluster", "webserver/device", "webserver/apidoc"}
+	routeDirs   = []string{"webserver", "webserver/cluster", "webserver/device"}
+)
+
 // Generate parses the repository and renders the API inventory.
 func Generate(root string) (*Result, error) {
 	packages, err := loadPackages(root)
@@ -88,7 +96,7 @@ func Generate(root string) (*Result, error) {
 func loadPackages(root string) (map[string]*packageInfo, error) {
 	fset := token.NewFileSet()
 	out := map[string]*packageInfo{}
-	for _, dir := range []string{"webserver", "webserver/cluster", "webserver/device", "webserver/apidoc"} {
+	for _, dir := range packageDirs {
 		info := &packageInfo{funcs: map[string]docEntry{}, consts: map[string]string{}}
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
@@ -166,7 +174,7 @@ func collectRoutes(root string, packages map[string]*packageInfo) ([]apidoc.Rout
 	var routes []apidoc.Route
 	seen := map[string]bool{}
 
-	for _, dir := range []string{"webserver", "webserver/cluster"} {
+	for _, dir := range routeDirs {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			return nil, err
@@ -195,9 +203,17 @@ func collectRoutes(root string, packages map[string]*packageInfo) ([]apidoc.Rout
 
 func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, packages map[string]*packageInfo, routes *[]apidoc.Route, seen map[string]bool) error {
 	var firstErr error
+	// Echo groups keep a path prefix. Track the aliases declared in this file so
+	// `api := e.Group("/api/v1"); api.GET(...)` is documented like a direct
+	// registration. "e" is the implicit root group.
+	groups := map[string]string{"e": ""}
 	ast.Inspect(file, func(node ast.Node) bool {
 		if firstErr != nil {
 			return false
+		}
+		if assign, ok := node.(*ast.AssignStmt); ok {
+			collectGroupAssignment(assign, groups, info)
+			return true
 		}
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
@@ -208,11 +224,19 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			return true
 		}
 		recv, ok := selector.X.(*ast.Ident)
-		if !ok || recv.Name != "e" || !httpMethods[selector.Sel.Name] || len(call.Args) < 2 {
+		if !ok || !httpMethods[selector.Sel.Name] || len(call.Args) < 2 {
 			return true
 		}
-		path, err := stringValue(call.Args[0], info)
-		if err != nil || !apidoc.InScope(path) {
+		prefix, isGroup := groups[recv.Name]
+		if !isGroup {
+			return true
+		}
+		routePath, err := stringValue(call.Args[0], info)
+		if err != nil {
+			return true
+		}
+		path := joinRoutePath(prefix, routePath)
+		if !apidoc.InScope(path) {
 			return true
 		}
 		method := selector.Sel.Name
@@ -237,7 +261,7 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			firstErr = fmt.Errorf("%s %s: handler %s.%s not found", method, path, pkgName, funcName)
 			return false
 		}
-		summary, request, response, deprecated, err := parseDoc(doc.lines)
+		summary, request, response, notes, deprecated, err := parseDoc(doc.lines)
 		if err != nil {
 			firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
 			return false
@@ -251,11 +275,57 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			Summary:    summary,
 			Request:    request,
 			Response:   response,
+			Notes:      notes,
 			Deprecated: deprecated,
 		})
 		return true
 	})
 	return firstErr
+}
+
+// collectGroupAssignment records `name := receiver.Group("prefix")`.
+func collectGroupAssignment(assign *ast.AssignStmt, groups map[string]string, info *packageInfo) {
+	if assign.Tok != token.DEFINE && assign.Tok != token.ASSIGN {
+		return
+	}
+	if len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return
+	}
+	lhs, ok := assign.Lhs[0].(*ast.Ident)
+	if !ok {
+		return
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Group" || len(call.Args) != 1 {
+		return
+	}
+	recv, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return
+	}
+	prefix, ok := groups[recv.Name]
+	if !ok {
+		return
+	}
+	groupPath, err := stringValue(call.Args[0], info)
+	if err != nil {
+		return
+	}
+	groups[lhs.Name] = joinRoutePath(prefix, groupPath)
+}
+
+func joinRoutePath(prefix, path string) string {
+	switch {
+	case prefix == "":
+		return path
+	case path == "":
+		return prefix
+	}
+	return strings.TrimSuffix(prefix, "/") + "/" + strings.TrimPrefix(path, "/")
 }
 
 func stringValue(expr ast.Expr, info *packageInfo) (string, error) {
@@ -299,8 +369,9 @@ func handlerRef(expr ast.Expr, currentPkg string, packages map[string]*packageIn
 	return "", "", fmt.Errorf("unsupported handler expression %T", expr)
 }
 
-func parseDoc(lines []string) (summary, request, response string, deprecated bool, err error) {
-	var summaryParts []string
+func parseDoc(lines []string) (summary, request, response, notes string, deprecated bool, err error) {
+	var summaryParts, noteParts []string
+	seenResponse := false
 	for _, line := range lines {
 		text := strings.TrimSpace(line)
 		switch {
@@ -308,23 +379,29 @@ func parseDoc(lines []string) (summary, request, response string, deprecated boo
 			request = strings.TrimSpace(strings.TrimPrefix(text, "Request:"))
 		case strings.HasPrefix(text, "Response:"):
 			response = strings.TrimSpace(strings.TrimPrefix(text, "Response:"))
+			seenResponse = true
 		case strings.HasPrefix(text, "Deprecated:"):
 			deprecated = true
+		case text != "" && seenResponse:
+			// Paragraphs after Response are behaviour notes (e.g. "an empty
+			// meta removes the entry") that the generated docs must keep.
+			noteParts = append(noteParts, text)
 		case text != "" && request == "" && response == "":
 			summaryParts = append(summaryParts, text)
 		}
 	}
 	summary = strings.Join(summaryParts, " ")
+	notes = strings.Join(noteParts, " ")
 	if summary == "" {
-		return "", "", "", false, fmt.Errorf("missing summary line")
+		return "", "", "", "", false, fmt.Errorf("missing summary line")
 	}
 	if request == "" {
-		return "", "", "", false, fmt.Errorf("missing `Request:` comment line")
+		return "", "", "", "", false, fmt.Errorf("missing `Request:` comment line")
 	}
 	if response == "" {
-		return "", "", "", false, fmt.Errorf("missing `Response:` comment line")
+		return "", "", "", "", false, fmt.Errorf("missing `Response:` comment line")
 	}
-	return summary, request, response, deprecated, nil
+	return summary, request, response, notes, deprecated, nil
 }
 
 // hasDeprecatedComment reports whether a `// Deprecated: ...` comment sits on
@@ -355,6 +432,9 @@ func renderSpecGo(routes []apidoc.Route) []byte {
 		fmt.Fprintf(&b, "\t{Method: %s, Path: %s, Summary: %s, Request: %s, Response: %s",
 			strconv.Quote(r.Method), strconv.Quote(r.Path), strconv.Quote(r.Summary),
 			strconv.Quote(r.Request), strconv.Quote(r.Response))
+		if r.Notes != "" {
+			fmt.Fprintf(&b, ", Notes: %s", strconv.Quote(r.Notes))
+		}
 		if r.Deprecated {
 			b.WriteString(", Deprecated: true")
 		}
@@ -369,10 +449,11 @@ func renderMarkdown(routes []apidoc.Route) []byte {
 	b.WriteString("# HTTP API\n\n")
 	b.WriteString("<!-- Code generated by cmd/generate-api-docs; DO NOT EDIT. -->\n\n")
 	b.WriteString("This reference is generated from the Echo route registrations in\n")
-	b.WriteString("`webserver/server.go` and `webserver/cluster/master.go` plus the handler doc\n")
-	b.WriteString("comments. Regenerate it with `go generate ./webserver`. Only `/api/` and\n")
-	b.WriteString("`/stream/` endpoints are listed; the proxy, MCP and plugin asset routes are\n")
-	b.WriteString("internal transports.\n\n")
+	b.WriteString("`webserver`, `webserver/cluster` and `webserver/device` (including\n")
+	b.WriteString("`e.Group(...)` prefixes) plus the handler doc comments; paragraphs after\n")
+	b.WriteString("`Response:` become behaviour notes. Regenerate it with\n")
+	b.WriteString("`go generate ./webserver`. Only `/api/` and `/stream/` endpoints are listed;\n")
+	b.WriteString("the proxy, MCP and plugin asset routes are internal transports.\n\n")
 	b.WriteString("All JSON endpoints wrap their payload in `{code, message, data}`; `code` is\n")
 	b.WriteString("`0` on success and the HTTP status otherwise. WebSocket endpoints keep the\n")
 	b.WriteString("same path but upgrade the connection.\n\n")
@@ -402,6 +483,9 @@ func renderMarkdown(routes []apidoc.Route) []byte {
 		b.WriteString(r.Summary + "\n\n")
 		b.WriteString("- Request: " + r.Request + "\n")
 		b.WriteString("- Response: " + r.Response + "\n")
+		if r.Notes != "" {
+			b.WriteString("- Notes: " + r.Notes + "\n")
+		}
 	}
 	return []byte(b.String())
 }

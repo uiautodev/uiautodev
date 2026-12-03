@@ -35,7 +35,7 @@ test("common.github is translated in every locale", async () => {
 test("AppHeader has an API documentation entry", async () => {
   const source = await Bun.file(new URL("./AppHeader.svelte", import.meta.url)).text();
 
-  expect(source).toContain('onclick={() => goto("/api")}');
+  expect(source).toContain('onclick={() => goto("/docs")}');
   expect(source).toContain('active === "api"');
   expect(source).toContain('{$t("api.nav")}');
   // No hardcoded navigation label: every locale owns the text.
@@ -45,7 +45,7 @@ test("AppHeader has an API documentation entry", async () => {
 test("api.* navigation strings are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../i18n/locales/${locale}.json`, import.meta.url)).json();
-    for (const key of ["title", "nav", "request", "response", "searchPlaceholder"]) {
+    for (const key of ["title", "nav", "request", "response", "notes", "searchPlaceholder"]) {
       expect(messages.api[key].length).toBeGreaterThan(0);
     }
   }

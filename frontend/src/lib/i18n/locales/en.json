@@ -292,6 +292,7 @@
     "error": "Failed to load API documentation",
     "request": "Request",
     "response": "Response",
+    "notes": "Notes",
     "deprecated": "Deprecated",
     "endpointCount": "{count} endpoints",
     "empty": "Select a directory to see its endpoints.",

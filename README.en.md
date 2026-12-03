@@ -191,15 +191,15 @@ MCP requests authenticated with a token act as `token:<id>` with the token name 
 
 ## API documentation
 
-The server ships a built-in API reference at `/api`: the left side is a directory tree of path prefixes, and the right side lists every endpoint below the selected directory with its method, URL, request, response and description. Descriptions come from the handler comments, not hand-written copy.
+The server ships a built-in API reference at `/docs`: the left side is a directory tree of path prefixes, and the right side lists every endpoint below the selected directory with its method, URL, request, response, description and behaviour notes. Descriptions come from the handler comments, not hand-written copy.
 
-Coding agents can read the same inventory as plain Markdown in [docs/api.md](docs/api.md). After adding or changing an endpoint, document its `Request:` / `Response:` in the handler comment and run:
+Coding agents can read the same inventory as plain Markdown in [docs/api.md](docs/api.md). After adding or changing an endpoint, document its `Request:` / `Response:` in the handler comment, add any behaviour caveat after `Response:`, and run:
 
 ```sh
 go generate ./webserver
 ```
 
-The generator parses the Echo route registrations in `webserver/server.go` and `webserver/cluster/master.go`, then rewrites `webserver/apidoc/spec.gen.go` and `docs/api.md`. `go test ./webserver/apidoc` fails when the committed output is stale.
+The generator parses the Echo registrations in `webserver`, `webserver/cluster` and `webserver/device` that are mounted directly on `e` or an `e.Group(...)` (paths must be literals or same-package constants), then rewrites `webserver/apidoc/spec.gen.go` and `docs/api.md`. `go test ./webserver/apidoc` fails when the committed output is stale.
 
 ## Sponsor
 

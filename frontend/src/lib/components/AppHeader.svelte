@@ -43,7 +43,7 @@
         {$t("home.mcp")}
       </Button>
 
-      <Button variant={active === "api" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/api")}>
+      <Button variant={active === "api" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/docs")}>
         <Braces class="size-4 mr-1" />
         {$t("api.nav")}
       </Button>

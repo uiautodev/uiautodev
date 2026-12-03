@@ -363,6 +363,7 @@ export interface APIDocRoute {
     summary: string;
     request: string;
     response: string;
+    notes?: string;
     deprecated?: boolean;
 }
 

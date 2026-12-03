@@ -59,7 +59,7 @@ func TestGeneratedSpecCoversEchoRoutes(t *testing.T) {
 		key := routeKey{route.Method, route.Path}
 		live[key] = true
 		if !generated[key] {
-			t.Errorf("route %s %s is not in the generated spec; document the handler and run `go generate ./webserver`", route.Method, route.Path)
+			t.Errorf("route %s %s is not in the generated spec; the generator reads direct e.METHOD/e.Group registrations in webserver, webserver/cluster and webserver/device, so check the registration form, document the handler, and run `go generate ./webserver`", route.Method, route.Path)
 		}
 	}
 	for route := range generated {
@@ -91,9 +91,13 @@ func TestDocsHandlerReturnsGeneratedRoutes(t *testing.T) {
 		t.Fatalf("unexpected body: %+v", body)
 	}
 	found := false
+	foundNotes := false
 	for _, route := range body.Data.Routes {
 		if route.Summary == "" || route.Request == "" || route.Response == "" {
 			t.Errorf("route %s %s is missing documentation", route.Method, route.Path)
+		}
+		if route.Notes != "" {
+			foundNotes = true
 		}
 		if route.Method == http.MethodGet && route.Path == "/api/v1/docs" {
 			found = true
@@ -101,5 +105,8 @@ func TestDocsHandlerReturnsGeneratedRoutes(t *testing.T) {
 	}
 	if !found {
 		t.Error("docs endpoint does not list itself")
+	}
+	if !foundNotes {
+		t.Error("handler notes after Response: are not exposed")
 	}
 }

@@ -12,14 +12,15 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// Route describes one HTTP endpoint. Summary, Request and Response come from
-// the handler doc comment so the docs cannot drift away from the code.
+// Route describes one HTTP endpoint. Summary, Request, Response and Notes come
+// from the handler doc comment so the docs cannot drift away from the code.
 type Route struct {
 	Method     string `json:"method"`
 	Path       string `json:"path"`
 	Summary    string `json:"summary"`
 	Request    string `json:"request"`
 	Response   string `json:"response"`
+	Notes      string `json:"notes,omitempty"`
 	Deprecated bool   `json:"deprecated,omitempty"`
 }
 
@@ -77,7 +78,7 @@ func FromRoutes(registered []*echo.Route) []Route {
 // Serves the live-filtered API inventory used by the built-in documentation page.
 //
 // Request: none
-// Response: APIResponse{data: {routes: [{method, path, summary, request, response, deprecated}]}}
+// Response: APIResponse{data: {routes: [{method, path, summary, request, response, notes, deprecated}]}}
 func Handler(e *echo.Echo) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		return c.JSONPretty(http.StatusOK, response{

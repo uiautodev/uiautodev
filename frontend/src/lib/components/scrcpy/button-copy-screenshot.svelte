@@ -38,7 +38,7 @@
   {...restProps}
   size={inline ? undefined : "sm"}
   variant={inline ? "ghost" : "default"}
-  side={inline ? "bottom" : "right"}
+  side="bottom"
   tooltip={$t("screen.toolbar.copyScreenshot")}
   onclick={copyScreenshot}
   class={inline ? "h-7 px-2 rounded cursor-pointer" : "cursor-pointer"}>

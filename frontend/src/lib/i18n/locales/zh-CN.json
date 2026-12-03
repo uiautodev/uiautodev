@@ -398,6 +398,9 @@
       "success": "已安装 {name}",
       "failed": "安装失败：{error}"
     },
+    "screenControls": {
+      "title": "屏幕操作"
+    },
     "platform": {
       "android": "Android 型号",
       "ios": "iOS",

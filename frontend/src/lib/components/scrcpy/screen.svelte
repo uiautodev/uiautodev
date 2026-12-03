@@ -6,12 +6,9 @@
     AndroidMotionEventAction,
     AndroidMotionEventButton,
   } from "@yume-chan/scrcpy";
-  import * as ButtonGroup from "$lib/components/ui/button-group/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import RotatePhone from "$lib/components/icons/rotatephone.svelte";
   import { useElementSize } from "$lib/utils/size.svelte";
-  import { getUiTree, getWindowSize } from "$lib/api/api";
-  import type { UINode } from "$lib/api/schemas";
+  import { getWindowSize } from "$lib/api/api";
   import Separator from "$lib/components/ui/separator/separator.svelte";
   import { Spinner } from "$lib/components/ui/spinner";
   import { deviceStore } from "$lib/stores/device.svelte";
@@ -26,21 +23,16 @@
     ArrowLeft,
     House,
     Menu,
-    Volume1,
-    Volume2,
     ListTree,
-    BrushCleaning,
     MousePointer2,
     Eye,
     CircleStop,
     Snowflake,
     Power,
-    Crop,
     Lightbulb,
     LightbulbOff,
     Link,
     Unlink,
-    Cpu,
   } from "lucide-svelte";
   import ButtonCopyScreenshot from "./button-copy-screenshot.svelte";
   import ButtonRecord from "./button-record.svelte";
@@ -50,6 +42,8 @@
   import type { VideoEncoderSelection } from "./types.js";
   import DumpMode from "./modes/dump-mode.svelte";
   import { getScreenMode, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
+  import { registerScreenControl, resetScreenRecording, screenRecording } from "$lib/stores/screen-control.svelte";
+  import { relativePoint, videoPoint } from "./coords";
 
   interface ScreenProps {
     name?: string;
@@ -61,7 +55,6 @@
     screenHeight: number;
     cropValue?: string;
     wsURL?: string;
-    showRightBar?: boolean;
     navInHeader?: boolean;
     supportedKeys?: AndroidKeyCode[];
     status?: ScreenConnectionStatus;
@@ -73,6 +66,10 @@
     errorMessage?: string;
     videoEncoder?: VideoEncoderSelection | null;
     onVideoEncoderChange?: (value: VideoEncoderSelection | null) => void;
+    // Screens that share a device with a screen that owns the toolbar (the
+    // group-control grid thumbnails) must not register, or a later mount
+    // overwrites the entry the toolbar points at.
+    registerControl?: boolean;
     [key: string]: any;
   }
 
@@ -81,11 +78,6 @@
     { keyCode: AndroidKeyCode.AndroidHome, tooltip: $t("screen.toolbar.home"), icon: House },
     { keyCode: AndroidKeyCode.AndroidAppSwitch, tooltip: $t("screen.toolbar.recents"), icon: Menu },
     { keyCode: AndroidKeyCode.Power, tooltip: $t("screen.toolbar.power"), icon: Power },
-  ]);
-
-  const extraKeyButtons = $derived([
-    { keyCode: AndroidKeyCode.VolumeUp, tooltip: $t("screen.toolbar.volumeUp"), icon: Volume2 },
-    { keyCode: AndroidKeyCode.VolumeDown, tooltip: $t("screen.toolbar.volumeDown"), icon: Volume1 },
   ]);
 
   const allKeyButtons = [
@@ -111,7 +103,6 @@
     screenHeight,
     cropValue = $bindable(""),
     wsURL = "",
-    showRightBar = true,
     navInHeader = false,
     status = "connected",
     retrySeconds = 0,
@@ -121,6 +112,7 @@
     errorMessage = "",
     videoEncoder = null,
     onVideoEncoderChange,
+    registerControl = true,
     ...restProps
   }: ScreenProps = $props();
 
@@ -130,9 +122,11 @@
   let tapFlash = $state(false);
   let tapFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Ring cursor state, in CSS pixels relative to the canvas. The ring replaces
-  // the hidden system cursor so it can be drawn inside the phone screen and
-  // clamped to its edges while the pointer is dragged outside.
+  // Ring cursor state, in viewport coordinates. The ring replaces the hidden
+  // system cursor so it can be drawn inside the phone screen and clamped to its
+  // edges while the pointer is dragged outside. Viewport coordinates keep the
+  // ring aligned with the canvas even when the canvas is centered inside a
+  // larger pane.
   let cursorX = $state(0);
   let cursorY = $state(0);
   let cursorVisible = $state(false);
@@ -226,6 +220,43 @@
   let cropDialogOpen = $state(false);
   let encoderDialogOpen = $state(false);
   let screenOn = $state(true);
+
+  // Share the live screen with the "common" tab toolbar, which lives in the
+  // other pane. The dialogs stay here because crop and encoder are driven by
+  // this screen's state, so the toolbar only asks for them to be opened. The
+  // registered snapshot is the one with the canvas fallback, so the toolbar's
+  // copy button works for TinyH264 and failed iOS screenshots too.
+  const screenControl = registerControl
+    ? registerScreenControl(deviceId, {
+        handler: screenHandler,
+        snapshot,
+        openCrop: () => (cropDialogOpen = true),
+        openEncoder: () => (encoderDialogOpen = true),
+      })
+    : undefined;
+  onDestroy(() => screenControl?.unregister());
+
+  $effect(() => {
+    screenControl?.update({
+      screenWidth,
+      screenHeight,
+      supportedKeys,
+      control,
+      cropActive: !!cropValue,
+      encoderPicker,
+      encoderActive: !!videoEncoder,
+    });
+  });
+
+  // scrcpy's #teardown() drops the recorder on every reconnect without the
+  // record button being involved; whenever the connection status changes, the
+  // remembered flag is re-synced with the recorder's real state.
+  $effect(() => {
+    void status;
+    if (screenRecording[deviceId] && !screenHandler.isRecording?.()) {
+      resetScreenRecording(deviceId);
+    }
+  });
 
   const PointerEventButtonToAndroidButton = [
     AndroidMotionEventButton.Primary,
@@ -326,8 +357,8 @@
     // the axis that left the screen is clamped to its edge while the other
     // axis keeps following the pointer.
     if (inside || cursorDragging) {
-      cursorX = clamp(x, 0, rect.width);
-      cursorY = clamp(y, 0, rect.height);
+      cursorX = clamp(e.clientX, rect.left, rect.right);
+      cursorY = clamp(e.clientY, rect.top, rect.bottom);
       cursorVisible = true;
     } else {
       cursorVisible = false;
@@ -360,9 +391,11 @@
     // screenWidth/screenHeight are the streamed video dimensions (device
     // resolution, or the cropped size when crop is enabled). pointerX/pointerY
     // are therefore in that video coordinate space, not in canvas CSS pixels;
-    // this is the same space injectTouch expects.
-    const percentageX = clamp((clientX - rect.x) / rect.width, 0, 1);
-    const percentageY = clamp((clientY - rect.y) / rect.height, 0, 1);
+    // this is the same space injectTouch expects. The canvas can be centered
+    // inside the pane, so the offset comes from its bounding rect.
+    const point = relativePoint(clientX, clientY, rect);
+    const percentageX = point.x;
+    const percentageY = point.y;
     const pointerX = percentageX * screenWidth;
     const pointerY = percentageY * screenHeight;
 
@@ -472,10 +505,7 @@
 
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
-    const percentageX = clamp((e.clientX - rect.x) / rect.width, 0, 1);
-    const percentageY = clamp((e.clientY - rect.y) / rect.height, 0, 1);
-    const pointerX = percentageX * screenWidth;
-    const pointerY = percentageY * screenHeight;
+    const { x: pointerX, y: pointerY } = videoPoint(e.clientX, e.clientY, rect, screenWidth, screenHeight);
 
     // Browser wheel deltas are in pixels (typically 100 per notch), lines or
     // pages depending on deltaMode. scrcpy expects scroll amounts in ticks.
@@ -671,66 +701,6 @@
 
 <svelte:window onkeydown={syncCtrl} onkeyup={syncCtrl} onblur={handleWindowBlur} />
 
-{#snippet toolToolbar(orientation: "vertical" | "horizontal")}
-  {@const horizontal = orientation === "horizontal"}
-  <div class={horizontal ? "w-full shrink-0" : "flex w-[40px] flex-col items-center"}>
-    <ButtonGroup.Root {orientation} class={horizontal ? "w-full flex-wrap justify-start" : ""}>
-      {#each extraKeyButtons as { keyCode, tooltip, icon: Icon } (keyCode)}
-        {#if supportedKeys.includes(keyCode)}
-          <ButtonTooltip disabled={!controlsEnabled} size="sm" {tooltip} onclick={() => inputKeyEvent(keyCode)}>
-            <Icon />
-          </ButtonTooltip>
-        {/if}
-      {/each}
-      {#if screenHandler.rotateDevice}
-        <ButtonTooltip
-          disabled={!controlsEnabled}
-          size="sm"
-          tooltip={$t("screen.toolbar.rotate")}
-          onclick={() => screenHandler.rotateDevice?.()}>
-          <RotatePhone />
-        </ButtonTooltip>
-      {/if}
-      {#if encoderPicker}
-        <ButtonTooltip
-          size="sm"
-          tooltip={$t("screen.toolbar.encoder")}
-          class={[videoEncoder && "text-green-500"]}
-          onclick={() => (encoderDialogOpen = true)}>
-          <Cpu />
-        </ButtonTooltip>
-      {/if}
-      <Separator orientation={horizontal ? "vertical" : "horizontal"} class={horizontal ? "self-stretch" : ""} />
-      <ButtonTooltip
-        size="sm"
-        tooltip={$t("screen.toolbar.crop")}
-        class={[cropValue && "text-green-500"]}
-        onclick={() => (cropDialogOpen = true)}>
-        <Crop />
-      </ButtonTooltip>
-      <Separator orientation={horizontal ? "vertical" : "horizontal"} class={horizontal ? "self-stretch" : ""} />
-      <ButtonTooltip
-        disabled={deviceStore.dumping}
-        size="sm"
-        class={["cursor-pointer", deviceStore.node && "text-green-500"]}
-        tooltip={$t("screen.toolbar.dump")}
-        onclick={dumpHierarchy}>
-        {#if deviceStore.dumping}
-          <Spinner />
-        {:else}
-          <ListTree />
-        {/if}
-      </ButtonTooltip>
-      <ButtonTooltip size="sm" tooltip={$t("screen.toolbar.clearHierarchy")} onclick={clearHierarchy}>
-        <BrushCleaning />
-      </ButtonTooltip>
-      <Separator orientation={horizontal ? "vertical" : "horizontal"} class={horizontal ? "self-stretch" : ""} />
-      <ButtonCopyScreenshot {snapshot} />
-      <ButtonRecord {screenHandler} />
-    </ButtonGroup.Root>
-  </div>
-{/snippet}
-
 {#snippet navButtons(inline: boolean)}
   {#each bottomKeyButtons as { keyCode, tooltip, icon: Icon }, i (keyCode)}
     <ButtonTooltip
@@ -760,20 +730,19 @@
 {#snippet canvasWrapper()}
   <!-- WebKit (the macOS desktop webview) lets this flex item fill the available
        width instead of shrinking to the height-constrained video, which leaves a
-       wide empty strip between a portrait screen and the right-hand toolbar.
-       Pinning the wrapper to the video aspect ratio makes it hug the canvas. -->
+       wide empty strip around a portrait screen. Pinning the wrapper to the
+       video aspect ratio makes it hug the canvas. -->
   <div
     class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-center justify-center {isPortrait
       ? 'h-full'
       : 'w-full'}"
-    style:max-width={isPortrait && !isTiny && showRightBar ? "calc(100% - 40px)" : "100%"}
     style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}>
     {#key wsURL}
       <canvas
-        class="max-h-full max-w-full object-contain border rounded-md border-gray-300 dark:border-slate-700 transition-opacity"
+        class="max-h-full max-w-full object-contain rounded-md ring-1 ring-gray-300 ring-inset transition-opacity dark:ring-slate-700"
         class:opacity-40={status === ConnectionStatus.Disconnected}
-        class:border-red-500={recording}
-        class:dark:border-red-500={recording}
+        class:ring-red-500={recording}
+        class:dark:ring-red-500={recording}
         class:cursor-none={controlsEnabled}
         class:cursor-not-allowed={!controlsEnabled}
         onpointerdown={handlePointer}
@@ -803,7 +772,7 @@
     {/key}
     {#if cursorVisible}
       <div
-        class={`pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${cursorRingClass}`}
+        class={`pointer-events-none fixed z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${cursorRingClass}`}
         style:left="{cursorX}px"
         style:top="{cursorY}px"
         aria-hidden="true">
@@ -812,10 +781,7 @@
   </div>
   {#if status === ConnectionStatus.Disconnected && !errorMessage}
     <div
-      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 {!isTiny &&
-      showRightBar
-        ? 'pr-[40px]'
-        : ''}"
+      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2"
       role="status"
       aria-label={$t("screen.status.disconnected")}>
       <Unlink class="size-10 text-red-500 drop-shadow-md" />
@@ -835,9 +801,7 @@
 
   {#if errorMessage}
     <div
-      class="pointer-events-none absolute inset-0 flex items-center justify-center p-4 {!isTiny && showRightBar
-        ? 'pr-[40px]'
-        : ''}"
+      class="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
       role="alert"
       aria-label={errorMessage}>
       <div
@@ -858,13 +822,7 @@
     </div>
   {/if}
 
-  <DumpMode
-    {screenWidth}
-    {screenHeight}
-    canvasWidth={canvasSize.width}
-    canvasHeight={canvasSize.height}
-    {isTiny}
-    {showRightBar} />
+  <DumpMode {screenWidth} {screenHeight} canvasWidth={canvasSize.width} canvasHeight={canvasSize.height} />
 
   <CropDialog
     bind:active={cropDialogOpen}
@@ -1019,7 +977,7 @@
       <div class="flex items-center h-full justify-center">
         {@render navButtons(true)}
         <ButtonCopyScreenshot {snapshot} inline />
-        <ButtonRecord {screenHandler} inline />
+        <ButtonRecord {screenHandler} {deviceId} inline />
       </div>
     {/if}
   </header>
@@ -1027,26 +985,11 @@
     <!-- The height chain stays definite so WebKit (the macOS desktop webview)
          constrains the canvas the same way Chromium does; with an auto-height
          chain WebKit ignored the video's max-height and left a large empty area
-         above and below a portrait screen. The row is not centered vertically
-         so the side toolbar stays top-aligned; only the canvas column fills
-         the row height. -->
+         above and below a portrait screen. -->
     <div class="flex h-full min-h-0 w-full flex-col">
-      {#if isPortrait}
-        <div class="relative flex min-h-0 w-full flex-1 flex-row justify-center">
-          {@render canvasWrapper()}
-          {#if !isTiny && showRightBar}{@render toolToolbar("vertical")}{/if}
-        </div>
-      {:else}
-        <!-- A landscape stream is wide and short, so the side toolbar would eat
-             half the width. Stack it above the screen instead, left-aligned
-             with the canvas edge, and center the pair vertically. -->
-        <div class="relative flex min-h-0 w-full flex-1 justify-center">
-          <div class="flex h-full max-h-full min-h-0 w-full flex-col items-start justify-center">
-            {#if !isTiny && showRightBar}{@render toolToolbar("horizontal")}{/if}
-            {@render canvasWrapper()}
-          </div>
-        </div>
-      {/if}
+      <div class="relative flex min-h-0 w-full flex-1 items-center justify-center">
+        {@render canvasWrapper()}
+      </div>
       {#if !isTiny && !navInHeader}
         {@render navToolbar()}
       {/if}

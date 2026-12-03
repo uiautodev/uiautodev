@@ -4,9 +4,9 @@ import { expect, test } from "bun:test";
 
 // On WebKit (the macOS desktop webview) the canvas wrapper is a flex item that
 // fills the free width instead of shrinking to the height-constrained portrait
-// video, so a wide empty strip appears between the screen and the right-hand
-// toolbar. Pinning the wrapper's aspect ratio to the video makes it hug the
-// canvas in every engine; keep that binding on the wrapper element.
+// video, so a wide empty strip appears around the screen. Pinning the wrapper's
+// aspect ratio to the video makes it hug the canvas in every engine; keep that
+// binding on the wrapper element.
 test("canvas wrapper keeps the portrait video aspect ratio", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
   const wrapperTag = source.match(/<div\s+class="relative flex max-h-full[^"]*"[\s\S]*?>/)?.[0] ?? "";
@@ -33,18 +33,22 @@ test("screen body keeps a definite height chain", async () => {
   const bodyTag = source.match(/<div class="flex h-full min-h-0 w-full flex-col"[\s\S]*?>/)?.[0] ?? "";
   expect(bodyTag).not.toBe("");
 
-  const canvasRowTag =
-    source.match(/<div class="relative flex min-h-0 w-full flex-1 flex-row[^"]*"[\s\S]*?>/)?.[0] ?? "";
-  expect(canvasRowTag).toContain("flex-1");
-  expect(canvasRowTag).toContain("min-h-0");
+  const canvasRowTag = source.match(/<div class="relative flex min-h-0 w-full flex-1[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  expect(canvasRowTag).toContain("items-center");
+  expect(canvasRowTag).toContain("justify-center");
 });
 
-// A landscape stream gets a horizontal toolbar stacked above the canvas instead
-// of a vertical one stealing width, and the two share the same left edge.
-test("landscape stacks a horizontal toolbar above the canvas", async () => {
+// The screen must not reserve space for a toolbar anymore: the controls live in
+// the device page's "common" tab, so the canvas can use the full pane width.
+test("screen leaves no toolbar gutter", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
-  expect(source).toContain("{#if isPortrait}");
-  expect(source).toContain('{@render toolToolbar("vertical")}');
-  expect(source).toContain('{@render toolToolbar("horizontal")}');
-  expect(source).toMatch(/class="flex h-full max-h-full min-h-0 w-full flex-col items-start justify-center"/);
+  expect(source).not.toContain("toolToolbar");
+  expect(source).not.toContain("showRightBar");
+  expect(source).not.toContain("w-[40px]");
+  expect(source).not.toContain("calc(100% - 40px)");
+  expect(source).not.toContain("pr-[40px]");
+
+  const dumpMode = await Bun.file(new URL("./modes/dump-mode.svelte", import.meta.url)).text();
+  expect(dumpMode).not.toContain("mr-[40px]");
+  expect(dumpMode).not.toContain("showRightBar");
 });

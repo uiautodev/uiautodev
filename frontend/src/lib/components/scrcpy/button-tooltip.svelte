@@ -5,13 +5,13 @@
 
   type Props = ButtonProps & { tooltip: string; children?: Snippet; side?: "top" | "right" | "bottom" | "left" };
 
-  let { tooltip, children, side = "right", ...buttonProps }: Props = $props();
+  let { tooltip, children, side = "bottom", ...buttonProps }: Props = $props();
 </script>
 
 <Tooltip.Root>
   <Tooltip.Trigger>
     {#snippet child({ props })}
-      <Button {...props} {...buttonProps}>
+      <Button {...props} aria-label={tooltip} {...buttonProps}>
         {@render children?.()}
       </Button>
     {/snippet}

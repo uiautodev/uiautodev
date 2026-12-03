@@ -412,6 +412,10 @@
     await scrcpyClient.stopRecord();
   }
 
+  function isRecording(): boolean {
+    return scrcpyClient?.isRecording ?? false;
+  }
+
   function setScreenPowerMode(on: boolean): void {
     desiredScreenOn = on;
     scrcpyClient?.scrcpyWriter?.setScreenPowerMode(on ? AndroidScreenPowerMode.Normal : AndroidScreenPowerMode.Off);
@@ -433,6 +437,7 @@
     snapshot,
     startRecord,
     stopRecord,
+    isRecording,
     setScreenPowerMode,
     rotateDevice,
   } as ScreenHandler;

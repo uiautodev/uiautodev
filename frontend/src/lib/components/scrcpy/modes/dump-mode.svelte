@@ -7,11 +7,9 @@
     screenHeight: number;
     canvasWidth: number;
     canvasHeight: number;
-    isTiny: boolean;
-    showRightBar: boolean;
   }
 
-  let { screenWidth, screenHeight, canvasWidth, canvasHeight, isTiny, showRightBar }: Props = $props();
+  let { screenWidth, screenHeight, canvasWidth, canvasHeight }: Props = $props();
 
   // Dump mode is active when there's a frozen screen image or a UI hierarchy dump
   let active = $derived(!!deviceStore.dumpImage || !!deviceStore.node);
@@ -25,10 +23,9 @@
       "absolute",
       "rounded-md",
       "max-h-full",
-      "border",
-      !isTiny && showRightBar && "mr-[40px]",
+      "ring-1 ring-border ring-inset",
       !deviceStore.node && "pointer-events-none",
-      !!deviceStore.dumpImage && "border-2 border-blue-500",
+      !!deviceStore.dumpImage && "ring-2 ring-blue-500",
     ]}
     node={deviceStore.node}
     width={screenWidth}

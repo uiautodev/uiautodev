@@ -199,6 +199,12 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         await this.recorder?.stop();
     }
 
+    // The recorder is dropped by #teardown(), so this reports false after a
+    // disconnect/reconnect even if the UI still remembers a running recording.
+    get isRecording(): boolean {
+        return this.recorder?.isRecording ?? false;
+    }
+
     injectText(text: string): Promise<void> {
         if (!this.scrcpyWriter) {
             return Promise.reject(new Error("Not connected"));

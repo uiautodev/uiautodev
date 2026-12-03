@@ -163,36 +163,16 @@
         <Resizable.PaneGroup direction={layoutStore.value}>
           <Resizable.Pane defaultSize={isHorizontal ? 30 : 40}>
             {#if device?.platform === "android"}
-              <ScreenAndroid
-                {deviceId}
-                showRightBar={isHorizontal}
-                navInHeader={isVertical}
-                control={!readOnly}
-                class="h-full flex-1" />
+              <ScreenAndroid {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "ios"}
-              <ScreenIos
-                {deviceId}
-                showRightBar={isHorizontal}
-                navInHeader={isVertical}
-                control={!readOnly}
-                class="h-full flex-1" />
+              <ScreenIos {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}
-              <ScreenHarmony
-                {deviceId}
-                showRightBar={isHorizontal}
-                navInHeader={isVertical}
-                control={!readOnly}
-                class="h-full flex-1" />
+              <ScreenHarmony {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "demo"}
-              <ScreenDemo
-                {deviceId}
-                showRightBar={isHorizontal}
-                navInHeader={isVertical}
-                control={!readOnly}
-                class="h-full flex-1" />
+              <ScreenDemo {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
             {/if}
           </Resizable.Pane>
           <Resizable.Handle withHandle />

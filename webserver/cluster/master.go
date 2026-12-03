@@ -1004,11 +1004,11 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 // Registers a push or direct cluster slave.
 //
 // Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
-// Response: APIResponse{data: {slave: SlaveView, token?: Token}}
+// Response: APIResponse<{slave: SlaveView, token?: string}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
 		Name          string        `json:"name"`
-		Mode          string        `json:"mode"`
+		Mode          SlaveMode     `json:"mode,omitempty"`
 		Direct        *DirectConfig `json:"direct"`
 		IncludeNested *bool         `json:"include_nested"`
 	}
@@ -1022,7 +1022,7 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 			return writeAPI(c, http.StatusBadRequest, 400, "name is required", nil)
 		}
 
-		direct := req.Mode == string(SlaveModeDirect) || req.Direct != nil
+		direct := req.Mode == SlaveModeDirect || req.Direct != nil
 		var directCfg *DirectConfig
 		if direct {
 			if req.Direct == nil {
@@ -1220,7 +1220,7 @@ func (m *Master) deleteSlaveHandler() echo.HandlerFunc {
 // Rotates a push slave token and returns the new secret once.
 //
 // Request: none
-// Response: APIResponse{data: {slave: SlaveView, token: Token}}
+// Response: APIResponse<{slave: SlaveView, token: string}>
 func (m *Master) rotateTokenHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("slave_id")

@@ -146,7 +146,7 @@ func requireManagementAuth(next echo.HandlerFunc) echo.HandlerFunc {
 // Reports the plugin-management auth state and config location.
 //
 // Request: none
-// Response: APIResponse{data: {initialized, auth_required, config_file?, plugin_dir, suggested_password?}}
+// Response: APIResponse<{initialized: boolean, auth_required: boolean, config_file?: string, plugin_dir: string, suggested_password?: string}>
 //
 // It never persists a password: before first-run setup it only reports the
 // config file the user can edit and a suggested password. When auth is
@@ -192,7 +192,7 @@ type pluginAuthSetupRequest struct {
 // Sets the first plugin-management password and issues a session token.
 //
 // Request: JSON {password: string}
-// Response: APIResponse{data: {token}}
+// Response: APIResponse<{token: string}>
 //
 // It only succeeds while no password is configured yet.
 func managementAuthSetupHandler(c echo.Context) error {
@@ -251,7 +251,7 @@ type pluginAuthLoginRequest struct {
 // Verifies the plugin-management password and issues a session token.
 //
 // Request: JSON {password: string}
-// Response: APIResponse{data: {token}}
+// Response: APIResponse<{token: string}>
 func managementAuthLoginHandler(c echo.Context) error {
 	if managementAuthDisabled {
 		token := globalSessionManager.issue()

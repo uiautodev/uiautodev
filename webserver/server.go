@@ -167,6 +167,7 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 // Lists connected devices, optionally filtered by platform.
 //
 // Request: query `platform`: `android`, `ios` or `harmony`
+// Params: query platform: string enum(android,ios,harmony) "Optional platform filter."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
@@ -208,7 +209,7 @@ func deviceCacheOwner(c echo.Context) string {
 // Returns the adb forwarding endpoint for a device.
 //
 // Request: none
-// Response: APIResponse{data: {type, transport, endpoint}}
+// Response: APIResponse<device.DeviceConnectInfo>
 func deviceConnectHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	connectInfo, err := deviceManagerInstance.AcquireConnect(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
@@ -331,7 +332,7 @@ func deviceInfoHandler(c echo.Context) error {
 // Returns the device screen size.
 //
 // Request: none
-// Response: APIResponse{data: {width, height}}
+// Response: APIResponse<device.ScreenSize>
 func deviceWindowSizeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -566,7 +567,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
 	e.GET("/api/v1/config", configHandler(config))
-	e.GET("/api/v1/docs", apidoc.Handler(e))
+	e.GET("/api/v1/openapi.json", apidoc.Handler)
 	e.GET("/api/v1/me", meHandler)
 	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))
@@ -791,7 +792,7 @@ func ClusterNodeID() string {
 // Returns this node's cluster identity.
 //
 // Request: none
-// Response: APIResponse{data: {node_id, is_master, version}}
+// Response: APIResponse<{node_id: string, is_master: boolean, version: string}>
 func clusterInfoHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		nodeID := ""

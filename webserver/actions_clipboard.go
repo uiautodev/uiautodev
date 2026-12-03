@@ -25,7 +25,7 @@ func clipboardDevice(dev *device.DeviceWrapper) (device.ClipboardDevice, error) 
 // Returns the device clipboard.
 //
 // Request: none
-// Response: APIResponse{data: {kind, text} or {kind, image: {mime, data}}}
+// Response: APIResponse<device.ClipboardContent>
 func deviceClipboardGetHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {

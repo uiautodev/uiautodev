@@ -185,15 +185,15 @@ MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，�
 
 ## API 文档
 
-服务端内置了 API 文档页：启动后打开 `/docs`，左侧按路径前缀展开成目录树，右侧列出该目录下所有接口的 method、URL、入参、出参、说明和补充约定。说明直接取自处理函数注释，不是手写文案。
+服务端内置了 API 文档页：启动后打开 `/docs`，左侧按路径前缀展开成目录树，右侧按 OpenAPI 3.1 schema 展示参数、请求体、响应字段、枚举和示例 JSON。标准 OpenAPI 文档在 `GET /api/v1/openapi.json`，可直接导入 Postman、Swagger 或 codegen 工具。
 
-面向 coding agent 的纯文本接口清单在 [docs/api.md](docs/api.md)，与页面使用同一份数据。新增或修改接口后先补 handler 注释里的 `Request:` / `Response:`，需要时在 `Response:` 之后补一段说明，再执行：
+面向 coding agent 的纯文本接口清单在 [docs/api.md](docs/api.md)，与页面使用同一份数据。新增或修改接口后先补 handler 注释里的 `Request:` / `Response:`（推荐用 `APIResponse<Type>` 引用真实 Go 类型），需要时补 `Params:` 和 `Response:` 之后的说明，再执行：
 
 ```sh
 go generate ./webserver
 ```
 
-生成器会解析 `webserver`、`webserver/cluster`、`webserver/device` 中直接注册在 `e` 或 `e.Group(...)` 上的 Echo 路由（路径需为字面量或同包常量），更新 `webserver/apidoc/spec.gen.go` 和 `docs/api.md`；`go test ./webserver/apidoc` 会校验提交结果是否已过期。
+生成器会解析 `webserver`、`webserver/cluster`、`webserver/device` 中直接注册在 `e` 或 `e.Group(...)` 上的 Echo 路由（路径需为字面量或同包常量），并从 Go 结构体生成 schema，更新 `webserver/apidoc/openapi.gen.json` 和 `docs/api.md`；`go test ./webserver/apidoc` 会校验提交结果是否已过期。
 
 ## 打赏支持
 

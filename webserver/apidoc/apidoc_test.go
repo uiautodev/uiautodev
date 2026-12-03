@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/uiautodev/uiautodev/internal/apidocgen"
@@ -13,9 +14,12 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/apidoc"
 )
 
-type routeKey struct {
-	method string
-	path   string
+type openAPIDocument struct {
+	OpenAPI    string                    `json:"openapi"`
+	Paths      map[string]map[string]any `json:"paths"`
+	Components struct {
+		Schemas map[string]map[string]any `json:"schemas"`
+	} `json:"components"`
 }
 
 func TestGeneratedSpecMatchesCommittedFiles(t *testing.T) {
@@ -28,8 +32,8 @@ func TestGeneratedSpecMatchesCommittedFiles(t *testing.T) {
 		t.Fatalf("generate: %v", err)
 	}
 	targets := map[string][]byte{
-		filepath.Join(root, "webserver", "apidoc", "spec.gen.go"): result.SpecGo,
-		filepath.Join(root, "docs", "api.md"):                     result.Markdown,
+		filepath.Join(root, "webserver", "apidoc", "openapi.gen.json"): result.OpenAPI,
+		filepath.Join(root, "docs", "api.md"):                          result.Markdown,
 	}
 	for path, want := range targets {
 		got, err := os.ReadFile(path)
@@ -46,67 +50,88 @@ func TestGeneratedSpecCoversEchoRoutes(t *testing.T) {
 	e := webserver.CreateEchoServerWithConfig(webserver.ServerConfig{})
 	defer webserver.CloseCluster()
 
-	generated := make(map[routeKey]bool)
-	for _, route := range apidoc.Generated() {
-		generated[routeKey{route.Method, route.Path}] = true
+	document := loadDocument(t)
+	generated := map[string]bool{}
+	for path, item := range document.Paths {
+		for method := range item {
+			generated[strings.ToUpper(method)+" "+echoPath(path)] = true
+		}
 	}
 
-	live := make(map[routeKey]bool)
+	live := map[string]bool{}
 	for _, route := range e.Routes() {
-		if !apidoc.InScope(route.Path) {
+		if !strings.HasPrefix(route.Path, "/api/") && !strings.HasPrefix(route.Path, "/stream/") {
 			continue
 		}
-		key := routeKey{route.Method, route.Path}
+		key := route.Method + " " + route.Path
 		live[key] = true
 		if !generated[key] {
-			t.Errorf("route %s %s is not in the generated spec; the generator reads direct e.METHOD/e.Group registrations in webserver, webserver/cluster and webserver/device, so check the registration form, document the handler, and run `go generate ./webserver`", route.Method, route.Path)
+			t.Errorf("route %s %s is not in the generated spec; document the handler and run `go generate ./webserver`", route.Method, route.Path)
 		}
 	}
 	for route := range generated {
 		if !live[route] {
-			t.Errorf("generated route %s %s is no longer registered; run `go generate ./webserver`", route.method, route.path)
+			t.Errorf("generated route %s is no longer registered; run `go generate ./webserver`", route)
 		}
 	}
 }
 
-func TestDocsHandlerReturnsGeneratedRoutes(t *testing.T) {
+func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	e := webserver.CreateEchoServerWithConfig(webserver.ServerConfig{})
 	defer webserver.CloseCluster()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/docs", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unexpected status %d: %s", rec.Code, rec.Body.String())
 	}
-	var body struct {
-		Code int         `json:"code"`
-		Data apidoc.Spec `json:"data"`
+	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
+		t.Fatalf("unexpected content type %q", contentType)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+	var document openAPIDocument
+	if err := json.Unmarshal(rec.Body.Bytes(), &document); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if body.Code != 0 || len(body.Data.Routes) == 0 {
-		t.Fatalf("unexpected body: %+v", body)
+	if document.OpenAPI != "3.1.0" {
+		t.Fatalf("unexpected OpenAPI version %q", document.OpenAPI)
 	}
-	found := false
-	foundNotes := false
-	for _, route := range body.Data.Routes {
-		if route.Summary == "" || route.Request == "" || route.Response == "" {
-			t.Errorf("route %s %s is missing documentation", route.Method, route.Path)
+	operation, ok := document.Paths["/api/v1/openapi.json"]["get"]
+	if !ok {
+		t.Fatal("OpenAPI document does not list itself")
+	}
+	operationMap, _ := operation.(map[string]any)
+	if operationMap["summary"] == nil || operationMap["responses"] == nil {
+		t.Fatalf("openapi.json operation is incomplete: %+v", operation)
+	}
+	if len(document.Components.Schemas) == 0 {
+		t.Fatal("OpenAPI document has no component schemas")
+	}
+	for name, schema := range document.Components.Schemas {
+		if schema["type"] == nil && schema["$ref"] == nil && schema["oneOf"] == nil {
+			t.Errorf("schema %s has no type", name)
 		}
-		if route.Notes != "" {
-			foundNotes = true
+	}
+}
+
+func loadDocument(t *testing.T) openAPIDocument {
+	t.Helper()
+	var document openAPIDocument
+	if err := json.Unmarshal(apidoc.Spec(), &document); err != nil {
+		t.Fatalf("decode embedded spec: %v", err)
+	}
+	return document
+}
+
+// echoPath converts /api/v1/devices/{device_id} back to the Echo form
+// /api/v1/devices/:device_id so the generated paths compare with e.Routes().
+func echoPath(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
+			segments[i] = ":" + strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}")
 		}
-		if route.Method == http.MethodGet && route.Path == "/api/v1/docs" {
-			found = true
-		}
 	}
-	if !found {
-		t.Error("docs endpoint does not list itself")
-	}
-	if !foundNotes {
-		t.Error("handler notes after Response: are not exposed")
-	}
+	return strings.Join(segments, "/")
 }

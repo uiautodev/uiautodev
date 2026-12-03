@@ -42,7 +42,7 @@ func deviceMetaGetHandler(c echo.Context) error {
 
 // Replaces the stored metadata of a device.
 //
-// Request: JSON DeviceMeta{remark?, wda_port?, wda_mjpeg_port?, wda_bundle_id?}
+// Request: JSON DeviceMeta
 // Response: APIResponse{data: DeviceMeta}
 //
 // An empty meta removes the device entry.

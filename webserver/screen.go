@@ -15,7 +15,9 @@ import (
 // Captures a PNG screenshot of the device.
 //
 // Request: none
-// Response: APIResponse{data: base64-encoded PNG}
+// Response: APIResponse<string>
+//
+// The data field is a base64-encoded PNG image.
 func deviceScreenshotHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -46,7 +48,7 @@ func deviceScreenshotHandler(c echo.Context) error {
 // Lists the displays or screens available on the device.
 //
 // Request: none
-// Response: APIResponse{data: []ScreenInfo}
+// Response: APIResponse<[]device.Screen>
 func deviceScreensHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -69,7 +71,8 @@ func deviceScreensHandler(c echo.Context) error {
 // Returns the UI hierarchy of the device.
 //
 // Request: query `backend`: `yadb` or `uiautomator` (Android only)
-// Response: APIResponse{data: UINode}
+// Params: query backend: string enum(yadb,uiautomator) "Android UI tree backend."
+// Response: APIResponse<device.Node>
 func deviceUITreeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -98,8 +101,10 @@ type UIXMLRequest struct {
 
 // Converts a UI tree to Android-style XML.
 //
-// Request: JSON {uitree: UINode}
-// Response: APIResponse{data: XML string}
+// Request: JSON UIXMLRequest
+// Response: APIResponse<string>
+//
+// The data field is the Android-style XML string.
 func uiXMLHandler(c echo.Context) error {
 	var req UIXMLRequest
 	if err := c.Bind(&req); err != nil {
@@ -126,8 +131,8 @@ type XPathQueryRequest struct {
 
 // Runs an XPath query against a UI tree.
 //
-// Request: JSON {uitree: UINode, xpath: string}
-// Response: APIResponse{data: []UINode}
+// Request: JSON XPathQueryRequest
+// Response: APIResponse<[]device.Node>
 func uiXPathQueryHandler(c echo.Context) error {
 	var req XPathQueryRequest
 	if err := c.Bind(&req); err != nil {

@@ -53,7 +53,7 @@ func openaiConfigGetHandler(c echo.Context) error {
 
 // Saves the OpenAI provider settings.
 //
-// Request: JSON OpenAIConfig{base_url, api_key, model, proxy}
+// Request: JSON OpenAIConfig
 // Response: APIResponse{data: OpenAIConfig}
 //
 // The API key is never returned in clear text, so an empty or masked api_key

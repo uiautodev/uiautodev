@@ -36,7 +36,7 @@ func tokensListHandler(c echo.Context) error {
 func tokensCreateHandler(c echo.Context) error {
 	var req struct {
 		Name string    `json:"name"`
-		Role TokenRole `json:"role"`
+		Role TokenRole `json:"role,omitempty"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{

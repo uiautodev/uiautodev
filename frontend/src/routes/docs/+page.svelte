@@ -1,17 +1,20 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { t } from "svelte-i18n";
-  import { Braces, ChevronRight, Search } from "lucide-svelte";
+  import { Braces, ChevronRight, Database, ExternalLink, Search } from "lucide-svelte";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import Input from "$lib/components/ui/input/input.svelte";
-  import { getAPIDocs } from "$lib/api/api.js";
-  import type { APIDocRoute } from "$lib/api/schemas.js";
+  import EndpointCard from "$lib/components/api-docs/EndpointCard.svelte";
+  import SchemaTable from "$lib/components/api-docs/SchemaTable.svelte";
+  import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
+  import { iterateEndpoints } from "$lib/api/openapi.js";
+  import type { OpenAPIDocument, OpenAPIEndpoint } from "$lib/api/openapi.js";
 
   interface TreeNode {
     name: string;
     path: string;
     children: TreeNode[];
-    routes: APIDocRoute[];
+    endpoints: OpenAPIEndpoint[];
   }
 
   interface VisibleNode {
@@ -19,26 +22,30 @@
     depth: number;
   }
 
-  let routes = $state<APIDocRoute[]>([]);
+  let apiDoc = $state<OpenAPIDocument | null>(null);
   let loading = $state(true);
   let error = $state("");
   let query = $state("");
   let selected = $state("/api/v1");
   let expanded = $state(new Set<string>(["/api", "/api/v1", "/api/v1/devices"]));
+  let view = $state<"endpoints" | "schemas">("endpoints");
 
+  const endpoints = $derived(apiDoc ? iterateEndpoints(apiDoc) : []);
   const filtering = $derived(query.trim().length > 0);
+
   const filtered = $derived.by(() => {
     const term = query.trim().toLowerCase();
-    if (!term) return routes;
-    return routes.filter(
-      (route) =>
-        route.path.toLowerCase().includes(term) ||
-        route.method.toLowerCase().includes(term) ||
-        route.summary.toLowerCase().includes(term),
+    if (!term) return endpoints;
+    return endpoints.filter(
+      (endpoint) =>
+        endpoint.path.toLowerCase().includes(term) ||
+        endpoint.method.toLowerCase().includes(term) ||
+        (endpoint.summary ?? "").toLowerCase().includes(term) ||
+        (endpoint.tags ?? []).some((tag) => tag.toLowerCase().includes(term)),
     );
   });
 
-  const tree = $derived.by(() => buildTree(filtered));
+  const tree = $derived(buildTree(filtered));
 
   // A filtered tree is always fully expanded so matches deeper in the path stay
   // reachable; otherwise only the paths the user opened are flattened.
@@ -49,13 +56,30 @@
   });
 
   const selectedNode = $derived(findNode(tree, selected) ?? tree);
-  const selectedRoutes = $derived(selectedNode?.routes ?? filtered);
+  // A search is global: keep the selected directory highlighted in the tree,
+  // but list every match instead of only the matches under that directory.
+  const selectedEndpoints = $derived(filtering ? filtered : (selectedNode?.endpoints ?? filtered));
 
-  function buildTree(list: APIDocRoute[]): TreeNode {
-    const root: TreeNode = { name: "/", path: "/", children: [], routes: [] };
-    for (const route of list) {
-      root.routes.push(route);
-      const segments = route.path.split("/").filter(Boolean);
+  const schemaEntries = $derived.by(() => {
+    const term = query.trim().toLowerCase();
+    return Object.entries(apiDoc?.components?.schemas ?? {})
+      .filter(([name, schema]) => {
+        if (!term) return true;
+        return (
+          name.toLowerCase().includes(term) ||
+          (schema.description ?? "").toLowerCase().includes(term)
+        );
+      })
+      .sort(([a], [b]) => a.localeCompare(b));
+  });
+
+  const rawSpecURL = `${baseURL}/api/v1/openapi.json`;
+
+  function buildTree(list: OpenAPIEndpoint[]): TreeNode {
+    const root: TreeNode = { name: "/", path: "/", children: [], endpoints: [] };
+    for (const endpoint of list) {
+      root.endpoints.push(endpoint);
+      const segments = endpoint.path.split("/").filter(Boolean);
       let node = root;
       let prefix = "";
       // The final segment is the endpoint itself, not a directory, so only the
@@ -64,10 +88,10 @@
         prefix += "/" + segment;
         let child = node.children.find((candidate) => candidate.path === prefix);
         if (!child) {
-          child = { name: segment, path: prefix, children: [], routes: [] };
+          child = { name: segment, path: prefix, children: [], endpoints: [] };
           node.children.push(child);
         }
-        child.routes.push(route);
+        child.endpoints.push(endpoint);
         node = child;
       }
     }
@@ -105,29 +129,13 @@
 
   function select(node: TreeNode) {
     selected = node.path;
+    view = "endpoints";
     if (node.children.length > 0 && !expanded.has(node.path)) toggle(node.path);
-  }
-
-  function methodClass(method: string): string {
-    switch (method) {
-      case "GET":
-        return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
-      case "POST":
-        return "bg-blue-500/10 text-blue-700 dark:text-blue-300";
-      case "PUT":
-        return "bg-amber-500/10 text-amber-700 dark:text-amber-300";
-      case "PATCH":
-        return "bg-orange-500/10 text-orange-700 dark:text-orange-300";
-      case "DELETE":
-        return "bg-red-500/10 text-red-700 dark:text-red-300";
-      default:
-        return "bg-muted text-muted-foreground";
-    }
   }
 
   onMount(async () => {
     try {
-      routes = (await getAPIDocs()).routes;
+      apiDoc = await getOpenAPIDocument();
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -149,32 +157,49 @@
           </h1>
           <p class="mt-1 text-sm text-muted-foreground">{$t("api.subtitle")}</p>
         </div>
-        <label class="relative ms-auto w-full sm:w-72">
-          <span class="sr-only">{$t("api.searchPlaceholder")}</span>
-          <Search
-            class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input bind:value={query} class="ps-9" placeholder={$t("api.searchPlaceholder")} />
-        </label>
+        <div class="ms-auto flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
+          <label class="relative w-full sm:w-72">
+            <span class="sr-only">{$t("api.searchPlaceholder")}</span>
+            <Search
+              class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input bind:value={query} class="ps-9" placeholder={$t("api.searchPlaceholder")} />
+          </label>
+          <a
+            class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            href={rawSpecURL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <ExternalLink class="size-3.5" />
+            {$t("api.rawSpec")}
+          </a>
+        </div>
       </div>
 
       {#if loading}
         <p class="mt-8 text-sm text-muted-foreground">{$t("api.loading")}</p>
       {:else if error}
         <p class="mt-8 text-sm text-destructive">{$t("api.error")}: {error}</p>
-      {:else}
+      {:else if apiDoc}
         <div class="mt-6 grid gap-6 md:grid-cols-[minmax(13rem,17rem)_minmax(0,1fr)]">
-          <aside class="md:sticky md:top-4 md:max-h-[calc(100dvh-8rem)] md:self-start md:overflow-y-auto">
+          <aside
+            class="md:sticky md:top-4 md:max-h-[calc(100dvh-8rem)] md:self-start md:overflow-y-auto"
+          >
             <nav class="rounded-lg border border-border bg-card p-2" aria-label={$t("api.title")}>
               <ul role="tree" class="text-sm">
                 <li>
                   <button
                     type="button"
-                    class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-muted {selected ===
-                    '/'
+                    class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-muted {view ===
+                      'endpoints' && selected === '/'
                       ? 'bg-secondary text-secondary-foreground'
                       : ''}"
-                    aria-current={selected === "/" ? "true" : undefined}
-                    onclick={() => (selected = "/")}>
+                    aria-current={view === "endpoints" && selected === "/" ? "true" : undefined}
+                    onclick={() => {
+                      selected = "/";
+                      view = "endpoints";
+                    }}
+                  >
                     <span class="size-4 shrink-0"></span>
                     <span class="font-medium">{$t("api.title")}</span>
                     <span class="ms-auto text-xs text-muted-foreground">{filtered.length}</span>
@@ -183,7 +208,7 @@
                 {#each visibleNodes as { node, depth } (node.path)}
                   <li>
                     <div
-                      class="flex items-center rounded {selected === node.path
+                      class="flex items-center rounded {view === 'endpoints' && selected === node.path
                         ? 'bg-secondary text-secondary-foreground'
                         : 'hover:bg-muted'}">
                       {#if node.children.length > 0}
@@ -195,75 +220,104 @@
                           aria-label={filtering || expanded.has(node.path)
                             ? $t("api.collapse")
                             : $t("api.expand")}
-                          onclick={() => toggle(node.path)}>
+                          onclick={() => toggle(node.path)}
+                        >
                           <ChevronRight
                             class="size-3.5 transition-transform {filtering || expanded.has(node.path)
                               ? 'rotate-90'
-                              : ''}" />
+                              : ''}"
+                          />
                         </button>
                       {:else}
-                        <span class="size-7 shrink-0" style="margin-inline-start: {depth * 0.75}rem"></span>
+                        <span
+                          class="size-7 shrink-0"
+                          style="margin-inline-start: {depth * 0.75}rem"
+                        ></span>
                       {/if}
                       <button
                         type="button"
                         class="flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-start"
-                        aria-current={selected === node.path ? "true" : undefined}
-                        onclick={() => select(node)}>
+                        aria-current={view === "endpoints" && selected === node.path
+                          ? "true"
+                          : undefined}
+                        onclick={() => select(node)}
+                      >
                         <span class="truncate font-mono text-xs">{node.name}</span>
                         <span class="ms-auto shrink-0 text-xs text-muted-foreground"
-                          >{node.routes.length}</span>
+                          >{node.endpoints.length}</span
+                        >
                       </button>
                     </div>
                   </li>
                 {/each}
+                <li class="mt-1 border-t border-border pt-1">
+                  <button
+                    type="button"
+                    class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-muted {view ===
+                    'schemas'
+                      ? 'bg-secondary text-secondary-foreground'
+                      : ''}"
+                    aria-current={view === "schemas" ? "true" : undefined}
+                    onclick={() => (view = "schemas")}
+                  >
+                    <Database class="size-4 shrink-0 text-muted-foreground" />
+                    <span class="font-medium">{$t("api.schemas")}</span>
+                    <span class="ms-auto text-xs text-muted-foreground">{schemaEntries.length}</span>
+                  </button>
+                </li>
               </ul>
             </nav>
           </aside>
 
           <section class="min-w-0">
-            <div class="flex flex-wrap items-baseline gap-2">
-              <h2 class="font-mono text-sm font-semibold">{selectedNode?.path ?? "/"}</h2>
-              <span class="text-xs text-muted-foreground"
-                >{$t("api.endpointCount", { values: { count: selectedRoutes.length } })}</span>
-            </div>
-
-            {#if selectedRoutes.length === 0}
-              <p class="mt-4 text-sm text-muted-foreground">
-                {filtering ? $t("api.noResults") : $t("api.empty")}
-              </p>
-            {:else}
-              <div class="mt-3 space-y-3">
-                {#each selectedRoutes as route (`${route.method} ${route.path}`)}
-                  <article class="rounded-lg border border-border bg-card p-4">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span
-                        class="rounded px-1.5 py-0.5 font-mono text-xs font-semibold {methodClass(
-                          route.method,
-                        )}">{route.method}</span>
-                      <code class="break-all font-mono text-sm">{route.path}</code>
-                      {#if route.deprecated}
-                        <span class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-                          >{$t("api.deprecated")}</span>
-                      {/if}
-                    </div>
-                    <p class="mt-2 text-sm">{route.summary}</p>
-                    <dl class="mt-3 grid gap-x-3 gap-y-2 text-sm sm:grid-cols-[5rem_minmax(0,1fr)]">
-                      <dt class="text-muted-foreground">{$t("api.request")}</dt>
-                      <dd class="min-w-0">
-                        <code class="break-words font-mono text-xs">{route.request}</code>
-                      </dd>
-                      <dt class="text-muted-foreground">{$t("api.response")}</dt>
-                      <dd class="min-w-0">
-                        <code class="break-words font-mono text-xs">{route.response}</code>
-                      </dd>
-                      {#if route.notes}
-                        <dt class="text-muted-foreground">{$t("api.notes")}</dt>
-                        <dd class="min-w-0 text-xs">{route.notes}</dd>
-                      {/if}
-                    </dl>
-                  </article>
-                {/each}
+            {#if view === "schemas"}
+              <div class="flex flex-wrap items-baseline gap-2">
+                <h2 class="font-mono text-sm font-semibold">{$t("api.schemas")}</h2>
+                <span class="text-xs text-muted-foreground"
+                  >{$t("api.schemasCount", { values: { count: schemaEntries.length } })}</span
+                >
               </div>
+              {#if schemaEntries.length === 0}
+                <p class="mt-4 text-sm text-muted-foreground">{$t("api.noSchemas")}</p>
+              {:else}
+                <div class="mt-3 space-y-3">
+                  {#each schemaEntries as [name, schema] (name)}
+                    <article class="rounded-lg border border-border bg-card p-4">
+                      <div class="flex items-center gap-2">
+                        <Database class="size-4 text-muted-foreground" />
+                        <h3 class="font-mono text-sm font-semibold">{name}</h3>
+                      </div>
+                      {#if schema.description}
+                        <p class="mt-1 text-xs text-muted-foreground">{schema.description}</p>
+                      {/if}
+                      <div class="mt-3">
+                        <SchemaTable schema={schema} doc={apiDoc} rootName={name} />
+                      </div>
+                    </article>
+                  {/each}
+                </div>
+              {/if}
+            {:else}
+              <div class="flex flex-wrap items-baseline gap-2">
+                <h2 class="font-mono text-sm font-semibold"
+                  >{filtering ? $t("api.searchResults") : (selectedNode?.path ?? "/")}</h2
+                >
+                <span class="text-xs text-muted-foreground"
+                  >{$t("api.endpointCount", { values: { count: selectedEndpoints.length } })}</span
+                >
+              </div>
+
+              {#if selectedEndpoints.length === 0}
+                <p class="mt-4 text-sm text-muted-foreground">
+                  {filtering ? $t("api.noResults") : $t("api.empty")}
+                </p>
+              {:else}
+                <div class="mt-3 space-y-3">
+                  {#each selectedEndpoints as endpoint (`${endpoint.method} ${endpoint.path}`)}
+                    <EndpointCard {endpoint} doc={apiDoc} />
+                  {/each}
+                </div>
+              {/if}
             {/if}
           </section>
         </div>

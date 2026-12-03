@@ -3,6 +3,7 @@ package apidocgen
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,16 +17,20 @@ func TestGenerateHandlesGroupsAndNotes(t *testing.T) {
 
 const apiPrefix = "/api/v1"
 
+type Device struct {
+	ID string
+}
+
 // Lists devices.
 //
 // Request: none
-// Response: []Device
+// Response: APIResponse<[]Device>
 func listHandler(c any) {}
 
 // Returns a device.
 //
 // Request: none
-// Response: Device
+// Response: APIResponse<Device>
 //
 // An empty id is rejected before touching the device.
 func deviceHandler(c any) {}
@@ -40,6 +45,7 @@ func register(e any) {
 		"webserver/cluster/master.go": "package cluster\n",
 		"webserver/device/device.go":  "package device\n",
 		"webserver/apidoc/apidoc.go":  "package apidoc\n",
+		"internal/update/update.go":   "package update\n",
 	}
 	for name, content := range files {
 		path := filepath.Join(root, name)
@@ -71,5 +77,47 @@ func register(e any) {
 	}
 	if notes != "An empty id is rejected before touching the device." {
 		t.Errorf("unexpected notes %q", notes)
+	}
+}
+
+// TestGenerateRejectsUnknownResponseType keeps the generator from silently
+// emitting an empty schema when a Response: comment references a type that was
+// renamed or moved to a package that is not indexed.
+func TestGenerateRejectsUnknownResponseType(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"webserver/server.go": `package webserver
+
+func register(e any) {
+	e.GET("/api/v1/devices", listHandler)
+}
+
+// Lists devices.
+//
+// Request: none
+// Response: APIResponse<MissingDevice>
+func listHandler(c any) {}
+`,
+		"webserver/cluster/master.go": "package cluster\n",
+		"webserver/device/device.go":  "package device\n",
+		"webserver/apidoc/apidoc.go":  "package apidoc\n",
+		"internal/update/update.go":   "package update\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, err := Generate(root)
+	if err == nil {
+		t.Fatal("expected an unresolved type error")
+	}
+	if !strings.Contains(err.Error(), "MissingDevice") {
+		t.Fatalf("expected MissingDevice in error, got %v", err)
 	}
 }

@@ -105,7 +105,7 @@ func runDeviceShell(dev *device.DeviceWrapper, command string, timeoutMs int64) 
 
 // Runs a shell command on the device.
 //
-// Request: JSON {command: string, timeout?: number /* milliseconds */}
+// Request: JSON device.ShellRequest
 // Response: APIResponse{data: {output: string}}
 func deviceShellHandler(c echo.Context) error {
 	slog.Info("deviceShellHandler called")
@@ -137,7 +137,7 @@ func deviceShellHandler(c echo.Context) error {
 
 // Taps a point on the device.
 //
-// Request: JSON {x, y, screenWidth?, screenHeight?}
+// Request: JSON device.TapRequest
 // Response: APIResponse{code, message}
 func deviceTapHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
@@ -179,7 +179,7 @@ func deviceTapHandler(c echo.Context) error {
 
 // Swipes between two points on the device.
 //
-// Request: JSON {x1, y1, x2, y2, durationMs?, screenWidth?, screenHeight?}
+// Request: JSON device.SwipeRequest
 // Response: APIResponse{code, message}
 func deviceSwipeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
@@ -221,7 +221,7 @@ func deviceSwipeHandler(c echo.Context) error {
 
 // Presses a key on the device.
 //
-// Request: JSON {key: string, metaState?: number}
+// Request: JSON device.PressKeyRequest
 // Response: APIResponse{code, message}
 func devicePressKeyHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
@@ -247,7 +247,7 @@ func devicePressKeyHandler(c echo.Context) error {
 
 // Types text into the focused field.
 //
-// Request: JSON {text: string}
+// Request: JSON device.InputTextRequest
 // Response: APIResponse{code, message}
 func deviceInputTextHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")

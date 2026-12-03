@@ -35,7 +35,8 @@ type deviceListMessage struct {
 // Streams device list changes over a WebSocket.
 //
 // Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
-// Response: WebSocket text frames `{devices: []APIDevice}` or `{error: string}`
+// Params: query platform: string enum(android,ios,harmony) "Optional platform filter."
+// Response: WebSocket<{devices?: []APIDevice, error?: string}>
 func deviceListStreamHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")
 	deviceType, ok := deviceTypeForPlatform(platform)

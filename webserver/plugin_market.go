@@ -294,7 +294,8 @@ func marketSourceError(c echo.Context, err error) error {
 // Lists plugins from the configured market.
 //
 // Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
-// Response: APIResponse{data: {source, total, page, page_size, items: []MarketItem}}
+// Params: query q: string "Search text.", query tag: string "Filter by tag.", query platform: string "Filter by platform.", query author: string "Filter by author.", query sort: string "Sort order.", query page: integer "Page number (default 1).", query page_size: integer "Items per page."
+// Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, items: []MarketItem}>
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -370,13 +371,13 @@ func isNewerVersion(latest, current string) bool {
 }
 
 type marketInstallRequest struct {
-	Version string `json:"version"`
+	Version string `json:"version,omitempty"`
 }
 
 // Installs a plugin from the configured market.
 //
 // Request: JSON {version?: string}
-// Response: APIResponse{data: MarketItem or {id, version}}
+// Response: APIResponse<{id: string, name?: string, version: string}>
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("id")

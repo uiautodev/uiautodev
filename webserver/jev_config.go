@@ -30,7 +30,7 @@ func jevConfigGetHandler(c echo.Context) error {
 
 // Saves the Jev provider settings.
 //
-// Request: JSON JevConfig{endpoint_url, api_key, model, proxy}
+// Request: JSON JevConfig
 // Response: APIResponse{data: JevConfig}
 //
 // The API key is never returned in clear text, so an empty or masked api_key

@@ -86,7 +86,7 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 	me := httptest.NewRecorder()
 	e.ServeHTTP(me, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
 	var meBody struct {
-		Data meResponse `json:"data"`
+		Data MeResponse `json:"data"`
 	}
 	if err := json.Unmarshal(me.Body.Bytes(), &meBody); err != nil {
 		t.Fatalf("decode me: %v", err)

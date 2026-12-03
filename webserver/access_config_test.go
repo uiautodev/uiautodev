@@ -263,7 +263,7 @@ func TestMeEndpoint(t *testing.T) {
 		t.Fatalf("me failed: %d %s", rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Data meResponse `json:"data"`
+		Data MeResponse `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode me: %v", err)

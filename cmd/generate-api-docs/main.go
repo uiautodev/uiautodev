@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	go generate ./webserver        # rewrite webserver/apidoc/spec.gen.go and docs/api.md
+//	go generate ./webserver        # rewrite webserver/apidoc/openapi.gen.json and docs/api.md
 //	go run ./cmd/generate-api-docs -check   # fail if the committed files are stale
 package main
 
@@ -34,7 +34,7 @@ func main() {
 		path    string
 		content []byte
 	}{
-		{"webserver/apidoc/spec.gen.go", result.SpecGo},
+		{"webserver/apidoc/openapi.gen.json", result.OpenAPI},
 		{"docs/api.md", result.Markdown},
 	}
 	for _, target := range targets {

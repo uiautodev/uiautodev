@@ -1098,11 +1098,11 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 
 // presencePutRequest is the body of the single-device presence endpoint.
 type presencePutRequest struct {
-	Mode     DeviceAccessMode `json:"mode"`
-	Takeover bool             `json:"takeover"`
+	Mode     DeviceAccessMode `json:"mode,omitempty"`
+	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
 	// explicit lease on the device. Empty keeps the session's current lease.
-	TTL string `json:"ttl"`
+	TTL string `json:"ttl,omitempty"`
 }
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed

@@ -433,7 +433,7 @@ func accessConfigGetHandler(c echo.Context) error {
 
 // Saves the access configuration used by the standalone server.
 //
-// Request: JSON {config: {auth: AccessAuthConfig, presence: AccessPresenceConfig}}
+// Request: JSON AccessConfig
 // Response: APIResponse{data: {config: AccessConfig, config_file: string}}
 func accessConfigPutHandler(c echo.Context) error {
 	var cfg AccessConfig

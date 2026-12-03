@@ -291,7 +291,11 @@ func marketSourceError(c echo.Context, err error) error {
 
 // --- handlers ---
 
-// marketListHandler handles GET /api/v1/market/plugins.
+// Lists plugins from the configured market.
+//
+// Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
+// Params: query q: string "Search text.", query tag: string "Filter by tag.", query platform: string "Filter by platform.", query author: string "Filter by author.", query sort: string "Sort order.", query page: integer "Page number (default 1).", query page_size: integer "Items per page."
+// Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, items: []MarketItem}>
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -367,10 +371,13 @@ func isNewerVersion(latest, current string) bool {
 }
 
 type marketInstallRequest struct {
-	Version string `json:"version"`
+	Version string `json:"version,omitempty"`
 }
 
-// marketInstallHandler handles POST /api/v1/market/plugins/:id/install.
+// Installs a plugin from the configured market.
+//
+// Request: JSON {version?: string}
+// Response: APIResponse<{id: string, name?: string, version: string}>
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("id")
@@ -504,7 +511,10 @@ func buildMarketSourceInfo() (MarketSourceInfo, error) {
 	}, nil
 }
 
-// marketSourceGetHandler handles GET /api/v1/market/source.
+// Returns the configured plugin market source.
+//
+// Request: none
+// Response: APIResponse{data: MarketSourceInfo}
 func marketSourceGetHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		info, err := buildMarketSourceInfo()
@@ -519,7 +529,10 @@ type marketSourceRequest struct {
 	URL string `json:"url"`
 }
 
-// marketSourcePutHandler handles PUT /api/v1/market/source.
+// Changes the plugin market source.
+//
+// Request: JSON {url: string}
+// Response: APIResponse{data: MarketSourceInfo}
 func marketSourcePutHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		var req marketSourceRequest

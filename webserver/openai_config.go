@@ -23,9 +23,13 @@ func maskAPIKey(key string) string {
 	return string(r[:3]) + apiKeyMask + string(r[len(r)-2:])
 }
 
-// openaiConfigGetHandler handles GET /api/v1/openai/config. It returns OpenAI
-// provider settings with the persisted API key masked (first 3 and last 2
-// characters visible) so the UI can show which key is configured.
+// Returns the OpenAI provider settings with the API key masked.
+//
+// Request: none
+// Response: APIResponse{data: OpenAIConfig}
+//
+// Only the first 3 and last 2 characters of the persisted key are visible so
+// the UI can show which key is configured.
 func openaiConfigGetHandler(c echo.Context) error {
 	cfg, err := getOpenAIConfig()
 	if err != nil {
@@ -47,10 +51,14 @@ func openaiConfigGetHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// openaiConfigPutHandler handles PUT /api/v1/openai/config. It persists the
-// OpenAI provider settings and returns the saved config. Because the API key is
-// never returned in clear text, an empty or masked api_key keeps the previously
-// persisted key; it cannot be cleared through this endpoint.
+// Saves the OpenAI provider settings.
+//
+// Request: JSON OpenAIConfig
+// Response: APIResponse{data: OpenAIConfig}
+//
+// The API key is never returned in clear text, so an empty or masked api_key
+// keeps the previously persisted key; it cannot be cleared through this
+// endpoint.
 func openaiConfigPutHandler(c echo.Context) error {
 	var req OpenAIConfig
 	if err := c.Bind(&req); err != nil {

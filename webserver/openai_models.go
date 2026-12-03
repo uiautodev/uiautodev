@@ -14,14 +14,18 @@ import (
 // openAIModelsRequest carries the provider endpoint to query. The UI passes the
 // just-entered base URL and API key so model listing works before saving.
 type openAIModelsRequest struct {
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
-	Proxy   string `json:"proxy"`
+	BaseURL string `json:"base_url,omitempty"`
+	APIKey  string `json:"api_key,omitempty"`
+	Proxy   string `json:"proxy,omitempty"`
 }
 
-// openaiModelsHandler handles POST /api/v1/openai/models. It queries the
-// OpenAI-compatible provider's /models endpoint and returns the list of model
-// ids. Empty base_url/api_key fall back to the persisted config.
+// Lists the models exposed by the OpenAI-compatible provider.
+//
+// Request: JSON {base_url?, api_key?, proxy?}
+// Response: APIResponse{data: []string}
+//
+// Empty base_url/api_key fall back to the persisted config; a masked api_key
+// sent by the UI resolves to the stored key.
 func openaiModelsHandler(c echo.Context) error {
 	var req openAIModelsRequest
 	if err := c.Bind(&req); err != nil {

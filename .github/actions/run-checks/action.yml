@@ -13,7 +13,12 @@ runs:
       with:
         bun-version: latest
 
-    # version/version.go 是 go generate 产物（未入库）。
+    # version/version.go 是 go generate 产物（未入库）。先校验已提交的
+    # API 文档没有过期，再执行 generate，否则 generate 会把过期结果覆盖掉。
+    - name: Check generated API docs are committed
+      shell: bash
+      run: go run ./cmd/generate-api-docs -check
+
     - name: Generate version and plugin schema
       shell: bash
       run: go generate ./version ./webserver/...

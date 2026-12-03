@@ -211,13 +211,14 @@ func resolveIdentity(c echo.Context, cfg AccessConfig) *requestIdentity {
 }
 
 // identityRequiredPath reports whether require_identity applies to the request.
-// Only API traffic is rejected (except /api/v1/me, which the frontend needs to
-// render the signed-out state). The MCP endpoints authenticate with their own
+// Only API traffic is rejected (except /api/v1/me and the OpenAPI document,
+// which the frontend needs to render the signed-out state and the API browser).
+// The MCP endpoints authenticate with their own
 // token and the frontend shell plus static assets stay reachable so the page can
 // show the 401 instead of raw JSON.
 func identityRequiredPath(path string) bool {
 	switch {
-	case path == "/api/v1/me":
+	case path == "/api/v1/me", path == "/api/v1/openapi.json":
 		return false
 	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/proxy/"), strings.HasPrefix(path, "/stream/"):
 		return true
@@ -264,8 +265,8 @@ func identityMiddleware() echo.MiddlewareFunc {
 	}
 }
 
-// meResponse is the payload of GET /api/v1/me.
-type meResponse struct {
+// MeResponse is the payload of GET /api/v1/me.
+type MeResponse struct {
 	ID              string     `json:"id"`
 	Name            string     `json:"name"`
 	Email           string     `json:"email"`
@@ -277,7 +278,10 @@ type meResponse struct {
 	AuthRequired    bool       `json:"auth_required"`
 }
 
-// meHandler handles GET /api/v1/me.
+// Returns the authenticated identity of the caller.
+//
+// Request: none
+// Response: APIResponse<MeResponse>
 func meHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {
@@ -290,7 +294,7 @@ func meHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "ok",
-		Data: meResponse{
+		Data: MeResponse{
 			ID:              identity.ID,
 			Name:            identity.Name,
 			Email:           identity.Email,

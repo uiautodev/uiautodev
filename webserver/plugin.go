@@ -562,7 +562,11 @@ func FilterPluginsByPlatform(plugins []PluginInfo, platform string) []PluginInfo
 	return filtered
 }
 
-// pluginsHandler handles the /api/v1/plugins endpoint
+// Lists installed plugins.
+//
+// Request: query `platform` and `enabled=enabled`
+// Params: query platform: string "Filter by platform.", query enabled: string "Set to enabled to list only enabled plugins."
+// Response: APIResponse<[]PluginInfo>
 func pluginsHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")
 	enabledFilter := c.QueryParam("enabled")
@@ -598,7 +602,10 @@ type pluginSetEnabledRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
-// pluginSetEnabledHandler handles PUT /api/v1/plugins/:id
+// Enables or disables an installed plugin.
+//
+// Request: JSON {enabled: boolean}
+// Response: APIResponse<{id: string, enabled: boolean}>
 func pluginSetEnabledHandler(c echo.Context) error {
 	pluginID := c.Param("id")
 	var req pluginSetEnabledRequest
@@ -624,7 +631,10 @@ func pluginSetEnabledHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// pluginUninstallHandler handles DELETE /api/v1/plugins/:id
+// Removes an installed plugin.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func pluginUninstallHandler(c echo.Context) error {
 	pluginID := c.Param("id")
 	pm := GetPluginManager()
@@ -663,7 +673,10 @@ func pluginUninstallHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// pluginInstallHandler handles POST /api/v1/plugins (multipart zip upload)
+// Installs a plugin from an uploaded zip archive.
+//
+// Request: multipart/form-data with the plugin archive in the `file` field
+// Response: APIResponse<PluginInfo>
 func pluginInstallHandler(c echo.Context) error {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {

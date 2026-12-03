@@ -261,8 +261,10 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin:     func(*http.Request) bool { return true },
 }
 
-// ConnectHandler upgrades a slave's outbound WebSocket and starts its yamux
-// session.
+// Upgrades a slave's outbound WebSocket and starts its yamux session.
+//
+// Request: WebSocket upgrade with `Authorization: Bearer <slave-token>`
+// Response: WebSocket carrying the yamux control and device streams
 func (m *Master) ConnectHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		token := strings.TrimSpace(strings.TrimPrefix(c.Request().Header.Get(echo.HeaderAuthorization), "Bearer "))
@@ -968,6 +970,10 @@ func (m *Master) RegisterRoutes(e *echo.Echo, managementAuth echo.MiddlewareFunc
 	e.POST("/api/v1/cluster/slaves/:slave_id/rotate-token", m.rotateTokenHandler(), managementAuth)
 }
 
+// Lists registered cluster slaves with their online state.
+//
+// Request: none
+// Response: APIResponse{data: []SlaveView}
 func (m *Master) listSlavesHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		records, err := m.store.ListSlaves()
@@ -995,10 +1001,14 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 	return false
 }
 
+// Registers a push or direct cluster slave.
+//
+// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
+// Response: APIResponse<{slave: SlaveView, token?: string}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
 		Name          string        `json:"name"`
-		Mode          string        `json:"mode"`
+		Mode          SlaveMode     `json:"mode,omitempty"`
 		Direct        *DirectConfig `json:"direct"`
 		IncludeNested *bool         `json:"include_nested"`
 	}
@@ -1012,7 +1022,7 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 			return writeAPI(c, http.StatusBadRequest, 400, "name is required", nil)
 		}
 
-		direct := req.Mode == string(SlaveModeDirect) || req.Direct != nil
+		direct := req.Mode == SlaveModeDirect || req.Direct != nil
 		var directCfg *DirectConfig
 		if direct {
 			if req.Direct == nil {
@@ -1094,6 +1104,10 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	}
 }
 
+// Updates a registered cluster slave.
+//
+// Request: JSON {name?, disabled?, direct?: {url?, username?, password?, insecure_tls?}, include_nested?}
+// Response: APIResponse{data: {slave: SlaveView}}
 func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 	type directRequest struct {
 		URL         *string `json:"url"`
@@ -1183,6 +1197,10 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 	}
 }
 
+// Deletes a registered cluster slave.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func (m *Master) deleteSlaveHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("slave_id")
@@ -1199,6 +1217,10 @@ func (m *Master) deleteSlaveHandler() echo.HandlerFunc {
 	}
 }
 
+// Rotates a push slave token and returns the new secret once.
+//
+// Request: none
+// Response: APIResponse<{slave: SlaveView, token: string}>
 func (m *Master) rotateTokenHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("slave_id")

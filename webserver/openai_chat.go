@@ -32,12 +32,13 @@ func bodyReadErrorResponse(err error) (int, string) {
 	return http.StatusBadRequest, "failed to read request body: " + err.Error()
 }
 
-// openAIChatCompletionsHandler handles POST /api/v1/openai/chat/completions.
-// It forwards an OpenAI-compatible chat completion request to the configured
-// provider, using the persisted base_url/api_key, and injects the configured
-// default model when the request omits one. The provider's response (single
-// JSON object or SSE stream when stream=true) is relayed back verbatim so a
-// plugin can use it exactly like the OpenAI SDK.
+// Forwards an OpenAI-compatible chat completion request to the configured provider.
+//
+// Request: JSON OpenAI chat completion body (`model` and `stream` are optional)
+// Response: provider JSON completion or SSE stream relayed verbatim
+//
+// The persisted base_url and api_key are used, and the configured default model
+// is injected when the request omits model.
 func openAIChatCompletionsHandler(c echo.Context) error {
 	cfg, err := getOpenAIConfig()
 	if err != nil {

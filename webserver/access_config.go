@@ -416,10 +416,10 @@ func setAccessConfig(cfg AccessConfig) (AccessConfig, error) {
 	return normalized, nil
 }
 
-// accessConfigGetHandler handles GET /api/v1/access/config. It reports the
-// stored configuration, not the effective one, so the settings page shows (and
-// keeps) the values that apply to the standalone server even when the desktop
-// app ignores presence.
+// Returns the stored access configuration (authentication and presence).
+//
+// Request: none
+// Response: APIResponse{data: {config: AccessConfig, config_file: string}}
 func accessConfigGetHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
@@ -431,7 +431,10 @@ func accessConfigGetHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// accessConfigPutHandler handles PUT /api/v1/access/config.
+// Saves the access configuration used by the standalone server.
+//
+// Request: JSON AccessConfig
+// Response: APIResponse{data: {config: AccessConfig, config_file: string}}
 func accessConfigPutHandler(c echo.Context) error {
 	var cfg AccessConfig
 	if err := c.Bind(&cfg); err != nil {

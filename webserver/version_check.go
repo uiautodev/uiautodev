@@ -124,7 +124,10 @@ func latestVersion() (string, error) {
 	return latest, nil
 }
 
-// versionLatestHandler handles GET /api/v1/version/latest.
+// Checks cached upstream version information.
+//
+// Request: none
+// Response: APIResponse{data: VersionCheckResult}
 func versionLatestHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		latest, err := latestVersion()

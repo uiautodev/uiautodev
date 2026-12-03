@@ -86,6 +86,11 @@ func (g *appInstallGate) acquire(deviceID string) (func(), error) {
 
 var appInstalls = newAppInstallGate()
 
+// Lists installed apps on the device.
+//
+// Request: query `scope`: `user` (default), `system` or `all`
+// Params: query scope: string enum(user,system,all) "Installed app scope (default user)."
+// Response: APIResponse{data: {apps: []string}}
 func appsListHandler(c echo.Context) error {
 	_, controller, err := device.GetAppController(c.Param("device_id"))
 	if err != nil {
@@ -106,6 +111,10 @@ func appsListHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// Returns the app currently in the foreground.
+//
+// Request: none
+// Response: APIResponse{data: CurrentApp{app_id, activity}}
 func appCurrentHandler(c echo.Context) error {
 	_, controller, err := device.GetAppController(c.Param("device_id"))
 	if err != nil {
@@ -118,6 +127,10 @@ func appCurrentHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: current}, "  ")
 }
 
+// Starts an installed app.
+//
+// Request: JSON {activity?: string}
+// Response: APIResponse{data: CurrentApp{app_id, activity}}
 func appStartHandler(c echo.Context) error {
 	_, controller, err := device.GetAppController(c.Param("device_id"))
 	if err != nil {
@@ -128,7 +141,7 @@ func appStartHandler(c echo.Context) error {
 		return writeAppError(c, errors.New("app_id is required"))
 	}
 	var req struct {
-		Activity string `json:"activity"`
+		Activity string `json:"activity,omitempty"`
 	}
 	if c.Request().Body != nil {
 		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -142,6 +155,10 @@ func appStartHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: current}, "  ")
 }
 
+// Stops an installed app.
+//
+// Request: none
+// Response: APIResponse{data: {app_id: string}}
 func appStopHandler(c echo.Context) error {
 	_, controller, err := appControllerLookup(c.Param("device_id"))
 	if err != nil {
@@ -161,9 +178,10 @@ func appStopHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// appInstallHandler uploads a local package and installs it on the device. The
-// upload is streamed to a server-named temporary file, and the client filename
-// is only used for the extension check and the response.
+// Uploads a device package and installs it.
+//
+// Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
+// Response: APIResponse<{file_name: string, installed: boolean}>
 func appInstallHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	_, controller, err := appControllerLookup(deviceID)

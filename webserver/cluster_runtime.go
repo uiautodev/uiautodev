@@ -29,6 +29,11 @@ var snapshotCache struct {
 	data cluster.Snapshot
 }
 
+// Returns the aggregated device inventory of this cluster node.
+//
+// Request: query `visited`: comma-separated node ids used to break cycles
+// Params: query visited: string "Comma-separated node ids used to break cycles.", query scope: string enum(all) "Set to all to include nested devices."
+// Response: APIResponse<cluster.Snapshot>
 func clusterDevicesHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		snapshotCache.mu.Lock()

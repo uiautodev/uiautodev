@@ -6,9 +6,13 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// jevConfigGetHandler handles GET /api/v1/jev/config. It returns Jev provider
-// settings with the persisted API key masked (first 3 and last 2 characters
-// visible) so the UI can show which key is configured.
+// Returns the Jev provider settings with the API key masked.
+//
+// Request: none
+// Response: APIResponse{data: JevConfig}
+//
+// Only the first 3 and last 2 characters of the persisted key are visible so
+// the UI can show which key is configured.
 func jevConfigGetHandler(c echo.Context) error {
 	cfg, err := getJevConfig()
 	if err != nil {
@@ -24,10 +28,14 @@ func jevConfigGetHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// jevConfigPutHandler handles PUT /api/v1/jev/config. It persists the Jev
-// provider settings and returns the saved config. Because the API key is never
-// returned in clear text, an empty or masked api_key keeps the previously
-// persisted key; it cannot be cleared through this endpoint.
+// Saves the Jev provider settings.
+//
+// Request: JSON JevConfig
+// Response: APIResponse{data: JevConfig}
+//
+// The API key is never returned in clear text, so an empty or masked api_key
+// keeps the previously persisted key; it cannot be cleared through this
+// endpoint.
 func jevConfigPutHandler(c echo.Context) error {
 	var req JevConfig
 	if err := c.Bind(&req); err != nil {

@@ -20,7 +20,10 @@ func validDevicePort(p int) bool {
 	return p == 0 || (p >= 1 && p <= 65535)
 }
 
-// deviceMetaGetHandler handles GET /api/v1/devices/:device_id/meta.
+// Returns the stored metadata of a device.
+//
+// Request: none
+// Response: APIResponse{data: DeviceMeta}
 func deviceMetaGetHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	metas, err := getDeviceMetas()
@@ -37,8 +40,12 @@ func deviceMetaGetHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// deviceMetaPutHandler handles PUT /api/v1/devices/:device_id/meta. It replaces
-// the device meta; an empty meta removes the device entry.
+// Replaces the stored metadata of a device.
+//
+// Request: JSON DeviceMeta
+// Response: APIResponse{data: DeviceMeta}
+//
+// An empty meta removes the device entry.
 func deviceMetaPutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	var meta DeviceMeta
@@ -81,7 +88,10 @@ func deviceMetaPutHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// deviceMetaDeleteHandler handles DELETE /api/v1/devices/:device_id/meta.
+// Removes the stored metadata of a device.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func deviceMetaDeleteHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	if err := deleteDeviceMeta(deviceID); err != nil {

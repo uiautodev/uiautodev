@@ -10,6 +10,10 @@ type localePayload struct {
 	Locale string `json:"locale"`
 }
 
+// Returns the UI locale configured on the server.
+//
+// Request: none
+// Response: APIResponse<{locale: string}>
 func localeGetHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		return c.JSONPretty(http.StatusOK, APIResponse{
@@ -20,6 +24,10 @@ func localeGetHandler() echo.HandlerFunc {
 	}
 }
 
+// Changes the UI locale configured on the server.
+//
+// Request: JSON {locale: string}
+// Response: APIResponse<{locale: string}>
 func localePutHandler(config ServerConfig) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		var payload localePayload

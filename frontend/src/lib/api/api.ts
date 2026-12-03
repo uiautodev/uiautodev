@@ -31,6 +31,7 @@ import type {
   ApiToken,
   ApiTokenRole,
 } from "./schemas";
+import type { OpenAPIDocument } from "./openapi";
 
 export type DumpBackend = "yadb" | "uiautomator";
 
@@ -573,6 +574,21 @@ export async function putPresenceBatch(
 ): Promise<Record<string, Occupancy>> {
   const res = await api.put<{ devices: Record<string, Occupancy> }>("/api/v1/presence", { devices });
   return res.data.devices ?? {};
+}
+
+/**
+ * Fetches the generated OpenAPI 3.1 document served at GET /api/v1/openapi.json.
+ * This endpoint returns the document directly rather than the usual
+ * {code, message, data} envelope, so it bypasses the axios interceptor.
+ */
+export async function getOpenAPIDocument(): Promise<OpenAPIDocument> {
+  const res = await fetch(`${baseURL}/api/v1/openapi.json`, {
+    credentials: "same-origin",
+  });
+  if (!res.ok) {
+    throw new Error(`failed to load OpenAPI document: ${res.status}`);
+  }
+  return (await res.json()) as OpenAPIDocument;
 }
 
 export async function getAccessConfig(token: string): Promise<AccessConfigResponse> {

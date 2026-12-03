@@ -189,6 +189,18 @@ A token represents one user identity and can call MCP and other APIs.
 
 MCP requests authenticated with a token act as `token:<id>` with the token name as the display name and follow the same occupancy, takeover and idle rules as the Web UI. Use `acquire_device` / `release_device` to claim and release devices; other device tools acquire a session automatically. See [docs/access-and-presence.md](docs/access-and-presence.md).
 
+## API documentation
+
+The server ships a built-in API reference at `/docs`: the left side is a directory tree of path prefixes, and the right side renders the OpenAPI 3.1 schema for parameters, request bodies, response fields, enums and example JSON. The standard OpenAPI document is served at `GET /api/v1/openapi.json` and can be imported into Postman, Swagger or codegen tools.
+
+Coding agents can read the same inventory as plain Markdown in [docs/api.md](docs/api.md). After adding or changing an endpoint, document its `Request:` / `Response:` in the handler comment (prefer `APIResponse<Type>` with a real Go type), add `Params:` and any behaviour caveat after `Response:`, and run:
+
+```sh
+go generate ./webserver
+```
+
+The generator parses the Echo registrations in `webserver`, `webserver/cluster` and `webserver/device` that are mounted directly on `e` or an `e.Group(...)` (paths must be literals or same-package constants), builds schemas from the Go structs, then rewrites `webserver/apidoc/openapi.gen.json` and `docs/api.md`. `go test ./webserver/apidoc` fails when the committed output is stale.
+
 ## Sponsor
 
 If this project helps you, you are welcome to buy me a coffee ☕

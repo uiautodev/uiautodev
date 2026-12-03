@@ -100,6 +100,10 @@ func StartUpdate(info update.Info) error {
 	return nil
 }
 
+// Checks the release service for a newer version.
+//
+// Request: none
+// Response: APIResponse<update.Info>
 func updateInfoHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		client, err := currentUpdateClient()
@@ -114,6 +118,10 @@ func updateInfoHandler() echo.HandlerFunc {
 	}
 }
 
+// Starts downloading and installing the latest update.
+//
+// Request: none
+// Response: APIResponse<{version: string}>
 func updateApplyHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		client, err := currentUpdateClient()
@@ -135,6 +143,10 @@ func updateApplyHandler() echo.HandlerFunc {
 	}
 }
 
+// Returns the progress of an update in flight.
+//
+// Request: none
+// Response: APIResponse<update.Progress>
 func updateStatusHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		client, err := currentUpdateClient()

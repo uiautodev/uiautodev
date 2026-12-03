@@ -398,6 +398,9 @@
       "success": "Installed {name}",
       "failed": "Install failed: {error}"
     },
+    "screenControls": {
+      "title": "Screen controls"
+    },
     "platform": {
       "android": "Android model",
       "ios": "iOS",

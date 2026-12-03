@@ -4,6 +4,7 @@
   import AppInstall from "../cards/AppInstall.svelte";
   import CurrentApp from "../cards/CurrentApp.svelte";
   import Clipboard from "../cards/Clipboard.svelte";
+  import ScreenControls from "../cards/ScreenControls.svelte";
   import AutoGLM from "../cards/AutoGLM.svelte";
   import Plugin from "../cards/Plugin.svelte";
   import PluginIframe from "../cards/PluginIframe.svelte";
@@ -31,7 +32,7 @@
   // card. The demo device has no app management at all.
   function cardsFor(platform: string) {
     if (platform === "ios") return [AppInstall];
-    if (platform === "demo") return [CurrentApp, Clipboard];
+    if (platform === "demo") return [];
     return [AppInstall, CurrentApp, Clipboard];
   }
   const cards = $derived(cardsFor(platform));
@@ -62,12 +63,11 @@
 <div class="card-container" {...restProps}>
   <Tabs.Root bind:value={tabValue.current} class="background-white h-full flex flex-col">
     <Tabs.List>
+      <Tabs.Trigger value="common" class="w-30">{$t("device.tabs.common")}</Tabs.Trigger>
       <Tabs.Trigger value="inspect" class="w-30">{$t("device.tabs.inspect")}</Tabs.Trigger>
       <Tabs.Trigger disabled={!terminalEnabled} value="terminal" class="w-30"
         >{$t("device.tabs.terminal")}</Tabs.Trigger>
       <Tabs.Trigger value="mcp" class="w-30">{$t("device.tabs.mcp")}</Tabs.Trigger>
-      <Tabs.Trigger disabled={platform === "demo"} value="common" class="w-30"
-        >{$t("device.tabs.common")}</Tabs.Trigger>
       <Tabs.Trigger value="plugin" class="w-30">{$t("device.tabs.plugin")}</Tabs.Trigger>
       {#each tabPlugins as plugin}
         <Tabs.Trigger value={"plugin-tab-" + plugin.id} class="relative">
@@ -83,6 +83,7 @@
       <Plugin plugins={cardPlugins} />
     </TabContent>
     <TabContent value="common">
+      <ScreenControls {deviceId} class="mb-2" />
       {#each cards as Card}
         <Card {deviceId} {platform} class="mb-2" />
       {/each}

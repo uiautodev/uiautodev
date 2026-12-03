@@ -3,36 +3,38 @@
   import { CircleDot, Video } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import type { ScreenHandler } from "./types";
+  import { screenRecording } from "$lib/stores/screen-control.svelte";
 
   interface Props {
     screenHandler: ScreenHandler;
+    deviceId: string;
     inline?: boolean;
   }
 
-  let { screenHandler, inline = false }: Props = $props();
-  let recording = $state(false);
+  let { screenHandler, deviceId, inline = false }: Props = $props();
 
   let disabled = $derived(!screenHandler.startRecord || !screenHandler.stopRecord);
+  let recording = $derived(!!screenRecording[deviceId]);
 
   async function handleClick() {
     if (disabled || recording) return;
 
     await screenHandler.startRecord?.();
-    recording = true;
+    screenRecording[deviceId] = true;
   }
 
   async function handleStop() {
     if (!recording) return;
 
     await screenHandler.stopRecord?.();
-    recording = false;
+    screenRecording[deviceId] = false;
   }
 </script>
 
 <ButtonTooltip
   size={inline ? undefined : "sm"}
   variant={inline ? "ghost" : "default"}
-  side={inline ? "bottom" : "right"}
+  side="bottom"
   {disabled}
   class={[inline ? "h-7 px-2 rounded cursor-pointer" : "cursor-pointer", recording && "text-red-500"]}
   tooltip={recording ? $t("screen.toolbar.stopRecording") : $t("screen.toolbar.startRecording")}

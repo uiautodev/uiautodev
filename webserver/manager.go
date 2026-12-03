@@ -117,9 +117,16 @@ func (dm *deviceCacheManager) AcquireConnect(deviceId, owner string, timeout tim
 	defer unlock()
 	dev, err := dm.getDeviceLocked(deviceId, owner, timeout)
 	if err != nil {
+		slog.Warn("adb connect acquire failed", "device_id", deviceId, "owner", owner, "error", err)
 		return nil, &deviceLookupError{err: err}
 	}
-	return dev.AcquireDeviceConnect()
+	info, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		slog.Warn("adb connect acquire failed", "device_id", deviceId, "owner", owner, "error", err)
+		return nil, err
+	}
+	slog.Info("adb connect acquired", "device_id", deviceId, "owner", owner, "endpoint", info.Endpoint)
+	return info, nil
 }
 
 // GetDevice returns the cached device without acquiring its forwarding port.
@@ -184,15 +191,8 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 		return
 	}
 	item := actual.(*deviceCacheItem)
-	// A cluster proxy only exposes the slave's whole-device DELETE /connect.
-	// Calling it here would evict every user of that slave device, so drop the
-	// master-side entry and leave whole-device release to ReleaseDevice.
-	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() {
-		dm.cache.CompareAndDelete(key, item)
-		return
-	}
 	if dm.cache.CompareAndDelete(key, item) {
-		item.device.ReleaseDeviceConnect()
+		releaseConnect(item, connectReleaseOwner)
 	}
 }
 
@@ -210,7 +210,11 @@ func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string) {
 			return true
 		}
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			item.device.ReleaseDeviceConnect()
+			reason := connectReleaseOwnerChanged
+			if keepKey == "" {
+				reason = connectReleaseDevice
+			}
+			releaseConnect(item, reason)
 		}
 		return true
 	})
@@ -246,9 +250,8 @@ func (dm *deviceCacheManager) cleanupExpiredDevices() {
 			item.touch(now)
 			return true
 		}
-		slog.Info("releasing expired device", "device_id", item.deviceID, "owner", item.owner)
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			item.device.ReleaseDeviceConnect()
+			releaseConnect(item, connectReleaseExpired)
 		}
 		return true
 	})

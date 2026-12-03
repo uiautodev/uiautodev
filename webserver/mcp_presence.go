@@ -90,6 +90,7 @@ func freeOccupancy(deviceID string) Occupancy {
 		DeviceID:   deviceID,
 		State:      OccupancyFree,
 		Takeover:   cfg.Takeover,
+		Policy:     cfg.Takeover,
 		CanObserve: cfg.AllowObservers,
 	}
 }

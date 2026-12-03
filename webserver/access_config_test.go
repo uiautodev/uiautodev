@@ -51,24 +51,19 @@ func TestAccessConfigLegacyConflictPolicy(t *testing.T) {
 		want TakeoverPolicy
 	}{
 		{
-			name: "legacy exclusive",
+			name: "legacy exclusive keeps admin takeover",
 			raw:  `{"access":{"presence":{"conflict_policy":"exclusive"}}}`,
-			want: TakeoverNone,
-		},
-		{
-			name: "legacy admin",
-			raw:  `{"access":{"presence":{"conflict_policy":"admin"}}}`,
 			want: TakeoverAdmin,
 		},
 		{
-			name: "legacy preempt",
+			name: "legacy preempt maps to all",
 			raw:  `{"access":{"presence":{"conflict_policy":"preempt"}}}`,
 			want: TakeoverAll,
 		},
 		{
 			name: "new key wins over legacy key",
-			raw:  `{"access":{"presence":{"takeover":"admin","conflict_policy":"exclusive"}}}`,
-			want: TakeoverAdmin,
+			raw:  `{"access":{"presence":{"takeover":"none","conflict_policy":"exclusive"}}}`,
+			want: TakeoverNone,
 		},
 	}
 	for _, tc := range cases {
@@ -85,6 +80,28 @@ func TestAccessConfigLegacyConflictPolicy(t *testing.T) {
 	}
 }
 
+func TestAccessConfigInvalidTakeoverFailsClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "typo", raw: `{"access":{"presence":{"takeover":"adminn"}}}`},
+		{name: "empty", raw: `{"access":{"presence":{"takeover":""}}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := useTempConfig(t)
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			ResetAccessConfigCache()
+			if got := getAccessConfig().Presence.Takeover; got != TakeoverNone {
+				t.Fatalf("invalid takeover must fail closed to %q, got %q", TakeoverNone, got)
+			}
+		})
+	}
+}
+
 func TestAccessConfigSaveRewritesLegacyConflictPolicy(t *testing.T) {
 	path := useTempConfig(t)
 	if err := os.WriteFile(path, []byte(`{"access":{"presence":{"conflict_policy":"exclusive"}}}`), 0600); err != nil {
@@ -93,7 +110,7 @@ func TestAccessConfigSaveRewritesLegacyConflictPolicy(t *testing.T) {
 	ResetAccessConfigCache()
 
 	cfg := getAccessConfig()
-	if cfg.Presence.Takeover != TakeoverNone {
+	if cfg.Presence.Takeover != TakeoverAdmin {
 		t.Fatalf("legacy policy not loaded: %q", cfg.Presence.Takeover)
 	}
 	if _, err := setAccessConfig(cfg); err != nil {
@@ -113,7 +130,7 @@ func TestAccessConfigSaveRewritesLegacyConflictPolicy(t *testing.T) {
 	if _, ok := presence["conflict_policy"]; ok {
 		t.Fatalf("legacy conflict_policy should be removed on save: %s", data)
 	}
-	if presence["takeover"] != string(TakeoverNone) {
+	if presence["takeover"] != string(TakeoverAdmin) {
 		t.Fatalf("takeover not written: %s", data)
 	}
 }

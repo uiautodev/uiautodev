@@ -40,16 +40,22 @@ func (p TakeoverPolicy) Valid() bool {
 	}
 }
 
-// legacyTakeoverPolicies maps the values used by the pre-rename
-// conflict_policy field onto the current takeover values.
+// legacyTakeoverPolicies maps the two values the pre-rename conflict_policy
+// field accepted onto the current takeover values. The mapping is not a pure
+// rename:
+//   - exclusive -> admin: the old token role let admin tokens preempt even
+//     under exclusive, so admin keeps that exemption.
+//   - preempt -> all: old preempt let browser, proxy and anonymous callers
+//     preempt but never user tokens. all deliberately extends explicit
+//     takeover to user tokens too; the three-tier model has no exact match.
 var legacyTakeoverPolicies = map[string]TakeoverPolicy{
-	"exclusive": TakeoverNone,
-	"admin":     TakeoverAdmin,
+	"exclusive": TakeoverAdmin,
 	"preempt":   TakeoverAll,
 }
 
-// normalizeTakeoverPolicy accepts both current values and the legacy values so
-// an existing config.json keeps working after the rename.
+// normalizeTakeoverPolicy accepts both the current values and the legacy
+// conflict_policy values. Unknown values are returned unchanged so validation
+// can reject them instead of silently mapping them to a permissive policy.
 func normalizeTakeoverPolicy(raw string) TakeoverPolicy {
 	if policy, ok := legacyTakeoverPolicies[raw]; ok {
 		return policy
@@ -144,8 +150,9 @@ type PresenceAccessConfig struct {
 // silently disable presence. Values that are present, including explicit
 // false, are kept.
 //
-// The legacy conflict_policy key is still read and mapped onto takeover, so an
-// existing config.json keeps its behavior until the next save rewrites it.
+// The legacy conflict_policy key is still read and mapped onto takeover (see
+// legacyTakeoverPolicies for the semantic differences), so an existing
+// config.json keeps working until the next save rewrites it.
 func (p *PresenceAccessConfig) UnmarshalJSON(data []byte) error {
 	type shadow struct {
 		Enabled              *bool        `json:"enabled"`
@@ -166,6 +173,8 @@ func (p *PresenceAccessConfig) UnmarshalJSON(data []byte) error {
 		out.Takeover = normalizeTakeoverPolicy(*s.Takeover)
 	} else if s.LegacyConflictPolicy != nil {
 		out.Takeover = normalizeTakeoverPolicy(*s.LegacyConflictPolicy)
+		slog.Warn("presence.conflict_policy is deprecated; mapping it to presence.takeover",
+			"conflict_policy", *s.LegacyConflictPolicy, "takeover", out.Takeover)
 	}
 	if s.IdleTimeout != nil {
 		out.IdleTimeout = *s.IdleTimeout
@@ -250,7 +259,10 @@ func normalizeAccessConfig(cfg AccessConfig) AccessConfig {
 	cfg.Auth.TrustedProxies = trimmed
 	cfg.Auth.SignoutURL = strings.TrimSpace(cfg.Auth.SignoutURL)
 	if !cfg.Presence.Takeover.Valid() {
-		cfg.Presence.Takeover = def.Presence.Takeover
+		// A typo must not fall back to the permissive default: fail closed so a
+		// hand-edited config cannot silently open every device to takeover.
+		slog.Warn("invalid presence.takeover, disabling takeover", "value", cfg.Presence.Takeover)
+		cfg.Presence.Takeover = TakeoverNone
 	}
 	if !cfg.Presence.IdleTimeout.Valid() {
 		cfg.Presence.IdleTimeout = def.Presence.IdleTimeout

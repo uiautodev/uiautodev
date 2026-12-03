@@ -63,14 +63,18 @@ type Notice struct {
 
 // Occupancy is the occupancy snapshot of one device for one caller.
 type Occupancy struct {
-	DeviceID    string         `json:"device_id"`
-	State       OccupancyState `json:"state"`
-	InUse       bool           `json:"in_use"`
-	Mine        bool           `json:"mine"`
-	Since       *time.Time     `json:"since,omitempty"`
-	Occupants   []Occupant     `json:"occupants,omitempty"`
-	Observers   []Occupant     `json:"observers,omitempty"`
-	Takeover    TakeoverPolicy `json:"takeover"`
+	DeviceID  string         `json:"device_id"`
+	State     OccupancyState `json:"state"`
+	InUse     bool           `json:"in_use"`
+	Mine      bool           `json:"mine"`
+	Since     *time.Time     `json:"since,omitempty"`
+	Occupants []Occupant     `json:"occupants,omitempty"`
+	Observers []Occupant     `json:"observers,omitempty"`
+	Takeover  TakeoverPolicy `json:"takeover"`
+	// Policy is the deprecated alias of Takeover kept for clients that still
+	// read the pre-rename occupancy field. It mirrors Takeover and will be
+	// removed after one release.
+	Policy      TakeoverPolicy `json:"policy"`
 	CanTakeover bool           `json:"can_takeover"`
 	CanObserve  bool           `json:"can_observe"`
 	Notice      *Notice        `json:"notice,omitempty"`
@@ -296,6 +300,7 @@ func (m *PresenceManager) acquire(
 			DeviceID:   deviceID,
 			State:      OccupancyFree,
 			Takeover:   cfg.Takeover,
+			Policy:     cfg.Takeover,
 			CanObserve: cfg.AllowObservers,
 		}
 		m.mu.Unlock()
@@ -579,6 +584,7 @@ func (m *PresenceManager) occupancyLocked(
 		DeviceID:   deviceID,
 		State:      OccupancyFree,
 		Takeover:   cfg.Takeover,
+		Policy:     cfg.Takeover,
 		CanObserve: cfg.AllowObservers,
 	}
 	device := m.devices[deviceID]

@@ -54,6 +54,31 @@ func TestPresenceSameIdentitySharesDevice(t *testing.T) {
 	}
 }
 
+func TestOccupancyJSONKeepsDeprecatedPolicyAlias(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	occ, perr := manager.Acquire("a-alias", testIdentity("anon:alias", "sess-alias"), AccessModeControl, false, "ip", "ua")
+	if perr != nil {
+		t.Fatalf("acquire failed: %+v", perr)
+	}
+	if occ.Policy != occ.Takeover {
+		t.Fatalf("policy alias %q must mirror takeover %q", occ.Policy, occ.Takeover)
+	}
+	data, err := json.Marshal(occ)
+	if err != nil {
+		t.Fatalf("marshal occupancy: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("decode occupancy: %v", err)
+	}
+	if raw["policy"] != string(occ.Takeover) {
+		t.Fatalf("deprecated policy alias missing or wrong: %s", data)
+	}
+	if raw["policy"] != raw["takeover"] {
+		t.Fatalf("policy alias must equal takeover: %s", data)
+	}
+}
+
 func TestPresenceAdminTokenTakeover(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	alice := testIdentity("anon:alice", "sess-a")
@@ -206,6 +231,79 @@ func TestPresenceAllTakeoverPolicyAllowsEveryIdentity(t *testing.T) {
 			}
 			if !occ.Mine {
 				t.Fatalf("expected %s to own the device, got %+v", tt.name, occ)
+			}
+		})
+	}
+}
+
+// TestPresenceAllTakeoverPolicyRequiresExplicitTakeoverForNonAdmin guards the
+// canAutoTakeover path: under `all`, non-admin control requests must still get
+// 423 instead of silently taking over. Only an explicit takeover=true may
+// preempt the current controller.
+func TestPresenceAllTakeoverPolicyRequiresExplicitTakeoverForNonAdmin(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Takeover = TakeoverAll
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+
+	userToken, err := createAPIToken("all-explicit-user", TokenRoleUser)
+	if err != nil {
+		t.Fatalf("create user token: %v", err)
+	}
+	cases := []struct {
+		name  string
+		token string
+	}{
+		{name: "anonymous"},
+		{name: "user token", token: userToken.Token},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deviceID := "a-all-explicit-" + strings.ReplaceAll(tc.name, " ", "-")
+			t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+			owner := testIdentity("anon:owner-"+deviceID, "sess-owner-"+deviceID)
+			if _, perr := presenceManagerInstance.Acquire(deviceID, owner, AccessModeControl, false, "ip", "ua"); perr != nil {
+				t.Fatalf("owner acquire failed: %+v", perr)
+			}
+
+			do := func(method, path, body string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req.RemoteAddr = "198.51.100.7:4321"
+				req.Header.Set("User-Agent", "all-explicit-"+tc.name)
+				if body != "" {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				if tc.token != "" {
+					req.Header.Set("Authorization", "Bearer "+tc.token)
+				}
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				return rec
+			}
+
+			blocked := do(http.MethodPost, "/api/v1/devices/"+deviceID+"/actions/tap", `{"x":1,"y":1}`)
+			if blocked.Code != http.StatusLocked {
+				t.Fatalf("implicit control must not auto take over, got %d %s", blocked.Code, blocked.Body.String())
+			}
+			var busy struct {
+				Data Occupancy `json:"data"`
+			}
+			if err := json.Unmarshal(blocked.Body.Bytes(), &busy); err != nil {
+				t.Fatalf("decode busy occupancy: %v", err)
+			}
+			if !busy.Data.CanTakeover {
+				t.Fatalf("%s should be offered explicit takeover under all", tc.name)
+			}
+
+			taken := do(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", `{"mode":"control","takeover":true}`)
+			if taken.Code != http.StatusOK {
+				t.Fatalf("explicit takeover failed: %d %s", taken.Code, taken.Body.String())
+			}
+			if occ := decodeOccupancy(t, taken); !occ.Mine {
+				t.Fatalf("expected %s to own the device, got %+v", tc.name, occ)
 			}
 		})
 	}

@@ -150,7 +150,7 @@ type PresenceAccessConfig struct {
 }
 ```
 
-`AccessConfig` / `PresenceAccessConfig` 实现了 `UnmarshalJSON`：缺失的字段取默认值，只有显式写出的值（包括 `false`）才覆盖默认。否则像 `{"access":{"auth":{...}}}` 这样的配置会让 `enabled` / `allow_observers` 落到 bool 零值 `false`，静默关闭占用功能。旧的 `conflict_policy` 字段仍兼容读取，并映射为 `takeover`。
+`AccessConfig` / `PresenceAccessConfig` 实现了 `UnmarshalJSON`：缺失的字段取默认值，只有显式写出的值（包括 `false`）才覆盖默认。否则像 `{"access":{"auth":{...}}}` 这样的配置会让 `enabled` / `allow_observers` 落到 bool 零值 `false`，静默关闭占用功能。旧的 `conflict_policy` 字段仍兼容读取，并映射为 `takeover`：`exclusive` → `admin`（旧版管理员 token 本来就始终可抢占），`preempt` → `all`（旧版 `user` token 永远不能抢占，`all` 则允许其显式抢占，这是有意的语义变化）。非法 `takeover` 按 `none` 处理并记录警告。
 
 ### 5.3 枚举
 
@@ -475,6 +475,7 @@ type Occupancy struct {
     Occupants   []Occupant     `json:"occupants,omitempty"`
     Observers   []Occupant     `json:"observers,omitempty"`
     Takeover    TakeoverPolicy `json:"takeover"`
+    Policy      TakeoverPolicy `json:"policy"` // 已弃用，镜像 Takeover，保留一个版本
     CanTakeover bool           `json:"can_takeover"`
     CanObserve  bool           `json:"can_observe"`
     Notice      *Notice        `json:"notice,omitempty"`

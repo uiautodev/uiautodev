@@ -63,7 +63,16 @@
 | `presence.idle_timeout` | `10m` | 空闲释放时间：`1m` / `5m` / `10m` / `30m` / `1h` |
 | `presence.allow_observers` | `true` | 是否允许其他用户以只读方式加入 |
 
-旧版本使用 `presence.conflict_policy`（取值 `exclusive` / `admin` / `preempt`）。读取时仍兼容，并自动映射为 `none` / `admin` / `all`；下次保存后会改写为 `presence.takeover`。
+旧版本使用 `presence.conflict_policy`（只有 `exclusive` / `preempt` 两个取值，默认 `preempt`）。读取时仍兼容，并按下表映射；下次保存后会改写为 `presence.takeover`。这不是纯改名：
+
+| 旧取值 | 新取值 | 权限变化 |
+|---|---|---|
+| `exclusive` | `admin` | 旧版管理员 token 不受全局策略限制、始终可以抢占；`admin` 保留这一豁免，其他身份仍然不能抢占。 |
+| `preempt` | `all` | 旧版浏览器、可信代理和匿名身份可以抢占，但 `user` token 永远不能；`all` 允许包括 `user` token 在内的所有身份在显式 `takeover=true` 时抢占。这是有意的扩权。 |
+
+升级提示：旧默认值就是 `preempt`，所以从旧版本升级后 `presence.takeover` 默认为 `all`，`user` token 也会获得显式抢占能力。如果不希望 `user` token 抢占，请在升级后显式把 `presence.takeover` 设为 `admin`（仅管理员可抢占）或 `none`（谁都不能抢占）；`admin` 同时会禁止浏览器和匿名身份的抢占。
+
+非法或拼错的 `takeover`（例如 `adminn`、空字符串）不会回落到最宽松的 `all`，而是按 `none` 处理并记录一条警告，避免手写配置的一个笔误把设备开放给所有人抢占。
 
 缺失的字段取默认值，显式写出的值（包括 `false`）优先。因此只写 `access.auth`（上面的 oauth2-proxy 示例）时占用功能仍然开启。
 
@@ -77,6 +86,8 @@
 | `readonly` | 我是观察者 |
 | `busy` | 他人控制中 |
 | `preempted` | 我的会话刚被抢占 |
+
+占用响应里的抢占策略字段已从 `policy` 改名为 `takeover`；为兼容旧客户端，响应同时保留一个已弃用的 `policy` 别名（值与 `takeover` 相同），将在后续版本移除。HTTP 错误响应、MCP 工具错误和快照使用同一份 `Occupancy` 结构。
 
 续期与释放：
 

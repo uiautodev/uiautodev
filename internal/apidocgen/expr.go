@@ -112,6 +112,11 @@ func parseValue(raw string) *schemaExpr {
 	case "number", "float", "double":
 		return primitiveExpr("number")
 	}
+	// Go slice syntax []T (including nested [][]T); the closing bracket is at
+	// the end of T, not at the end of the expression like an inline [T] value.
+	if strings.HasPrefix(s, "[]") {
+		return &schemaExpr{kind: exprArray, elem: parseValue(strings.TrimSpace(s[2:]))}
+	}
 	if hasOuter(s, '[', ']') {
 		inner := strings.TrimSpace(s[1 : len(s)-1])
 		return &schemaExpr{kind: exprArray, elem: parseValue(inner)}

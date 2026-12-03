@@ -9,9 +9,12 @@ comments. The machine-readable OpenAPI 3.1 document is
 `GET /api/v1/openapi.json`. Only `/api/` and `/stream/` endpoints are listed;
 the proxy, MCP and plugin asset routes are internal transports.
 
-All JSON endpoints wrap their payload in `{code, message, data}`; `code` is
-`0` on success and the HTTP status otherwise. WebSocket endpoints keep the
-same path but upgrade the connection.
+Most JSON endpoints wrap their payload in `{code, message, data}`; `code` is
+`0` on success and the HTTP status otherwise. `POST /api/v1/jev/decisions`
+and `POST /api/v1/openai/chat/completions` are exceptions: they relay the
+provider response verbatim without the envelope. `GET /api/v1/devices` and
+`GET /stream/devices` are only registered when `disable_device_listing` is
+false. WebSocket endpoints keep the same path but upgrade the connection.
 
 ## Index
 
@@ -462,6 +465,7 @@ Parameters:
 
 - Request: query `backend`: `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
+- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
 
 #### `GET /api/v1/devices/:device_id/uitree`
 
@@ -473,6 +477,7 @@ Parameters:
 
 - Request: query `backend`: `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
+- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
 
 #### `GET /api/v1/devices/:device_id/window/size`
 
@@ -508,6 +513,7 @@ Forwards a Jev/System One decision request to the configured provider.
 
 - Request: JSON decision request forwarded to the provider
 - Response: provider JSON response relayed verbatim
+- Notes: The persisted api_key is used, and the configured default model is injected when the request omits model.
 
 ### `locale`
 
@@ -584,6 +590,7 @@ Forwards an OpenAI-compatible chat completion request to the configured provider
 
 - Request: JSON OpenAI chat completion body (`model` and `stream` are optional)
 - Response: provider JSON completion or SSE stream relayed verbatim
+- Notes: The persisted base_url and api_key are used, and the configured default model is injected when the request omits model.
 
 #### `GET /api/v1/openai/config`
 
@@ -607,6 +614,7 @@ Lists the models exposed by the OpenAI-compatible provider.
 
 - Request: JSON {base_url?, api_key?, proxy?}
 - Response: APIResponse{data: []string}
+- Notes: Empty base_url/api_key fall back to the persisted config; a masked api_key sent by the UI resolves to the stored key.
 
 ### `docs`
 
@@ -1010,6 +1018,15 @@ DisplayMode represents how a plugin is displayed in the UI
 }
 ```
 
+### `EncoderInfo`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `codec` | string | yes |  |
+| `name` | string | yes |  |
+| `type` | string | yes |  |
+| `vendor` | boolean | yes |  |
+
 ### `IdleTimeout`
 
 IdleTimeout is the configurable period after which an idle device session is released.
@@ -1112,6 +1129,29 @@ KeyName is a logical key that can be pressed on a device.
   "type": "string"
 }
 ```
+
+### `MarketItem`
+
+MarketItem is a PluginSummary enriched with local installation state.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `author` | string | yes |  |
+| `description` | string | yes |  |
+| `downloads` | integer | yes |  |
+| `homepage` | string | no |  |
+| `icon_url` | string | no |  |
+| `id` | string | yes |  |
+| `installed` | boolean | yes |  |
+| `installed_version` | string | no |  |
+| `latest_version` | string | yes |  |
+| `license` | string | no |  |
+| `name` | string | yes |  |
+| `platforms` | []string | yes |  |
+| `repository` | string | no |  |
+| `tags` | []string | yes |  |
+| `update_available` | boolean | yes |  |
+| `updated_at` | string | yes |  |
 
 ### `MarketSourceInfo`
 
@@ -1305,6 +1345,14 @@ Rect represents a rectangle on screen.
 | `width` | integer | yes |  |
 | `x` | integer | yes |  |
 | `y` | integer | yes |  |
+
+### `Screen`
+
+Screen represents a display/screen on the device
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes |  |
 
 ### `ScreenSize`
 

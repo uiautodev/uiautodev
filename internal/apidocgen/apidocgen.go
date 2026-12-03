@@ -615,25 +615,55 @@ func handlerRef(expr ast.Expr, currentPkg string, packages map[string]*packageIn
 
 func parseDoc(lines []string) (summary, request, response, notes, params string, deprecated bool, err error) {
 	var summaryParts, noteParts []string
-	seenResponse := false
+	current := ""
+	join := func(base, text string) string {
+		if base == "" {
+			return text
+		}
+		return base + " " + text
+	}
 	for _, line := range lines {
 		text := strings.TrimSpace(line)
+		if text == "" {
+			// A blank line after Response: starts the behaviour-notes paragraph;
+			// before that it is just spacing inside the current field.
+			if current == "response" {
+				current = "responseBlank"
+			}
+			continue
+		}
 		switch {
 		case strings.HasPrefix(text, "Request:"):
 			request = strings.TrimSpace(strings.TrimPrefix(text, "Request:"))
+			current = "request"
 		case strings.HasPrefix(text, "Response:"):
 			response = strings.TrimSpace(strings.TrimPrefix(text, "Response:"))
-			seenResponse = true
+			current = "response"
 		case strings.HasPrefix(text, "Params:"):
 			params = strings.TrimSpace(strings.TrimPrefix(text, "Params:"))
+			current = "params"
 		case strings.HasPrefix(text, "Deprecated:"):
 			deprecated = true
-		case text != "" && seenResponse:
-			// Paragraphs after Response are behaviour notes (e.g. "an empty
-			// meta removes the entry") that the generated docs must keep.
-			noteParts = append(noteParts, text)
-		case text != "" && request == "" && response == "":
-			summaryParts = append(summaryParts, text)
+			current = ""
+		default:
+			switch current {
+			case "request":
+				request = join(request, text)
+			case "response":
+				response = join(response, text)
+			case "responseBlank":
+				current = "notes"
+				noteParts = append(noteParts, text)
+			case "notes":
+				noteParts = append(noteParts, text)
+			case "params":
+				params = join(params, text)
+			case "summary":
+				summaryParts = append(summaryParts, text)
+			default:
+				current = "summary"
+				summaryParts = append(summaryParts, text)
+			}
 		}
 	}
 	summary = strings.Join(summaryParts, " ")

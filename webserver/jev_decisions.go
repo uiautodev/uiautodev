@@ -19,6 +19,9 @@ const jevRequestTimeout = 120 * time.Second
 //
 // Request: JSON decision request forwarded to the provider
 // Response: provider JSON response relayed verbatim
+//
+// The persisted api_key is used, and the configured default model is injected
+// when the request omits model.
 func jevDecisionsHandler(c echo.Context) error {
 	cfg, err := getJevConfig()
 	if err != nil {

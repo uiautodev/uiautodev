@@ -73,6 +73,9 @@ func deviceScreensHandler(c echo.Context) error {
 // Request: query `backend`: `yadb` or `uiautomator` (Android only)
 // Params: query backend: string enum(yadb,uiautomator) "Android UI tree backend."
 // Response: APIResponse<device.Node>
+//
+// yadb only dumps the focused window, while uiautomator dumps every window on
+// Android 12+. When omitted, the server prefers the multi-window dump.
 func deviceUITreeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)

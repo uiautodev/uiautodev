@@ -23,37 +23,37 @@
 </script>
 
 <header class="shrink-0 border-b border-border bg-card py-2">
-  <div class="{container} flex items-center">
+  <div class="{container} flex flex-wrap items-center gap-x-2 gap-y-1">
     <div class="flex items-center gap-1">
       <Button variant={active === "device" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/")}>
-        <Smartphone class="size-4 mr-1" />
-        {$t("home.title")}
+        <Smartphone class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("home.title")}</span>
       </Button>
 
       <Button
         variant={active === "groupControl" ? "secondary" : "ghost"}
         size="sm"
         onclick={() => goto("/multi-device")}>
-        <Layers class="size-4 mr-1" />
-        {$t("home.groupControl")}
+        <Layers class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("home.groupControl")}</span>
       </Button>
 
       <Button variant={active === "mcp" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/mcp")}>
-        <McpIcon class="size-4 mr-1" />
-        {$t("home.mcp")}
+        <McpIcon class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("home.mcp")}</span>
       </Button>
 
       <Button variant={active === "api" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/docs")}>
-        <Braces class="size-4 mr-1" />
-        {$t("api.nav")}
+        <Braces class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("api.nav")}</span>
       </Button>
 
       <Button variant={active === "config" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/config")}>
-        <Settings class="size-4 mr-1" />
-        {$t("home.config")}
+        <Settings class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("home.config")}</span>
       </Button>
     </div>
-    <div class="ml-auto flex items-center gap-2">
+    <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
       <UserMenu />
       <UpdateButton />
       {#if widthMode}

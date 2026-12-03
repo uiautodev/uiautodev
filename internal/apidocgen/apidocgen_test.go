@@ -78,6 +78,83 @@ func register(e any) {
 	if notes != "An empty id is rejected before touching the device." {
 		t.Errorf("unexpected notes %q", notes)
 	}
+	openapi := string(result.OpenAPI)
+	if !strings.Contains(openapi, `"type": "array"`) ||
+		!strings.Contains(openapi, `"$ref": "#/components/schemas/Device"`) {
+		t.Errorf("[]Device did not resolve to an array of component refs:\n%s", openapi)
+	}
+}
+
+// TestParseValueGoSlices keeps the Go slice syntax []T (including nested
+// slices and package-qualified element types) from collapsing into `any`.
+func TestParseValueGoSlices(t *testing.T) {
+	tests := []struct {
+		raw        string
+		elemKind   schemaKind
+		elemRef    typeRef
+		elemString string
+	}{
+		{raw: "[]APIDevice", elemKind: exprRef, elemRef: typeRef{name: "APIDevice"}},
+		{raw: "[]string", elemKind: exprPrimitive, elemString: "string"},
+		{raw: "[]device.Screen", elemKind: exprRef, elemRef: typeRef{pkg: "device", name: "Screen"}},
+		{raw: "[][]APIDevice", elemKind: exprArray},
+	}
+	for _, tt := range tests {
+		expr := parseValue(tt.raw)
+		if expr.kind != exprArray {
+			t.Fatalf("parseValue(%q) = %+v, want an array", tt.raw, expr)
+		}
+		elem := expr.elem
+		if elem == nil || elem.kind != tt.elemKind {
+			t.Fatalf("parseValue(%q) element = %+v, want kind %v", tt.raw, elem, tt.elemKind)
+		}
+		switch tt.elemKind {
+		case exprRef:
+			if elem.ref != tt.elemRef {
+				t.Errorf("parseValue(%q) element ref = %+v, want %+v", tt.raw, elem.ref, tt.elemRef)
+			}
+		case exprPrimitive:
+			if elem.primitive != tt.elemString {
+				t.Errorf("parseValue(%q) element primitive = %q, want %q", tt.raw, elem.primitive, tt.elemString)
+			}
+		}
+	}
+}
+
+// TestParseDocKeepsContinuationLines pins the rule that the second line of a
+// multi-line Request: is appended to the request instead of silently
+// disappearing, while a blank line after Response: starts the notes.
+func TestParseDocKeepsContinuationLines(t *testing.T) {
+	summary, request, response, notes, params, _, err := parseDoc([]string{
+		"Creates a session.",
+		"",
+		"Request: JSON {",
+		`  "mode": "control",`,
+		"}",
+		"Params: query device_id: string",
+		"  and a second parameter line",
+		"Response: APIResponse<Occupancy>",
+		"",
+		"An empty mode defaults to control.",
+	})
+	if err != nil {
+		t.Fatalf("parseDoc: %v", err)
+	}
+	if summary != "Creates a session." {
+		t.Errorf("summary = %q", summary)
+	}
+	if !strings.Contains(request, `"mode"`) || !strings.Contains(request, "control") {
+		t.Errorf("multi-line request was truncated: %q", request)
+	}
+	if response != "APIResponse<Occupancy>" {
+		t.Errorf("response = %q", response)
+	}
+	if !strings.Contains(params, "second parameter") {
+		t.Errorf("multi-line params were truncated: %q", params)
+	}
+	if notes != "An empty mode defaults to control." {
+		t.Errorf("notes = %q", notes)
+	}
 }
 
 // TestGenerateRejectsUnknownResponseType keeps the generator from silently

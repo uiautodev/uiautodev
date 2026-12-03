@@ -42,6 +42,16 @@ test("AppHeader has an API documentation entry", async () => {
   expect(source).not.toContain(">API<");
 });
 
+test("navigation collapses to icons on narrow screens", async () => {
+  const source = await Bun.file(new URL("./AppHeader.svelte", import.meta.url)).text();
+
+  // The 5 nav entries plus the right-side controls no longer fit a 390px
+  // viewport, so labels are hidden below md and both groups may wrap.
+  expect(source).toContain('flex flex-wrap items-center');
+  expect(source).toContain('class="hidden md:inline"');
+  expect(source).toContain('class="ml-auto flex flex-wrap items-center justify-end gap-2"');
+});
+
 test("api.* navigation strings are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../i18n/locales/${locale}.json`, import.meta.url)).json();

@@ -273,6 +273,29 @@
         ],
         "type": "string"
       },
+      "EncoderInfo": {
+        "properties": {
+          "codec": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "codec",
+          "type",
+          "vendor"
+        ],
+        "type": "object"
+      },
       "IdleTimeout": {
         "description": "IdleTimeout is the configurable period after which an idle device session is released.",
         "enum": [
@@ -408,6 +431,79 @@
           "at"
         ],
         "type": "string"
+      },
+      "MarketItem": {
+        "description": "MarketItem is a PluginSummary enriched with local installation state.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "downloads": {
+            "type": "integer"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "icon_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "installed_version": {
+            "type": "string"
+          },
+          "latest_version": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "update_available": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "author",
+          "description",
+          "tags",
+          "platforms",
+          "latest_version",
+          "downloads",
+          "updated_at",
+          "installed",
+          "update_available"
+        ],
+        "type": "object"
       },
       "MarketSourceInfo": {
         "description": "MarketSourceInfo describes the effective plugin market source.",
@@ -831,6 +927,18 @@
           "y",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "Screen": {
+        "description": "Screen represents a display/screen on the device",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -1290,7 +1398,7 @@
     }
   },
   "info": {
-    "description": "Generated from the Echo route registrations and handler doc comments. All JSON endpoints wrap their payload in {code, message, data}.",
+    "description": "Generated from the Echo route registrations and handler doc comments. Most JSON endpoints wrap their payload in {code, message, data}; POST /api/v1/jev/decisions and POST /api/v1/openai/chat/completions relay the provider response verbatim instead. GET /api/v1/devices and GET /stream/devices are only registered when disable_device_listing is false.",
     "title": "UIAutoDev HTTP API",
     "version": "1.0.0"
   },
@@ -1638,7 +1746,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]SlaveView"
+                      "items": {
+                        "$ref": "#/components/schemas/SlaveView"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -2280,7 +2391,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]APIDevice"
+                      "items": {
+                        "$ref": "#/components/schemas/APIDevice"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -2953,7 +3067,10 @@
                     "data": {
                       "properties": {
                         "apps": {
-                          "description": "[]string"
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [
@@ -3583,10 +3700,16 @@
                     "data": {
                       "properties": {
                         "audio": {
-                          "description": "[]EncoderInfo"
+                          "items": {
+                            "$ref": "#/components/schemas/EncoderInfo"
+                          },
+                          "type": "array"
                         },
                         "video": {
-                          "description": "[]EncoderInfo"
+                          "items": {
+                            "$ref": "#/components/schemas/EncoderInfo"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [
@@ -4058,7 +4181,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]device.Screen"
+                      "items": {
+                        "$ref": "#/components/schemas/Screen"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -4330,6 +4456,7 @@
     "/api/v1/devices/{device_id}/ui/tree": {
       "get": {
         "deprecated": true,
+        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
         "operationId": "getApiV1DevicesDeviceIdUiTree",
         "parameters": [
           {
@@ -4434,6 +4561,7 @@
     },
     "/api/v1/devices/{device_id}/uitree": {
       "get": {
+        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
         "operationId": "getApiV1DevicesDeviceIdUitree",
         "parameters": [
           {
@@ -4779,6 +4907,7 @@
     },
     "/api/v1/jev/decisions": {
       "post": {
+        "description": "The persisted api_key is used, and the configured default model is injected when the request omits model.",
         "operationId": "postApiV1JevDecisions",
         "requestBody": {
           "content": {
@@ -5075,7 +5204,10 @@
                     "data": {
                       "properties": {
                         "items": {
-                          "description": "[]MarketItem"
+                          "items": {
+                            "$ref": "#/components/schemas/MarketItem"
+                          },
+                          "type": "array"
                         },
                         "page": {
                           "type": "integer"
@@ -5468,6 +5600,7 @@
     },
     "/api/v1/openai/chat/completions": {
       "post": {
+        "description": "The persisted base_url and api_key are used, and the configured default model is injected when the request omits model.",
         "operationId": "postApiV1OpenaiChatCompletions",
         "requestBody": {
           "content": {
@@ -5716,6 +5849,7 @@
     },
     "/api/v1/openai/models": {
       "post": {
+        "description": "Empty base_url/api_key fall back to the persisted config; a masked api_key sent by the UI resolves to the stored key.",
         "operationId": "postApiV1OpenaiModels",
         "requestBody": {
           "content": {
@@ -5737,7 +5871,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]string"
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -5882,7 +6019,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]PluginInfo"
+                      "items": {
+                        "$ref": "#/components/schemas/PluginInfo"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -6731,7 +6871,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]APIToken"
+                      "items": {
+                        "$ref": "#/components/schemas/APIToken"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -7079,7 +7222,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "description": "[]device.Node"
+                      "items": {
+                        "$ref": "#/components/schemas/Node"
+                      },
+                      "type": "array"
                     },
                     "message": {
                       "type": "string"
@@ -7481,7 +7627,10 @@
                 "schema": {
                   "properties": {
                     "devices": {
-                      "description": "[]APIDevice"
+                      "items": {
+                        "$ref": "#/components/schemas/APIDevice"
+                      },
+                      "type": "array"
                     },
                     "error": {
                       "type": "string"

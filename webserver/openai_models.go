@@ -23,6 +23,9 @@ type openAIModelsRequest struct {
 //
 // Request: JSON {base_url?, api_key?, proxy?}
 // Response: APIResponse{data: []string}
+//
+// Empty base_url/api_key fall back to the persisted config; a masked api_key
+// sent by the UI resolves to the stored key.
 func openaiModelsHandler(c echo.Context) error {
 	var req openAIModelsRequest
 	if err := c.Bind(&req); err != nil {

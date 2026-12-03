@@ -24,9 +24,13 @@ func renderOpenAPI(routes []Route, registry *typeRegistry) []byte {
 	document := map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
-			"title":       "UIAutoDev HTTP API",
-			"version":     "1.0.0",
-			"description": "Generated from the Echo route registrations and handler doc comments. All JSON endpoints wrap their payload in {code, message, data}.",
+			"title":   "UIAutoDev HTTP API",
+			"version": "1.0.0",
+			"description": "Generated from the Echo route registrations and handler doc comments. " +
+				"Most JSON endpoints wrap their payload in {code, message, data}; " +
+				"POST /api/v1/jev/decisions and POST /api/v1/openai/chat/completions " +
+				"relay the provider response verbatim instead. GET /api/v1/devices and " +
+				"GET /stream/devices are only registered when disable_device_listing is false.",
 		},
 		"servers": []any{map[string]any{"url": "/"}},
 		"paths":   paths,
@@ -308,9 +312,12 @@ func renderMarkdown(routes []Route, registry *typeRegistry) []byte {
 	b.WriteString("`webserver/apidoc/openapi.gen.json` and is served at\n")
 	b.WriteString("`GET /api/v1/openapi.json`. Only `/api/` and `/stream/` endpoints are listed;\n")
 	b.WriteString("the proxy, MCP and plugin asset routes are internal transports.\n\n")
-	b.WriteString("All JSON endpoints wrap their payload in `{code, message, data}`; `code` is\n")
-	b.WriteString("`0` on success and the HTTP status otherwise. WebSocket endpoints keep the\n")
-	b.WriteString("same path but upgrade the connection.\n\n")
+	b.WriteString("Most JSON endpoints wrap their payload in `{code, message, data}`; `code` is\n")
+	b.WriteString("`0` on success and the HTTP status otherwise. `POST /api/v1/jev/decisions`\n")
+	b.WriteString("and `POST /api/v1/openai/chat/completions` are exceptions: they relay the\n")
+	b.WriteString("provider response verbatim without the envelope. `GET /api/v1/devices` and\n")
+	b.WriteString("`GET /stream/devices` are only registered when `disable_device_listing` is\n")
+	b.WriteString("false. WebSocket endpoints keep the same path but upgrade the connection.\n\n")
 
 	b.WriteString("## Index\n\n")
 	b.WriteString("| Method | Path | Description |\n")

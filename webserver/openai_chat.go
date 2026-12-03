@@ -36,6 +36,9 @@ func bodyReadErrorResponse(err error) (int, string) {
 //
 // Request: JSON OpenAI chat completion body (`model` and `stream` are optional)
 // Response: provider JSON completion or SSE stream relayed verbatim
+//
+// The persisted base_url and api_key are used, and the configured default model
+// is injected when the request omits model.
 func openAIChatCompletionsHandler(c echo.Context) error {
 	cfg, err := getOpenAIConfig()
 	if err != nil {

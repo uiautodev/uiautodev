@@ -22,7 +22,7 @@
 - 占用按活跃续期：查看、操作、拉流、心跳都算活跃；空闲 10 分钟后释放。
 - 释放时关闭 uiautodev 自己开启的 adbkit 本地转发端口，不执行 `adb disconnect`。
 - 支持观察者模式：可以看画面、截图、UI 树，但不能调用任何控制接口。
-- 冲突策略可配置：允许抢占（需确认） / 不允许抢占（只能等对方释放或空闲超时）。
+- 抢占权限可配置：禁止抢占 / 仅允许管理员抢占 / 允许所有人抢占。
 - 所有参数放在设置界面，持久化到 `config.json`；也支持提前手写配置文件引导部署。
 - 有限取值一律使用枚举。
 
@@ -93,7 +93,7 @@ type Identity struct {
 匿名身份按 **cookie** 区分，因此：
 
 - 同一浏览器的多个标签页 = 同一身份 = 一起使用，不冲突。
-- 不同浏览器 / 无痕窗口 / 不同电脑 = 不同身份 = 按冲突策略处理。
+- 不同浏览器 / 无痕窗口 / 不同电脑 = 不同身份 = 按抢占权限处理。
 - 清除 cookie 后会变成新的匿名身份。
 
 ### 4.4 当前用户接口
@@ -144,22 +144,23 @@ type AuthAccessConfig struct {
 
 type PresenceAccessConfig struct {
     Enabled        bool           `json:"enabled"`
-    ConflictPolicy ConflictPolicy `json:"conflict_policy"`
+    Takeover       TakeoverPolicy `json:"takeover"`
     IdleTimeout    IdleTimeout    `json:"idle_timeout"`
     AllowObservers bool           `json:"allow_observers"`
 }
 ```
 
-`AccessConfig` / `PresenceAccessConfig` 实现了 `UnmarshalJSON`：缺失的字段取默认值，只有显式写出的值（包括 `false`）才覆盖默认。否则像 `{"access":{"auth":{...}}}` 这样的配置会让 `enabled` / `allow_observers` 落到 bool 零值 `false`，静默关闭占用功能。
+`AccessConfig` / `PresenceAccessConfig` 实现了 `UnmarshalJSON`：缺失的字段取默认值，只有显式写出的值（包括 `false`）才覆盖默认。否则像 `{"access":{"auth":{...}}}` 这样的配置会让 `enabled` / `allow_observers` 落到 bool 零值 `false`，静默关闭占用功能。旧的 `conflict_policy` 字段仍兼容读取，并映射为 `takeover`：`exclusive` → `admin`（旧版管理员 token 本来就始终可抢占），`preempt` → `all`（旧版 `user` token 永远不能抢占，`all` 则允许其显式抢占，这是有意的语义变化）。非法 `takeover` 按 `none` 处理并记录警告。
 
 ### 5.3 枚举
 
 ```go
-type ConflictPolicy string
+type TakeoverPolicy string
 
 const (
-    ConflictPolicyPreempt   ConflictPolicy = "preempt"
-    ConflictPolicyExclusive ConflictPolicy = "exclusive"
+    TakeoverNone  TakeoverPolicy = "none"
+    TakeoverAdmin TakeoverPolicy = "admin"
+    TakeoverAll   TakeoverPolicy = "all"
 )
 
 type DeviceAccessMode string
@@ -198,7 +199,7 @@ const (
 | 配置 | 默认 |
 |---|---|
 | `presence.enabled` | `true` |
-| `presence.conflict_policy` | `preempt` |
+| `presence.takeover` | `all` |
 | `presence.idle_timeout` | `10m` |
 | `presence.allow_observers` | `true` |
 | `access.auth.trusted_proxies` | `[]`（不信任任何代理头） |
@@ -219,7 +220,7 @@ const (
     },
     "presence": {
       "enabled": true,
-      "conflict_policy": "preempt",
+      "takeover": "all",
       "idle_timeout": "10m",
       "allow_observers": true
     }
@@ -261,7 +262,7 @@ const (
 - 退出登录地址：Input。
 - 启用占用管理：Switch。
 - 空闲释放：Select（1 / 5 / 10 / 30 / 60 分钟）。
-- 冲突策略：Select（允许抢占 / 不允许抢占）。
+- 抢占权限：Select（禁止抢占 / 仅允许管理员抢占 / 允许所有人抢占）。
 - 允许观察者：Switch。
 - 底部显示当前配置文件路径。
 
@@ -341,7 +342,7 @@ else:                 now - LastSeen > idle 才回收
 
 即租约期内不因空闲回收，租约到期后回到普通空闲规则。`Occupancy.expires_at` 把调用方自己会话的这个期限返回给客户端（无会话时省略），便于决定何时续租。租约到期后客户端若持续心跳，会话因 `LastSeen` 刷新继续存活，这是「到期后按空闲规则回收」的预期语义。
 
-`ttl` 有 24 小时上限（`maxLeaseTTL`）：没有上限时，任何能占用设备的身份（包括匿名）都能在 `exclusive` 策略下把设备钉死到几乎永久，崩溃的 CI 也不会再被空闲清扫兜底；超过上限返回 400。运维估算自动释放时间时必须用 `max(租约截止, LastSeen + idle_timeout)`，`idle_timeout` 只对未申请租约的会话是上限。
+`ttl` 有 24 小时上限（`maxLeaseTTL`）：没有上限时，任何能占用设备的身份（包括匿名）都能在 `none` 时把设备钉死到几乎永久，崩溃的 CI 也不会再被空闲清扫兜底；超过上限返回 400。运维估算自动释放时间时必须用 `max(租约截止, LastSeen + idle_timeout)`，`idle_timeout` 只对未申请租约的会话是上限。
 
 会话有活跃 WebSocket 流（`streams > 0`）时 `expires_at` 会被省略：清扫在流打开期间直接跳过该会话，返回任何截止时间都会误导客户端以为自己即将过期。流关闭后按 `max(LeaseUntil, LastSeen + idle)` 重新给出期限。
 
@@ -384,14 +385,16 @@ CI 不新增端点，复用显式占用接口：
 4. 完成后 `DELETE .../presence`：最后一个会话离开 10 秒后关闭端口；同一身份在宽限内重入仍复用原端口，换一个身份则关闭旧端口并分配新端口。
 5. `DELETE .../connect` 只用于集群和单人强制清理，它会驱逐整台设备的所有会话，不写进 CI 流程。
 
-## 7. 冲突策略
+## 7. 抢占权限
 
 | 场景 | 结果 |
 |---|---|
 | 同一身份（包括同一浏览器多标签） | 允许加入，`mine` / `shared` |
 | 不同身份，设备空闲 | 直接获得控制权 |
-| 不同身份，已被控制，策略 `preempt` | 返回 423 + `can_takeover=true`；确认后带 `takeover=true` 重新 PUT，踢掉原控制会话 |
-| 不同身份，已被控制，策略 `exclusive` | 返回 423 + `can_takeover=false`；前端提示“占用中，请稍后再试” |
+| 不同身份，已被控制，抢占权限 `none` | 返回 423 + `can_takeover=false`；所有身份都不能抢占 |
+| 不同身份，已被控制，抢占权限 `admin` 且调用者是管理员 token | 返回 423 + `can_takeover=true`；确认后带 `takeover=true` 重新 PUT，踢掉原控制会话 |
+| 不同身份，已被控制，抢占权限 `admin` 且调用者不是管理员 token | 返回 423 + `can_takeover=false`；只能等待或只读观察 |
+| 不同身份，已被控制，抢占权限 `all` | 返回 423 + `can_takeover=true`；任何身份都可以带 `takeover=true` 抢占 |
 | 观察者 | 不参与冲突，任何时候都能加入（开关允许时） |
 
 抢占细节：
@@ -407,7 +410,7 @@ CI 不新增端点，复用显式占用接口：
 
 ### 8.1 进入方式
 
-- 设备被占用时，弹窗提供「抢占设备」（`preempt` 策略）/「仅观察」/「取消」。
+- 设备被占用时，弹窗提供「仅观察」/「取消」；「抢占设备」只在 `can_takeover=true` 时出现（抢占权限为 `all`，或为 `admin` 且调用者是管理员 token）。
 - 设备空闲时也可以直接以观察者身份进入（列表上眼睛按钮或设备页 `?mode=readonly`）。
 - 控制者可在设备页切换为只读，交出控制权但不断开画面。
 
@@ -471,7 +474,8 @@ type Occupancy struct {
     Since       *time.Time     `json:"since,omitempty"`
     Occupants   []Occupant     `json:"occupants,omitempty"`
     Observers   []Occupant     `json:"observers,omitempty"`
-    Policy      ConflictPolicy `json:"policy"`
+    Takeover    TakeoverPolicy `json:"takeover"`
+    Policy      TakeoverPolicy `json:"policy"` // 已弃用，镜像 Takeover，保留一个版本
     CanTakeover bool           `json:"can_takeover"`
     CanObserve  bool           `json:"can_observe"`
     Notice      *Notice        `json:"notice,omitempty"`
@@ -594,7 +598,7 @@ type Notice struct {
 1. 枚举 + AccessConfig 持久化 + 设置界面。
 2. Identity + `ua_sid` + `/api/v1/me` + 导航头像。
 3. PresenceManager：control/readonly 会话、PUT/DELETE 接口、空闲清扫、ReleaseDevice。
-4. 设备接口权限矩阵 + `preempt` / `exclusive` + WS 踢出 + preempted 提示。
+4. 设备接口权限矩阵 + `none` / `admin` / `all` + WS 踢出 + preempted 提示。
 5. 设备页 DeviceGuard、观察者 UI、列表状态列、多设备页、i18n。
 6. README、测试补全、回归检查。
 
@@ -611,8 +615,8 @@ type Notice struct {
 - 占用：
   - 同一身份多会话 `shared`；
   - 不同匿名浏览器冲突；
-  - `preempt` 抢占只驱逐控制会话，观察者保留；
-  - `exclusive` 下无法抢占；
+  - `all` 抢占只驱逐控制会话，观察者保留；
+  - `none` 下无法抢占；
   - 409 preempted 记录 2 分钟后清理。
 - 权限：
   - 观察者读接口通过；
@@ -639,7 +643,7 @@ type Notice struct {
 
 已确定默认值：
 
-- `conflict_policy = preempt`
+- `takeover = all`
 - `idle_timeout = 10m`
 - `allow_observers = true`
 - `presence.enabled = true`
@@ -650,7 +654,7 @@ type Notice struct {
 
 - 观察者限制人数；
 - 抢占历史审计日志；
-- 基于组/角色的权限（例如只允许管理员抢占）；
+- 基于可信代理组 / 登录用户的权限（管理员 token 已支持只允许管理员抢占，组/用户维度仍可扩展）；
 - 通知渠道接入（邮件 / IM）。
 
 ## 16. 实现备注

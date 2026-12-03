@@ -283,8 +283,8 @@ export interface ApiToken {
     token: string;
 }
 
-export const CONFLICT_POLICY_LIST = ["preempt", "exclusive"] as const;
-export type ConflictPolicy = (typeof CONFLICT_POLICY_LIST)[number];
+export const TAKEOVER_POLICY_LIST = ["none", "admin", "all"] as const;
+export type TakeoverPolicy = (typeof TAKEOVER_POLICY_LIST)[number];
 
 export const DEVICE_ACCESS_MODE_LIST = ["control", "readonly"] as const;
 export type DeviceAccessMode = (typeof DEVICE_ACCESS_MODE_LIST)[number];
@@ -331,7 +331,7 @@ export interface Occupancy {
     since?: string;
     occupants?: Occupant[];
     observers?: Occupant[];
-    policy: ConflictPolicy;
+    takeover: TakeoverPolicy;
     can_takeover: boolean;
     can_observe: boolean;
     notice?: PresenceNotice;
@@ -347,7 +347,7 @@ export interface AccessAuthConfig {
 
 export interface AccessPresenceConfig {
     enabled: boolean;
-    conflict_policy: ConflictPolicy;
+    takeover: TakeoverPolicy;
     idle_timeout: IdleTimeout;
     allow_observers: boolean;
 }

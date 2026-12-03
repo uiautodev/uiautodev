@@ -139,7 +139,7 @@ i-00008101-000A1B2C # iPhone
 多人共用服务器时，可以复用 oauth2-proxy / nginx `auth_request` 等第三方认证提供的身份，显示每台设备的占用者与观察者，并支持抢占、只读观察和空闲自动释放。
 
 - 身份来源：可信反代头 > 内置登录 > 匿名（按浏览器会话区分）
-- 设备占用按活跃续期，空闲超时后释放；冲突策略支持「允许抢占」或「不允许抢占」
+- 设备占用按活跃续期，空闲超时后释放；抢占权限支持「禁止抢占」「仅允许管理员抢占」「允许所有人抢占」
 - 观察者可以看画面、截图、UI 树，但不能操作设备
 - 参数在设置页「访问与占用」中修改，也可以手写 `config.json`
 - CI 需要稳定的 adb 地址时：先 `PUT .../presence` 占用（可带 `ttl` 声明显式租约，租约期内不因空闲回收，上限 24 小时），`GET .../connect` 取地址（占用期间不变），按小于 `idle_timeout` 的间隔续期，用完 `DELETE .../presence` 释放；完整脚本见 [CI 中使用设备](docs/access-and-presence.md#ci-中使用设备)
@@ -176,10 +176,10 @@ Token 代表一个使用者身份，可用于调用 MCP 和其他 API。
 
 - 在 Web 设置页「Token」中创建：填写名称并选择 `admin` / `user` 角色，不需要时可以删除；token 由服务端生成（`ua-` 前缀），列表中可直接复制。
 - 调用 API 时使用 `Authorization: Bearer <token>`；MCP 客户端还可在 `/mcp/*` 地址后追加 `?token=<token>`（该 query 形式不接受用于其他 API）。
-- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；`user` token 只能使用未被占用的设备，不能抢占，设备被占用时可以只读观察（若 `allow_observers=true`）。
+- 抢占权限决定谁能抢占：`none`（禁止抢占）谁都不能抢占；`admin`（仅允许管理员抢占）只有 `admin` token 能抢占；`all`（允许所有人抢占）所有身份（含 `user` token、浏览器登录、可信代理和匿名）都能抢占。被占用时都可以只读观察（若 `allow_observers=true`）。
 - 未携带 token 时：已配置任意 API token 的 MCP 请求需要登录身份（`-auth` 的 JWT / Basic 或可信代理），否则返回 401（`/mcp/tools` 仍公开）；没有配置任何 token 时，启用 `-auth` 则沿用登录鉴权，否则 API 与 MCP 保持开放。
 - 旧版本的 `config.json` 中的 `mcp_token` 会在启动时自动迁移为名为 `MCP` 的管理员 token，并清空旧字段。
-- token 以明文保存在 `config.json` 的 `api_tokens` 中；删除最后一个管理员 token 后普通 token 将无法再抢占设备。修改后立即生效，无需重启。
+- token 以明文保存在 `config.json` 的 `api_tokens` 中；删除最后一个管理员 token 后，抢占权限为「仅允许管理员抢占」时将无人可以抢占，「允许所有人抢占」仍允许所有身份抢占。修改后立即生效，无需重启。
 
 MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，占用、抢占、空闲释放与 Web 端一致；通过 `acquire_device` / `release_device` 申请与释放设备，其余设备工具会自动申请会话。详见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 

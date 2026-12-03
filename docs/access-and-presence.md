@@ -45,7 +45,7 @@
     },
     "presence": {
       "enabled": true,
-      "conflict_policy": "preempt",
+      "takeover": "all",
       "idle_timeout": "10m",
       "allow_observers": true
     }
@@ -59,9 +59,20 @@
 | `require_identity` | `false` | 无身份时拒绝 API / 设备流请求 |
 | `signout_url` | `""` | 非空时导航头像菜单显示「退出登录」 |
 | `presence.enabled` | `true` | 是否启用设备占用管理（桌面端始终视为 `false`） |
-| `presence.conflict_policy` | `preempt` | `preempt` 允许抢占，`exclusive` 只能等待 |
+| `presence.takeover` | `all` | `none` 禁止抢占；`admin` 仅允许管理员 token 抢占；`all` 允许所有身份抢占 |
 | `presence.idle_timeout` | `10m` | 空闲释放时间：`1m` / `5m` / `10m` / `30m` / `1h` |
 | `presence.allow_observers` | `true` | 是否允许其他用户以只读方式加入 |
+
+旧版本使用 `presence.conflict_policy`（只有 `exclusive` / `preempt` 两个取值，默认 `preempt`）。读取时仍兼容，并按下表映射；下次保存后会改写为 `presence.takeover`。这不是纯改名：
+
+| 旧取值 | 新取值 | 权限变化 |
+|---|---|---|
+| `exclusive` | `admin` | 旧版管理员 token 不受全局策略限制、始终可以抢占；`admin` 保留这一豁免，其他身份仍然不能抢占。 |
+| `preempt` | `all` | 旧版浏览器、可信代理和匿名身份可以抢占，但 `user` token 永远不能；`all` 允许包括 `user` token 在内的所有身份在显式 `takeover=true` 时抢占。这是有意的扩权。 |
+
+升级提示：旧默认值就是 `preempt`，所以从旧版本升级后 `presence.takeover` 默认为 `all`，`user` token 也会获得显式抢占能力。如果不希望 `user` token 抢占，请在升级后显式把 `presence.takeover` 设为 `admin`（仅管理员可抢占）或 `none`（谁都不能抢占）；`admin` 同时会禁止浏览器和匿名身份的抢占。
+
+非法或拼错的 `takeover`（例如 `adminn`、空字符串）不会回落到最宽松的 `all`，而是按 `none` 处理并记录一条警告，避免手写配置的一个笔误把设备开放给所有人抢占。
 
 缺失的字段取默认值，显式写出的值（包括 `false`）优先。因此只写 `access.auth`（上面的 oauth2-proxy 示例）时占用功能仍然开启。
 
@@ -76,6 +87,8 @@
 | `busy` | 他人控制中 |
 | `preempted` | 我的会话刚被抢占 |
 
+占用响应里的抢占策略字段已从 `policy` 改名为 `takeover`；为兼容旧客户端，响应同时保留一个已弃用的 `policy` 别名（值与 `takeover` 相同），将在后续版本移除。HTTP 错误响应、MCP 工具错误和快照使用同一份 `Occupancy` 结构。
+
 续期与释放：
 
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
@@ -88,15 +101,16 @@
 - `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
 - `/api/v1/devices/:id/meta` 属于被动请求：只续期已有会话，不会因为修改备注而占用设备。
 
-冲突策略：
+抢占权限：
 
 | 场景 | 结果 |
 |---|---|
 | 同一身份 | 直接加入，`mine` / `shared` |
 | 设备空闲 | 直接获得控制权 |
-| 已被控制，`preempt` 且未确认抢占 | 423 `device_busy`，`can_takeover=true` |
-| 已被控制，`preempt` 且 `takeover=true` | 驱逐其他身份的控制会话，观察者保留 |
-| 已被控制，`exclusive` | 423，`can_takeover=false` |
+| 已被控制，`none` | 423，`can_takeover=false`，所有身份都不能抢占 |
+| 已被控制，`admin`，调用者为管理员 token | 423，`can_takeover=true`；带 `takeover=true` 可驱逐其他控制会话 |
+| 已被控制，`admin`，调用者为 `user` token、浏览器登录、可信代理或匿名身份 | 423，`can_takeover=false`，只能等待或只读观察 |
+| 已被控制，`all`，任意身份 | 423，`can_takeover=true`；带 `takeover=true` 可抢占（管理员 token 的控制请求会直接抢占） |
 | 观察者 | 不参与冲突，`allow_observers=true` 时随时加入 |
 
 抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开；其转发端口会立即关闭，被驱逐方不能再通过 adb 继续操作设备。10 秒宽限只用于显式 `DELETE .../presence`，避免浏览器刷新导致端口变化。
@@ -151,7 +165,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 - 需要「不心跳也保住设备」的场景（例如长跑任务不想维护续期进程）用 `ttl` 声明显式租约：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
 - CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
-- 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按冲突策略抢占。
+- 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按抢占权限抢占。
 
 ## 观察者权限
 
@@ -172,8 +186,8 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 
 - 在设置页「Token」中创建：名称必填且唯一，角色为 `admin` 或 `user`；token 由服务端生成（`ua-` 前缀），列表中可直接复制或删除。
 - 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。命中后身份为 `token:<id>`，显示名为 token 名称。
-- `admin` token 可以直接抢占使用中的设备，不受 `presence.conflict_policy` 限制；即使会话先以只读观察者加入，后续控制请求也会升级并抢占。`user` token 永远不能抢占，只能使用空闲设备或只读观察。
-- 浏览器登录、可信代理身份保持原有策略：`preempt` 下带 `takeover=true` 才能抢占，`exclusive` 下不能抢占。
+- `admin` token 在抢占权限为 `admin` 和 `all` 时可以抢占使用中的设备，`none` 下不能。即使先以只读观察者加入，后续控制请求也会在允许时升级并抢占。
+- `user` token、浏览器登录、可信代理和匿名身份只在抢占权限为 `all` 时可以抢占（`user` token 和只读观察者需要显式 `takeover=true`）；`admin` 和 `none` 下都不能抢占，只能等待或只读观察。
 - token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改 `api_tokens` 后下一次请求即生效，无需重启。
 - `GET/POST /api/v1/tokens`、`DELETE /api/v1/tokens/:id` 受管理密码保护；创建时服务端生成 token，不接受客户端指定。
 
@@ -182,8 +196,8 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
-- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（管理员 token 会直接抢占并升级只读会话，普通 token 不会）。
-- `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 仅对管理员 token 或 `preempt` 策略下的登录/代理身份生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 沿用当前租约，非法取值返回工具错误。
+- 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（抢占权限为 `admin`/`all` 时管理员 token 会直接抢占并升级只读会话；其他身份只有在 `all` 时通过显式 `acquire_device(takeover=true)` 抢占）。
+- `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 沿用当前租约，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 

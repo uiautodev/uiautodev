@@ -30,8 +30,8 @@ func TestAccessConfigDefaults(t *testing.T) {
 	if !cfg.Presence.Enabled {
 		t.Fatalf("expected presence enabled by default")
 	}
-	if cfg.Presence.ConflictPolicy != ConflictPolicyPreempt {
-		t.Fatalf("unexpected default policy: %s", cfg.Presence.ConflictPolicy)
+	if cfg.Presence.Takeover != TakeoverAll {
+		t.Fatalf("unexpected default takeover: %s", cfg.Presence.Takeover)
 	}
 	if cfg.Presence.IdleTimeout != IdleTimeout10m {
 		t.Fatalf("unexpected default idle timeout: %s", cfg.Presence.IdleTimeout)
@@ -44,14 +44,105 @@ func TestAccessConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestAccessConfigLegacyConflictPolicy(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want TakeoverPolicy
+	}{
+		{
+			name: "legacy exclusive keeps admin takeover",
+			raw:  `{"access":{"presence":{"conflict_policy":"exclusive"}}}`,
+			want: TakeoverAdmin,
+		},
+		{
+			name: "legacy preempt maps to all",
+			raw:  `{"access":{"presence":{"conflict_policy":"preempt"}}}`,
+			want: TakeoverAll,
+		},
+		{
+			name: "new key wins over legacy key",
+			raw:  `{"access":{"presence":{"takeover":"none","conflict_policy":"exclusive"}}}`,
+			want: TakeoverNone,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := useTempConfig(t)
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			ResetAccessConfigCache()
+			if got := getAccessConfig().Presence.Takeover; got != tc.want {
+				t.Fatalf("legacy policy mapped to %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAccessConfigInvalidTakeoverFailsClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "typo", raw: `{"access":{"presence":{"takeover":"adminn"}}}`},
+		{name: "empty", raw: `{"access":{"presence":{"takeover":""}}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := useTempConfig(t)
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			ResetAccessConfigCache()
+			if got := getAccessConfig().Presence.Takeover; got != TakeoverNone {
+				t.Fatalf("invalid takeover must fail closed to %q, got %q", TakeoverNone, got)
+			}
+		})
+	}
+}
+
+func TestAccessConfigSaveRewritesLegacyConflictPolicy(t *testing.T) {
+	path := useTempConfig(t)
+	if err := os.WriteFile(path, []byte(`{"access":{"presence":{"conflict_policy":"exclusive"}}}`), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	ResetAccessConfigCache()
+
+	cfg := getAccessConfig()
+	if cfg.Presence.Takeover != TakeoverAdmin {
+		t.Fatalf("legacy policy not loaded: %q", cfg.Presence.Takeover)
+	}
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	access, _ := raw["access"].(map[string]any)
+	presence, _ := access["presence"].(map[string]any)
+	if _, ok := presence["conflict_policy"]; ok {
+		t.Fatalf("legacy conflict_policy should be removed on save: %s", data)
+	}
+	if presence["takeover"] != string(TakeoverAdmin) {
+		t.Fatalf("takeover not written: %s", data)
+	}
+}
+
 func TestAccessConfigValidation(t *testing.T) {
 	cases := []struct {
 		name string
 		cfg  AccessConfig
 	}{
 		{name: "bad cidr", cfg: AccessConfig{Auth: AuthAccessConfig{TrustedProxies: []string{"not-an-ip"}}}},
-		{name: "bad policy", cfg: AccessConfig{Presence: PresenceAccessConfig{ConflictPolicy: "nope", IdleTimeout: IdleTimeout10m}}},
-		{name: "bad idle", cfg: AccessConfig{Presence: PresenceAccessConfig{ConflictPolicy: ConflictPolicyPreempt, IdleTimeout: "2m"}}},
+		{name: "bad takeover", cfg: AccessConfig{Presence: PresenceAccessConfig{Takeover: "nope", IdleTimeout: IdleTimeout10m}}},
+		{name: "bad idle", cfg: AccessConfig{Presence: PresenceAccessConfig{Takeover: TakeoverAll, IdleTimeout: "2m"}}},
 		{name: "bad signout", cfg: AccessConfig{Auth: AuthAccessConfig{SignoutURL: "javascript:alert(1)"}}},
 	}
 	for _, tc := range cases {
@@ -68,7 +159,7 @@ func TestAccessConfigRoundTrip(t *testing.T) {
 	cfg := defaultAccessConfig()
 	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "10.0.0.1"}
 	cfg.Auth.SignoutURL = "/oauth2/sign_out"
-	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	cfg.Presence.Takeover = TakeoverNone
 	cfg.Presence.IdleTimeout = IdleTimeout5m
 	cfg.Presence.AllowObservers = false
 
@@ -77,8 +168,8 @@ func TestAccessConfigRoundTrip(t *testing.T) {
 	}
 
 	loaded := getAccessConfig()
-	if loaded.Presence.ConflictPolicy != ConflictPolicyExclusive {
-		t.Fatalf("policy not persisted: %s", loaded.Presence.ConflictPolicy)
+	if loaded.Presence.Takeover != TakeoverNone {
+		t.Fatalf("takeover not persisted: %s", loaded.Presence.Takeover)
 	}
 	if loaded.Presence.IdleTimeout != IdleTimeout5m {
 		t.Fatalf("idle timeout not persisted: %s", loaded.Presence.IdleTimeout)
@@ -93,8 +184,8 @@ func TestAccessConfigRoundTrip(t *testing.T) {
 	// A fresh process must see the same values.
 	ResetAccessConfigCache()
 	reloaded := getAccessConfig()
-	if reloaded.Presence.ConflictPolicy != ConflictPolicyExclusive {
-		t.Fatalf("policy lost after cache reset: %s", reloaded.Presence.ConflictPolicy)
+	if reloaded.Presence.Takeover != TakeoverNone {
+		t.Fatalf("takeover lost after cache reset: %s", reloaded.Presence.Takeover)
 	}
 	if _, err := parseCIDR("10.0.0.1"); err != nil {
 		t.Fatalf("single IP should be accepted: %v", err)
@@ -142,6 +233,7 @@ func TestAccessConfigHTTP(t *testing.T) {
 
 	valid := defaultAccessConfig()
 	valid.Auth.TrustedProxies = []string{"127.0.0.1/32"}
+	valid.Presence.Takeover = TakeoverAdmin
 	valid.Presence.IdleTimeout = IdleTimeout30m
 	body, _ = json.Marshal(valid)
 	put = httptest.NewRequest(http.MethodPut, "/api/v1/access/config", bytes.NewReader(body))
@@ -153,6 +245,9 @@ func TestAccessConfigHTTP(t *testing.T) {
 	}
 	if got := getAccessConfig().Presence.IdleTimeout; got != IdleTimeout30m {
 		t.Fatalf("config not applied immediately: %s", got)
+	}
+	if got := getAccessConfig().Presence.Takeover; got != TakeoverAdmin {
+		t.Fatalf("policy not applied immediately: %s", got)
 	}
 }
 
@@ -202,8 +297,8 @@ func TestAccessConfigAuthOnlyKeepsPresenceDefaults(t *testing.T) {
 	if !cfg.Presence.AllowObservers {
 		t.Fatalf("observers must stay allowed when only access.auth is configured")
 	}
-	if cfg.Presence.ConflictPolicy != ConflictPolicyPreempt {
-		t.Fatalf("unexpected policy: %s", cfg.Presence.ConflictPolicy)
+	if cfg.Presence.Takeover != TakeoverAll {
+		t.Fatalf("unexpected takeover: %s", cfg.Presence.Takeover)
 	}
 	if cfg.Presence.IdleTimeout != IdleTimeout10m {
 		t.Fatalf("unexpected idle timeout: %s", cfg.Presence.IdleTimeout)
@@ -230,7 +325,7 @@ func TestAccessConfigExplicitFalseIsKept(t *testing.T) {
 	if cfg.Presence.AllowObservers {
 		t.Fatalf("presence.allow_observers=false was ignored")
 	}
-	if cfg.Presence.ConflictPolicy != ConflictPolicyPreempt || cfg.Presence.IdleTimeout != IdleTimeout10m {
+	if cfg.Presence.Takeover != TakeoverAll || cfg.Presence.IdleTimeout != IdleTimeout10m {
 		t.Fatalf("unspecified presence keys should keep their defaults: %+v", cfg.Presence)
 	}
 }

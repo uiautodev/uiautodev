@@ -11,11 +11,11 @@
   import { getAccessConfig, setAccessConfig } from "$lib/api/api.js";
   import { getServerConfig } from "$lib/compat";
   import {
-    CONFLICT_POLICY_LIST,
+    TAKEOVER_POLICY_LIST,
     IDLE_TIMEOUT_LIST,
     type AccessConfig,
     type Audience,
-    type ConflictPolicy,
+    type TakeoverPolicy,
     type IdleTimeout,
   } from "$lib/api/schemas.js";
 
@@ -184,20 +184,21 @@
               </Select.Root>
             </div>
             <div>
-              <p class="mb-1 block text-sm font-medium text-foreground">{$t("access.conflictPolicy")}</p>
+              <p class="mb-1 block text-sm font-medium text-foreground">{$t("access.takeover")}</p>
               <Select.Root
                 type="single"
-                value={config.presence.conflict_policy}
-                onValueChange={(value) => (config!.presence.conflict_policy = value as ConflictPolicy)}>
+                value={config.presence.takeover}
+                onValueChange={(value) => (config!.presence.takeover = value as TakeoverPolicy)}>
                 <Select.Trigger class="w-full">
-                  {$t(`access.policy.${config.presence.conflict_policy}`)}
+                  {$t(`access.takeoverOption.${config.presence.takeover}`)}
                 </Select.Trigger>
                 <Select.Content>
-                  {#each CONFLICT_POLICY_LIST as value (value)}
-                    <Select.Item {value}>{$t(`access.policy.${value}`)}</Select.Item>
+                  {#each TAKEOVER_POLICY_LIST as value (value)}
+                    <Select.Item {value}>{$t(`access.takeoverOption.${value}`)}</Select.Item>
                   {/each}
                 </Select.Content>
               </Select.Root>
+              <p class="mt-1.5 text-xs text-muted-foreground">{$t("access.takeoverHint")}</p>
             </div>
           </div>
           <div class="flex items-center justify-between gap-4">

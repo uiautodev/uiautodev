@@ -78,7 +78,7 @@
   },
   "token": {
     "title": "API Token",
-    "desc": "Token 代表一个使用者身份，可用于调用 MCP 和其他 API。管理员 token 可以直接抢占使用中的设备，普通 token 只能使用空闲设备或观察。",
+    "desc": "Token 代表一个使用者身份，可用于调用 MCP 和其他 API。抢占权限为「仅允许管理员抢占」时只有管理员 token 能抢占；为「允许所有人抢占」时所有身份都可以抢占。",
     "nameLabel": "名称",
     "namePlaceholder": "例如：张三的 MacBook",
     "roleLabel": "角色",
@@ -87,8 +87,8 @@
       "user": "普通用户"
     },
     "roleHint": {
-      "admin": "可以直接抢占使用中的设备，不受冲突策略限制。",
-      "user": "只能使用没有被占用的设备，不能抢占。"
+      "admin": "可以抢占使用中的设备；在「仅允许管理员抢占」和「允许所有人抢占」时生效。",
+      "user": "在「允许所有人抢占」时可以抢占；其他权限下不能抢占。"
     },
     "create": "创建 Token",
     "creating": "创建中...",
@@ -484,6 +484,7 @@
     "observers": "观察者",
     "busyTitle": "设备使用中",
     "busyDesc": "你可以等待对方释放、仅观察，或直接抢占。",
+    "busyDescNoTakeover": "你可以等待对方释放，或以只读方式观察。",
     "busyEmbed": "这台设备当前正被其他人使用。",
     "observeDisabledTitle": "只读观察不可用",
     "observeDisabledDesc": "服务器关闭了观察者（presence.allow_observers=false），嵌入页无法以只读方式查看这台设备。",
@@ -533,10 +534,12 @@
       "30m": "30 分钟",
       "1h": "1 小时"
     },
-    "conflictPolicy": "冲突策略",
-    "policy": {
-      "preempt": "允许抢占",
-      "exclusive": "不允许抢占"
+    "takeover": "抢占权限",
+    "takeoverHint": "禁止抢占：谁都不可抢占；仅允许管理员：只有管理员 token 可抢占；允许所有人：所有身份（含普通 token、匿名用户）都可抢占。",
+    "takeoverOption": {
+      "none": "禁止抢占",
+      "admin": "仅允许管理员抢占",
+      "all": "允许所有人抢占"
     },
     "allowObservers": "允许观察者",
     "allowObserversHint": "其他用户可以只读查看画面与 UI 树。",

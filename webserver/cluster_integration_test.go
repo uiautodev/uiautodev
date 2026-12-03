@@ -521,7 +521,7 @@ func TestForwardedReadOnlySurvivesDisabledSlavePresence(t *testing.T) {
 }
 
 // TestRemoteStreamClosesWhenPresenceReleased makes sure a remote screen stream
-// is attached to the master's presence session: releasing or preempting that
+// is attached to the master's presence session: releasing or taking over that
 // session must close the already-open tunnel connection, otherwise the old
 // observer could keep sending input.
 func TestRemoteStreamClosesWhenPresenceReleased(t *testing.T) {

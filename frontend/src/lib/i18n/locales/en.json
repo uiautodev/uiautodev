@@ -78,7 +78,7 @@
   },
   "token": {
     "title": "API Tokens",
-    "desc": "A token represents one user identity and can call MCP and other APIs. Admin tokens may preempt devices that are in use; user tokens can only use idle devices or observe.",
+    "desc": "A token represents one user identity and can call MCP and other APIs. Only admin tokens may take over when the takeover permission is admin-only; when it allows everyone, every identity may take over.",
     "nameLabel": "Name",
     "namePlaceholder": "e.g. Alice's MacBook",
     "roleLabel": "Role",
@@ -87,8 +87,8 @@
       "user": "User"
     },
     "roleHint": {
-      "admin": "May preempt devices that are in use, regardless of the conflict policy.",
-      "user": "May only use idle devices and can never preempt."
+      "admin": "May take over devices in use when the takeover permission is admin-only or allow-everyone.",
+      "user": "May take over only when the takeover permission allows everyone."
     },
     "create": "Create token",
     "creating": "Creating...",
@@ -484,6 +484,7 @@
     "observers": "Observers",
     "busyTitle": "Device is in use",
     "busyDesc": "You can wait, observe, or take it over.",
+    "busyDescNoTakeover": "You can wait for the other user to release it, or observe read-only.",
     "busyEmbed": "This device is currently in use by someone else.",
     "observeDisabledTitle": "Observing is unavailable",
     "observeDisabledDesc": "This server does not allow observers (presence.allow_observers=false), so the embed cannot view this device read-only.",
@@ -533,10 +534,12 @@
       "30m": "30 minutes",
       "1h": "1 hour"
     },
-    "conflictPolicy": "Conflict policy",
-    "policy": {
-      "preempt": "Allow takeover",
-      "exclusive": "Exclusive"
+    "takeover": "Takeover permission",
+    "takeoverHint": "No takeover: nobody can take over; Admin only: only admin tokens can take over; Allow everyone: every identity (including user tokens and anonymous callers) can take over.",
+    "takeoverOption": {
+      "none": "No takeover",
+      "admin": "Admin only",
+      "all": "Allow everyone"
     },
     "allowObservers": "Allow observers",
     "allowObserversHint": "Other users can watch the screen and read the UI tree in read-only mode.",

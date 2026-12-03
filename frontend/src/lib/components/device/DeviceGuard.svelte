@@ -44,7 +44,13 @@
   const mineId = $derived(identityStore.me?.id ?? "");
   // An embedded read-only page has no actions to offer when the device is busy.
   const embeddedReadOnly = $derived(embedded && !allowTakeover);
-  const busyDescriptionKey = $derived(embeddedReadOnly ? "presence.busyEmbed" : "presence.busyDesc");
+  const busyDescriptionKey = $derived(
+    embeddedReadOnly
+      ? "presence.busyEmbed"
+      : blocked?.can_takeover
+        ? "presence.busyDesc"
+        : "presence.busyDescNoTakeover",
+  );
   // With presence.allow_observers=false the server rejects every read-only
   // session (423) even when the device is idle, so "in use by someone else"
   // would be wrong: name the disabled observer policy instead. `mine` is true

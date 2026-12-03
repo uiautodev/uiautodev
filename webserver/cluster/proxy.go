@@ -101,7 +101,7 @@ func (c *trackedConn) Close() error {
 }
 
 // trackProxiedStream wraps a transport so every connection it opens for a media
-// stream is registered with the presence hook. Without this, preempting or
+// stream is registered with the presence hook. Without this, taking over or
 // releasing a remote session would leave its already-open screen or terminal
 // websocket writable.
 func trackProxiedStream(transport http.RoundTripper) http.RoundTripper {

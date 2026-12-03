@@ -63,14 +63,18 @@ type Notice struct {
 
 // Occupancy is the occupancy snapshot of one device for one caller.
 type Occupancy struct {
-	DeviceID    string         `json:"device_id"`
-	State       OccupancyState `json:"state"`
-	InUse       bool           `json:"in_use"`
-	Mine        bool           `json:"mine"`
-	Since       *time.Time     `json:"since,omitempty"`
-	Occupants   []Occupant     `json:"occupants,omitempty"`
-	Observers   []Occupant     `json:"observers,omitempty"`
-	Policy      ConflictPolicy `json:"policy"`
+	DeviceID  string         `json:"device_id"`
+	State     OccupancyState `json:"state"`
+	InUse     bool           `json:"in_use"`
+	Mine      bool           `json:"mine"`
+	Since     *time.Time     `json:"since,omitempty"`
+	Occupants []Occupant     `json:"occupants,omitempty"`
+	Observers []Occupant     `json:"observers,omitempty"`
+	Takeover  TakeoverPolicy `json:"takeover"`
+	// Policy is the deprecated alias of Takeover kept for clients that still
+	// read the pre-rename occupancy field. It mirrors Takeover and will be
+	// removed after one release.
+	Policy      TakeoverPolicy `json:"policy"`
 	CanTakeover bool           `json:"can_takeover"`
 	CanObserve  bool           `json:"can_observe"`
 	Notice      *Notice        `json:"notice,omitempty"`
@@ -228,30 +232,35 @@ func (m *PresenceManager) Eviction(deviceID, sessionID string) *Notice {
 	return &Notice{Reason: record.Reason, By: occ, At: record.At}
 }
 
-// tokenRoleAllowsTakeover reports whether an API token role overrides the
-// global conflict policy. Admin tokens may always preempt; user tokens never
-// may. The second return value is false for non-token identities, which keep
-// the configured policy.
-func tokenRoleAllowsTakeover(identity *Identity) (allowed, decided bool) {
+// isAdminIdentity reports whether the caller is an API token with the admin
+// role. Browser, proxy and anonymous identities are never admins because only
+// API tokens carry a role.
+func isAdminIdentity(identity *Identity) bool {
+	return identity != nil && identity.TokenRole == TokenRoleAdmin
+}
+
+// canTakeover reports whether the caller may take over a device in use. The
+// takeover policy decides between no takeover, admin tokens only, or every
+// identity.
+func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
 	if identity == nil {
-		return false, false
+		return false
 	}
-	switch identity.TokenRole {
-	case TokenRoleAdmin:
-		return true, true
-	case TokenRoleUser:
-		return false, true
+	switch cfg.Takeover {
+	case TakeoverAll:
+		return true
+	case TakeoverAdmin:
+		return isAdminIdentity(identity)
 	default:
-		return false, false
+		return false
 	}
 }
 
-// canTakeover reports whether the caller may preempt a device in use.
-func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
-	if allowed, decided := tokenRoleAllowsTakeover(identity); decided {
-		return allowed
-	}
-	return cfg.ConflictPolicy == ConflictPolicyPreempt
+// canAutoTakeover reports whether a control request may silently take over the
+// current controller. Only admin tokens do that; other identities must send an
+// explicit takeover request.
+func canAutoTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
+	return isAdminIdentity(identity) && canTakeover(identity, cfg)
 }
 
 // Acquire creates or refreshes a session, optionally taking the device over
@@ -290,7 +299,8 @@ func (m *PresenceManager) acquire(
 		occ := Occupancy{
 			DeviceID:   deviceID,
 			State:      OccupancyFree,
-			Policy:     cfg.ConflictPolicy,
+			Takeover:   cfg.Takeover,
+			Policy:     cfg.Takeover,
 			CanObserve: cfg.AllowObservers,
 		}
 		m.mu.Unlock()
@@ -573,7 +583,8 @@ func (m *PresenceManager) occupancyLocked(
 	occ := Occupancy{
 		DeviceID:   deviceID,
 		State:      OccupancyFree,
-		Policy:     cfg.ConflictPolicy,
+		Takeover:   cfg.Takeover,
+		Policy:     cfg.Takeover,
 		CanObserve: cfg.AllowObservers,
 	}
 	device := m.devices[deviceID]
@@ -1022,11 +1033,12 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// An observer must stay an observer. Stream and info requests are
 			// not control actions, but AcquireAuto would otherwise turn the
 			// session into a controller and let it send input despite the
-			// read-only handshake. Admin tokens are the exception: a control
-			// request upgrades their observer session by taking the device over.
+			// read-only handshake. Admin tokens are the only exception: a
+			// control request may upgrade their observer session, while
+			// takeover still depends on the takeover policy.
 			if hasSession && mode == AccessModeReadOnly {
 				if isControlRequest(c) {
-					if identity.TokenRole != TokenRoleAdmin {
+					if !isAdminIdentity(&identity.Identity) {
 						occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 						return writePresenceError(c, &PresenceError{
 							Status:    http.StatusForbidden,
@@ -1062,9 +1074,10 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			ua := c.Request().UserAgent()
 			var perr *PresenceError
 			if isControlRequest(c) {
-				// Admin tokens take a busy device directly instead of waiting for
-				// an explicit takeover request.
-				_, perr = manager.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, remote, ua)
+				// Admin tokens may take a busy device directly instead of
+				// waiting for an explicit takeover request, but only when the
+				// takeover policy allows it.
+				_, perr = manager.Acquire(deviceID, *identity, AccessModeControl, canAutoTakeover(&identity.Identity, cfg), remote, ua)
 			} else {
 				_, perr = manager.AcquireAuto(deviceID, *identity, remote, ua)
 			}
@@ -1093,8 +1106,8 @@ type presencePutRequest struct {
 }
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
-// to control a device (anonymous included) could pin it forever under the
-// exclusive policy, and a crashed CI process would never lose the device to the
+// to control a device (anonymous included) could pin it forever when takeover
+// is disabled, and a crashed CI process would never lose the device to the
 // idle sweeper. A day is long enough for real jobs; longer needs a manual
 // release or a new acquire after the lease ends.
 const maxLeaseTTL = 24 * time.Hour

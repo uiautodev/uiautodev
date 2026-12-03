@@ -14,26 +14,47 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// ConflictPolicy controls what happens when another identity already controls
-// a device.
-type ConflictPolicy string
+// TakeoverPolicy controls who may take over a device that another identity
+// already controls.
+type TakeoverPolicy string
 
 const (
-	ConflictPolicyPreempt   ConflictPolicy = "preempt"
-	ConflictPolicyExclusive ConflictPolicy = "exclusive"
+	// TakeoverNone forbids takeover by every identity.
+	TakeoverNone TakeoverPolicy = "none"
+	// TakeoverAdmin allows only admin API tokens to take over a device.
+	TakeoverAdmin TakeoverPolicy = "admin"
+	// TakeoverAll allows every identity to take over a device.
+	TakeoverAll TakeoverPolicy = "all"
 )
 
-// ConflictPolicyList lists every supported conflict policy.
-var ConflictPolicyList = []ConflictPolicy{ConflictPolicyPreempt, ConflictPolicyExclusive}
+// TakeoverPolicyList lists every supported takeover policy in UI order.
+var TakeoverPolicyList = []TakeoverPolicy{TakeoverNone, TakeoverAdmin, TakeoverAll}
 
 // Valid reports whether the policy is one of the supported values.
-func (p ConflictPolicy) Valid() bool {
+func (p TakeoverPolicy) Valid() bool {
 	switch p {
-	case ConflictPolicyPreempt, ConflictPolicyExclusive:
+	case TakeoverNone, TakeoverAdmin, TakeoverAll:
 		return true
 	default:
 		return false
 	}
+}
+
+// legacyTakeoverPolicies maps the values used by the pre-rename
+// conflict_policy field onto the current takeover values.
+var legacyTakeoverPolicies = map[string]TakeoverPolicy{
+	"exclusive": TakeoverNone,
+	"admin":     TakeoverAdmin,
+	"preempt":   TakeoverAll,
+}
+
+// normalizeTakeoverPolicy accepts both current values and the legacy values so
+// an existing config.json keeps working after the rename.
+func normalizeTakeoverPolicy(raw string) TakeoverPolicy {
+	if policy, ok := legacyTakeoverPolicies[raw]; ok {
+		return policy
+	}
+	return TakeoverPolicy(raw)
 }
 
 // DeviceAccessMode is the role a session holds on a device.
@@ -112,7 +133,7 @@ type AuthAccessConfig struct {
 // PresenceAccessConfig configures device occupancy handling.
 type PresenceAccessConfig struct {
 	Enabled        bool           `json:"enabled"`
-	ConflictPolicy ConflictPolicy `json:"conflict_policy"`
+	Takeover       TakeoverPolicy `json:"takeover"`
 	IdleTimeout    IdleTimeout    `json:"idle_timeout"`
 	AllowObservers bool           `json:"allow_observers"`
 }
@@ -122,12 +143,16 @@ type PresenceAccessConfig struct {
 // that only sets access.auth (the oauth2-proxy example in the docs) must not
 // silently disable presence. Values that are present, including explicit
 // false, are kept.
+//
+// The legacy conflict_policy key is still read and mapped onto takeover, so an
+// existing config.json keeps its behavior until the next save rewrites it.
 func (p *PresenceAccessConfig) UnmarshalJSON(data []byte) error {
 	type shadow struct {
-		Enabled        *bool           `json:"enabled"`
-		ConflictPolicy *ConflictPolicy `json:"conflict_policy"`
-		IdleTimeout    *IdleTimeout    `json:"idle_timeout"`
-		AllowObservers *bool           `json:"allow_observers"`
+		Enabled              *bool        `json:"enabled"`
+		Takeover             *string      `json:"takeover"`
+		LegacyConflictPolicy *string      `json:"conflict_policy"`
+		IdleTimeout          *IdleTimeout `json:"idle_timeout"`
+		AllowObservers       *bool        `json:"allow_observers"`
 	}
 	var s shadow
 	if err := json.Unmarshal(data, &s); err != nil {
@@ -137,8 +162,10 @@ func (p *PresenceAccessConfig) UnmarshalJSON(data []byte) error {
 	if s.Enabled != nil {
 		out.Enabled = *s.Enabled
 	}
-	if s.ConflictPolicy != nil {
-		out.ConflictPolicy = *s.ConflictPolicy
+	if s.Takeover != nil {
+		out.Takeover = normalizeTakeoverPolicy(*s.Takeover)
+	} else if s.LegacyConflictPolicy != nil {
+		out.Takeover = normalizeTakeoverPolicy(*s.LegacyConflictPolicy)
 	}
 	if s.IdleTimeout != nil {
 		out.IdleTimeout = *s.IdleTimeout
@@ -186,7 +213,7 @@ func (a *AccessConfig) UnmarshalJSON(data []byte) error {
 // must be freed for the next user; it only covers a page reload.
 const releaseGrace = 10 * time.Second
 
-// evictionTTL bounds how long a preemption notice is kept.
+// evictionTTL bounds how long a takeover notice is kept.
 const evictionTTL = 2 * time.Minute
 
 // defaultAccessConfig returns the defaults used when the section is missing or
@@ -200,7 +227,7 @@ func defaultAccessConfig() AccessConfig {
 		},
 		Presence: PresenceAccessConfig{
 			Enabled:        true,
-			ConflictPolicy: ConflictPolicyPreempt,
+			Takeover:       TakeoverAll,
 			IdleTimeout:    IdleTimeout10m,
 			AllowObservers: true,
 		},
@@ -222,8 +249,8 @@ func normalizeAccessConfig(cfg AccessConfig) AccessConfig {
 	}
 	cfg.Auth.TrustedProxies = trimmed
 	cfg.Auth.SignoutURL = strings.TrimSpace(cfg.Auth.SignoutURL)
-	if !cfg.Presence.ConflictPolicy.Valid() {
-		cfg.Presence.ConflictPolicy = def.Presence.ConflictPolicy
+	if !cfg.Presence.Takeover.Valid() {
+		cfg.Presence.Takeover = def.Presence.Takeover
 	}
 	if !cfg.Presence.IdleTimeout.Valid() {
 		cfg.Presence.IdleTimeout = def.Presence.IdleTimeout
@@ -234,8 +261,8 @@ func normalizeAccessConfig(cfg AccessConfig) AccessConfig {
 // ValidateAccessConfig checks user supplied values and returns an error
 // describing the first problem.
 func ValidateAccessConfig(cfg AccessConfig) error {
-	if !cfg.Presence.ConflictPolicy.Valid() {
-		return fmt.Errorf("invalid conflict_policy: %s", cfg.Presence.ConflictPolicy)
+	if !cfg.Presence.Takeover.Valid() {
+		return fmt.Errorf("invalid takeover: %s", cfg.Presence.Takeover)
 	}
 	if !cfg.Presence.IdleTimeout.Valid() {
 		return fmt.Errorf("invalid idle_timeout: %s", cfg.Presence.IdleTimeout)

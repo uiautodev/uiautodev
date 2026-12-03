@@ -22,9 +22,11 @@ import (
 type TokenRole string
 
 const (
-	// TokenRoleAdmin tokens may preempt devices that other users control.
+	// TokenRoleAdmin tokens may take over devices that other users control when
+	// the takeover policy allows admin or everyone takeover.
 	TokenRoleAdmin TokenRole = "admin"
-	// TokenRoleUser tokens may only use idle devices and never preempt.
+	// TokenRoleUser tokens may take over only when the takeover policy allows
+	// everyone takeover.
 	TokenRoleUser TokenRole = "user"
 )
 

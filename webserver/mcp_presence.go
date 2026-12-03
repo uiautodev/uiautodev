@@ -89,7 +89,7 @@ func freeOccupancy(deviceID string) Occupancy {
 	return Occupancy{
 		DeviceID:   deviceID,
 		State:      OccupancyFree,
-		Policy:     cfg.ConflictPolicy,
+		Takeover:   cfg.Takeover,
 		CanObserve: cfg.AllowObservers,
 	}
 }
@@ -124,7 +124,7 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 	}
 
 	if mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); ok && mode == AccessModeReadOnly {
-		if identity.TokenRole != TokenRoleAdmin {
+		if !isAdminIdentity(&identity.Identity) {
 			occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 			return occ, &PresenceError{
 				Status:    http.StatusForbidden,
@@ -133,11 +133,12 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 				Occupancy: occ,
 			}
 		}
-		// An admin token that joined as an observer upgrades by taking the
-		// device over instead of staying stuck in the readonly state.
-		return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, true, mcpRemote, mcpUA)
+		// An admin token that joined as an observer may upgrade to control.
+		// Whether that takes over another controller still depends on the
+		// takeover policy.
+		return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, canTakeover(&identity.Identity, cfg), mcpRemote, mcpUA)
 	}
-	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, identity.TokenRole == TokenRoleAdmin, mcpRemote, mcpUA)
+	return presenceManagerInstance.Acquire(deviceID, *identity, AccessModeControl, canAutoTakeover(&identity.Identity, cfg), mcpRemote, mcpUA)
 }
 
 // mcpPresenceErrorResult converts a presence error into a structured tool error
@@ -219,14 +220,14 @@ func registerMCPPresenceTools(
 	deviceIDOption func() mcp.ToolOption,
 ) {
 	addTool(mcp.NewTool(toolAcquireDevice,
-		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens can preempt the current controller directly, while user tokens can never preempt. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\", capped at 24h) sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl keeps the current lease."),
+		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens may take over the current controller under the admin and all takeover policies, while other identities may take over only when the takeover policy is all. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\", capped at 24h) sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl keeps the current lease."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
 			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
 			mcp.Description("control (default) acquires control, readonly joins as a read-only observer."),
 		),
 		mcp.WithBoolean(argTakeover,
-			mcp.Description("Take the device over from the current controller. Honored for admin tokens; user tokens can never preempt."),
+			mcp.Description("Take the device over from the current controller. Honored for admin tokens when the takeover policy is admin or all, and for every identity when the takeover policy is all."),
 		),
 		mcp.WithString(argTTL,
 			mcp.Description("Explicit lease for this session, as a Go duration string such as \"2h\" or \"30m\". Inside the lease the session survives idle_timeout; after it expires the idle rule applies again. Capped at 24h. Omit to keep the current lease."),

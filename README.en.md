@@ -145,7 +145,7 @@ See [docs/cluster.en.md](docs/cluster.en.md) for flags, cascading, ADB relay and
 When several people share one server, uiautodev can reuse the identity provided by oauth2-proxy / nginx `auth_request`, show who is controlling or observing each device, and support takeover, read-only observing and idle release.
 
 - Identity: trusted proxy headers > built-in login > anonymous (per browser session)
-- Occupancy is renewed by activity and released after the idle timeout; the conflict policy is either takeover or exclusive
+- Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly
 - For CI that needs a stable adb endpoint: `PUT .../presence` to claim the device (optionally with a `ttl` lease, capped at 24h, that survives the idle timeout), `GET .../connect` for the address (unchanged while occupied), renew it more often than `idle_timeout`, then `DELETE .../presence` to release. See [Using a device from CI](docs/access-and-presence.md#ci-中使用设备) for the full script
@@ -182,10 +182,10 @@ A token represents one user identity and can call MCP and other APIs.
 
 - Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
 - Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
-- `admin` tokens may preempt devices that are in use, regardless of `presence.conflict_policy`; `user` tokens may only use idle devices and can never preempt. A busy device can still be observed read-only when `allow_observers=true`.
+- The takeover permission decides who may take over: `none` (No takeover) lets nobody take over; `admin` (Admin only) lets only `admin` tokens take over; `all` (Allow everyone) lets every identity take over, including `user` tokens, browser users, trusted-proxy identities and anonymous callers. A busy device can still be observed read-only when `allow_observers=true`.
 - Without a token: once any API token is configured, MCP requests need a login identity (`-auth` JWT / Basic or a trusted proxy) and otherwise return 401 (`/mcp/tools` stays public); with no tokens configured, `-auth` keeps using login auth, otherwise the API and MCP stay open.
 - A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.
-- Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves user tokens unable to preempt. Changes take effect immediately, no restart needed.
+- Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves nobody able to take over under the admin-only permission, while the allow-everyone permission still lets every identity take over. Changes take effect immediately, no restart needed.
 
 MCP requests authenticated with a token act as `token:<id>` with the token name as the display name and follow the same occupancy, takeover and idle rules as the Web UI. Use `acquire_device` / `release_device` to claim and release devices; other device tools acquire a session automatically. See [docs/access-and-presence.md](docs/access-and-presence.md).
 

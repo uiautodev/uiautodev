@@ -33,6 +33,11 @@ func mcpContextWithTestIdentity(identity *requestIdentity) context.Context {
 
 func TestMCPTokenRolesControlTakeover(t *testing.T) {
 	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Takeover = TakeoverAdmin
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
 	const deviceID = "a-mcp-roles"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -57,7 +62,7 @@ func TestMCPTokenRolesControlTakeover(t *testing.T) {
 	admin.Source = AuthSourceToken
 	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
 	if perr != nil {
-		t.Fatalf("admin token should preempt directly, got %+v", perr)
+		t.Fatalf("admin token should take over directly, got %+v", perr)
 	}
 	if occ.State != OccupancyMine {
 		t.Fatalf("expected admin to own the device, got %s", occ.State)
@@ -65,6 +70,44 @@ func TestMCPTokenRolesControlTakeover(t *testing.T) {
 	if notice := presenceManagerInstance.Eviction(deviceID, bob.SessionID); notice == nil {
 		t.Fatalf("expected bob to be evicted")
 	}
+}
+
+func TestMCPAdminCannotTakeOverUnderNonePolicy(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Takeover = TakeoverNone
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	const deviceID = "a-mcp-none"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	bob := testMCPIdentity("anon:bob", "sess-bob")
+	if _, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true); perr != nil {
+		t.Fatalf("bob acquire failed: %+v", perr)
+	}
+
+	admin := testMCPIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	if perr == nil || perr.Code != "device_busy" {
+		t.Fatalf("expected device_busy for admin under the none takeover policy, got %+v", perr)
+	}
+	if occ.CanTakeover {
+		t.Fatalf("none takeover policy must not offer admin takeover")
+	}
+
+	acquireReq := mcp.CallToolRequest{}
+	acquireReq.Params.Name = toolAcquireDevice
+	acquireReq.Params.Arguments = map[string]any{
+		argDeviceID: deviceID,
+		argMode:     string(AccessModeControl),
+		argTakeover: true,
+	}
+	result, err := mcpAcquireDeviceHandler(mcpContextWithTestIdentity(admin), acquireReq)
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
 }
 
 func TestMCPAdminTokenUpgradesReadOnlySession(t *testing.T) {
@@ -102,26 +145,21 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 
 	bob := testMCPIdentity("anon:bob", "sess-bob")
 	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
 
 	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true)
 	require.Nil(t, perr)
 	require.Equal(t, OccupancyMine, occ.State)
-
-	// The MCP admin cannot control a device bob owns without a takeover.
-	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
-	require.NotNil(t, perr)
-	assert.Equal(t, "device_busy", perr.Code)
-	assert.True(t, occ.CanTakeover)
 
 	// Read-only tools join as an observer.
 	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
 	require.Nil(t, perr)
 	assert.Equal(t, OccupancyReadOnly, occ.State)
 
-	// An observer cannot call control tools.
-	_, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
-	require.NotNil(t, perr)
-	assert.Equal(t, "readonly", perr.Code)
+	// The admin token is offered takeover while the device is busy.
+	snapshot := presenceManagerInstance.Occupancy(deviceID, &admin.Identity, admin.SessionID)
+	require.True(t, snapshot.CanTakeover)
 
 	// Explicit takeover moves control to the MCP identity and evicts bob.
 	acquireReq := mcp.CallToolRequest{}

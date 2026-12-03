@@ -137,7 +137,7 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	require.NoError(t, err)
 
 	cfg := defaultAccessConfig()
-	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	cfg.Presence.Takeover = TakeoverNone
 	_, err = setAccessConfig(cfg)
 	require.NoError(t, err)
 
@@ -186,10 +186,22 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	busy := request(http.MethodPost, path, user.Token, body)
 	require.Equal(t, http.StatusLocked, busy.Code, busy.Body.String())
 
-	// The admin token takes the device over through presenceMiddleware even
-	// under the exclusive policy; the handler may still reject the fake device,
-	// but the presence gate must not return device_busy.
+	// Under the none takeover policy neither a user token nor an admin token may
+	// take the device over; the handler may still reject the fake device, but
+	// the presence gate must return device_busy for both.
 	taken := request(http.MethodPost, path, admin.Token, body)
+	require.Equal(t, http.StatusLocked, taken.Code, taken.Body.String())
+
+	// With the admin takeover policy the admin token can take over, while the user
+	// token still cannot.
+	cfg.Presence.Takeover = TakeoverAdmin
+	_, err = setAccessConfig(cfg)
+	require.NoError(t, err)
+
+	stillBusy := request(http.MethodPost, path, user.Token, body)
+	require.Equal(t, http.StatusLocked, stillBusy.Code, stillBusy.Body.String())
+
+	taken = request(http.MethodPost, path, admin.Token, body)
 	require.NotEqual(t, http.StatusLocked, taken.Code, taken.Body.String())
 	mode, ok := presenceManagerInstance.Mode(deviceID, hashShort(admin.Token))
 	require.True(t, ok)

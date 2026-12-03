@@ -54,16 +54,18 @@ func TestPresenceSameIdentitySharesDevice(t *testing.T) {
 	}
 }
 
-func TestPresenceConflictAndPreempt(t *testing.T) {
+func TestPresenceAdminTokenTakeover(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	alice := testIdentity("anon:alice", "sess-a")
-	bob := testIdentity("anon:bob", "sess-b")
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
 
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
 
-	occ, err := manager.Acquire("a-1", bob, AccessModeControl, false, "ip", "ua")
+	occ, err := manager.Acquire("a-1", admin, AccessModeControl, false, "ip", "ua")
 	if err == nil {
 		t.Fatalf("expected device_busy")
 	}
@@ -71,23 +73,23 @@ func TestPresenceConflictAndPreempt(t *testing.T) {
 		t.Fatalf("unexpected error: %+v", err)
 	}
 	if !occ.CanTakeover {
-		t.Fatalf("expected can_takeover under preempt policy")
+		t.Fatalf("expected admin token to be offered takeover under all takeover policy")
 	}
 
-	occ, err = manager.Acquire("a-1", bob, AccessModeControl, true, "ip", "ua")
+	occ, err = manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua")
 	if err != nil {
-		t.Fatalf("takeover failed: %v", err)
+		t.Fatalf("admin takeover failed: %v", err)
 	}
 	if occ.State != OccupancyMine || !occ.Mine {
-		t.Fatalf("expected bob to own the device, got %+v", occ)
+		t.Fatalf("expected admin to own the device, got %+v", occ)
 	}
 
 	notice := manager.Eviction("a-1", alice.SessionID)
 	if notice == nil {
 		t.Fatalf("expected an eviction notice for alice")
 	}
-	if notice.By.ID != bob.ID {
-		t.Fatalf("unexpected preemptor: %s", notice.By.ID)
+	if notice.By.ID != admin.ID {
+		t.Fatalf("unexpected takeover identity: %s", notice.By.ID)
 	}
 	occ = manager.Occupancy("a-1", &alice.Identity, alice.SessionID)
 	if occ.State != OccupancyPreempted {
@@ -95,32 +97,148 @@ func TestPresenceConflictAndPreempt(t *testing.T) {
 	}
 }
 
-func TestPresenceExclusivePolicyRejectsTakeover(t *testing.T) {
+func TestPresenceAdminTakeoverPolicyAllowsOnlyAdminTakeover(t *testing.T) {
+	anonymous := testIdentity("anon:bob", "sess-bob")
+	login := testIdentity("login:bob", "sess-login")
+	login.Anonymous = false
+	login.Source = AuthSourceLogin
+	proxy := testIdentity("proxy:bob", "sess-proxy")
+	proxy.Anonymous = false
+	proxy.Source = AuthSourceProxy
+	userToken := testIdentity("token:user", "sess-user")
+	userToken.TokenRole = TokenRoleUser
+	userToken.Source = AuthSourceToken
+	adminToken := testIdentity("token:admin", "sess-admin")
+	adminToken.TokenRole = TokenRoleAdmin
+	adminToken.Source = AuthSourceToken
+
+	cases := []struct {
+		name     string
+		deviceID string
+		identity requestIdentity
+		allowed  bool
+	}{
+		{name: "anonymous", deviceID: "a-anon", identity: anonymous},
+		{name: "login", deviceID: "a-login", identity: login},
+		{name: "proxy", deviceID: "a-proxy", identity: proxy},
+		{name: "user token", deviceID: "a-user-token", identity: userToken},
+		{name: "admin token", deviceID: "a-admin-token", identity: adminToken, allowed: true},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := newTestPresenceManager(t)
+			cfg := defaultAccessConfig()
+			cfg.Presence.Takeover = TakeoverAdmin
+			if _, err := setAccessConfig(cfg); err != nil {
+				t.Fatalf("save config: %v", err)
+			}
+			owner := testIdentity("anon:alice", "sess-owner")
+			if _, err := manager.Acquire(tt.deviceID, owner, AccessModeControl, false, "ip", "ua"); err != nil {
+				t.Fatalf("owner acquire failed: %v", err)
+			}
+
+			occ, err := manager.Acquire(tt.deviceID, tt.identity, AccessModeControl, true, "ip", "ua")
+			if tt.allowed {
+				if err != nil {
+					t.Fatalf("expected takeover, got %+v", err)
+				}
+				if !occ.Mine {
+					t.Fatalf("expected %s to own the device, got %+v", tt.name, occ)
+				}
+				return
+			}
+			if err == nil || err.Code != "device_busy" {
+				t.Fatalf("expected busy, got %+v", err)
+			}
+			if occ.CanTakeover {
+				t.Fatalf("%s must not be offered takeover", tt.name)
+			}
+		})
+	}
+}
+
+func TestPresenceAllTakeoverPolicyAllowsEveryIdentity(t *testing.T) {
+	anonymous := testIdentity("anon:bob", "sess-bob")
+	login := testIdentity("login:bob", "sess-login")
+	login.Anonymous = false
+	login.Source = AuthSourceLogin
+	proxy := testIdentity("proxy:bob", "sess-proxy")
+	proxy.Anonymous = false
+	proxy.Source = AuthSourceProxy
+	userToken := testIdentity("token:user", "sess-user")
+	userToken.TokenRole = TokenRoleUser
+	userToken.Source = AuthSourceToken
+
+	cases := []struct {
+		name     string
+		deviceID string
+		identity requestIdentity
+	}{
+		{name: "anonymous", deviceID: "a-anon", identity: anonymous},
+		{name: "login", deviceID: "a-login", identity: login},
+		{name: "proxy", deviceID: "a-proxy", identity: proxy},
+		{name: "user token", deviceID: "a-user-token", identity: userToken},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := newTestPresenceManager(t)
+			cfg := defaultAccessConfig()
+			cfg.Presence.Takeover = TakeoverAll
+			if _, err := setAccessConfig(cfg); err != nil {
+				t.Fatalf("save config: %v", err)
+			}
+			owner := testIdentity("anon:alice", "sess-owner")
+			if _, err := manager.Acquire(tt.deviceID, owner, AccessModeControl, false, "ip", "ua"); err != nil {
+				t.Fatalf("owner acquire failed: %v", err)
+			}
+
+			occ, err := manager.Acquire(tt.deviceID, tt.identity, AccessModeControl, false, "ip", "ua")
+			if err == nil || err.Code != "device_busy" {
+				t.Fatalf("expected busy without takeover, got %+v", err)
+			}
+			if !occ.CanTakeover {
+				t.Fatalf("%s should be offered takeover under the all takeover policy", tt.name)
+			}
+
+			occ, err = manager.Acquire(tt.deviceID, tt.identity, AccessModeControl, true, "ip", "ua")
+			if err != nil {
+				t.Fatalf("%s takeover failed: %v", tt.name, err)
+			}
+			if !occ.Mine {
+				t.Fatalf("expected %s to own the device, got %+v", tt.name, occ)
+			}
+		})
+	}
+}
+
+func TestPresenceNoneTakeoverPolicyRejectsAdminTakeover(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	cfg := defaultAccessConfig()
-	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	cfg.Presence.Takeover = TakeoverNone
 	if _, err := setAccessConfig(cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
 
 	alice := testIdentity("anon:alice", "sess-a")
-	bob := testIdentity("anon:bob", "sess-b")
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
-	occ, err := manager.Acquire("a-1", bob, AccessModeControl, true, "ip", "ua")
+	occ, err := manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua")
 	if err == nil || err.Code != "device_busy" {
 		t.Fatalf("expected busy, got %+v", err)
 	}
 	if occ.CanTakeover {
-		t.Fatalf("exclusive policy must not offer takeover")
+		t.Fatalf("none takeover policy must not offer takeover")
 	}
 }
 
-func TestPresenceAdminTokenTakesOverUnderExclusivePolicy(t *testing.T) {
+func TestPresenceAdminTokenCannotTakeOverUnderNoneTakeoverPolicy(t *testing.T) {
 	manager := newTestPresenceManager(t)
 	cfg := defaultAccessConfig()
-	cfg.Presence.ConflictPolicy = ConflictPolicyExclusive
+	cfg.Presence.Takeover = TakeoverNone
 	if _, err := setAccessConfig(cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
@@ -138,21 +256,26 @@ func TestPresenceAdminTokenTakesOverUnderExclusivePolicy(t *testing.T) {
 	if err == nil || err.Code != "device_busy" {
 		t.Fatalf("expected busy without takeover, got %+v", err)
 	}
-	if !occ.CanTakeover {
-		t.Fatalf("admin token should be offered takeover under exclusive policy")
+	if occ.CanTakeover {
+		t.Fatalf("none takeover policy must not offer takeover to admin tokens either")
 	}
 
 	occ, err = manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua")
-	if err != nil {
-		t.Fatalf("admin takeover failed: %v", err)
+	if err == nil || err.Code != "device_busy" {
+		t.Fatalf("expected busy for admin takeover under none takeover policy, got %+v", err)
 	}
-	if !occ.Mine {
-		t.Fatalf("expected admin to own the device, got %+v", occ)
+	if occ.Mine {
+		t.Fatalf("admin must not own the device under none takeover policy, got %+v", occ)
 	}
 }
 
-func TestPresenceUserTokenNeverTakesOver(t *testing.T) {
+func TestPresenceUserTokenCannotTakeOverUnderAdminTakeoverPolicy(t *testing.T) {
 	manager := newTestPresenceManager(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Takeover = TakeoverAdmin
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
 	alice := testIdentity("anon:alice", "sess-a")
 	user := testIdentity("token:user", "sess-user")
 	user.TokenRole = TokenRoleUser
@@ -167,7 +290,7 @@ func TestPresenceUserTokenNeverTakesOver(t *testing.T) {
 		t.Fatalf("expected busy, got %+v", err)
 	}
 	if occ.CanTakeover {
-		t.Fatalf("user tokens must never be offered takeover")
+		t.Fatalf("user tokens must not be offered takeover under the admin policy")
 	}
 
 	occ, err = manager.Acquire("a-1", user, AccessModeReadOnly, false, "ip", "ua")
@@ -201,13 +324,15 @@ func TestPresenceObserverKeepsController(t *testing.T) {
 		t.Fatalf("observer missing: %+v", occ.Observers)
 	}
 
-	// Preemption removes controllers but keeps observers.
-	carol := testIdentity("anon:carol", "sess-c")
-	if _, err := manager.Acquire("a-1", carol, AccessModeControl, true, "ip", "ua"); err != nil {
+	// Takeover removes controllers but keeps observers.
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
+	if _, err := manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua"); err != nil {
 		t.Fatalf("takeover failed: %v", err)
 	}
 	if notice := manager.Eviction("a-1", bob.SessionID); notice != nil {
-		t.Fatalf("observer must not be preempted")
+		t.Fatalf("observer must not be evicted")
 	}
 	if mode, ok := manager.Mode("a-1", bob.SessionID); !ok || mode != AccessModeReadOnly {
 		t.Fatalf("observer session should survive takeover")
@@ -559,7 +684,7 @@ func TestPresenceReleaseOwnerWithObserver(t *testing.T) {
 	}
 }
 
-func TestPresencePreemptionReleasesEvictedOwnerImmediately(t *testing.T) {
+func TestPresenceTakeoverReleasesEvictedOwnerImmediately(t *testing.T) {
 	dm := NewDeviceCacheManager()
 	aliceItem, aliceDevice := newTestCacheItem(t, "a-1", "anon:alice", time.Now().Add(time.Hour))
 	dm.cache.Store(deviceCacheKey("a-1", "anon:alice"), aliceItem)
@@ -572,12 +697,14 @@ func TestPresencePreemptionReleasesEvictedOwnerImmediately(t *testing.T) {
 	manager.now = func() time.Time { return now }
 
 	alice := testIdentity("anon:alice", "sess-a")
-	bob := testIdentity("anon:bob", "sess-b")
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("alice acquire failed: %v", err)
 	}
-	if _, err := manager.Acquire("a-1", bob, AccessModeControl, true, "ip", "ua"); err != nil {
-		t.Fatalf("bob takeover failed: %v", err)
+	if _, err := manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua"); err != nil {
+		t.Fatalf("admin takeover failed: %v", err)
 	}
 
 	if aliceDevice.releases != 1 {
@@ -587,7 +714,7 @@ func TestPresencePreemptionReleasesEvictedOwnerImmediately(t *testing.T) {
 	if aliceDevice.releases != 1 {
 		t.Fatalf("evicted owner's port must close only once, got %d", aliceDevice.releases)
 	}
-	if !manager.HasSessions("a-1", bob.Identity.ID) {
+	if !manager.HasSessions("a-1", admin.Identity.ID) {
 		t.Fatalf("new controller session must survive")
 	}
 }
@@ -650,11 +777,13 @@ func TestPresenceEvictionExpires(t *testing.T) {
 	manager.now = func() time.Time { return now }
 
 	alice := testIdentity("anon:alice", "sess-a")
-	bob := testIdentity("anon:bob", "sess-b")
+	admin := testIdentity("token:admin", "sess-admin")
+	admin.TokenRole = TokenRoleAdmin
+	admin.Source = AuthSourceToken
 	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
 		t.Fatalf("acquire failed: %v", err)
 	}
-	if _, err := manager.Acquire("a-1", bob, AccessModeControl, true, "ip", "ua"); err != nil {
+	if _, err := manager.Acquire("a-1", admin, AccessModeControl, true, "ip", "ua"); err != nil {
 		t.Fatalf("takeover failed: %v", err)
 	}
 	if manager.Eviction("a-1", alice.SessionID) == nil {
@@ -671,6 +800,11 @@ func TestPresenceEvictionExpires(t *testing.T) {
 
 func TestPresenceHTTPFlow(t *testing.T) {
 	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Takeover = TakeoverAdmin
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice("a-1") })
 
@@ -698,6 +832,17 @@ func TestPresenceHTTPFlow(t *testing.T) {
 			}
 		}
 		return nil
+	}
+	tokenRequest := func(method, path, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
 	}
 
 	// First client controls the device explicitly.
@@ -747,13 +892,23 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		t.Fatalf("expected 423, got %d %s", blocked.Code, blocked.Body.String())
 	}
 
-	// Takeover succeeds and notifies the previous controller.
-	taken := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"control","takeover":true}`)
+	// Anonymous users cannot take over even when they ask explicitly.
+	anonymousTakeover := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"control","takeover":true}`)
+	if anonymousTakeover.Code != http.StatusLocked {
+		t.Fatalf("expected anonymous takeover to be rejected, got %d %s", anonymousTakeover.Code, anonymousTakeover.Body.String())
+	}
+
+	// An admin token can take over under the default all takeover policy.
+	admin, err := createAPIToken("presence-admin", TokenRoleAdmin)
+	if err != nil {
+		t.Fatalf("create admin token: %v", err)
+	}
+	taken := tokenRequest(http.MethodPut, "/api/v1/devices/a-1/presence", admin.Token, `{"mode":"control","takeover":true}`)
 	if taken.Code != http.StatusOK {
-		t.Fatalf("expected takeover, got %d %s", taken.Code, taken.Body.String())
+		t.Fatalf("expected admin takeover, got %d %s", taken.Code, taken.Body.String())
 	}
 	if occ := decodeOccupancy(t, taken); occ.State != OccupancyMine {
-		t.Fatalf("expected bob to own the device, got %s", occ.State)
+		t.Fatalf("expected admin to own the device, got %s", occ.State)
 	}
 	preempted := request(http.MethodGet, "/api/v1/devices/a-1/meta", alice, "")
 	if preempted.Code != http.StatusConflict {

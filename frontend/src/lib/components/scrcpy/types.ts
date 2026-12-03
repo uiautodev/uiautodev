@@ -26,4 +26,10 @@ export interface ScreenHandler {
   snapshot?(): Promise<Blob | undefined>;
   startRecord?(): void;
   stopRecord?(): Promise<void>;
+  /**
+   * The recorder's real state. scrcpy's #teardown() drops the recorder on
+   * reconnects without the record button seeing it, so the remembered UI flag
+   * must be re-checked against this.
+   */
+  isRecording?(): boolean;
 }

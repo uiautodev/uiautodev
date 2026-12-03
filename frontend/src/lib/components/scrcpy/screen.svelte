@@ -42,7 +42,7 @@
   import type { VideoEncoderSelection } from "./types.js";
   import DumpMode from "./modes/dump-mode.svelte";
   import { getScreenMode, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
-  import { registerScreenControl, updateScreenControl } from "$lib/stores/screen-control.svelte";
+  import { registerScreenControl, resetScreenRecording, screenRecording } from "$lib/stores/screen-control.svelte";
   import { relativePoint, videoPoint } from "./coords";
 
   interface ScreenProps {
@@ -66,6 +66,10 @@
     errorMessage?: string;
     videoEncoder?: VideoEncoderSelection | null;
     onVideoEncoderChange?: (value: VideoEncoderSelection | null) => void;
+    // Screens that share a device with a screen that owns the toolbar (the
+    // group-control grid thumbnails) must not register, or a later mount
+    // overwrites the entry the toolbar points at.
+    registerControl?: boolean;
     [key: string]: any;
   }
 
@@ -108,6 +112,7 @@
     errorMessage = "",
     videoEncoder = null,
     onVideoEncoderChange,
+    registerControl = true,
     ...restProps
   }: ScreenProps = $props();
 
@@ -218,16 +223,21 @@
 
   // Share the live screen with the "common" tab toolbar, which lives in the
   // other pane. The dialogs stay here because crop and encoder are driven by
-  // this screen's state, so the toolbar only asks for them to be opened.
-  const unregisterScreenControl = registerScreenControl(deviceId, {
-    handler: screenHandler,
-    openCrop: () => (cropDialogOpen = true),
-    openEncoder: () => (encoderDialogOpen = true),
-  });
-  onDestroy(unregisterScreenControl);
+  // this screen's state, so the toolbar only asks for them to be opened. The
+  // registered snapshot is the one with the canvas fallback, so the toolbar's
+  // copy button works for TinyH264 and failed iOS screenshots too.
+  const screenControl = registerControl
+    ? registerScreenControl(deviceId, {
+        handler: screenHandler,
+        snapshot,
+        openCrop: () => (cropDialogOpen = true),
+        openEncoder: () => (encoderDialogOpen = true),
+      })
+    : undefined;
+  onDestroy(() => screenControl?.unregister());
 
   $effect(() => {
-    updateScreenControl(deviceId, {
+    screenControl?.update({
       screenWidth,
       screenHeight,
       supportedKeys,
@@ -236,6 +246,16 @@
       encoderPicker,
       encoderActive: !!videoEncoder,
     });
+  });
+
+  // scrcpy's #teardown() drops the recorder on every reconnect without the
+  // record button being involved; whenever the connection status changes, the
+  // remembered flag is re-synced with the recorder's real state.
+  $effect(() => {
+    void status;
+    if (screenRecording[deviceId] && !screenHandler.isRecording?.()) {
+      resetScreenRecording(deviceId);
+    }
   });
 
   const PointerEventButtonToAndroidButton = [

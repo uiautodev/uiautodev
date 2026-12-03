@@ -62,7 +62,10 @@
   }
 
   async function snapshot(): Promise<Blob> {
-    const blob = await screen?.handler.snapshot?.();
+    // The registered snapshot keeps screen.svelte's canvas fallback, so
+    // TinyH264 (no WebCodecs) and failed iOS screenshots still copy the
+    // last drawn frame instead of erroring.
+    const blob = await screen?.snapshot();
     if (!blob) {
       throw new Error("Failed to capture screenshot");
     }

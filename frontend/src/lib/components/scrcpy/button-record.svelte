@@ -26,8 +26,13 @@
   async function handleStop() {
     if (!recording) return;
 
-    await screenHandler.stopRecord?.();
-    screenRecording[deviceId] = false;
+    try {
+      await screenHandler.stopRecord?.();
+    } finally {
+      // stopRecord throws when the device went offline mid-recording; the
+      // flag must still clear or recording could never be started again.
+      screenRecording[deviceId] = false;
+    }
   }
 </script>
 

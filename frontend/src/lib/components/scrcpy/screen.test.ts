@@ -14,9 +14,13 @@ test("canvas wrapper keeps the portrait video aspect ratio", async () => {
   expect(wrapperTag).toContain("isPortrait");
   expect(wrapperTag).toContain("screenWidth");
   expect(wrapperTag).toContain("screenHeight");
-  // Without items-center the flex item stretches to the row height, so a
-  // landscape stream is drawn letterboxed inside a portrait-shaped box.
-  expect(wrapperTag).toContain("items-center");
+  // A non-stretch alignment keeps the flex item from stretching to the row
+  // height (a landscape stream would be letterboxed inside a portrait-shaped
+  // box). Start-aligned also pins the video to the wrapper's origin, so the
+  // ring cursor, the overlays and the side toolbar stay attached to the video
+  // instead of floating at the row edge when the video is smaller than it.
+  expect(wrapperTag).toContain("items-start");
+  expect(wrapperTag).toContain("justify-start");
 });
 
 // WebKit only constrains the canvas when the whole height chain is definite.

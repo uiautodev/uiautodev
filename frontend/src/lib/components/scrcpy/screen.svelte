@@ -761,9 +761,13 @@
   <!-- WebKit (the macOS desktop webview) lets this flex item fill the available
        width instead of shrinking to the height-constrained video, which leaves a
        wide empty strip between a portrait screen and the right-hand toolbar.
-       Pinning the wrapper to the video aspect ratio makes it hug the canvas. -->
+       Pinning the wrapper to the video aspect ratio makes it hug the canvas.
+       The video is start-aligned inside the wrapper, never centered: the ring
+       cursor and the absolutely-positioned overlays are placed relative to the
+       wrapper's origin, so a centered video would leave them offset from the
+       video (and the side toolbar offset from the video's top edge). -->
   <div
-    class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-center justify-center {isPortrait
+    class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-start justify-start {isPortrait
       ? 'h-full'
       : 'w-full'}"
     style:max-width={isPortrait && !isTiny && showRightBar ? "calc(100% - 40px)" : "100%"}

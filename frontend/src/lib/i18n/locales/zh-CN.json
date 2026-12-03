@@ -282,6 +282,22 @@
     "noSelected": "未选择设备",
     "selectHint": "在左侧选择设备以在此处查看"
   },
+  "api": {
+    "title": "API 文档",
+    "subtitle": "由服务端路由表和接口函数注释生成。",
+    "nav": "API",
+    "searchPlaceholder": "按路径或说明筛选",
+    "noResults": "没有匹配的接口。",
+    "loading": "正在加载 API 文档...",
+    "error": "API 文档加载失败",
+    "request": "入参",
+    "response": "出参",
+    "deprecated": "已废弃",
+    "endpointCount": "{count} 个接口",
+    "empty": "选择左侧目录查看下面的所有接口。",
+    "expand": "展开",
+    "collapse": "折叠"
+  },
   "home": {
     "title": "设备",
     "groupControl": "群控",

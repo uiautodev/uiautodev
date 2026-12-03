@@ -357,6 +357,19 @@ export interface AccessConfig {
     presence: AccessPresenceConfig;
 }
 
+export interface APIDocRoute {
+    method: string;
+    path: string;
+    summary: string;
+    request: string;
+    response: string;
+    deprecated?: boolean;
+}
+
+export interface APIDocSpec {
+    routes: APIDocRoute[];
+}
+
 export interface AccessConfigResponse {
     config: AccessConfig;
     config_file: string;

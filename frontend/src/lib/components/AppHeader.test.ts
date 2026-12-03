@@ -31,3 +31,22 @@ test("common.github is translated in every locale", async () => {
     expect(messages.common.github.length).toBeGreaterThan(0);
   }
 });
+
+test("AppHeader has an API documentation entry", async () => {
+  const source = await Bun.file(new URL("./AppHeader.svelte", import.meta.url)).text();
+
+  expect(source).toContain('onclick={() => goto("/api")}');
+  expect(source).toContain('active === "api"');
+  expect(source).toContain('{$t("api.nav")}');
+  // No hardcoded navigation label: every locale owns the text.
+  expect(source).not.toContain(">API<");
+});
+
+test("api.* navigation strings are translated in every locale", async () => {
+  for (const locale of ["zh-CN", "en"]) {
+    const messages = await Bun.file(new URL(`../i18n/locales/${locale}.json`, import.meta.url)).json();
+    for (const key of ["title", "nav", "request", "response", "searchPlaceholder"]) {
+      expect(messages.api[key].length).toBeGreaterThan(0);
+    }
+  }
+});

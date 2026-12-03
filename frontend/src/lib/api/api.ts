@@ -30,6 +30,7 @@ import type {
   AccessConfigResponse,
   ApiToken,
   ApiTokenRole,
+  APIDocSpec,
 } from "./schemas";
 
 export type DumpBackend = "yadb" | "uiautomator";
@@ -573,6 +574,12 @@ export async function putPresenceBatch(
 ): Promise<Record<string, Occupancy>> {
   const res = await api.put<{ devices: Record<string, Occupancy> }>("/api/v1/presence", { devices });
   return res.data.devices ?? {};
+}
+
+/** Fetch the generated HTTP API inventory served at GET /api/v1/docs. */
+export async function getAPIDocs(): Promise<APIDocSpec> {
+  const res = await api.get<APIDocSpec>("/api/v1/docs");
+  return res.data;
 }
 
 export async function getAccessConfig(token: string): Promise<AccessConfigResponse> {

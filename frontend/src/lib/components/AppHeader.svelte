@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { Layers, Maximize2, Minimize2, Settings, Smartphone } from "lucide-svelte";
+  import { Layers, Maximize2, Minimize2, Settings, Smartphone, Braces } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import { openExternalURL } from "$lib/compat";
   import GithubIcon from "$lib/components/icons/github.svelte";
@@ -41,6 +41,11 @@
       <Button variant={active === "mcp" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/mcp")}>
         <McpIcon class="size-4 mr-1" />
         {$t("home.mcp")}
+      </Button>
+
+      <Button variant={active === "api" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/api")}>
+        <Braces class="size-4 mr-1" />
+        {$t("api.nav")}
       </Button>
 
       <Button variant={active === "config" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/config")}>

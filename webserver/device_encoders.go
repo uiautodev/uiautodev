@@ -7,6 +7,10 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
+// Lists the video and audio encoders an Android device supports.
+//
+// Request: none
+// Response: APIResponse{data: {video: []EncoderInfo, audio: []EncoderInfo}}
 func deviceEncodersHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	idInfo, err := device.ParseDeviceID(deviceID)

@@ -7,7 +7,10 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// tokensListHandler handles GET /api/v1/tokens.
+// Lists API tokens without their secrets.
+//
+// Request: none
+// Response: APIResponse{data: []APIToken}
 func tokensListHandler(c echo.Context) error {
 	tokens, err := getAPITokens()
 	if err != nil {
@@ -26,8 +29,10 @@ func tokensListHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// tokensCreateHandler handles POST /api/v1/tokens. The server always generates
-// the token value; clients choose the name and role.
+// Creates an API token; the server generates its value.
+//
+// Request: JSON {name: string, role?: `user`|`admin`}
+// Response: APIResponse{data: APIToken}
 func tokensCreateHandler(c echo.Context) error {
 	var req struct {
 		Name string    `json:"name"`
@@ -62,7 +67,10 @@ func tokensCreateHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// tokensDeleteHandler handles DELETE /api/v1/tokens/:id.
+// Deletes an API token by id.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func tokensDeleteHandler(c echo.Context) error {
 	if err := deleteAPIToken(c.Param("id")); err != nil {
 		if errors.Is(err, errTokenNotFound) {

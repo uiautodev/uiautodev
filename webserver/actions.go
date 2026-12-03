@@ -103,8 +103,10 @@ func runDeviceShell(dev *device.DeviceWrapper, command string, timeoutMs int64) 
 	}
 }
 
-// deviceShellHandler executes shell commands on a device.
-// Expects JSON body: { "command": "<command>", "timeout": 5 } // ms
+// Runs a shell command on the device.
+//
+// Request: JSON {command: string, timeout?: number /* milliseconds */}
+// Response: APIResponse{data: {output: string}}
 func deviceShellHandler(c echo.Context) error {
 	slog.Info("deviceShellHandler called")
 	deviceId := c.Param("device_id")
@@ -133,8 +135,10 @@ func deviceShellHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: data}, "  ")
 }
 
-// deviceTapHandler handles POST /api/v1/devices/:device_id/actions/tap
-// Request JSON: { x: number, y: number, screenWidth?: number, screenHeight?: number }
+// Taps a point on the device.
+//
+// Request: JSON {x, y, screenWidth?, screenHeight?}
+// Response: APIResponse{code, message}
 func deviceTapHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -173,8 +177,10 @@ func deviceTapHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: fmt.Sprintf("tap performed at (%d, %d)", intX, intY)}, "  ")
 }
 
-// deviceSwipeHandler handles POST /api/v1/devices/:device_id/actions/swipe
-// Request JSON: { x1, y1, x2, y2, durationMs?, screenWidth?, screenHeight? }
+// Swipes between two points on the device.
+//
+// Request: JSON {x1, y1, x2, y2, durationMs?, screenWidth?, screenHeight?}
+// Response: APIResponse{code, message}
 func deviceSwipeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -213,8 +219,10 @@ func deviceSwipeHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: fmt.Sprintf("swipe from (%d,%d) to (%d,%d)", int(x1), int(y1), int(x2), int(y2))}, "  ")
 }
 
-// devicePressKeyHandler handles POST /api/v1/devices/:device_id/actions/press_key
-// Request JSON: { key: string } - key can be "home", "back", or "menu" (case-insensitive)
+// Presses a key on the device.
+//
+// Request: JSON {key: string, metaState?: number}
+// Response: APIResponse{code, message}
 func devicePressKeyHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -237,8 +245,10 @@ func devicePressKeyHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: fmt.Sprintf("key pressed: %s", req.Key)}, "  ")
 }
 
-// deviceInputTextHandler handles POST /api/v1/devices/:device_id/actions/input_text
-// Request JSON: { text: string }
+// Types text into the focused field.
+//
+// Request: JSON {text: string}
+// Response: APIResponse{code, message}
 func deviceInputTextHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -261,7 +271,10 @@ func deviceInputTextHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "text input successful"}, "  ")
 }
 
-// deviceClearTextHandler handles POST /api/v1/devices/:device_id/actions/clear_text
+// Clears the focused text field on the device.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func deviceClearTextHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {

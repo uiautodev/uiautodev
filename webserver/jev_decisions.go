@@ -15,11 +15,10 @@ import (
 // upstream cannot occupy the request, goroutine and socket indefinitely.
 const jevRequestTimeout = 120 * time.Second
 
-// jevDecisionsHandler handles POST /api/v1/jev/decisions. It forwards a Jev
-// System One decision request to the configured endpoint, using the persisted
-// api_key and injecting the configured default model when the request omits
-// one. The provider's response is relayed back verbatim so a plugin can consume
-// the structured decision directly.
+// Forwards a Jev/System One decision request to the configured provider.
+//
+// Request: JSON decision request forwarded to the provider
+// Response: provider JSON response relayed verbatim
 func jevDecisionsHandler(c echo.Context) error {
 	cfg, err := getJevConfig()
 	if err != nil {

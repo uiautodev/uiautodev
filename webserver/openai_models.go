@@ -19,9 +19,10 @@ type openAIModelsRequest struct {
 	Proxy   string `json:"proxy"`
 }
 
-// openaiModelsHandler handles POST /api/v1/openai/models. It queries the
-// OpenAI-compatible provider's /models endpoint and returns the list of model
-// ids. Empty base_url/api_key fall back to the persisted config.
+// Lists the models exposed by the OpenAI-compatible provider.
+//
+// Request: JSON {base_url?, api_key?, proxy?}
+// Response: APIResponse{data: []string}
 func openaiModelsHandler(c echo.Context) error {
 	var req openAIModelsRequest
 	if err := c.Bind(&req); err != nil {

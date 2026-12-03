@@ -32,9 +32,10 @@ type deviceListMessage struct {
 	Error   string      `json:"error,omitempty"`
 }
 
-// deviceListStreamHandler streams device list changes over a WebSocket so the
-// frontend no longer polls the HTTP endpoint. The list is re-read on an
-// interval and only pushed when it changed.
+// Streams device list changes over a WebSocket.
+//
+// Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
+// Response: WebSocket text frames `{devices: []APIDevice}` or `{error: string}`
 func deviceListStreamHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")
 	deviceType, ok := deviceTypeForPlatform(platform)

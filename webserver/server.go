@@ -1,5 +1,7 @@
 package webserver
 
+//go:generate go run ../cmd/generate-api-docs
+
 import (
 	"bytes"
 	"context"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/uiautodev/uiautodev/version"
+	"github.com/uiautodev/uiautodev/webserver/apidoc"
 	"github.com/uiautodev/uiautodev/webserver/cluster"
 	"github.com/uiautodev/uiautodev/webserver/device"
 
@@ -161,6 +164,10 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 	dev.Occupancy = &occ
 }
 
+// Lists connected devices, optionally filtered by platform.
+//
+// Request: query `platform`: `android`, `ios` or `harmony`
+// Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
 	deviceType, ok := deviceTypeForPlatform(platformFilter)
@@ -198,6 +205,10 @@ func deviceCacheOwner(c echo.Context) string {
 	return ""
 }
 
+// Returns the adb forwarding endpoint for a device.
+//
+// Request: none
+// Response: APIResponse{data: {type, transport, endpoint}}
 func deviceConnectHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	connectInfo, err := deviceManagerInstance.AcquireConnect(deviceId, deviceCacheOwner(c), deviceCacheTimeout())
@@ -230,6 +241,10 @@ func deviceConnectHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// Releases every presence session holding the device.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func deviceDeleteHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	presenceManagerInstance.ReleaseDevice(deviceId)
@@ -239,6 +254,10 @@ func deviceDeleteHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// Returns one device with metadata and occupancy.
+//
+// Request: none
+// Response: APIResponse{data: APIDevice}
 func deviceInfoHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if master := getActiveClusterMaster(); master != nil {
@@ -309,6 +328,10 @@ func deviceInfoHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// Returns the device screen size.
+//
+// Request: none
+// Response: APIResponse{data: {width, height}}
 func deviceWindowSizeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -388,6 +411,10 @@ var defaultServerConfig = ServerConfig{
 	Audience:             AudienceServer,
 }
 
+// Returns the server configuration and version metadata.
+//
+// Request: none
+// Response: APIResponse{data: ServerConfig}
 func configHandler(config ServerConfig) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		return c.JSONPretty(http.StatusOK, APIResponse{
@@ -539,6 +566,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
 	e.GET("/api/v1/config", configHandler(config))
+	e.GET("/api/v1/docs", apidoc.Handler(e))
 	e.GET("/api/v1/me", meHandler)
 	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))
@@ -760,7 +788,10 @@ func ClusterNodeID() string {
 	return resolveNodeID("")
 }
 
-// clusterInfoHandler exposes the node identity to upstream masters.
+// Returns this node's cluster identity.
+//
+// Request: none
+// Response: APIResponse{data: {node_id, is_master, version}}
 func clusterInfoHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		nodeID := ""

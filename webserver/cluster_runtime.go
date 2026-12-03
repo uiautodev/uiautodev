@@ -29,6 +29,10 @@ var snapshotCache struct {
 	data cluster.Snapshot
 }
 
+// Returns the aggregated device inventory of this cluster node.
+//
+// Request: query `visited`: comma-separated node ids used to break cycles
+// Response: APIResponse{data: Snapshot{devices: []cluster.Device, updated_at}}
 func clusterDevicesHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		snapshotCache.mu.Lock()

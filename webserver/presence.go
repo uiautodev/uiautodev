@@ -1143,7 +1143,10 @@ func presenceEnabled() bool {
 	return getAccessConfig().Presence.Enabled
 }
 
-// presencePutHandler handles PUT /api/v1/devices/:device_id/presence.
+// Acquires or renews the caller's presence session on a device.
+//
+// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
+// Response: APIResponse{data: Occupancy}
 func presencePutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	if !presenceEnabled() {
@@ -1174,7 +1177,10 @@ func presencePutHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: occ}, "  ")
 }
 
-// presenceDeleteHandler handles DELETE /api/v1/devices/:device_id/presence.
+// Releases the caller's presence session on a device.
+//
+// Request: none
+// Response: APIResponse{code, message}
 func presenceDeleteHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	if presenceEnabled() {
@@ -1185,7 +1191,10 @@ func presenceDeleteHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok"}, "  ")
 }
 
-// presenceSnapshotHandler handles GET /api/v1/presence.
+// Returns the occupancy snapshot visible to the caller.
+//
+// Request: none
+// Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
 func presenceSnapshotHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {
@@ -1210,8 +1219,10 @@ func presenceSnapshotHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// presenceBatchPutHandler handles PUT /api/v1/presence. Devices that are busy
-// are reported in the response instead of failing the whole batch.
+// Acquires or renews presence for several devices in one call.
+//
+// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
+// Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {

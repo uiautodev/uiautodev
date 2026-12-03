@@ -69,7 +69,10 @@ var terminalSessionOpener = func(deviceID string, rows, cols uint16) (TerminalSe
 
 const terminalReadBufferSize = 32 * 1024
 
-// WSTerminalHandler bridges a websocket to an interactive device shell.
+// Bridges a WebSocket to an interactive device shell.
+//
+// Request: WebSocket upgrade; query `rows` and `cols` set the PTY size
+// Response: binary PTY output plus JSON resize/exit/error messages
 func WSTerminalHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	// Only local Android and HarmonyOS devices can host a shell; remote cluster

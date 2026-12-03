@@ -143,11 +143,14 @@ func requireManagementAuth(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// managementAuthStatusHandler handles GET /api/v1/plugins/auth.
-// Until a password is configured it never persists one: it only reports the
-// initialized flag, the config file the user can edit, and a suggested
-// password for the first-run setup screen. When auth is disabled, auth_required
-// is false and no password is needed.
+// Reports the plugin-management auth state and config location.
+//
+// Request: none
+// Response: APIResponse{data: {initialized, auth_required, config_file?, plugin_dir, suggested_password?}}
+//
+// It never persists a password: before first-run setup it only reports the
+// config file the user can edit and a suggested password. When auth is
+// disabled, auth_required is false and no password is needed.
 func managementAuthStatusHandler(c echo.Context) error {
 	if managementAuthDisabled {
 		return c.JSONPretty(http.StatusOK, APIResponse{
@@ -186,10 +189,12 @@ type pluginAuthSetupRequest struct {
 	Password string `json:"password"`
 }
 
-// managementAuthSetupHandler handles POST /api/v1/plugins/auth/setup.
-// It persists the first management password (chosen by the user, possibly
-// derived from a suggestion) and issues a session token. It only succeeds while
-// no password is configured yet.
+// Sets the first plugin-management password and issues a session token.
+//
+// Request: JSON {password: string}
+// Response: APIResponse{data: {token}}
+//
+// It only succeeds while no password is configured yet.
 func managementAuthSetupHandler(c echo.Context) error {
 	if managementAuthDisabled {
 		token := globalSessionManager.issue()
@@ -243,8 +248,10 @@ type pluginAuthLoginRequest struct {
 	Password string `json:"password"`
 }
 
-// managementAuthLoginHandler handles POST /api/v1/plugins/auth.
-// Verifies the password and issues a session token on success.
+// Verifies the plugin-management password and issues a session token.
+//
+// Request: JSON {password: string}
+// Response: APIResponse{data: {token}}
 func managementAuthLoginHandler(c echo.Context) error {
 	if managementAuthDisabled {
 		token := globalSessionManager.issue()

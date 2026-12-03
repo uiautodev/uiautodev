@@ -277,7 +277,10 @@ type meResponse struct {
 	AuthRequired    bool       `json:"auth_required"`
 }
 
-// meHandler handles GET /api/v1/me.
+// Returns the authenticated identity of the caller.
+//
+// Request: none
+// Response: APIResponse{data: Me}
 func meHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {

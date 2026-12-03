@@ -12,8 +12,10 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
-// deviceScreenshotHandler handles GET /api/v1/devices/:device_id/screenshot
-// Returns a base64-encoded screenshot in JSON format.
+// Captures a PNG screenshot of the device.
+//
+// Request: none
+// Response: APIResponse{data: base64-encoded PNG}
 func deviceScreenshotHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -41,8 +43,10 @@ func deviceScreenshotHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// deviceScreensHandler handles GET /api/v1/devices/:device_id/screens
-// Returns a list of displays/screens available on the device.
+// Lists the displays or screens available on the device.
+//
+// Request: none
+// Response: APIResponse{data: []ScreenInfo}
 func deviceScreensHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -62,11 +66,10 @@ func deviceScreensHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// deviceUITreeHandler handles GET /api/v1/devices/:device_id/uitree
-// Returns the UI hierarchy (main screen). The optional `backend` query
-// parameter selects the dump method on Android: yadb (fast, focused window) or
-// uiautomator (all windows on Android 12+). Omitted, the server prefers the
-// multi-window dump.
+// Returns the UI hierarchy of the device.
+//
+// Request: query `backend`: `yadb` or `uiautomator` (Android only)
+// Response: APIResponse{data: UINode}
 func deviceUITreeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -93,8 +96,10 @@ type UIXMLRequest struct {
 	UTree *device.Node `json:"uitree"`
 }
 
-// uiXMLHandler handles POST /api/v1/ui/xml
-// Converts a UI tree into uiautomator-style XML.
+// Converts a UI tree to Android-style XML.
+//
+// Request: JSON {uitree: UINode}
+// Response: APIResponse{data: XML string}
 func uiXMLHandler(c echo.Context) error {
 	var req UIXMLRequest
 	if err := c.Bind(&req); err != nil {
@@ -119,8 +124,10 @@ type XPathQueryRequest struct {
 	UTree *device.Node `json:"uitree"`
 }
 
-// uiXPathQueryHandler handles POST /api/v1/ui/xpath_query
-// Queries the UI tree using XPath and returns matching nodes.
+// Runs an XPath query against a UI tree.
+//
+// Request: JSON {uitree: UINode, xpath: string}
+// Response: APIResponse{data: []UINode}
 func uiXPathQueryHandler(c echo.Context) error {
 	var req XPathQueryRequest
 	if err := c.Bind(&req); err != nil {

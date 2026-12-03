@@ -23,6 +23,10 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
+// Streams scrcpy video and control traffic over a WebSocket.
+//
+// Request: WebSocket upgrade; the client may send control messages as binary frames
+// Response: WebSocket carrying H.264 video and control frames
 func WSScrcpyHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if !strings.HasPrefix(deviceId, "a-") {
@@ -56,6 +60,10 @@ func WSScrcpyHandler(c echo.Context) error {
 	return nil
 }
 
+// Streams the device screen as MJPEG.
+//
+// Request: GET with optional stream query parameters
+// Response: multipart/x-mixed-replace response of JPEG frames
 func MJPEGHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	idInfo, err := ParseDeviceID(deviceId)
@@ -85,6 +93,10 @@ type wsControlHandler interface {
 	HandleControlMessage(ctx context.Context, data []byte) error
 }
 
+// Streams encoded screen frames over a WebSocket.
+//
+// Request: WebSocket upgrade
+// Response: WebSocket carrying frame metadata and encoded frames
 func WSScreenFramesHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if !strings.HasPrefix(deviceId, "h-") && !strings.HasPrefix(deviceId, "d-") && !strings.HasPrefix(deviceId, "i-") {

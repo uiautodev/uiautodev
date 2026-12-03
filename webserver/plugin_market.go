@@ -291,7 +291,10 @@ func marketSourceError(c echo.Context, err error) error {
 
 // --- handlers ---
 
-// marketListHandler handles GET /api/v1/market/plugins.
+// Lists plugins from the configured market.
+//
+// Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
+// Response: APIResponse{data: {source, total, page, page_size, items: []MarketItem}}
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -370,7 +373,10 @@ type marketInstallRequest struct {
 	Version string `json:"version"`
 }
 
-// marketInstallHandler handles POST /api/v1/market/plugins/:id/install.
+// Installs a plugin from the configured market.
+//
+// Request: JSON {version?: string}
+// Response: APIResponse{data: MarketItem or {id, version}}
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("id")
@@ -504,7 +510,10 @@ func buildMarketSourceInfo() (MarketSourceInfo, error) {
 	}, nil
 }
 
-// marketSourceGetHandler handles GET /api/v1/market/source.
+// Returns the configured plugin market source.
+//
+// Request: none
+// Response: APIResponse{data: MarketSourceInfo}
 func marketSourceGetHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		info, err := buildMarketSourceInfo()
@@ -519,7 +528,10 @@ type marketSourceRequest struct {
 	URL string `json:"url"`
 }
 
-// marketSourcePutHandler handles PUT /api/v1/market/source.
+// Changes the plugin market source.
+//
+// Request: JSON {url: string}
+// Response: APIResponse{data: MarketSourceInfo}
 func marketSourcePutHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		var req marketSourceRequest

@@ -183,6 +183,18 @@ Token 代表一个使用者身份，可用于调用 MCP 和其他 API。
 
 MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，占用、抢占、空闲释放与 Web 端一致；通过 `acquire_device` / `release_device` 申请与释放设备，其余设备工具会自动申请会话。详见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 
+## API 文档
+
+服务端内置了 API 文档页：启动后打开 `/api`，左侧按路径前缀展开成目录树，右侧列出该目录下所有接口的 method、URL、入参、出参和说明。说明直接取自处理函数注释，不是手写文案。
+
+面向 coding agent 的纯文本接口清单在 [docs/api.md](docs/api.md)，与页面使用同一份数据。新增或修改接口后先补 handler 注释里的 `Request:` / `Response:`，再执行：
+
+```sh
+go generate ./webserver
+```
+
+生成器会解析 `webserver/server.go`、`webserver/cluster/master.go` 的 Echo 路由注册，更新 `webserver/apidoc/spec.gen.go` 和 `docs/api.md`；`go test ./webserver/apidoc` 会校验提交结果是否已过期。
+
 ## 打赏支持
 
 如果这个项目对你有帮助，欢迎请我喝杯咖啡 ☕

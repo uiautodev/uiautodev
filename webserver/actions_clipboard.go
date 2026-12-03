@@ -22,8 +22,10 @@ func clipboardDevice(dev *device.DeviceWrapper) (device.ClipboardDevice, error) 
 	return nil, errClipboardUnsupported
 }
 
-// deviceClipboardGetHandler handles GET /api/v1/devices/:device_id/clipboard.
-// The response data is {kind, text} or {kind, image: {mime, data}}.
+// Returns the device clipboard.
+//
+// Request: none
+// Response: APIResponse{data: {kind, text} or {kind, image: {mime, data}}}
 func deviceClipboardGetHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -44,9 +46,10 @@ func deviceClipboardGetHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: content}, "  ")
 }
 
-// deviceClipboardPutHandler handles PUT /api/v1/devices/:device_id/clipboard.
-// Request JSON: {"kind": "text", "text": string} or
-// {"kind": "image", "image": {"mime": string, "data": base64}}.
+// Replaces the device clipboard.
+//
+// Request: JSON {"kind":"text","text":string} or {"kind":"image","image":{"mime":string,"data":base64}}
+// Response: APIResponse{code, message}
 func deviceClipboardPutHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {

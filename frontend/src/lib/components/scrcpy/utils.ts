@@ -56,3 +56,21 @@ export function createWebSocketWritableStream(ws: WebSocket): WritableStream<Con
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
+
+/**
+ * Fits a `screenWidth` x `screenHeight` frame into the available box without
+ * cropping or stretching (the JS equivalent of `object-fit: contain`). The
+ * result touches two edges of the box and is centered on the other axis.
+ */
+export function fitContained(
+  screenWidth: number,
+  screenHeight: number,
+  availableWidth: number,
+  availableHeight: number,
+): { width: number; height: number } {
+  if (screenWidth <= 0 || screenHeight <= 0 || availableWidth <= 0 || availableHeight <= 0) {
+    return { width: 0, height: 0 };
+  }
+  const scale = Math.min(availableWidth / screenWidth, availableHeight / screenHeight);
+  return { width: screenWidth * scale, height: screenHeight * scale };
+}

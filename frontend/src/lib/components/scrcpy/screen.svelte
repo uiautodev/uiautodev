@@ -21,7 +21,7 @@
   import { t } from "svelte-i18n";
   import { type ScreenHandler, type ScreenConnectionStatus } from "./types";
   import { ConnectionStatus } from "$lib/hooks/connection";
-  import { clamp } from "./utils";
+  import { clamp, fitContained } from "./utils";
   import {
     ArrowLeft,
     House,
@@ -144,10 +144,33 @@
   });
   const blockSize = useElementSize();
   const canvasSize = useElementSize();
+  const stageSize = useElementSize();
+  const toolBarSize = useElementSize();
+
+  // Must match the w-[40px] side toolbar; it is taken out of the width the
+  // video can use so the canvas and the toolbar together fill the stage.
+  const SIDE_TOOLBAR_WIDTH = 40;
 
   let isPortrait = $derived(screenHeight >= screenWidth);
   let wrapperStyle = $derived(isPortrait ? `width: ${sizeLimit};` : `height: ${sizeLimit};`);
   let isTiny = $derived(blockSize.width < 200);
+
+  // The canvas wrapper must be exactly the drawn frame: the ring cursor, the
+  // overlays and the side toolbar are placed against the wrapper, so a wrapper
+  // larger than the frame detaches them from the video (and the tap/click
+  // position is computed from the canvas box). CSS `aspect-ratio` plus
+  // `max-width` cannot shrink the other axis once the width is the limiting
+  // one, so the frame is fitted here and the wrapper is sized in pixels.
+  // Fitting into the stage (which includes the toolbar) keeps the frame flush
+  // with two stage edges and centered on the free axis.
+  let fitSize = $derived.by(() => {
+    const hasSideToolbar = !isTiny && showRightBar;
+    const availableWidth = stageSize.width - (isPortrait && hasSideToolbar ? SIDE_TOOLBAR_WIDTH : 0);
+    // In landscape the horizontal toolbar is stacked above the canvas, so its
+    // own height is not available to the video.
+    const availableHeight = stageSize.height - (isPortrait || !hasSideToolbar ? 0 : toolBarSize.height);
+    return fitContained(screenWidth, screenHeight, availableWidth, availableHeight);
+  });
   let mode = $derived(getScreenMode(deviceId));
   let recording = $derived(mode === ScreenMode.Recording);
   let controlsEnabled = $derived(
@@ -761,16 +784,18 @@
   <!-- WebKit (the macOS desktop webview) lets this flex item fill the available
        width instead of shrinking to the height-constrained video, which leaves a
        wide empty strip between a portrait screen and the right-hand toolbar.
-       Pinning the wrapper to the video aspect ratio makes it hug the canvas.
-       The video is start-aligned inside the wrapper, never centered: the ring
-       cursor and the absolutely-positioned overlays are placed relative to the
-       wrapper's origin, so a centered video would leave them offset from the
-       video (and the side toolbar offset from the video's top edge). -->
+       Sizing it to the fitted frame (see fitSize) makes it hug the canvas in
+       every engine and every orientation. The video is start-aligned inside the
+       wrapper because the wrapper already matches it; centering a smaller video
+       inside it would shift the ring cursor and the overlays away from the
+       pointer. The h-full / w-full class and the aspect ratio only cover the
+       first paint, before the stage has been measured. -->
   <div
-    class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-start justify-start {isPortrait
+    class="relative flex max-h-full max-w-full min-h-0 min-w-0 shrink-0 items-start justify-start {isPortrait
       ? 'h-full'
       : 'w-full'}"
-    style:max-width={isPortrait && !isTiny && showRightBar ? "calc(100% - 40px)" : "100%"}
+    style:width={fitSize.width ? `${fitSize.width}px` : undefined}
+    style:height={fitSize.height ? `${fitSize.height}px` : undefined}
     style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}>
     {#key wsURL}
       <canvas
@@ -813,6 +838,13 @@
         aria-hidden="true">
       </div>
     {/if}
+    <!-- Rendered inside the wrapper so the hierarchy overlay covers the video
+         itself and not the whole stage (the wrapper is exactly the video box). -->
+    <DumpMode
+      {screenWidth}
+      {screenHeight}
+      canvasWidth={canvasSize.width}
+      canvasHeight={canvasSize.height} />
   </div>
   {#if status === ConnectionStatus.Disconnected && !errorMessage}
     <div
@@ -861,14 +893,6 @@
       </div>
     </div>
   {/if}
-
-  <DumpMode
-    {screenWidth}
-    {screenHeight}
-    canvasWidth={canvasSize.width}
-    canvasHeight={canvasSize.height}
-    {isTiny}
-    {showRightBar} />
 
   <CropDialog
     bind:active={cropDialogOpen}
@@ -1031,26 +1055,35 @@
     <!-- The height chain stays definite so WebKit (the macOS desktop webview)
          constrains the canvas the same way Chromium does; with an auto-height
          chain WebKit ignored the video's max-height and left a large empty area
-         above and below a portrait screen. The row is not centered vertically
-         so the side toolbar stays top-aligned; only the canvas column fills
-         the row height. -->
+         above and below a portrait screen. The stage centers the video on both
+         axes; because the video is fitted to the stage it touches two of its
+         edges whenever its size is limited by the stage. -->
     <div class="flex h-full min-h-0 w-full flex-col">
-      {#if isPortrait}
-        <div class="relative flex min-h-0 w-full flex-1 flex-row justify-center">
+      <div
+        class="relative flex min-h-0 w-full flex-1 items-center justify-center"
+        {@attach stageSize.observe}>
+        {#if isPortrait}
           {@render canvasWrapper()}
-          {#if !isTiny && showRightBar}{@render toolToolbar("vertical")}{/if}
-        </div>
-      {:else}
-        <!-- A landscape stream is wide and short, so the side toolbar would eat
-             half the width. Stack it above the screen instead, left-aligned
-             with the canvas edge, and center the pair vertically. -->
-        <div class="relative flex min-h-0 w-full flex-1 justify-center">
-          <div class="flex h-full max-h-full min-h-0 w-full flex-col items-start justify-center">
-            {#if !isTiny && showRightBar}{@render toolToolbar("horizontal")}{/if}
+          {#if !isTiny && showRightBar}
+            <div class="shrink-0">{@render toolToolbar("vertical")}</div>
+          {/if}
+        {:else}
+          <!-- A landscape stream is wide and short, so the side toolbar would
+               eat half the width. Stack it above the screen instead and keep
+               the column as wide as the canvas, so the toolbar shares both
+               canvas edges and the pair stays centered. -->
+          <div
+            class="flex min-h-0 flex-col items-stretch"
+            style:width={fitSize.width ? `${fitSize.width}px` : "100%"}>
+            {#if !isTiny && showRightBar}
+              <div class="shrink-0" {@attach toolBarSize.observe}>
+                {@render toolToolbar("horizontal")}
+              </div>
+            {/if}
             {@render canvasWrapper()}
           </div>
-        </div>
-      {/if}
+        {/if}
+      </div>
       {#if !isTiny && !navInHeader}
         {@render navToolbar()}
       {/if}

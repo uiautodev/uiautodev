@@ -2,31 +2,44 @@
 // @ts-nocheck
 import { expect, test } from "bun:test";
 
-// On WebKit (the macOS desktop webview) the canvas wrapper is a flex item that
-// fills the free width instead of shrinking to the height-constrained portrait
-// video, so a wide empty strip appears between the screen and the right-hand
-// toolbar. Pinning the wrapper's aspect ratio to the video makes it hug the
-// canvas in every engine; keep that binding on the wrapper element.
-test("canvas wrapper keeps the portrait video aspect ratio", async () => {
+// The wrapper must be exactly the drawn frame, in every engine and on both
+// orientations: a wrapper that fills the stage instead leaves a wide empty strip
+// between a portrait screen and the right-hand toolbar, and offsets the ring
+// cursor and the overlays from the video. CSS aspect-ratio alone cannot shrink
+// both axes once the width is the limiting one, so the frame is fitted in
+// script (see fitContained) and applied as inline pixel sizes.
+test("canvas wrapper is sized to the fitted video frame", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
   const wrapperTag = source.match(/<div\s+class="relative flex max-h-full[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  expect(wrapperTag).toContain("style:width={fitSize.width");
+  expect(wrapperTag).toContain("style:height={fitSize.height");
   expect(wrapperTag).toContain("style:aspect-ratio");
   expect(wrapperTag).toContain("isPortrait");
   expect(wrapperTag).toContain("screenWidth");
   expect(wrapperTag).toContain("screenHeight");
-  // A non-stretch alignment keeps the flex item from stretching to the row
-  // height (a landscape stream would be letterboxed inside a portrait-shaped
-  // box). Start-aligned also pins the video to the wrapper's origin, so the
-  // ring cursor, the overlays and the side toolbar stay attached to the video
-  // instead of floating at the row edge when the video is smaller than it.
+  // The video stays start-aligned inside the wrapper: the wrapper already equals
+  // the video, and centering a smaller video would move it away from the ring
+  // cursor and the overlays, which share the wrapper's origin.
   expect(wrapperTag).toContain("items-start");
   expect(wrapperTag).toContain("justify-start");
 });
 
+// The stage is measured and centers the video on both axes; because the video is
+// fitted to the stage it touches two stage edges whenever one axis is limiting.
+test("the stage centers the video and is measured", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  const stageTag =
+    source.match(/<div\s+class="relative flex min-h-0 w-full flex-1[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  expect(stageTag).toContain("items-center");
+  expect(stageTag).toContain("justify-center");
+  expect(stageTag).toContain("{@attach stageSize.observe}");
+  expect(source).toContain("const stageSize = useElementSize()");
+});
+
 // WebKit only constrains the canvas when the whole height chain is definite.
 // Keep the column between the screen header and the canvas full height and the
-// row that holds the canvas flexible, otherwise the desktop app leaves a large
-// empty band above and below a portrait screen while Chromium looks fine.
+// stage flexible, otherwise the desktop app leaves a large empty band above and
+// below a portrait screen while Chromium looks fine.
 test("screen body keeps a definite height chain", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
   const mainTag = source.match(/<main class="[^"]*"[\s\S]*?>/)?.[0] ?? "";
@@ -37,18 +50,22 @@ test("screen body keeps a definite height chain", async () => {
   const bodyTag = source.match(/<div class="flex h-full min-h-0 w-full flex-col"[\s\S]*?>/)?.[0] ?? "";
   expect(bodyTag).not.toBe("");
 
-  const canvasRowTag =
-    source.match(/<div class="relative flex min-h-0 w-full flex-1 flex-row[^"]*"[\s\S]*?>/)?.[0] ?? "";
-  expect(canvasRowTag).toContain("flex-1");
-  expect(canvasRowTag).toContain("min-h-0");
+  const stageTag =
+    source.match(/<div\s+class="relative flex min-h-0 w-full flex-1[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  expect(stageTag).toContain("flex-1");
+  expect(stageTag).toContain("min-h-0");
 });
 
 // A landscape stream gets a horizontal toolbar stacked above the canvas instead
-// of a vertical one stealing width, and the two share the same left edge.
+// of a vertical one stealing width. The toolbar shares the canvas' width, so it
+// stays attached to both canvas edges, and its height is measured because it is
+// not available to the video.
 test("landscape stacks a horizontal toolbar above the canvas", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
   expect(source).toContain("{#if isPortrait}");
   expect(source).toContain('{@render toolToolbar("vertical")}');
   expect(source).toContain('{@render toolToolbar("horizontal")}');
-  expect(source).toMatch(/class="flex h-full max-h-full min-h-0 w-full flex-col items-start justify-center"/);
+  expect(source).toMatch(/class="flex min-h-0 flex-col items-stretch"[\s\S]*?style:width={fitSize\.width/);
+  expect(source).toMatch(/\{@attach toolBarSize\.observe\}[\s\S]*?\{@render toolToolbar\("horizontal"\)\}/);
+  expect(source).toContain("const toolBarSize = useElementSize()");
 });

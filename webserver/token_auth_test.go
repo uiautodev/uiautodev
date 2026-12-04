@@ -131,6 +131,7 @@ func TestAPITokenAuthMiddleware(t *testing.T) {
 
 func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	admin, err := createAPIToken("admin-e2e", TokenRoleAdmin)
 	require.NoError(t, err)
 	user, err := createAPIToken("user-e2e", TokenRoleUser)

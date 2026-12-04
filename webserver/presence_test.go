@@ -3,6 +3,7 @@ package webserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,13 +32,13 @@ func newTestPresenceManager(t *testing.T) *PresenceManager {
 }
 
 // useSyntheticDevices lets presence handler tests use device IDs that no real
-// platform manager can enumerate. The unknown-device regression test uses the
-// built-in demo device instead and therefore keeps the real inventory check.
+// platform manager can enumerate. The unknown-device regression tests use the
+// built-in demo platform instead and therefore keep the real inventory check.
 func useSyntheticDevices(t *testing.T) {
 	t.Helper()
-	previous := deviceExists
-	deviceExists = func(string) (bool, error) { return true, nil }
-	t.Cleanup(func() { deviceExists = previous })
+	previous := inventoryLookup
+	inventoryLookup = func(*deviceInventory, string) (bool, error) { return true, nil }
+	t.Cleanup(func() { inventoryLookup = previous })
 }
 
 func TestPresenceSameIdentitySharesDevice(t *testing.T) {
@@ -1068,11 +1069,48 @@ func TestPresencePutRejectsUnknownDevice(t *testing.T) {
 	if rec := put("d-demo"); rec.Code != http.StatusOK {
 		t.Fatalf("demo device should be acquirable: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// Opening the device page fires getDeviceInfo first. The middleware must
+	// reject that request instead of silently creating a session that makes the
+	// following PUT look successful.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-missing", nil)
+	getReq.RemoteAddr = "198.51.100.9:4321"
+	getReq.Header.Set("User-Agent", "unknown-device")
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusNotFound {
+		t.Fatalf("unknown device info must not be available, got %d %s", getRec.Code, getRec.Body.String())
+	}
 	if rec := put("d-missing"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown device must not be acquirable, got %d %s", rec.Code, rec.Body.String())
 	}
 	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-missing"]; ok {
 		t.Fatal("a rejected request must not leave a presence session behind")
+	}
+}
+
+// TestPresencePutReportsInventoryFailure keeps a temporary adb/usbmuxd/hdc
+// failure separate from a device that does not exist.
+func TestPresencePutReportsInventoryFailure(t *testing.T) {
+	useTempConfig(t)
+	inventoryErr := errors.New("adb unavailable")
+	previous := inventoryLookup
+	inventoryLookup = func(*deviceInventory, string) (bool, error) { return false, inventoryErr }
+	t.Cleanup(func() { inventoryLookup = previous })
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice("d-demo") })
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/d-demo/presence", strings.NewReader(`{"mode":"control"}`))
+	req.RemoteAddr = "198.51.100.9:4321"
+	req.Header.Set("User-Agent", "inventory-failure")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an inventory failure must be reported as 503, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-demo"]; ok {
+		t.Fatal("an inventory failure must not acquire the device")
 	}
 }
 
@@ -1486,6 +1524,7 @@ func TestIsControlRequest(t *testing.T) {
 // because reverse proxies may forward client-supplied headers.
 func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-cluster-plain"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 

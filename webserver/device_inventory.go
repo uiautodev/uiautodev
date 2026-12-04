@@ -2,6 +2,7 @@ package webserver
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/uiautodev/uiautodev/webserver/cluster"
 	"github.com/uiautodev/uiautodev/webserver/device"
@@ -17,15 +18,35 @@ var listDeviceSerials = func(deviceType device.DeviceType) ([]string, error) {
 	return manager.ListSerials()
 }
 
-// deviceExists reports whether deviceID currently names a device this server
-// can operate on. It is a variable so handler tests can use synthetic devices.
-var deviceExists = deviceExistsInInventory
+// deviceInventory resolves device IDs against the connected devices of one
+// request. Platform listings are cached so a batch request enumerates each
+// platform once instead of once per device.
+type deviceInventory struct {
+	serials map[device.DeviceType][]string
+	errs    map[device.DeviceType]error
+	loaded  map[device.DeviceType]bool
+}
 
-// deviceExistsInInventory resolves a local device ID against the platform's
+func newDeviceInventory() *deviceInventory {
+	return &deviceInventory{
+		serials: make(map[device.DeviceType][]string),
+		errs:    make(map[device.DeviceType]error),
+		loaded:  make(map[device.DeviceType]bool),
+	}
+}
+
+// inventoryLookup is a variable so handler tests can use synthetic devices.
+var inventoryLookup = lookupDeviceInInventory
+
+func (inv *deviceInventory) exists(deviceID string) (bool, error) {
+	return inventoryLookup(inv, deviceID)
+}
+
+// lookupDeviceInInventory resolves a local device ID against the platform's
 // current serial list and a cluster-wide device ID against the master's
 // snapshot. Listing errors are returned so callers can distinguish "not there"
 // from "could not check".
-func deviceExistsInInventory(deviceID string) (bool, error) {
+func lookupDeviceInInventory(inv *deviceInventory, deviceID string) (bool, error) {
 	if master := getActiveClusterMaster(); master != nil {
 		if _, _, ok := cluster.ParseGlobalDeviceID(deviceID); ok {
 			_, found := master.Device(deviceID)
@@ -36,11 +57,19 @@ func deviceExistsInInventory(deviceID string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	serials, err := listDeviceSerials(info.Type)
-	if err != nil {
+	if !inv.loaded[info.Type] {
+		inv.loaded[info.Type] = true
+		serials, err := listDeviceSerials(info.Type)
+		if err != nil {
+			inv.errs[info.Type] = err
+		} else {
+			inv.serials[info.Type] = serials
+		}
+	}
+	if err := inv.errs[info.Type]; err != nil {
 		return false, err
 	}
-	for _, serial := range serials {
+	for _, serial := range inv.serials[info.Type] {
 		if serial == info.Serial {
 			return true, nil
 		}
@@ -48,12 +77,33 @@ func deviceExistsInInventory(deviceID string) (bool, error) {
 	return false, nil
 }
 
-// presenceDeviceAvailable reports whether an explicit acquisition may target
-// the device. An existing session is always allowed so a heartbeat survives a
-// temporary platform listing failure after the device was acquired.
-func presenceDeviceAvailable(deviceID, sessionID string) (bool, error) {
-	if _, ok := presenceManagerInstance.Mode(deviceID, sessionID); ok {
-		return true, nil
+// deviceExistsInInventory reports whether deviceID currently names a device
+// this server can operate on. Each call starts a fresh inventory; callers that
+// check several IDs should reuse a deviceInventory instead.
+func deviceExistsInInventory(deviceID string) (bool, error) {
+	return newDeviceInventory().exists(deviceID)
+}
+
+// checkPresenceDevice verifies one device before a new session is created.
+// Missing devices are 404, while an inventory failure is 503 so it does not
+// look like the device never existed.
+func checkPresenceDevice(inv *deviceInventory, deviceID string) *PresenceError {
+	exists, err := inv.exists(deviceID)
+	if err != nil {
+		return &PresenceError{
+			Status:    http.StatusServiceUnavailable,
+			Code:      "device_inventory_unavailable",
+			Message:   "failed to verify device: " + err.Error(),
+			Occupancy: freeOccupancy(deviceID),
+		}
 	}
-	return deviceExists(deviceID)
+	if !exists {
+		return &PresenceError{
+			Status:    http.StatusNotFound,
+			Code:      "device_not_found",
+			Message:   "device not found",
+			Occupancy: freeOccupancy(deviceID),
+		}
+	}
+	return nil
 }

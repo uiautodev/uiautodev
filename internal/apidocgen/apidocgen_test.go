@@ -87,6 +87,15 @@ func register(e any) {
 
 // TestParseValueGoSlices keeps the Go slice syntax []T (including nested
 // slices and package-qualified element types) from collapsing into `any`.
+func TestHTTPStatusServiceUnavailable(t *testing.T) {
+	if got := httpStatusCodes["StatusServiceUnavailable"]; got != 503 {
+		t.Fatalf("StatusServiceUnavailable mapped to %d, want 503", got)
+	}
+	if got := statusDescription(503); got != "Service Unavailable" {
+		t.Fatalf("503 description = %q", got)
+	}
+}
+
 func TestParseValueGoSlices(t *testing.T) {
 	tests := []struct {
 		raw        string

@@ -1071,6 +1071,12 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				return next(c)
 			}
 
+			if !hasSession {
+				if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+					return writePresenceError(c, perr)
+				}
+			}
+
 			remote := clientIP(c)
 			ua := c.Request().UserAgent()
 			var perr *PresenceError
@@ -1145,8 +1151,9 @@ func presenceEnabled() bool {
 }
 
 // Acquires or renews the caller's presence session on a device. A device that
-// does not currently exist is rejected with 404; renewing an existing session
-// still succeeds so a heartbeat survives a temporary inventory failure.
+// does not currently exist is rejected with 404 and an inventory failure with
+// 503; renewing an existing session still succeeds so a heartbeat survives a
+// temporary inventory failure.
 //
 // Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
 // Response: APIResponse{data: Occupancy}
@@ -1173,12 +1180,14 @@ func presencePutHandler(c echo.Context) error {
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
 	}
-	ok, err = presenceDeviceAvailable(deviceID, identity.SessionID)
-	if err != nil {
-		slog.Warn("failed to verify device for presence", "device_id", deviceID, "error", err)
-	}
-	if err != nil || !ok {
-		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device not found"}, "  ")
+	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {
+		if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+			if perr.Status == http.StatusServiceUnavailable {
+				slog.Warn("presence device inventory unavailable", "device_id", deviceID, "error", perr.Message)
+				return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+			}
+			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
+		}
 	}
 	occ, perr := presenceManagerInstance.acquire(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl)
 	if perr != nil {
@@ -1229,8 +1238,9 @@ func presenceSnapshotHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Acquires or renews presence for several devices in one call. Unknown
-// devices reject the whole request with 404 before any session is acquired.
+// Acquires or renews presence for several devices in one call. Unknown devices
+// reject the whole request with 404 and an inventory failure with 503 before
+// any session is acquired.
 //
 // Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
@@ -1287,13 +1297,17 @@ func presenceBatchPutHandler(c echo.Context) error {
 	}
 	// Resolve every new device before acquiring anything for the same reason:
 	// one unknown ID must not leave the devices iterated before it occupied.
+	inventory := newDeviceInventory()
 	for _, entry := range entries {
-		ok, err := presenceDeviceAvailable(entry.deviceID, identity.SessionID)
-		if err != nil {
-			slog.Warn("failed to verify device for presence", "device_id", entry.deviceID, "error", err)
+		if _, hasSession := presenceManagerInstance.Mode(entry.deviceID, identity.SessionID); hasSession {
+			continue
 		}
-		if err != nil || !ok {
-			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device not found: " + entry.deviceID}, "  ")
+		if perr := checkPresenceDevice(inventory, entry.deviceID); perr != nil {
+			if perr.Status == http.StatusServiceUnavailable {
+				slog.Warn("presence device inventory unavailable", "device_id", entry.deviceID, "error", perr.Message)
+				return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+			}
+			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
 		}
 	}
 	result := make(map[string]Occupancy, len(entries))

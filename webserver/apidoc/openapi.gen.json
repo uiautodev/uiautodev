@@ -4172,9 +4172,31 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
-        "summary": "Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure.",
+        "summary": "Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure.",
         "tags": [
           "devices"
         ]
@@ -6894,9 +6916,31 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
-        "summary": "Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 before any session is acquired.",
+        "summary": "Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired.",
         "tags": [
           "presence"
         ]

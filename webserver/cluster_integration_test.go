@@ -318,6 +318,7 @@ ready:
 // and used to refuse the connect as a misleading 404.
 func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 
 	const (
 		slaveID = "presenceslave"

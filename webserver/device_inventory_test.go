@@ -41,3 +41,23 @@ func TestDeviceExistsInInventoryPropagatesListError(t *testing.T) {
 		t.Fatalf("a listing failure must be reported: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestDeviceInventoryCachesPlatformList(t *testing.T) {
+	previous := listDeviceSerials
+	t.Cleanup(func() { listDeviceSerials = previous })
+	calls := 0
+	listDeviceSerials = func(device.DeviceType) ([]string, error) {
+		calls++
+		return []string{"SERIAL", "OTHER"}, nil
+	}
+
+	inv := newDeviceInventory()
+	for _, deviceID := range []string{"a-SERIAL", "a-OTHER", "a-MISSING"} {
+		if _, err := inv.exists(deviceID); err != nil {
+			t.Fatalf("check %s: %v", deviceID, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("one batch inventory must enumerate the platform once, got %d calls", calls)
+	}
+}

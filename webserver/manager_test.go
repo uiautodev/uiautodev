@@ -359,6 +359,7 @@ func (d *stubConnectDevice) ReleaseDeviceConnect() (bool, error) {
 // the previous forwarding port is closed.
 func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "d-connect-test"
 	deviceManagerInstance.ReleaseDevice(deviceID)
 

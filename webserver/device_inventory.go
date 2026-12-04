@@ -44,13 +44,19 @@ func (inv *deviceInventory) exists(deviceID string) (bool, error) {
 
 // lookupDeviceInInventory resolves a local device ID against the platform's
 // current serial list and a cluster-wide device ID against the master's
-// snapshot. Listing errors are returned so callers can distinguish "not there"
-// from "could not check".
+// snapshot. A remote device only counts while its slave is online and the
+// device itself is usable: the snapshot keeps cached devices after a slave
+// disconnects, so a bare lookup would let a stopped child node's devices be
+// acquired again. Listing errors are returned so callers can distinguish "not
+// there" from "could not check".
 func lookupDeviceInInventory(inv *deviceInventory, deviceID string) (bool, error) {
 	if master := getActiveClusterMaster(); master != nil {
 		if _, _, ok := cluster.ParseGlobalDeviceID(deviceID); ok {
-			_, found := master.Device(deviceID)
-			return found, nil
+			dev, found := master.Device(deviceID)
+			if !found || !dev.SlaveOnline || dev.Disabled {
+				return false, nil
+			}
+			return true, nil
 		}
 	}
 	info, err := device.ParseDeviceID(deviceID)

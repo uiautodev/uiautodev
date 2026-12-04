@@ -123,5 +123,5 @@ adb devices
 
 - 桌面端内置 Master，但只监听 `localhost`，因此只能通过直连模式接入 Slave，不能作为 Slave；要让某个节点接入上游 Master，需要使用 `uiautodev-server -master-url`。
 - Master 轮换 Token 或删除 Slave 会立即断开旧连接；Slave 会自动重连（使用新 Token 时需要更新配置）。
-- Slave 掉线后，其设备会在 Master 上标记为不可用，恢复连接后自动刷新。
+- Slave 掉线后，其设备会在 Master 上标记为不可用，恢复连接后自动刷新；离线期间不能再为这些缓存设备建立新的占用会话，已有会话按空闲/租约规则回收。
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -630,4 +631,163 @@ func TestRemoteStreamClosesWhenPresenceReleased(t *testing.T) {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		t.Fatal("the remote stream stayed open until the read deadline")
 	}
+}
+
+// TestClusterOfflineDeviceCannotBeAcquired keeps the cached device of a stopped
+// slave from accepting new presence sessions. The master keeps the snapshot so
+// the device list can still show it as offline, but it must not be acquirable.
+func TestClusterOfflineDeviceCannotBeAcquired(t *testing.T) {
+	useTempConfig(t)
+
+	const (
+		slaveID         = "offlineslave"
+		secret          = "offline-secret" // pragma: allowlist secret
+		localID         = "d-demo"
+		disabledLocalID = "d-disabled"
+	)
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Offline LAN",
+		TokenHash: cluster.HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+
+	masterEcho := CreateEchoServerWithConfig(ServerConfig{
+		NodeID:            "node-master",
+		Audience:          AudienceServer,
+		DisablePluginAuth: true,
+	})
+	server := httptest.NewServer(masterEcho)
+	defer server.Close()
+	defer func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	}()
+
+	slaveEcho := echo.New()
+	slaveEcho.GET("/api/v1/cluster/devices", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0,
+			"data": cluster.Snapshot{Devices: []cluster.Device{
+				{
+					ID:       localID,
+					Platform: "demo",
+					Props:    map[string]any{"serial": "demo", "model": "Offline Demo"},
+				},
+				{
+					ID:       disabledLocalID,
+					Platform: "demo",
+					Props:    map[string]any{"serial": "disabled", "model": "Disabled Demo"},
+					Disabled: true,
+				},
+			}},
+		})
+	})
+	slaveEcho.GET("/api/v1/devices/"+localID, func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"platform": "demo",
+				"id":       localID,
+				"props":    map[string]any{"serial": "demo", "model": "Offline Demo"},
+			},
+		})
+	})
+
+	agent, err := cluster.NewAgent(cluster.AgentConfig{
+		MasterURL: server.URL,
+		Token:     cluster.NewToken(slaveID, secret),
+		Name:      "Offline LAN",
+		NodeID:    "node-slave",
+	}, slaveEcho)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	agent.Start(ctx)
+	defer func() {
+		cancel()
+		agent.Stop()
+	}()
+
+	globalID := cluster.GlobalDeviceID(slaveID, localID)
+	disabledGlobalID := cluster.GlobalDeviceID(slaveID, disabledLocalID)
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(globalID)
+		presenceManagerInstance.ReleaseDevice(disabledGlobalID)
+	})
+
+	waitForCondition(t, 5*time.Second, func() bool {
+		master := getActiveClusterMaster()
+		if master == nil {
+			return false
+		}
+		for _, dev := range master.RemoteDevices("demo") {
+			if dev.ID == globalID {
+				return dev.SlaveOnline
+			}
+		}
+		return false
+	})
+
+	putPresence := func(deviceID, ua string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"control"}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", ua)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(body)
+	}
+
+	// A connected device still acquires normally.
+	code, body := putPresence(globalID, "offline-online")
+	require.Equal(t, http.StatusOK, code, body)
+	presenceManagerInstance.ReleaseDevice(globalID)
+
+	available := listDevicesByPlatform(context.Background(), []device.DeviceType{device.Demo})
+	assert.Contains(t, available["demo"], globalID, "an online slave device must be listed")
+
+	// A device that the reachable slave marks disabled is not acquirable either.
+	code, body = putPresence(disabledGlobalID, "disabled-online")
+	require.Equal(t, http.StatusNotFound, code, body)
+	assert.Contains(t, body, "device_not_found")
+	assert.NotContains(t, available["demo"], disabledGlobalID, "a disabled slave device must not be listed")
+
+	cancel()
+	waitForCondition(t, 5*time.Second, func() bool {
+		master := getActiveClusterMaster()
+		if master == nil {
+			return false
+		}
+		for _, dev := range master.RemoteDevices("demo") {
+			if dev.ID == globalID {
+				return !dev.SlaveOnline
+			}
+		}
+		return false
+	})
+
+	code, body = putPresence(globalID, "offline-after-stop")
+	require.Equal(t, http.StatusNotFound, code, body)
+	assert.Contains(t, body, "device_not_found")
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")[globalID]; ok {
+		t.Fatal("an offline slave device must not keep a new presence session")
+	}
+	available = listDevicesByPlatform(context.Background(), []device.DeviceType{device.Demo})
+	assert.NotContains(t, available["demo"], globalID, "an offline slave device must not be listed")
+
+	// Opening the device page must fail the same way instead of acquiring a
+	// session and leaving the proxy to report a misleading error.
+	getReq, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/devices/"+globalID, nil)
+	require.NoError(t, err)
+	getReq.Header.Set("User-Agent", "offline-after-stop")
+	getResp, err := http.DefaultClient.Do(getReq)
+	require.NoError(t, err)
+	defer getResp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, getResp.StatusCode)
 }

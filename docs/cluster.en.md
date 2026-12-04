@@ -123,5 +123,5 @@ Notes:
 
 - The desktop app has a built-in master, but it only listens on `localhost`, so it can reach slaves in direct mode and cannot act as a slave; joining an upstream master requires `uiautodev-server -master-url`.
 - Rotating a token or deleting a slave on the master closes the old connection immediately; the slave reconnects automatically (update its config when a new token is issued).
-- When a slave goes offline its devices are marked unavailable on the master and refreshed automatically once it reconnects.
+- When a slave goes offline its devices are marked unavailable on the master and refreshed automatically once it reconnects; while offline their cached entries cannot accept new presence sessions, and existing sessions follow the idle/lease rules.
 

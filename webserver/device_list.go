@@ -12,7 +12,9 @@ import (
 // even with many devices. Every requested platform is present in the result,
 // with an empty slice if no devices are connected. Devices hidden by the
 // server's access filter are omitted, including the ones aggregated from the
-// cluster master, so MCP clients cannot discover them.
+// cluster master, so MCP clients cannot discover them. Remote devices of an
+// offline or disabled slave are omitted as well: they stay in the master
+// snapshot for the UI, but they cannot be acquired.
 func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[string][]string {
 	filter := deviceFilterFromContext(ctx)
 	out := make(map[string][]string, len(types))
@@ -39,6 +41,9 @@ func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[s
 			allowed[deviceType.String()] = true
 		}
 		for _, dev := range master.RemoteDevices("") {
+			if !dev.SlaveOnline || dev.Disabled {
+				continue
+			}
 			if allowed[dev.Platform] && filter.Allowed(dev.ID) {
 				out[dev.Platform] = append(out[dev.Platform], dev.ID)
 			}

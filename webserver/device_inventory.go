@@ -83,6 +83,16 @@ func lookupDeviceInInventory(inv *deviceInventory, deviceID string) (bool, error
 	return false, nil
 }
 
+// clusterDeviceUnavailable reports whether deviceID is a cluster device that
+// can no longer be used because its slave is offline/disabled or the device
+// itself is disabled. It only reads the master's cached snapshot, so callers
+// can consult it for existing sessions without turning a transient platform
+// listing failure into a release.
+func clusterDeviceUnavailable(deviceID string) bool {
+	master := getActiveClusterMaster()
+	return master != nil && master.DeviceUnavailable(deviceID)
+}
+
 // deviceExistsInInventory reports whether deviceID currently names a device
 // this server can operate on. Each call starts a fresh inventory; callers that
 // check several IDs should reuse a deviceInventory instead.

@@ -744,10 +744,13 @@ func TestClusterOfflineDeviceCannotBeAcquired(t *testing.T) {
 		return resp.StatusCode, string(body)
 	}
 
-	// A connected device still acquires normally.
+	// A connected device still acquires normally. Keep this session open: the
+	// offline callback must release it instead of waiting for the idle timeout.
 	code, body := putPresence(globalID, "offline-online")
 	require.Equal(t, http.StatusOK, code, body)
-	presenceManagerInstance.ReleaseDevice(globalID)
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")[globalID]; !ok {
+		t.Fatal("an online slave device should keep its presence session")
+	}
 
 	available := listDevicesByPlatform(context.Background(), []device.DeviceType{device.Demo})
 	assert.Contains(t, available["demo"], globalID, "an online slave device must be listed")
@@ -772,12 +775,19 @@ func TestClusterOfflineDeviceCannotBeAcquired(t *testing.T) {
 		return false
 	})
 
-	code, body = putPresence(globalID, "offline-after-stop")
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")[globalID]; ok {
+		t.Fatal("an offline slave device must release its existing presence session")
+	}
+
+	code, body = putPresence(globalID, "offline-online")
 	require.Equal(t, http.StatusNotFound, code, body)
 	assert.Contains(t, body, "device_not_found")
 	if _, ok := presenceManagerInstance.Snapshot(nil, "")[globalID]; ok {
 		t.Fatal("an offline slave device must not keep a new presence session")
 	}
+	code, body = putPresence(globalID, "offline-after-stop")
+	require.Equal(t, http.StatusNotFound, code, body)
+	assert.Contains(t, body, "device_not_found")
 	available = listDevicesByPlatform(context.Background(), []device.DeviceType{device.Demo})
 	assert.NotContains(t, available["demo"], globalID, "an offline slave device must not be listed")
 

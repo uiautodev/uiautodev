@@ -447,6 +447,17 @@ func (m *PresenceManager) Touch(deviceID, sessionID string) {
 	}
 }
 
+// HasDeviceSessions reports whether any identity currently has a session on
+// the device. It lets the cluster release only devices that are really in use
+// when their slave goes offline, instead of invoking the release callback and
+// its forwarding-port cleanup for the whole cached inventory.
+func (m *PresenceManager) HasDeviceSessions(deviceID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	device := m.devices[deviceID]
+	return device != nil && len(device.sessions) > 0
+}
+
 // HasSessions reports whether an identity still has a presence session on the
 // device. The device cache uses it to keep that identity's forwarding port
 // alive while it is occupied, even past the fallback cache timeout; another
@@ -509,6 +520,43 @@ func (m *PresenceManager) Release(deviceID, sessionID string) {
 	// previous one can still operate it.
 	for _, kick := range kicks {
 		kick("device session released")
+	}
+}
+
+// ReleaseOfflineDevice removes every session of a device whose slave just went
+// offline. Unlike ReleaseDevice it releases each identity's cached forwarding
+// port through onOwnerIdle instead of onIdle: the latter performs the slave's
+// whole-device DELETE /connect, which would block on an unreachable slave and
+// delay releasing the remaining devices.
+func (m *PresenceManager) ReleaseOfflineDevice(deviceID string) {
+	var kicks []func(string)
+	identities := make(map[string]struct{})
+	m.mu.Lock()
+	device := m.devices[deviceID]
+	if device != nil {
+		for _, session := range device.sessions {
+			for _, kick := range session.kicks {
+				kicks = append(kicks, kick)
+			}
+			identities[session.Identity.ID] = struct{}{}
+		}
+		delete(m.devices, deviceID)
+	}
+	delete(m.emptySince, deviceID)
+	for ref := range m.emptyOwners {
+		if ref.DeviceID == deviceID {
+			delete(m.emptyOwners, ref)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, kick := range kicks {
+		kick("device offline")
+	}
+	for identityID := range identities {
+		if m.onOwnerIdle != nil {
+			m.onOwnerIdle(deviceID, identityID)
+		}
 	}
 }
 
@@ -1012,6 +1060,22 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				return next(c)
 			}
 
+			// An open device page keeps heartbeating after its slave goes
+			// offline. Reject and drop that session here as well as in the
+			// offline callback, otherwise a request racing the callback could
+			// recreate it and hold the device until its idle timeout.
+			if !isPassiveRequest(c) && clusterDeviceUnavailable(deviceID) {
+				if manager.HasDeviceSessions(deviceID) {
+					manager.ReleaseOfflineDevice(deviceID)
+				}
+				return writePresenceError(c, &PresenceError{
+					Status:    http.StatusNotFound,
+					Code:      "device_not_found",
+					Message:   "device not found",
+					Occupancy: freeOccupancy(deviceID),
+				})
+			}
+
 			if notice := manager.Eviction(deviceID, identity.SessionID); notice != nil {
 				occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 				occ.State = OccupancyPreempted
@@ -1180,6 +1244,12 @@ func presencePutHandler(c echo.Context) error {
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
 	}
+	if clusterDeviceUnavailable(deviceID) {
+		if presenceManagerInstance.HasDeviceSessions(deviceID) {
+			presenceManagerInstance.ReleaseOfflineDevice(deviceID)
+		}
+		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
+	}
 	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {
 		if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
 			if perr.Status == http.StatusServiceUnavailable {
@@ -1299,6 +1369,12 @@ func presenceBatchPutHandler(c echo.Context) error {
 	// one unknown ID must not leave the devices iterated before it occupied.
 	inventory := newDeviceInventory()
 	for _, entry := range entries {
+		if clusterDeviceUnavailable(entry.deviceID) {
+			if presenceManagerInstance.HasDeviceSessions(entry.deviceID) {
+				presenceManagerInstance.ReleaseOfflineDevice(entry.deviceID)
+			}
+			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
+		}
 		if _, hasSession := presenceManagerInstance.Mode(entry.deviceID, identity.SessionID); hasSession {
 			continue
 		}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/hashicorp/yamux"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -897,4 +898,138 @@ func TestSlaveNameMustBeUnique(t *testing.T) {
 	resp = rename("lab-2")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	resp.Body.Close()
+}
+
+type offlineNotification struct {
+	slaveID   string
+	deviceIDs []string
+}
+
+func TestSlaveOfflineCallbackOnLastDetach(t *testing.T) {
+	notifications := make(chan offlineNotification, 2)
+	master := NewMaster(newMemoryStore(), MasterConfig{
+		Relay: ADBRelayConfig{Bind: "127.0.0.1", PortRange: [2]int{0, 0}},
+		OnSlaveOffline: func(slaveID string, deviceIDs []string) {
+			notifications <- offlineNotification{slaveID: slaveID, deviceIDs: deviceIDs}
+		},
+	})
+	defer master.Close()
+
+	require.NotNil(t, master.ensureState(SlaveRecord{ID: "s1", Name: "Slave 1", CreatedAt: time.Now()}))
+	master.mu.Lock()
+	state := master.slaves["s1"]
+	state.snapshot = Snapshot{Devices: []Device{
+		{ID: "d-1", Platform: "demo"},
+		{ID: "r-nested-d-2", Platform: "demo"},
+	}}
+	control := new(yamux.Session)
+	media := new(yamux.Session)
+	state.sessions[SessionControl] = control
+	state.sessions[SessionMedia] = media
+	master.mu.Unlock()
+
+	// Closing one of the two sessions leaves the slave online.
+	master.detach("s1", SessionControl, control)
+	select {
+	case got := <-notifications:
+		t.Fatalf("unexpected offline notification while media session is open: %+v", got)
+	default:
+	}
+
+	// The last detach reports the cached devices with their global IDs.
+	master.detach("s1", SessionMedia, media)
+	select {
+	case got := <-notifications:
+		assert.Equal(t, "s1", got.slaveID)
+		assert.ElementsMatch(t, []string{
+			GlobalDeviceID("s1", "d-1"),
+			GlobalDeviceID("s1", "r-nested-d-2"),
+		}, got.deviceIDs)
+	case <-time.After(time.Second):
+		t.Fatal("last detach did not notify the offline callback")
+	}
+}
+
+func TestDirectSlaveOfflineCallback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	url := "http://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	notifications := make(chan offlineNotification, 2)
+	master := NewMaster(newMemoryStore(), MasterConfig{
+		Relay: ADBRelayConfig{Bind: "127.0.0.1", PortRange: [2]int{0, 0}},
+		OnSlaveOffline: func(slaveID string, deviceIDs []string) {
+			notifications <- offlineNotification{slaveID: slaveID, deviceIDs: deviceIDs}
+		},
+	})
+	defer master.Close()
+
+	record := SlaveRecord{
+		ID:        "direct1",
+		Name:      "Direct 1",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: url},
+		CreatedAt: time.Now(),
+	}
+	require.NotNil(t, master.ensureState(record))
+	master.mu.Lock()
+	state := master.slaves["direct1"]
+	state.directOnline = true
+	state.snapshot = Snapshot{Devices: []Device{{ID: "d-direct", Platform: "demo"}}}
+	master.mu.Unlock()
+
+	master.refreshSnapshot("direct1")
+	select {
+	case got := <-notifications:
+		assert.Equal(t, "direct1", got.slaveID)
+		assert.Equal(t, []string{GlobalDeviceID("direct1", "d-direct")}, got.deviceIDs)
+	case <-time.After(time.Second):
+		t.Fatal("failed direct refresh did not notify the offline callback")
+	}
+
+	// A slave that is already offline must not notify again on every poll.
+	master.refreshSnapshot("direct1")
+	select {
+	case got := <-notifications:
+		t.Fatalf("unexpected duplicate offline notification: %+v", got)
+	default:
+	}
+}
+
+func TestDeviceUnavailableUsesCachedSnapshot(t *testing.T) {
+	master := NewMaster(newMemoryStore(), MasterConfig{Relay: ADBRelayConfig{Bind: "127.0.0.1", PortRange: [2]int{0, 0}}})
+	defer master.Close()
+
+	record := SlaveRecord{
+		ID:        "s1",
+		Name:      "Slave 1",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: "http://127.0.0.1:1"},
+		CreatedAt: time.Now(),
+	}
+	require.NotNil(t, master.ensureState(record))
+	master.mu.Lock()
+	state := master.slaves["s1"]
+	state.directOnline = true
+	state.snapshot = Snapshot{Devices: []Device{
+		{ID: "d-ok", Platform: "demo"},
+		{ID: "d-disabled", Platform: "demo", Disabled: true},
+	}}
+	master.mu.Unlock()
+
+	onlineID := GlobalDeviceID("s1", "d-ok")
+	disabledID := GlobalDeviceID("s1", "d-disabled")
+	assert.False(t, master.DeviceUnavailable(onlineID))
+	assert.True(t, master.DeviceUnavailable(disabledID))
+	assert.False(t, master.DeviceUnavailable("a-local"))
+
+	master.mu.Lock()
+	state.directOnline = false
+	master.mu.Unlock()
+	assert.True(t, master.DeviceUnavailable(onlineID))
+
+	// A device whose slave was deleted can no longer be reached either.
+	master.closeSlave("s1")
+	assert.True(t, master.DeviceUnavailable(onlineID))
 }

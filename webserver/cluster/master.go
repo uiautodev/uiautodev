@@ -31,6 +31,12 @@ type MasterConfig struct {
 	// masters and used to detect aggregation cycles.
 	NodeID string
 	Relay  ADBRelayConfig
+	// OnSlaveOffline is called after the last tunnel of a slave detaches or a
+	// direct slave stops answering, with the global IDs of the devices in its
+	// last snapshot. The master keeps that snapshot for the device list, so the
+	// server needs this signal to release sessions that can no longer reach the
+	// slave immediately instead of waiting for their idle timeout.
+	OnSlaveOffline func(slaveID string, deviceIDs []string)
 }
 
 type slaveState struct {
@@ -387,8 +393,29 @@ func (m *Master) detach(slaveID, kind string, session *yamux.Session) {
 
 	if offline {
 		m.relays.CloseSlave(slaveID)
+		m.notifySlaveOffline(slaveID)
 	}
 	slog.Info("cluster: slave session detached", "slave", slaveID, "kind", kind)
+}
+
+// notifySlaveOffline reports a slave that just became unreachable together with
+// the devices cached in its last snapshot. It runs outside the master lock so
+// the callback can release presence sessions and close their streams.
+func (m *Master) notifySlaveOffline(slaveID string) {
+	if m.cfg.OnSlaveOffline == nil {
+		return
+	}
+	m.mu.RLock()
+	state := m.slaves[slaveID]
+	ids := make([]string, 0)
+	if state != nil {
+		ids = make([]string, 0, len(state.snapshot.Devices))
+		for _, dev := range state.snapshot.Devices {
+			ids = append(ids, GlobalDeviceID(slaveID, dev.ID))
+		}
+	}
+	m.mu.RUnlock()
+	m.cfg.OnSlaveOffline(slaveID, ids)
 }
 
 func (m *Master) currentSession(slaveID, kind string) *yamux.Session {
@@ -641,6 +668,7 @@ func (m *Master) refreshSnapshot(slaveID string) {
 		slog.Warn("cluster: refresh devices failed", "slave", slaveID, "direct", direct, "error", err)
 		if direct && wasOnline {
 			m.relays.CloseSlave(slaveID)
+			m.notifySlaveOffline(slaveID)
 		}
 		return
 	}
@@ -877,6 +905,34 @@ func chainContains(chain []string, nodeID string) bool {
 	for _, id := range chain {
 		if id == nodeID {
 			return true
+		}
+	}
+	return false
+}
+
+// DeviceUnavailable reports whether a remote device is unusable because its
+// slave is offline or disabled, or the device itself is disabled. It only reads
+// the cached snapshot: unlike Device it never contacts the slave, so presence
+// heartbeats stay cheap and a transient listing failure cannot release a live
+// session. Unknown slaves are treated as unavailable because their devices can
+// no longer be reached.
+func (m *Master) DeviceUnavailable(globalID string) bool {
+	slaveID, localID, ok := ParseGlobalDeviceID(globalID)
+	if !ok {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	state := m.slaves[slaveID]
+	if state == nil {
+		return true
+	}
+	if state.record.Disabled || !state.online() {
+		return true
+	}
+	for _, dev := range state.snapshot.Devices {
+		if dev.ID == localID {
+			return dev.Disabled
 		}
 	}
 	return false

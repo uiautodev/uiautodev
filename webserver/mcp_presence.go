@@ -108,6 +108,18 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 		return freeOccupancy(deviceID), nil
 	}
 
+	if clusterDeviceUnavailable(deviceID) {
+		if presenceManagerInstance.HasDeviceSessions(deviceID) {
+			presenceManagerInstance.ReleaseOfflineDevice(deviceID)
+		}
+		return freeOccupancy(deviceID), &PresenceError{
+			Status:    http.StatusNotFound,
+			Code:      "device_not_found",
+			Message:   "device not found",
+			Occupancy: freeOccupancy(deviceID),
+		}
+	}
+
 	if notice := presenceManagerInstance.Eviction(deviceID, identity.SessionID); notice != nil {
 		occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, identity.SessionID)
 		occ.State = OccupancyPreempted
@@ -197,6 +209,18 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	identity := mcpIdentityFromContext(ctx)
 	if identity == nil || !getAccessConfig().Presence.Enabled {
 		return mcp.NewToolResultJSON(freeOccupancy(deviceID))
+	}
+
+	if clusterDeviceUnavailable(deviceID) {
+		if presenceManagerInstance.HasDeviceSessions(deviceID) {
+			presenceManagerInstance.ReleaseOfflineDevice(deviceID)
+		}
+		return mcpPresenceErrorResult(&PresenceError{
+			Status:    http.StatusNotFound,
+			Code:      "device_not_found",
+			Message:   "device not found",
+			Occupancy: freeOccupancy(deviceID),
+		}), nil
 	}
 
 	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {

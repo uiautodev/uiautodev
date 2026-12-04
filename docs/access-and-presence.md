@@ -92,9 +92,9 @@
 续期与释放：
 
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
-- 只有当前存在的设备才能建立新的占用会话：设备页首次请求、单个/批量 `PUT .../presence` 和 MCP `acquire_device` 都会在创建会话前校验设备，不存在的设备返回 404 `device_not_found`。枚举设备失败（adb/usbmuxd/hdc 或 master 快照）返回 503 `device_inventory_unavailable`，不与“设备不存在”混淆。已有会话的心跳不做校验，平台列表暂时失败时不会误释放正在使用的设备。
+- 只有当前存在的设备才能建立新的占用会话：设备页首次请求、单个/批量 `PUT .../presence` 和 MCP `acquire_device` 都会在创建会话前校验设备，不存在的设备返回 404 `device_not_found`。集群设备还要求所属 Slave 在线且设备本身可用，Master 缓存里保留的离线子节点设备同样返回 404，不会因为快照还存在就被重新占用。Slave 掉线时 Master 会立即释放其缓存设备上的已有会话并关闭对应 WebSocket，打开的设备页不能再通过心跳续期；Slave 恢复后由后续请求重新建立。枚举设备失败（adb/usbmuxd/hdc 或 master 快照）返回 503 `device_inventory_unavailable`，不与“设备不存在”混淆。本地设备或在线集群设备上的已有会话心跳仍不做完整校验，平台列表暂时失败时不会误释放正在使用的设备。
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
-- 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。
+- 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。集群设备的 Slave 掉线时立即释放，不等待空闲或租约到期。
 - 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl` 表示沿用当前租约：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能延长。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；如果同设备上还有别的身份在观察，宽限到期只关闭离开身份的转发端口，不会断开仍在使用的观察者。释放会同时关闭该会话的 WebSocket 流。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。

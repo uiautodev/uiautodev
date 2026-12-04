@@ -23,6 +23,24 @@ func setActiveClusterMaster(master *cluster.Master) {
 	activeClusterMaster.Store(master)
 }
 
+// releaseOfflineSlaveSessions drops presence sessions for devices that were
+// last cached under a slave that just went offline. The devices are unreachable
+// until it reconnects, so keeping their sessions would leave them occupied
+// after recovery even though nobody could use them in the meantime.
+func releaseOfflineSlaveSessions(slaveID string, deviceIDs []string) {
+	released := 0
+	for _, deviceID := range deviceIDs {
+		if !presenceManagerInstance.HasDeviceSessions(deviceID) {
+			continue
+		}
+		presenceManagerInstance.ReleaseOfflineDevice(deviceID)
+		released++
+	}
+	if released > 0 {
+		slog.Info("cluster: released sessions of offline slave", "slave", slaveID, "devices", released)
+	}
+}
+
 var snapshotCache struct {
 	mu   sync.Mutex
 	at   time.Time

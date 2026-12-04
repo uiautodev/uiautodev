@@ -11,6 +11,7 @@
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import { isDeviceAvailable } from "$lib/utils/device-status";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Eye } from "lucide-svelte";
 
@@ -21,7 +22,20 @@
     const res = await api.get("/api/v1/devices", {
       params: { platform: "android" },
     });
-    return res.data;
+    // The master keeps devices of an offline slave in the list. Group control
+    // cannot stream or acquire them, so keep them out of the selection.
+    return res.data.filter(isDeviceAvailable);
+  }
+
+  async function refreshDevices() {
+    const next = await fetchDevices();
+    const available = new Set(next.map((device) => device.id));
+    // A device that just went offline is dropped from the list: clear its stale
+    // selection too, otherwise "select all" shows the wrong state and the main
+    // pane stays in its selected layout without a stream.
+    deviceIds = deviceIds.filter((id) => available.has(id));
+    if (activatedDeviceId && !available.has(activatedDeviceId)) activatedDeviceId = null;
+    devices = next;
   }
 
   let devices: APIDevice[] = $state([]);
@@ -100,11 +114,11 @@
 
   onMount(async () => {
     await identityStore.ensure();
-    devices = await fetchDevices();
+    await refreshDevices();
     await refreshPresence();
     timers.push(
       setInterval(async () => {
-        devices = await fetchDevices();
+        await refreshDevices();
       }, refreshIntervalMs),
       setInterval(() => {
         if (typeof document !== "undefined" && document.hidden) return;

@@ -684,9 +684,10 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		store = newClusterStore()
 	}
 	master := cluster.NewMaster(store, cluster.MasterConfig{
-		Version: version.Version,
-		NodeID:  resolveNodeID(config.NodeID),
-		Relay:   getClusterADBRelayConfig(),
+		Version:        version.Version,
+		NodeID:         resolveNodeID(config.NodeID),
+		Relay:          getClusterADBRelayConfig(),
+		OnSlaveOffline: releaseOfflineSlaveSessions,
 	})
 	setActiveClusterMaster(master)
 	device.RegisterRemoteDeviceResolver(master.ResolveDevice)

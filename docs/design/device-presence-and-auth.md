@@ -354,6 +354,7 @@ else:                 now - LastSeen > idle 才回收
 | 空闲超时（10 分钟） | 清扫会话，设备空了立即释放；设备仍被其他身份使用时只关闭超时身份的端口 |
 | `DELETE /api/v1/devices/:id/connect` | 强制释放整台设备（所有会话），只用于集群和单人强制清理 |
 | 被抢占 | 移除被抢占的控制会话，资源直接移交新控制者；被抢占身份的转发端口立即关闭，不走 10 秒宽限 |
+| Slave 掉线 | 释放该 Slave 上次快照中设备的所有会话并关闭 WebSocket；设备条目仍保留用于展示离线状态，心跳或新请求到达时继续按不可用拒绝 |
 
 `onIdle` 调用现有 `deviceManagerInstance.ReleaseDevice(deviceID)`，只关闭 adbkit 的 tcpusb 本地转发端口，不执行 `adb disconnect`。
 

@@ -1594,3 +1594,46 @@ func TestStreamReadOnlyHonorsClusterFlag(t *testing.T) {
 		t.Fatalf("the cluster read-only flag must mark the stream read-only")
 	}
 }
+
+func TestPresenceReleaseOfflineDeviceUsesOwnerCallbacks(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	alice := testIdentity("anon:alice", "sess-a")
+	bob := testIdentity("anon:bob", "sess-b")
+	if _, err := manager.Acquire("a-1", alice, AccessModeControl, false, "ip", "ua"); err != nil {
+		t.Fatalf("alice acquire failed: %v", err)
+	}
+	if _, err := manager.Acquire("a-1", bob, AccessModeReadOnly, false, "ip", "ua"); err != nil {
+		t.Fatalf("bob observe failed: %v", err)
+	}
+	if !manager.HasDeviceSessions("a-1") {
+		t.Fatal("expected sessions before the offline release")
+	}
+
+	var idle []string
+	var owners []string
+	manager.onIdle = func(deviceID string) { idle = append(idle, deviceID) }
+	manager.onOwnerIdle = func(deviceID, identityID string) {
+		owners = append(owners, deviceID+"/"+identityID)
+	}
+	var reasons []string
+	ref := &presenceSessionRef{DeviceID: "a-1", SessionID: alice.SessionID}
+	unregister := manager.attachStream(ref, func(reason string) { reasons = append(reasons, reason) })
+	if unregister == nil {
+		t.Fatal("expected a registered stream")
+	}
+	t.Cleanup(unregister)
+
+	manager.ReleaseOfflineDevice("a-1")
+	if len(idle) != 0 {
+		t.Fatalf("offline release must not call the whole-device idle callback: %v", idle)
+	}
+	if len(owners) != 2 {
+		t.Fatalf("expected one owner callback per identity, got %v", owners)
+	}
+	if len(reasons) != 1 || reasons[0] != "device offline" {
+		t.Fatalf("expected the offline release to close the stream, got %v", reasons)
+	}
+	if manager.HasDeviceSessions("a-1") {
+		t.Fatal("sessions should be gone after the offline release")
+	}
+}

@@ -19,6 +19,7 @@
   import { identityStore } from "$lib/stores/identity.svelte";
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
+  import { isDeviceAvailable } from "$lib/utils/device-status";
 
   let devices = $state<APIDevice[]>([]);
   let loading = $state(true);
@@ -74,11 +75,6 @@
     if (!platform) return $t("home.platform.unknown");
     const key = PLATFORM_LABEL_KEYS[platform];
     return key ? $t(key) : platform;
-  }
-
-  function isDeviceOnline(device: APIDevice): boolean {
-    if (device.disabled) return false;
-    return device.remote ? device.slave_online === true : true;
   }
 
   function applyIncremental(next: APIDevice[]): APIDevice[] {
@@ -260,10 +256,10 @@
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap">
                   <span class="inline-flex items-center">
-                    <span class="mr-2 h-2 w-2 rounded-full {isDeviceOnline(device) ? 'bg-green-500' : 'bg-red-500'}"
+                    <span class="mr-2 h-2 w-2 rounded-full {isDeviceAvailable(device) ? 'bg-green-500' : 'bg-red-500'}"
                     ></span>
                     <span class="text-sm text-slate-600 dark:text-slate-400">
-                      {isDeviceOnline(device) ? $t("home.status.connected") : $t("home.status.offline")}
+                      {isDeviceAvailable(device) ? $t("home.status.connected") : $t("home.status.offline")}
                     </span>
                   </span>
                 </td>
@@ -281,12 +277,16 @@
                         size="sm"
                         variant="outline"
                         class="text-xs"
-                        disabled={!isDeviceOnline(device)}>
+                        disabled={!isDeviceAvailable(device)}>
                         <Eye />
                         {$t("presence.observeOnly")}
                       </Button>
                     {/if}
-                    <Button href={`/device/${device.id}`} size="sm" class="text-xs" disabled={!isDeviceOnline(device)}>
+                    <Button
+                      href={`/device/${device.id}`}
+                      size="sm"
+                      class="text-xs"
+                      disabled={!isDeviceAvailable(device)}>
                       <Mouse />
                       {$t("home.control")}
                     </Button>

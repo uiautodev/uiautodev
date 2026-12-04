@@ -33,6 +33,7 @@ func mcpContextWithTestIdentity(identity *requestIdentity) context.Context {
 
 func TestMCPTokenRolesControlTakeover(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	cfg := defaultAccessConfig()
 	cfg.Presence.Takeover = TakeoverAdmin
 	if _, err := setAccessConfig(cfg); err != nil {
@@ -74,6 +75,7 @@ func TestMCPTokenRolesControlTakeover(t *testing.T) {
 
 func TestMCPAdminCannotTakeOverUnderNonePolicy(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	cfg := defaultAccessConfig()
 	cfg.Presence.Takeover = TakeoverNone
 	if _, err := setAccessConfig(cfg); err != nil {
@@ -112,6 +114,7 @@ func TestMCPAdminCannotTakeOverUnderNonePolicy(t *testing.T) {
 
 func TestMCPAdminTokenUpgradesReadOnlySession(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-mcp-admin-upgrade"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -140,6 +143,7 @@ func TestMCPAdminTokenUpgradesReadOnlySession(t *testing.T) {
 
 func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-mcp-conflict"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -197,6 +201,7 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 // current lease, and invalid values are rejected as tool errors.
 func TestMCPAcquireDeviceTTL(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-mcp-ttl"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -237,6 +242,7 @@ func TestMCPAcquireDeviceTTL(t *testing.T) {
 
 func TestMCPAcquireTool(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-mcp-acquire"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -257,6 +263,35 @@ func TestMCPAcquireTool(t *testing.T) {
 	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: "observe"}
 	_, err = mcpAcquireDeviceHandler(mcpContextWithTestIdentity(admin), req)
 	require.Error(t, err)
+}
+
+// TestMCPPresenceRejectsUnknownDevice keeps acquire_device and implicit tool
+// sessions from claiming a device that no platform manager can enumerate.
+func TestMCPPresenceRejectsUnknownDevice(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "d-missing"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
+	ctx := mcpContextWithTestIdentity(admin)
+
+	req := mcp.CallToolRequest{}
+	req.Params.Name = toolAcquireDevice
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID}
+	result, err := mcpAcquireDeviceHandler(ctx, req)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	text := result.Content[0].(mcp.TextContent).Text
+	assert.Contains(t, text, "device_not_found")
+
+	_, perr := mcpEnsureDeviceSession(ctx, deviceID, true)
+	require.NotNil(t, perr)
+	assert.Equal(t, http.StatusNotFound, perr.Status)
+	assert.Equal(t, "device_not_found", perr.Code)
+
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")[deviceID]; ok {
+		t.Fatal("a rejected MCP acquire must not leave a presence session behind")
+	}
 }
 
 func TestMCPPresenceDisabled(t *testing.T) {
@@ -356,6 +391,7 @@ func TestRequireIdentityDoesNotBlockAPIToken(t *testing.T) {
 // MCP session is observing.
 func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	token, err := createAPIToken("u1u-gate", TokenRoleUser)
 	require.NoError(t, err)
 	const deviceID = "a-mcp-gate"
@@ -421,6 +457,7 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 // could control a device another identity was using.
 func TestMCPLoginIdentityEnforcesPresence(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-mcp-login-gate"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -470,6 +507,7 @@ func TestMCPLoginIdentityEnforcesPresence(t *testing.T) {
 // handlers.
 func TestMCPToolCallCarriesIdentity(t *testing.T) {
 	isolateConfig(t)
+	useSyntheticDevices(t)
 	token, err := createAPIToken("e2e", TokenRoleUser)
 	require.NoError(t, err)
 	const deviceID = "a-mcp-e2e"

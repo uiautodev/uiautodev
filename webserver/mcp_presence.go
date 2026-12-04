@@ -120,6 +120,12 @@ func mcpEnsureDeviceSession(ctx context.Context, deviceID string, control bool) 
 		}
 	}
 
+	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {
+		if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+			return perr.Occupancy, perr
+		}
+	}
+
 	if !control {
 		return presenceManagerInstance.AcquireAuto(deviceID, *identity, mcpRemote, mcpUA)
 	}
@@ -193,6 +199,11 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		return mcp.NewToolResultJSON(freeOccupancy(deviceID))
 	}
 
+	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {
+		if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+			return mcpPresenceErrorResult(perr), nil
+		}
+	}
 	occ, perr := presenceManagerInstance.acquire(deviceID, *identity, mode, takeover, mcpRemote, mcpUA, ttl)
 	if perr != nil {
 		return mcpPresenceErrorResult(perr), nil

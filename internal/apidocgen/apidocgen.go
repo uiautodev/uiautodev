@@ -521,6 +521,7 @@ var httpStatusCodes = map[string]int{
 	"StatusConflict":            409,
 	"StatusInternalServerError": 500,
 	"StatusBadGateway":          502,
+	"StatusServiceUnavailable":  503,
 }
 
 func inScope(path string) bool {

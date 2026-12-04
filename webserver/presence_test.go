@@ -3,6 +3,7 @@ package webserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +29,16 @@ func newTestPresenceManager(t *testing.T) *PresenceManager {
 	manager := NewPresenceManager(nil)
 	t.Cleanup(manager.Close)
 	return manager
+}
+
+// useSyntheticDevices lets presence handler tests use device IDs that no real
+// platform manager can enumerate. The unknown-device regression tests use the
+// built-in demo platform instead and therefore keep the real inventory check.
+func useSyntheticDevices(t *testing.T) {
+	t.Helper()
+	previous := inventoryLookup
+	inventoryLookup = func(*deviceInventory, string) (bool, error) { return true, nil }
+	t.Cleanup(func() { inventoryLookup = previous })
 }
 
 func TestPresenceSameIdentitySharesDevice(t *testing.T) {
@@ -242,6 +253,7 @@ func TestPresenceAllTakeoverPolicyAllowsEveryIdentity(t *testing.T) {
 // preempt the current controller.
 func TestPresenceAllTakeoverPolicyRequiresExplicitTakeoverForNonAdmin(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	cfg := defaultAccessConfig()
 	cfg.Presence.Takeover = TakeoverAll
 	if _, err := setAccessConfig(cfg); err != nil {
@@ -898,6 +910,7 @@ func TestPresenceEvictionExpires(t *testing.T) {
 
 func TestPresenceHTTPFlow(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	cfg := defaultAccessConfig()
 	cfg.Presence.Takeover = TakeoverAdmin
 	if _, err := setAccessConfig(cfg); err != nil {
@@ -1029,11 +1042,112 @@ func decodeOccupancy(t *testing.T, rec *httptest.ResponseRecorder) Occupancy {
 	return body.Data
 }
 
+// TestPresencePutRejectsUnknownDevice guards the explicit presence endpoint
+// against claims on a device that is not connected: a typo in the URL used to
+// acquire an occupancy slot and make the UI report a successful acquisition.
+func TestPresencePutRejectsUnknownDevice(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice("d-demo")
+		presenceManagerInstance.ReleaseDevice("d-missing")
+	})
+
+	put := func(deviceID string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"control"}`))
+		req.RemoteAddr = "198.51.100.9:4321"
+		req.Header.Set("User-Agent", "unknown-device")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// The demo platform is always available and is enough to prove a real
+	// device still acquires normally without touching adb or usbmuxd.
+	if rec := put("d-demo"); rec.Code != http.StatusOK {
+		t.Fatalf("demo device should be acquirable: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Opening the device page fires getDeviceInfo first. The middleware must
+	// reject that request instead of silently creating a session that makes the
+	// following PUT look successful.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-missing", nil)
+	getReq.RemoteAddr = "198.51.100.9:4321"
+	getReq.Header.Set("User-Agent", "unknown-device")
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusNotFound {
+		t.Fatalf("unknown device info must not be available, got %d %s", getRec.Code, getRec.Body.String())
+	}
+	if rec := put("d-missing"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown device must not be acquirable, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-missing"]; ok {
+		t.Fatal("a rejected request must not leave a presence session behind")
+	}
+}
+
+// TestPresencePutReportsInventoryFailure keeps a temporary adb/usbmuxd/hdc
+// failure separate from a device that does not exist.
+func TestPresencePutReportsInventoryFailure(t *testing.T) {
+	useTempConfig(t)
+	inventoryErr := errors.New("adb unavailable")
+	previous := inventoryLookup
+	inventoryLookup = func(*deviceInventory, string) (bool, error) { return false, inventoryErr }
+	t.Cleanup(func() { inventoryLookup = previous })
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice("d-demo") })
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/d-demo/presence", strings.NewReader(`{"mode":"control"}`))
+	req.RemoteAddr = "198.51.100.9:4321"
+	req.Header.Set("User-Agent", "inventory-failure")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an inventory failure must be reported as 503, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-demo"]; ok {
+		t.Fatal("an inventory failure must not acquire the device")
+	}
+}
+
+// TestPresenceBatchPutRejectsUnknownDevice: a batch containing an unknown ID is
+// rejected as a whole before the valid devices in it are acquired.
+func TestPresenceBatchPutRejectsUnknownDevice(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice("d-demo")
+		presenceManagerInstance.ReleaseDevice("d-missing")
+	})
+
+	body := `{"devices":{"d-demo":{"mode":"control"},"d-missing":{"mode":"control"}}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
+	req.RemoteAddr = "198.51.100.9:4321"
+	req.Header.Set("User-Agent", "unknown-batch-device")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("batch with an unknown device must fail, got %d %s", rec.Code, rec.Body.String())
+	}
+	snapshot := presenceManagerInstance.Snapshot(nil, "")
+	for _, deviceID := range []string{"d-demo", "d-missing"} {
+		if _, ok := snapshot[deviceID]; ok {
+			t.Fatalf("a rejected batch must not acquire %s", deviceID)
+		}
+	}
+}
+
 // TestPresencePutWithTTL covers the ttl field of the presence API: a valid Go
 // duration establishes a lease reported back as expires_at, invalid or
 // non-positive values are rejected with 400, and omitting ttl keeps the lease.
 func TestPresencePutWithTTL(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	const deviceID = "a-1-ttl"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
@@ -1108,6 +1222,7 @@ func TestPresencePutWithTTL(t *testing.T) {
 // endpoint and reports the lease of every acquired device.
 func TestPresenceBatchPutWithTTL(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	const deviceID = "a-1-batch-ttl"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
@@ -1149,6 +1264,7 @@ func TestPresenceBatchPutWithTTL(t *testing.T) {
 // iterated before it acquired in random map order.
 func TestPresenceBatchInvalidEntryHasNoSideEffects(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	const validID = "a-1-batch-side-effect"
 	const invalidID = "a-2-batch-side-effect"
@@ -1408,6 +1524,7 @@ func TestIsControlRequest(t *testing.T) {
 // because reverse proxies may forward client-supplied headers.
 func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 	useTempConfig(t)
+	useSyntheticDevices(t)
 	const deviceID = "a-cluster-plain"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 

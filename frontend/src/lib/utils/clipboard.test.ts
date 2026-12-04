@@ -69,6 +69,7 @@ const originals = {
 
 let body: FakeElement;
 let dialog: FakeElement | null;
+let focusTrap: FakeElement | null;
 let activeElement: FakeElement;
 let copied = "";
 let copiedFromDialog = false;
@@ -92,24 +93,40 @@ function collectDialogs(node: FakeElement, found: FakeElement[]) {
 
 // Bits-ui's AlertDialog traps focus: anything focused outside the dialog is
 // pulled back to the dialog root. This is what made execCommand copy an empty
-// selection even though the temporary textarea had selected the token.
+// selection even though the temporary textarea had selected the token. The
+// trap does not need a dialog role: any focus scope behaves the same way.
 function focusElement(element: FakeElement) {
-  if (dialog && !isInside(element, dialog)) {
-    activeElement = dialog;
+  if (focusTrap && !isInside(element, focusTrap)) {
+    activeElement = focusTrap;
     return;
   }
   activeElement = element;
 }
 
-function installDOM({ withDialog, focusButton }: { withDialog: boolean; focusButton: boolean }) {
+type DOMParts = {
+  withDialog: boolean;
+  focusButton: boolean;
+  /** Trap focus in a container without a dialog role (a custom focus scope). */
+  trapWithoutRole?: boolean;
+  /** Make execCommand throw to exercise the error path. */
+  execThrows?: boolean;
+};
+
+function installDOM({ withDialog, focusButton, trapWithoutRole = false, execThrows = false }: DOMParts) {
   body = new FakeElement("body");
   dialog = null;
-  if (withDialog) {
+  focusTrap = null;
+  if (trapWithoutRole) {
+    focusTrap = new FakeElement("div");
+    body.appendChild(focusTrap);
+    activeElement = focusTrap;
+  } else if (withDialog) {
     dialog = new FakeElement("div");
     dialog.setAttribute("role", "alertdialog");
     body.appendChild(dialog);
     const copyButton = new FakeElement("button");
     dialog.appendChild(copyButton);
+    focusTrap = dialog;
     // Safari does not focus buttons on click; the dialog itself keeps focus.
     activeElement = focusButton ? copyButton : dialog;
   } else {
@@ -130,6 +147,7 @@ function installDOM({ withDialog, focusButton }: { withDialog: boolean; focusBut
     },
     execCommand: (command: string) => {
       if (command !== "copy") return false;
+      if (execThrows) throw new Error("execCommand is not allowed");
       // Chromium reports success even when focus escaped the textarea and the
       // previous (empty) selection is copied.
       if (activeElement.tagName === "TEXTAREA") {
@@ -194,4 +212,20 @@ test("finds the dialog when the browser does not focus the clicked button", asyn
   await expect(copyText("u-efgh-secret")).resolves.toBe("success");
   expect(copied).toBe("u-efgh-secret");
   expect(copiedFromDialog).toBe(true);
+});
+
+test("does not report success when another focus scope steals the textarea", async () => {
+  installDOM({ withDialog: false, focusButton: false, trapWithoutRole: true });
+
+  await expect(copyText("u-ijkl-secret")).resolves.toBe("failure");
+  expect(copied).toBe("");
+  expect(activeElement).toBe(focusTrap);
+});
+
+test("returns failure when execCommand throws and still removes the textarea", async () => {
+  installDOM({ withDialog: false, focusButton: false, execThrows: true });
+
+  await expect(copyText("u-mnop-secret")).resolves.toBe("failure");
+  expect(copied).toBe("");
+  expect(body.children.some((child) => child.tagName === "TEXTAREA")).toBe(false);
 });

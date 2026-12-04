@@ -43,27 +43,34 @@ function focusContainer(): Element {
 export function execCommandCopy(text: string): CopyStatus {
   if (typeof document.execCommand !== "function") return "failure";
   const previousFocus = document.activeElement;
+  let textarea: HTMLTextAreaElement | undefined;
 
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.top = "0";
-  textarea.style.left = "0";
-  textarea.style.opacity = "0";
-  focusContainer().appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  textarea.setSelectionRange(0, text.length);
-
-  let successful = false;
   try {
+    textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "0";
+    textarea.style.left = "0";
+    textarea.style.opacity = "0";
+    focusContainer().appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+
     // Without focus the command copies whatever was selected before, so only
     // report success when the textarea actually received focus.
-    successful = document.activeElement === textarea && document.execCommand("copy");
+    return document.activeElement === textarea && document.execCommand("copy") ? "success" : "failure";
+  } catch {
+    // Keep the contract that copyText resolves with a status instead of
+    // rejecting: the button has no catch and would stay in a half-copied state.
+    return "failure";
   } finally {
-    textarea.remove();
-    (previousFocus as HTMLElement | null)?.focus?.();
+    textarea?.remove();
+    try {
+      (previousFocus as HTMLElement | null)?.focus?.();
+    } catch {
+      // Restoring focus is best effort; the copy status is already decided.
+    }
   }
-  return successful ? "success" : "failure";
 }

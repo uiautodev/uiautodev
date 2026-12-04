@@ -238,10 +238,11 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 // release log stay in one place.
 func (dm *deviceCacheManager) releaseConnect(item *deviceCacheItem, reason releaseReason) {
 	// A cluster proxy only exposes the slave's whole-device DELETE /connect.
-	// Calling it for a single owner would evict every user of that slave
-	// device, so drop the master-side entry and leave whole-device release to
-	// ReleaseDevice.
-	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() && reason == releaseReasonOwnerReleased {
+	// Owner eviction, an explicit owner release and cache expiry all drop a
+	// single owner's entry, so calling it would evict every user of that slave
+	// device. Only ReleaseDevice releases the whole device; the master-side
+	// entry is dropped either way.
+	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() && reason != releaseReasonDeviceReleased {
 		slog.Info("dropping remote device cache entry", "device_id", item.deviceID, "owner", item.owner, "reason", reason)
 		return
 	}

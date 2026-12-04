@@ -139,17 +139,23 @@ func TestDeviceCacheReleaseOwnerClosesOnlyThatIdentity(t *testing.T) {
 	}
 }
 
+func newRemoteTestCacheItem(t *testing.T, deviceID, owner string, deadline time.Time) (*deviceCacheItem, *remoteReleaseDevice) {
+	t.Helper()
+	remote := &remoteReleaseDevice{DemoDevice: device.NewDemoDevice(deviceID)}
+	return &deviceCacheItem{
+		device:   &device.DeviceWrapper{Device: remote},
+		deadline: deadline,
+		timeout:  time.Hour,
+		deviceID: deviceID,
+		owner:    owner,
+	}, remote
+}
+
 func TestDeviceCacheReleaseOwnerSkipsRemoteDevice(t *testing.T) {
 	dm := NewDeviceCacheManager()
-	remote := &remoteReleaseDevice{DemoDevice: device.NewDemoDevice("r-test")}
 	key := deviceCacheKey("r-test", "alice")
-	dm.cache.Store(key, &deviceCacheItem{
-		device:   &device.DeviceWrapper{Device: remote},
-		deadline: time.Now().Add(time.Hour),
-		timeout:  time.Hour,
-		deviceID: "r-test",
-		owner:    "alice",
-	})
+	item, remote := newRemoteTestCacheItem(t, "r-test", "alice", time.Now().Add(time.Hour))
+	dm.cache.Store(key, item)
 
 	dm.ReleaseOwner("r-test", "alice")
 
@@ -158,6 +164,63 @@ func TestDeviceCacheReleaseOwnerSkipsRemoteDevice(t *testing.T) {
 	}
 	if _, ok := dm.cache.Load(key); ok {
 		t.Fatalf("local cache entry should be dropped")
+	}
+}
+
+// TestDeviceCacheOwnerEvictionSkipsRemoteDevice covers another identity
+// taking over the device: only the master-side entry is dropped, the slave's
+// whole-device DELETE /connect must stay reserved for ReleaseDevice.
+func TestDeviceCacheOwnerEvictionSkipsRemoteDevice(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	key := deviceCacheKey("r-test", "alice")
+	item, remote := newRemoteTestCacheItem(t, "r-test", "alice", time.Now().Add(time.Hour))
+	dm.cache.Store(key, item)
+
+	dm.releaseOwnersLocked("r-test", deviceCacheKey("r-test", "bob"), releaseReasonOwnerEvicted)
+
+	if remote.releases != 0 {
+		t.Fatalf("remote whole-device release must not run on owner eviction, got %d", remote.releases)
+	}
+	if _, ok := dm.cache.Load(key); ok {
+		t.Fatalf("evicted owner's cache entry should be dropped")
+	}
+}
+
+// TestDeviceCacheCleanupSkipsRemoteDevice covers the timeout sweep: an expired
+// single-owner entry is dropped locally without releasing the slave device.
+func TestDeviceCacheCleanupSkipsRemoteDevice(t *testing.T) {
+	useTempConfig(t)
+	dm := NewDeviceCacheManager()
+	dm.hasSessions = func(string, string) bool { return false }
+	key := deviceCacheKey("r-test", "alice")
+	item, remote := newRemoteTestCacheItem(t, "r-test", "alice", time.Now().Add(-time.Minute))
+	dm.cache.Store(key, item)
+
+	dm.cleanupExpiredDevices()
+
+	if remote.releases != 0 {
+		t.Fatalf("remote whole-device release must not run on cache expiry, got %d", remote.releases)
+	}
+	if _, ok := dm.cache.Load(key); ok {
+		t.Fatalf("expired cache entry should be dropped")
+	}
+}
+
+// TestDeviceCacheReleaseDeviceReleasesRemoteDevice locks the one path that must
+// still reach the slave: an explicit whole-device release.
+func TestDeviceCacheReleaseDeviceReleasesRemoteDevice(t *testing.T) {
+	dm := NewDeviceCacheManager()
+	key := deviceCacheKey("r-test", "alice")
+	item, remote := newRemoteTestCacheItem(t, "r-test", "alice", time.Now().Add(time.Hour))
+	dm.cache.Store(key, item)
+
+	dm.ReleaseDevice("r-test")
+
+	if remote.releases != 1 {
+		t.Fatalf("whole-device release must call the slave, got %d", remote.releases)
+	}
+	if _, ok := dm.cache.Load(key); ok {
+		t.Fatalf("released cache entry should be dropped")
 	}
 }
 

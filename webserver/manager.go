@@ -228,25 +228,23 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 		return
 	}
 	item := actual.(*deviceCacheItem)
-	// A cluster proxy only exposes the slave's whole-device DELETE /connect.
-	// Calling it here would evict every user of that slave device, so drop the
-	// master-side entry and leave whole-device release to ReleaseDevice.
-	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() {
-		if dm.cache.CompareAndDelete(key, item) {
-			slog.Info("dropping remote device cache entry", "device_id", deviceId, "owner", owner, "reason", releaseReasonOwnerReleased)
-		}
-		return
-	}
 	if dm.cache.CompareAndDelete(key, item) {
-		dm.releaseCachedDevice(item, releaseReasonOwnerReleased)
+		dm.releaseConnect(item, releaseReasonOwnerReleased)
 	}
 }
 
-// releaseCachedDevice closes the forwarding port of one cache entry. A normal
-// release logs the reason and the endpoint alongside the acquire log; an entry
-// without a bridge (for example a failed AcquireDeviceConnect) logs nothing, so
-// the release line never claims a port that was not open.
-func (dm *deviceCacheManager) releaseCachedDevice(item *deviceCacheItem, reason releaseReason) {
+// releaseConnect closes the forwarding port of one cache entry. Every release
+// path funnels through here so the cache drop, the remote special case and the
+// release log stay in one place.
+func (dm *deviceCacheManager) releaseConnect(item *deviceCacheItem, reason releaseReason) {
+	// A cluster proxy only exposes the slave's whole-device DELETE /connect.
+	// Calling it for a single owner would evict every user of that slave
+	// device, so drop the master-side entry and leave whole-device release to
+	// ReleaseDevice.
+	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() && reason == releaseReasonOwnerReleased {
+		slog.Info("dropping remote device cache entry", "device_id", item.deviceID, "owner", item.owner, "reason", reason)
+		return
+	}
 	released, err := item.device.ReleaseDeviceConnect()
 	if err != nil {
 		slog.Warn("failed to release device", "device_id", item.deviceID, "owner", item.owner, "endpoint", item.currentEndpoint(), "reason", reason, "error", err)
@@ -271,7 +269,7 @@ func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string, reas
 			return true
 		}
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			dm.releaseCachedDevice(item, reason)
+			dm.releaseConnect(item, reason)
 		}
 		return true
 	})
@@ -308,7 +306,7 @@ func (dm *deviceCacheManager) cleanupExpiredDevices() {
 			return true
 		}
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			dm.releaseCachedDevice(item, releaseReasonCacheExpired)
+			dm.releaseConnect(item, releaseReasonCacheExpired)
 		}
 		return true
 	})

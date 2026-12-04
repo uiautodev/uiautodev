@@ -142,7 +142,7 @@ func (dm *deviceCacheManager) getDeviceLocked(deviceId, owner string, timeout ti
 	// Another identity still has this device cached: release its forwarding
 	// port before opening a new one, so a new user never gets the previous
 	// user's port.
-	dm.releaseOwnersLocked(deviceId, key)
+	dm.releaseOwnersLocked(deviceId, key, "owner evicted")
 
 	dev, err := device.NewDevice(deviceId)
 	if err != nil {
@@ -168,7 +168,7 @@ func (dm *deviceCacheManager) getDeviceLocked(deviceId, owner string, timeout ti
 func (dm *deviceCacheManager) ReleaseDevice(deviceId string) {
 	unlock := dm.lockDevice(deviceId)
 	defer unlock()
-	dm.releaseOwnersLocked(deviceId, "")
+	dm.releaseOwnersLocked(deviceId, "", "device released")
 }
 
 // ReleaseOwner closes the forwarding port cached for one identity only. It is
@@ -188,18 +188,29 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 	// Calling it here would evict every user of that slave device, so drop the
 	// master-side entry and leave whole-device release to ReleaseDevice.
 	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() {
-		dm.cache.CompareAndDelete(key, item)
+		if dm.cache.CompareAndDelete(key, item) {
+			slog.Info("dropping remote device cache entry", "device_id", deviceId, "owner", owner, "reason", "owner released")
+		}
 		return
 	}
 	if dm.cache.CompareAndDelete(key, item) {
-		item.device.ReleaseDeviceConnect()
+		dm.releaseCachedDevice(item, "owner released")
+	}
+}
+
+// releaseCachedDevice closes the forwarding port of one cache entry and logs
+// why it was closed, so releases can be matched with the acquire log.
+func (dm *deviceCacheManager) releaseCachedDevice(item *deviceCacheItem, reason string) {
+	slog.Info("device release", "device_id", item.deviceID, "owner", item.owner, "reason", reason)
+	if err := item.device.ReleaseDeviceConnect(); err != nil {
+		slog.Warn("failed to release device", "device_id", item.deviceID, "owner", item.owner, "error", err)
 	}
 }
 
 // releaseOwnersLocked closes every cached forwarding port of a device except
 // the one stored under keepKey (empty means all of them). Caller holds the
 // device lock.
-func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string) {
+func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey, reason string) {
 	dm.cache.Range(func(key, value any) bool {
 		cacheKey := key.(string)
 		if cacheKey == keepKey {
@@ -210,7 +221,7 @@ func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string) {
 			return true
 		}
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			item.device.ReleaseDeviceConnect()
+			dm.releaseCachedDevice(item, reason)
 		}
 		return true
 	})
@@ -246,9 +257,8 @@ func (dm *deviceCacheManager) cleanupExpiredDevices() {
 			item.touch(now)
 			return true
 		}
-		slog.Info("releasing expired device", "device_id", item.deviceID, "owner", item.owner)
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			item.device.ReleaseDeviceConnect()
+			dm.releaseCachedDevice(item, "cache expired")
 		}
 		return true
 	})

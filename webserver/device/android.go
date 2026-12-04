@@ -662,15 +662,17 @@ func (d *AndroidDevice) ReleaseDeviceConnect() error {
 	d.adbkitMu.Lock()
 	defer d.adbkitMu.Unlock()
 	if d.adbkitServer == nil {
-		slog.Debug("No adbkit server to close", "serial", d.serial)
+		slog.Debug("no adbkit server to close", "serial", d.serial)
 		return nil
 	}
-	slog.Debug("Disconnect device", "serial", d.serial)
+	port := d.adbkitPort
 	if err := d.adbkitServer.Close(); err != nil {
+		slog.Error("failed to close adb bridge", "serial", d.serial, "port", port, "error", err)
 		return errors.Wrap(err, "failed to close adbkit server")
 	}
 	d.adbkitServer = nil
 	d.adbkitPort = 0
+	slog.Info("released adb bridge", "serial", d.serial, "port", port)
 	return nil
 }
 

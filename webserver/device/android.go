@@ -108,7 +108,7 @@ func (d *AndroidDevice) Info() DeviceInfo {
 // RunShell runs adb shell <cmd> with optional timeout in milliseconds.
 // Returns combined stdout/stderr and error.
 func (d *AndroidDevice) RunShell(cmdStr string, timeoutMs int64) (string, error) {
-	slog.Debug("Running adb shell command", "serial", d.serial, "cmd", cmdStr, "timeoutMs", timeoutMs)
+	slog.Debug("running adb shell command", "serial", d.serial, "cmd", cmdStr, "timeoutMs", timeoutMs)
 	device := d.getAdbkitDevice()
 
 	var ctx context.Context
@@ -627,7 +627,7 @@ func (d *AndroidDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 // holds adbkitMu so a concurrent release cannot close the new port.
 func (d *AndroidDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error) {
 	if d.adbkitServer != nil {
-		slog.Debug("adbkit server already running", "serial", d.serial)
+		slog.Debug("adbkit server already running", "serial", d.serial, "port", d.adbkitPort)
 		return d.genDeviceConnectInfoLocked(), nil
 	}
 
@@ -646,6 +646,7 @@ func (d *AndroidDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error)
 	}
 	d.adbkitServer = server
 	d.adbkitPort = port
+	slog.Info("acquired adb bridge", "serial", d.serial, "port", port)
 	return d.genDeviceConnectInfoLocked(), nil
 }
 
@@ -658,22 +659,22 @@ func (d *AndroidDevice) genDeviceConnectInfoLocked() *DeviceConnectInfo {
 	}
 }
 
-func (d *AndroidDevice) ReleaseDeviceConnect() error {
+func (d *AndroidDevice) ReleaseDeviceConnect() (bool, error) {
 	d.adbkitMu.Lock()
 	defer d.adbkitMu.Unlock()
 	if d.adbkitServer == nil {
 		slog.Debug("no adbkit server to close", "serial", d.serial)
-		return nil
+		return false, nil
 	}
 	port := d.adbkitPort
 	if err := d.adbkitServer.Close(); err != nil {
 		slog.Error("failed to close adb bridge", "serial", d.serial, "port", port, "error", err)
-		return errors.Wrap(err, "failed to close adbkit server")
+		return false, errors.Wrap(err, "failed to close adbkit server")
 	}
 	d.adbkitServer = nil
 	d.adbkitPort = 0
-	slog.Info("released adb bridge", "serial", d.serial, "port", port)
-	return nil
+	slog.Debug("released adb bridge", "serial", d.serial, "port", port)
+	return true, nil
 }
 
 func (d *AndroidDevice) Connect(socketAddr string) (net.Conn, error) {

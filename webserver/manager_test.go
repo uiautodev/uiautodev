@@ -17,9 +17,9 @@ type releaseCountingDevice struct {
 	releases int
 }
 
-func (d *releaseCountingDevice) ReleaseDeviceConnect() error {
+func (d *releaseCountingDevice) ReleaseDeviceConnect() (bool, error) {
 	d.releases++
-	return nil
+	return true, nil
 }
 
 // remoteReleaseDevice marks the proxy endpoint; its ReleaseDeviceConnect would
@@ -31,9 +31,9 @@ type remoteReleaseDevice struct {
 
 func (d *remoteReleaseDevice) IsRemoteDevice() bool { return true }
 
-func (d *remoteReleaseDevice) ReleaseDeviceConnect() error {
+func (d *remoteReleaseDevice) ReleaseDeviceConnect() (bool, error) {
 	d.releases++
-	return nil
+	return true, nil
 }
 
 func newTestCacheItem(t *testing.T, deviceID, owner string, deadline time.Time) (*deviceCacheItem, *releaseCountingDevice) {
@@ -46,6 +46,23 @@ func newTestCacheItem(t *testing.T, deviceID, owner string, deadline time.Time) 
 		deviceID: deviceID,
 		owner:    owner,
 	}, fake
+}
+
+func TestReleaseReasonValid(t *testing.T) {
+	valid := []releaseReason{
+		releaseReasonOwnerEvicted,
+		releaseReasonDeviceReleased,
+		releaseReasonOwnerReleased,
+		releaseReasonCacheExpired,
+	}
+	for _, reason := range valid {
+		if !reason.Valid() {
+			t.Errorf("%q should be a valid release reason", reason)
+		}
+	}
+	if releaseReason("unknown").Valid() {
+		t.Errorf("unknown release reason must not be valid")
+	}
 }
 
 func TestDeviceCacheReusesPortForSameIdentity(t *testing.T) {
@@ -269,9 +286,9 @@ func (d *stubConnectDevice) AcquireDeviceConnect() (*device.DeviceConnectInfo, e
 	}, nil
 }
 
-func (d *stubConnectDevice) ReleaseDeviceConnect() error {
+func (d *stubConnectDevice) ReleaseDeviceConnect() (bool, error) {
 	d.released = true
-	return nil
+	return true, nil
 }
 
 // TestDeviceConnectEndpointPerIdentity locks the HTTP contract of GET /connect:

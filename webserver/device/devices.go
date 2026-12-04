@@ -202,7 +202,10 @@ type Device interface {
 	GetScreens() ([]Screen, error)
 	GetUITree() (*Node, error)
 	AcquireDeviceConnect() (*DeviceConnectInfo, error)
-	ReleaseDeviceConnect() error
+	// ReleaseDeviceConnect closes the forwarding port. The bool reports whether
+	// a port was actually open, so callers only log a release when there was
+	// something to close.
+	ReleaseDeviceConnect() (bool, error)
 	Connect(socketAddr string) (net.Conn, error)
 }
 

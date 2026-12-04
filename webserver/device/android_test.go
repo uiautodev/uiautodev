@@ -158,13 +158,13 @@ func TestAndroidDeviceAcquireReleaseConnect(t *testing.T) {
 	}
 
 	// Test ReleaseDeviceConnect
-	if err := device.ReleaseDeviceConnect(); err != nil {
-		t.Errorf("ReleaseDeviceConnect failed: %v", err)
+	if released, err := device.ReleaseDeviceConnect(); err != nil || !released {
+		t.Errorf("ReleaseDeviceConnect failed: released=%v err=%v", released, err)
 	}
 
-	// Test that calling ReleaseDeviceConnect again is safe (should return nil)
-	if err := device.ReleaseDeviceConnect(); err != nil {
-		t.Errorf("second ReleaseDeviceConnect should return nil, got: %v", err)
+	// Test that calling ReleaseDeviceConnect again is safe and reports no port.
+	if released, err := device.ReleaseDeviceConnect(); err != nil || released {
+		t.Errorf("second ReleaseDeviceConnect should return false, nil, got released=%v err=%v", released, err)
 	}
 
 	// Test that we can acquire again after release
@@ -177,7 +177,7 @@ func TestAndroidDeviceAcquireReleaseConnect(t *testing.T) {
 	}
 
 	// Clean up
-	if err := device.ReleaseDeviceConnect(); err != nil {
-		t.Errorf("final ReleaseDeviceConnect failed: %v", err)
+	if released, err := device.ReleaseDeviceConnect(); err != nil || !released {
+		t.Errorf("final ReleaseDeviceConnect failed: released=%v err=%v", released, err)
 	}
 }

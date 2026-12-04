@@ -8,6 +8,27 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
+// releaseReason is the cache-level reason a forwarding port is closed. It is
+// logged so a release can be matched with the acquire that opened the port.
+type releaseReason string
+
+const (
+	releaseReasonOwnerEvicted   releaseReason = "owner evicted"
+	releaseReasonDeviceReleased releaseReason = "device released"
+	releaseReasonOwnerReleased  releaseReason = "owner released"
+	releaseReasonCacheExpired   releaseReason = "cache expired"
+)
+
+// Valid reports whether r is one of the reasons the cache writes to its logs.
+func (r releaseReason) Valid() bool {
+	switch r {
+	case releaseReasonOwnerEvicted, releaseReasonDeviceReleased,
+		releaseReasonOwnerReleased, releaseReasonCacheExpired:
+		return true
+	}
+	return false
+}
+
 // deviceCacheItem is one cached device plus its release deadline. The mutex
 // guards every field so the cleanup goroutine and request handlers do not race.
 type deviceCacheItem struct {
@@ -20,6 +41,10 @@ type deviceCacheItem struct {
 	// renew only the entry of an identity that still holds a presence session,
 	// so a released identity's tunnel is not kept alive by someone else.
 	owner string
+	// endpoint is the last forwarding endpoint handed out by AcquireConnect. It
+	// is only used by the release log, so a release can carry the same port as
+	// its acquire even though the device has already closed it.
+	endpoint string
 }
 
 func (item *deviceCacheItem) touch(now time.Time) {
@@ -32,6 +57,18 @@ func (item *deviceCacheItem) expired(now time.Time) bool {
 	item.mu.Lock()
 	defer item.mu.Unlock()
 	return now.After(item.deadline)
+}
+
+func (item *deviceCacheItem) setEndpoint(endpoint string) {
+	item.mu.Lock()
+	item.endpoint = endpoint
+	item.mu.Unlock()
+}
+
+func (item *deviceCacheItem) currentEndpoint() string {
+	item.mu.Lock()
+	defer item.mu.Unlock()
+	return item.endpoint
 }
 
 // deviceLock is a reference-counted per-device mutex. The cache manager drops
@@ -119,7 +156,14 @@ func (dm *deviceCacheManager) AcquireConnect(deviceId, owner string, timeout tim
 	if err != nil {
 		return nil, &deviceLookupError{err: err}
 	}
-	return dev.AcquireDeviceConnect()
+	info, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		return nil, err
+	}
+	if actual, ok := dm.cache.Load(deviceCacheKey(deviceId, owner)); ok {
+		actual.(*deviceCacheItem).setEndpoint(info.Endpoint)
+	}
+	return info, nil
 }
 
 // GetDevice returns the cached device without acquiring its forwarding port.
@@ -142,7 +186,7 @@ func (dm *deviceCacheManager) getDeviceLocked(deviceId, owner string, timeout ti
 	// Another identity still has this device cached: release its forwarding
 	// port before opening a new one, so a new user never gets the previous
 	// user's port.
-	dm.releaseOwnersLocked(deviceId, key, "owner evicted")
+	dm.releaseOwnersLocked(deviceId, key, releaseReasonOwnerEvicted)
 
 	dev, err := device.NewDevice(deviceId)
 	if err != nil {
@@ -168,7 +212,7 @@ func (dm *deviceCacheManager) getDeviceLocked(deviceId, owner string, timeout ti
 func (dm *deviceCacheManager) ReleaseDevice(deviceId string) {
 	unlock := dm.lockDevice(deviceId)
 	defer unlock()
-	dm.releaseOwnersLocked(deviceId, "", "device released")
+	dm.releaseOwnersLocked(deviceId, "", releaseReasonDeviceReleased)
 }
 
 // ReleaseOwner closes the forwarding port cached for one identity only. It is
@@ -189,28 +233,34 @@ func (dm *deviceCacheManager) ReleaseOwner(deviceId, owner string) {
 	// master-side entry and leave whole-device release to ReleaseDevice.
 	if remote, ok := item.device.Device.(device.RemoteDevice); ok && remote.IsRemoteDevice() {
 		if dm.cache.CompareAndDelete(key, item) {
-			slog.Info("dropping remote device cache entry", "device_id", deviceId, "owner", owner, "reason", "owner released")
+			slog.Info("dropping remote device cache entry", "device_id", deviceId, "owner", owner, "reason", releaseReasonOwnerReleased)
 		}
 		return
 	}
 	if dm.cache.CompareAndDelete(key, item) {
-		dm.releaseCachedDevice(item, "owner released")
+		dm.releaseCachedDevice(item, releaseReasonOwnerReleased)
 	}
 }
 
-// releaseCachedDevice closes the forwarding port of one cache entry and logs
-// why it was closed, so releases can be matched with the acquire log.
-func (dm *deviceCacheManager) releaseCachedDevice(item *deviceCacheItem, reason string) {
-	slog.Info("device release", "device_id", item.deviceID, "owner", item.owner, "reason", reason)
-	if err := item.device.ReleaseDeviceConnect(); err != nil {
-		slog.Warn("failed to release device", "device_id", item.deviceID, "owner", item.owner, "error", err)
+// releaseCachedDevice closes the forwarding port of one cache entry. A normal
+// release logs the reason and the endpoint alongside the acquire log; an entry
+// without a bridge (for example a failed AcquireDeviceConnect) logs nothing, so
+// the release line never claims a port that was not open.
+func (dm *deviceCacheManager) releaseCachedDevice(item *deviceCacheItem, reason releaseReason) {
+	released, err := item.device.ReleaseDeviceConnect()
+	if err != nil {
+		slog.Warn("failed to release device", "device_id", item.deviceID, "owner", item.owner, "endpoint", item.currentEndpoint(), "reason", reason, "error", err)
+		return
+	}
+	if released {
+		slog.Info("released device connection", "device_id", item.deviceID, "owner", item.owner, "endpoint", item.currentEndpoint(), "reason", reason)
 	}
 }
 
 // releaseOwnersLocked closes every cached forwarding port of a device except
 // the one stored under keepKey (empty means all of them). Caller holds the
 // device lock.
-func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey, reason string) {
+func (dm *deviceCacheManager) releaseOwnersLocked(deviceId, keepKey string, reason releaseReason) {
 	dm.cache.Range(func(key, value any) bool {
 		cacheKey := key.(string)
 		if cacheKey == keepKey {
@@ -258,7 +308,7 @@ func (dm *deviceCacheManager) cleanupExpiredDevices() {
 			return true
 		}
 		if dm.cache.CompareAndDelete(cacheKey, item) {
-			dm.releaseCachedDevice(item, "cache expired")
+			dm.releaseCachedDevice(item, releaseReasonCacheExpired)
 		}
 		return true
 	})

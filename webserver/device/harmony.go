@@ -595,8 +595,8 @@ func (d *HarmonyOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	return nil, fmt.Errorf("not implemented")
 }
 
-func (d *HarmonyOSDevice) ReleaseDeviceConnect() error {
-	return nil
+func (d *HarmonyOSDevice) ReleaseDeviceConnect() (bool, error) {
+	return false, nil
 }
 
 func (d *HarmonyOSDevice) Connect(socketAddr string) (net.Conn, error) {

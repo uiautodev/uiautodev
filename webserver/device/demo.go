@@ -276,7 +276,7 @@ func (d *DemoDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	return nil, errDemoNoStreaming
 }
 
-func (d *DemoDevice) ReleaseDeviceConnect() error { return nil }
+func (d *DemoDevice) ReleaseDeviceConnect() (bool, error) { return false, nil }
 
 func (d *DemoDevice) Connect(socketAddr string) (net.Conn, error) {
 	return nil, errDemoNoStreaming

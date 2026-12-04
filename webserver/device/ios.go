@@ -836,8 +836,8 @@ func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	return nil, fmt.Errorf("AcquireDeviceConnect is not implemented for iOS devices")
 }
 
-func (d *IOSDevice) ReleaseDeviceConnect() error {
-	return nil
+func (d *IOSDevice) ReleaseDeviceConnect() (bool, error) {
+	return false, nil
 }
 
 func (d *IOSDevice) Connect(socketAddr string) (net.Conn, error) {

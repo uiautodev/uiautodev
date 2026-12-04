@@ -203,8 +203,11 @@ func (d *remoteDevice) AcquireDeviceConnect() (*device.DeviceConnectInfo, error)
 	return &data, nil
 }
 
-func (d *remoteDevice) ReleaseDeviceConnect() error {
-	return d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/connect", nil, nil)
+func (d *remoteDevice) ReleaseDeviceConnect() (bool, error) {
+	if err := d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/connect", nil, nil); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // IsRemoteDevice marks the proxy so per-identity cleanup does not call the

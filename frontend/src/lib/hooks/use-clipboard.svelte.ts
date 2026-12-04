@@ -1,3 +1,5 @@
+import { copyText } from "$lib/utils/clipboard";
+
 type Options = {
 	/** The time before the copied status is reset. */
 	delay: number;
@@ -68,32 +70,5 @@ export class UseClipboard {
 	 * and gives a status of either `success` or `failure`. */
 	get status() {
 		return this.#copiedStatus;
-	}
-}
-
-export async function copyText(text: string): Promise<'success' | 'failure'> {
-	try {
-		if (navigator.clipboard && window.isSecureContext) {
-			await navigator.clipboard.writeText(text);
-			return 'success';
-		}
-
-		// when navigator.clipboard is unavailable we fallback to this for wider browser compatibility
-		const textArea = document.createElement('textarea');
-		textArea.value = text;
-		textArea.style.position = 'fixed';
-		textArea.style.top = '0';
-		textArea.style.left = '0';
-		document.body.appendChild(textArea);
-		textArea.focus();
-		textArea.select();
-
-		const successful = document.execCommand('copy');
-
-		document.body.removeChild(textArea);
-
-		return successful ? 'success' : 'failure';
-	} catch {
-		return 'failure';
 	}
 }

@@ -4129,6 +4129,28 @@
             },
             "description": "Bad Request"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -4152,7 +4174,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Acquires or renews the caller's presence session on a device.",
+        "summary": "Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure.",
         "tags": [
           "devices"
         ]
@@ -6829,6 +6851,28 @@
             },
             "description": "Bad Request"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -6852,7 +6896,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Acquires or renews presence for several devices in one call.",
+        "summary": "Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 before any session is acquired.",
         "tags": [
           "presence"
         ]

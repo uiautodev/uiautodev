@@ -3,6 +3,7 @@ package webserver
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"sort"
@@ -1143,7 +1144,9 @@ func presenceEnabled() bool {
 	return getAccessConfig().Presence.Enabled
 }
 
-// Acquires or renews the caller's presence session on a device.
+// Acquires or renews the caller's presence session on a device. A device that
+// does not currently exist is rejected with 404; renewing an existing session
+// still succeeds so a heartbeat survives a temporary inventory failure.
 //
 // Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
 // Response: APIResponse{data: Occupancy}
@@ -1169,6 +1172,13 @@ func presencePutHandler(c echo.Context) error {
 	ttl, err := parseLeaseTTL(req.TTL)
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
+	}
+	ok, err = presenceDeviceAvailable(deviceID, identity.SessionID)
+	if err != nil {
+		slog.Warn("failed to verify device for presence", "device_id", deviceID, "error", err)
+	}
+	if err != nil || !ok {
+		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device not found"}, "  ")
 	}
 	occ, perr := presenceManagerInstance.acquire(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl)
 	if perr != nil {
@@ -1219,7 +1229,8 @@ func presenceSnapshotHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Acquires or renews presence for several devices in one call.
+// Acquires or renews presence for several devices in one call. Unknown
+// devices reject the whole request with 404 before any session is acquired.
 //
 // Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
@@ -1273,6 +1284,17 @@ func presenceBatchPutHandler(c echo.Context) error {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl for " + deviceID + ": " + err.Error()}, "  ")
 		}
 		entries = append(entries, batchEntry{deviceID: deviceID, mode: mode, takeover: entry.Takeover, ttl: ttl})
+	}
+	// Resolve every new device before acquiring anything for the same reason:
+	// one unknown ID must not leave the devices iterated before it occupied.
+	for _, entry := range entries {
+		ok, err := presenceDeviceAvailable(entry.deviceID, identity.SessionID)
+		if err != nil {
+			slog.Warn("failed to verify device for presence", "device_id", entry.deviceID, "error", err)
+		}
+		if err != nil || !ok {
+			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device not found: " + entry.deviceID}, "  ")
+		}
 	}
 	result := make(map[string]Occupancy, len(entries))
 	for _, entry := range entries {

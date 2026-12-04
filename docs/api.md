@@ -52,7 +52,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/meta` | Returns the stored metadata of a device. |
 | PUT | `/api/v1/devices/:device_id/meta` | Replaces the stored metadata of a device. |
 | DELETE | `/api/v1/devices/:device_id/presence` | Releases the caller's presence session on a device. |
-| PUT | `/api/v1/devices/:device_id/presence` | Acquires or renews the caller's presence session on a device. |
+| PUT | `/api/v1/devices/:device_id/presence` | Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure. |
 | GET | `/api/v1/devices/:device_id/screens` | Lists the displays or screens available on the device. |
 | GET | `/api/v1/devices/:device_id/screenshot` | Captures a PNG screenshot of the device. |
 | POST | `/api/v1/devices/:device_id/shell` | Runs a shell command on the device. |
@@ -82,7 +82,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/plugins/auth` | Verifies the plugin-management password and issues a session token. |
 | POST | `/api/v1/plugins/auth/setup` | Sets the first plugin-management password and issues a session token. |
 | GET | `/api/v1/presence` | Returns the occupancy snapshot visible to the caller. |
-| PUT | `/api/v1/presence` | Acquires or renews presence for several devices in one call. |
+| PUT | `/api/v1/presence` | Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 before any session is acquired. |
 | GET | `/api/v1/tokens` | Lists API tokens without their secrets. |
 | POST | `/api/v1/tokens` | Creates an API token; the server generates its value. |
 | DELETE | `/api/v1/tokens/:id` | Deletes an API token by id. |
@@ -414,7 +414,7 @@ Parameters:
 
 #### `PUT /api/v1/devices/:device_id/presence`
 
-Acquires or renews the caller's presence session on a device.
+Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure.
 
 Parameters:
 - `device_id` (path): string
@@ -699,7 +699,7 @@ Returns the occupancy snapshot visible to the caller.
 
 #### `PUT /api/v1/presence`
 
-Acquires or renews presence for several devices in one call.
+Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 before any session is acquired.
 
 - Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 - Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}

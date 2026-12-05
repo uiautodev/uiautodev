@@ -208,7 +208,9 @@ func downloadDevicekitZip(ctx context.Context, sourceURL, dir string, asset devi
 		os.Remove(path)
 		return "", fmt.Errorf("archive SHA-256 is %s, want %s", digest, asset.SHA256)
 	}
-	if err := checkZipEntry(path, asset.Name+"/Info.plist"); err != nil {
+	// The release archive is rooted at the runner app bundle, not at the
+	// archive name, so the entry check must use the bundle path.
+	if err := checkZipEntry(path, devicekitRunnerAppName+"/Info.plist"); err != nil {
 		os.Remove(path)
 		return "", err
 	}

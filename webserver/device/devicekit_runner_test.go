@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -103,11 +104,16 @@ func TestDevicekitAssetsArePinned(t *testing.T) {
 func testDevicekitAsset(t *testing.T, archive []byte) devicekitAsset {
 	t.Helper()
 	digest := sha256.Sum256(archive)
-	return devicekitAsset{
-		Name:   devicekitRunnerAppName,
-		Size:   int64(len(archive)),
-		SHA256: hex.EncodeToString(digest[:]),
+	// Use the real release asset name, not the bundle name: the archive entries
+	// are rooted at the bundle, so a test that names the asset after the bundle
+	// would hide a mismatch between the two.
+	asset, err := devicekitAssetFor(devicekitTargetSimulator, runtime.GOARCH)
+	if err != nil {
+		t.Fatalf("resolve devicekit asset: %v", err)
 	}
+	asset.Size = int64(len(archive))
+	asset.SHA256 = hex.EncodeToString(digest[:])
+	return asset
 }
 
 func TestDownloadDevicekitRunnerFallsBackToMirror(t *testing.T) {
@@ -155,7 +161,7 @@ func TestDownloadDevicekitRunnerReportsAllSources(t *testing.T) {
 	defer failing.Close()
 
 	dir := t.TempDir()
-	asset := devicekitAsset{Name: devicekitRunnerAppName, Size: 1024, SHA256: strings.Repeat("0", sha256.Size*2)}
+	asset := devicekitAsset{Name: "devicekit-ios-Sim-arm64.zip", Size: 1024, SHA256: strings.Repeat("0", sha256.Size*2)}
 	_, err := downloadDevicekitRunner(t.Context(), []string{failing.URL, failing.URL}, dir, asset)
 	if err == nil {
 		t.Fatal("expected an error when every source fails")

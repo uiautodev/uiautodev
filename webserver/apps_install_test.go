@@ -354,7 +354,7 @@ func TestAppInstallHandlerRejectsOversizedFormField(t *testing.T) {
 	}
 }
 
-func TestInstallAppFromPathsInstallsFirstMatchingPackage(t *testing.T) {
+func TestMatchAppPackageSelectsFirstMatchingPackage(t *testing.T) {
 	dir := t.TempDir()
 	notes := filepath.Join(dir, "notes.txt")
 	if err := os.WriteFile(notes, []byte("not a package"), 0o644); err != nil {
@@ -367,12 +367,35 @@ func TestInstallAppFromPathsInstallsFirstMatchingPackage(t *testing.T) {
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
 
-	name, err := InstallAppFromPaths("test", []string{notes, pkg})
+	path, name, err := MatchAppPackage("test", []string{notes, pkg})
 	if err != nil {
-		t.Fatalf("install: %v", err)
+		t.Fatalf("match: %v", err)
 	}
-	if name != "game.apk" {
-		t.Fatalf("name %q", name)
+	if name != "game.apk" || path != pkg {
+		t.Fatalf("match got %q %q, want %q %q", name, path, "game.apk", pkg)
+	}
+	// Matching must not install: the desktop reports progress only after this
+	// returned a real package, then calls InstallAppPath.
+	if controller.installedPath != "" {
+		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestInstallAppPathInstallsValidatedPackage(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "game.apk")
+	if err := os.WriteFile(pkg, []byte("apk-bytes"), 0o644); err != nil {
+		t.Fatalf("write package: %v", err)
+	}
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	path, _, err := MatchAppPackage("test", []string{pkg})
+	if err != nil {
+		t.Fatalf("match: %v", err)
+	}
+	if err := InstallAppPath("test", path); err != nil {
+		t.Fatalf("install: %v", err)
 	}
 	if controller.installedPath != pkg {
 		t.Fatalf("installer got %q, want %q", controller.installedPath, pkg)
@@ -382,7 +405,7 @@ func TestInstallAppFromPathsInstallsFirstMatchingPackage(t *testing.T) {
 	}
 }
 
-func TestInstallAppFromPathsRejectsWrongExtension(t *testing.T) {
+func TestMatchAppPackageRejectsWrongExtension(t *testing.T) {
 	dir := t.TempDir()
 	pkg := filepath.Join(dir, "game.apk")
 	if err := os.WriteFile(pkg, []byte("apk-bytes"), 0o644); err != nil {
@@ -391,7 +414,7 @@ func TestInstallAppFromPathsRejectsWrongExtension(t *testing.T) {
 	controller := &fakeAppController{extension: device.IOSPackageExtension}
 	useFakeAppController(t, controller, nil)
 
-	if _, err := InstallAppFromPaths("test", []string{pkg}); err == nil {
+	if _, _, err := MatchAppPackage("test", []string{pkg}); err == nil {
 		t.Fatal("expected an extension error")
 	} else if !strings.Contains(err.Error(), device.IOSPackageExtension) {
 		t.Fatalf("message should name the expected extension: %q", err)
@@ -401,7 +424,7 @@ func TestInstallAppFromPathsRejectsWrongExtension(t *testing.T) {
 	}
 }
 
-func TestInstallAppFromPathsRejectsEmptyAndDirectoryPackages(t *testing.T) {
+func TestMatchAppPackageRejectsEmptyAndDirectoryPackages(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.apk")
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
@@ -414,10 +437,10 @@ func TestInstallAppFromPathsRejectsEmptyAndDirectoryPackages(t *testing.T) {
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
 
-	if _, err := InstallAppFromPaths("test", []string{empty}); err == nil {
+	if _, _, err := MatchAppPackage("test", []string{empty}); err == nil {
 		t.Fatal("expected an empty package error")
 	}
-	if _, err := InstallAppFromPaths("test", []string{folder}); err == nil {
+	if _, _, err := MatchAppPackage("test", []string{folder}); err == nil {
 		t.Fatal("expected a directory package error")
 	} else if !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("directory package should hit the regular-file check: %q", err)
@@ -427,7 +450,7 @@ func TestInstallAppFromPathsRejectsEmptyAndDirectoryPackages(t *testing.T) {
 	}
 }
 
-func TestInstallAppFromPathsRejectsBusyDevice(t *testing.T) {
+func TestInstallAppPathRejectsBusyDevice(t *testing.T) {
 	dir := t.TempDir()
 	pkg := filepath.Join(dir, "game.apk")
 	if err := os.WriteFile(pkg, []byte("apk-bytes"), 0o644); err != nil {
@@ -442,7 +465,7 @@ func TestInstallAppFromPathsRejectsBusyDevice(t *testing.T) {
 	}
 	defer release()
 
-	if _, err := InstallAppFromPaths("test", []string{pkg}); !errors.Is(err, errAppInstallBusy) {
+	if err := InstallAppPath("test", pkg); !errors.Is(err, errAppInstallBusy) {
 		t.Fatalf("expected a busy device error, got %v", err)
 	}
 	if controller.installedPath != "" {

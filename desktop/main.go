@@ -176,7 +176,7 @@ func main() {
 		if details == nil {
 			return
 		}
-		app.InstallDroppedFiles(strings.TrimSpace(details.Attributes["data-device-id"]), event.Context().DroppedFiles())
+		app.installDroppedFiles(strings.TrimSpace(details.Attributes["data-device-id"]), event.Context().DroppedFiles())
 	})
 	wailsApp.Menu.Set(createMenu(app))
 

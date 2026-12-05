@@ -211,19 +211,26 @@ type appInstallDropEvent struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// InstallDroppedFiles installs the first dropped package that matches the
-// device's format and reports progress to the frontend. The drop itself already
-// carries absolute paths, so the package is installed in place instead of being
-// copied through the upload endpoint.
-func (a *App) InstallDroppedFiles(deviceID string, files []string) {
+// installDroppedFiles installs the first dropped package that matches the
+// device's format and reports progress to the frontend. It stays unexported so
+// the Wails service does not register it as a binding: only a real file drop
+// may install a local path. The match check runs before "installing" is sent,
+// so dropping a non-package reports the error immediately. The drop itself
+// already carries absolute paths, so the package is installed in place instead
+// of being copied through the upload endpoint.
+func (a *App) installDroppedFiles(deviceID string, files []string) {
 	if deviceID == "" || len(files) == 0 {
 		return
 	}
-	a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusInstalling})
+	localPath, name, err := webserver.MatchAppPackage(deviceID, files)
+	if err != nil {
+		a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusError, Error: err.Error()})
+		return
+	}
+	a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, FileName: name, Status: appInstallStatusInstalling})
 	go func() {
-		name, err := webserver.InstallAppFromPaths(deviceID, files)
 		event := appInstallDropEvent{DeviceID: deviceID, FileName: name}
-		if err != nil {
+		if err := webserver.InstallAppPath(deviceID, localPath); err != nil {
 			event.Status = appInstallStatusError
 			event.Error = err.Error()
 		} else {

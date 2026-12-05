@@ -216,17 +216,17 @@ func appInstallHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// InstallAppFromPaths installs the first dropped local package that matches the
-// device's package extension. The desktop app uses it after a native file drop,
-// where the file already lives on this machine. It shares the upload handler's
-// install gate so a drop cannot race another install for the same device.
-func InstallAppFromPaths(deviceID string, localPaths []string) (string, error) {
+// MatchAppPackage returns the first dropped local package that matches the
+// device's package extension, validating that it is a non-empty regular file.
+// The desktop app calls it before reporting install progress, so dropping a
+// non-package never flashes "installing". It shares the upload handler's
+// extension and file checks.
+func MatchAppPackage(deviceID string, localPaths []string) (localPath, name string, err error) {
 	_, controller, err := appControllerLookup(deviceID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ext := controller.PackageExtension()
-	localPath := ""
 	for _, path := range localPaths {
 		if strings.EqualFold(filepath.Ext(path), ext) {
 			localPath = path
@@ -234,29 +234,36 @@ func InstallAppFromPaths(deviceID string, localPaths []string) (string, error) {
 		}
 	}
 	if localPath == "" {
-		return "", fmt.Errorf("drop a %s package", ext)
+		return "", "", fmt.Errorf("drop a %s package", ext)
 	}
-	name := filepath.Base(localPath)
 	info, err := os.Stat(localPath)
 	if err != nil {
-		return "", fmt.Errorf("read dropped package: %w", err)
+		return "", "", fmt.Errorf("read dropped package: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("dropped package is not a regular file")
+		return "", "", errors.New("dropped package is not a regular file")
 	}
 	if info.Size() == 0 {
-		return "", errors.New("dropped package is empty")
+		return "", "", errors.New("dropped package is empty")
+	}
+	return localPath, filepath.Base(localPath), nil
+}
+
+// InstallAppPath installs a package that MatchAppPackage already validated. It
+// shares the upload handler's install gate so a drop cannot race another
+// install for the same device.
+func InstallAppPath(deviceID, localPath string) error {
+	_, controller, err := appControllerLookup(deviceID)
+	if err != nil {
+		return err
 	}
 	release, err := appInstalls.acquire(deviceID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer release()
 
-	if err := controller.InstallApp(localPath); err != nil {
-		return "", err
-	}
-	return name, nil
+	return controller.InstallApp(localPath)
 }
 
 // receiveAppPackage streams the "file" part of a multipart upload into a

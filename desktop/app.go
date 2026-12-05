@@ -25,6 +25,9 @@ type App struct {
 	// It is only exposed through the Wails bridge, so web pages cannot mutate
 	// cluster settings through the CORS-enabled local API.
 	apiToken string
+	// onAppInstallDrop captures drop feedback in tests; production leaves it nil
+	// and events go through the Wails app.
+	onAppInstallDrop func(appInstallDropEvent)
 }
 
 // NewApp creates a new App application struct
@@ -196,41 +199,65 @@ func (a *App) OpenUpdateSettings() {
 
 const appInstallDroppedEvent = "app-install-dropped"
 
+// appInstallStatus is the drop outcome reported to the screen. The frontend
+// mirrors this list in APP_INSTALL_STATUS_LIST; keep both in sync.
+type appInstallStatus string
+
 const (
-	appInstallStatusInstalling = "installing"
-	appInstallStatusSuccess    = "success"
-	appInstallStatusError      = "error"
+	appInstallStatusInstalling appInstallStatus = "installing"
+	appInstallStatusSuccess    appInstallStatus = "success"
+	appInstallStatusError      appInstallStatus = "error"
 )
+
+// Valid reports whether s is one of the statuses the screen understands.
+func (s appInstallStatus) Valid() bool {
+	switch s {
+	case appInstallStatusInstalling, appInstallStatusSuccess, appInstallStatusError:
+		return true
+	}
+	return false
+}
 
 // appInstallDropEvent keeps the browser and desktop drop feedback on the same
 // shape: the screen listens for this event and shows the install result.
 type appInstallDropEvent struct {
-	DeviceID string `json:"deviceId"`
-	FileName string `json:"fileName,omitempty"`
-	Status   string `json:"status"`
-	Error    string `json:"error,omitempty"`
+	DeviceID string           `json:"deviceId"`
+	FileName string           `json:"fileName,omitempty"`
+	Status   appInstallStatus `json:"status"`
+	Error    string           `json:"error,omitempty"`
 }
+
+// Drop installs go through these seams so desktop tests can exercise the flow
+// without a device or the Wails runtime; production points them at the
+// webserver helpers.
+var (
+	matchDroppedAppPackage = webserver.MatchAppPackage
+	installDroppedAppPath  = webserver.InstallAppPath
+)
 
 // installDroppedFiles installs the first dropped package that matches the
 // device's format and reports progress to the frontend. It stays unexported so
 // the Wails service does not register it as a binding: only a real file drop
-// may install a local path. The match check runs before "installing" is sent,
-// so dropping a non-package reports the error immediately. The drop itself
+// may install a local path. The match check runs before any progress event and
+// the install gate is taken before "installing" is emitted, so a non-package or
+// a busy device reports the error without flashing a spinner. The drop itself
 // already carries absolute paths, so the package is installed in place instead
 // of being copied through the upload endpoint.
 func (a *App) installDroppedFiles(deviceID string, files []string) {
 	if deviceID == "" || len(files) == 0 {
 		return
 	}
-	localPath, name, err := webserver.MatchAppPackage(deviceID, files)
+	localPath, name, err := matchDroppedAppPackage(deviceID, files)
 	if err != nil {
 		a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusError, Error: err.Error()})
 		return
 	}
-	a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, FileName: name, Status: appInstallStatusInstalling})
 	go func() {
 		event := appInstallDropEvent{DeviceID: deviceID, FileName: name}
-		if err := webserver.InstallAppPath(deviceID, localPath); err != nil {
+		err := installDroppedAppPath(deviceID, localPath, func() {
+			a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, FileName: name, Status: appInstallStatusInstalling})
+		})
+		if err != nil {
 			event.Status = appInstallStatusError
 			event.Error = err.Error()
 		} else {
@@ -241,6 +268,10 @@ func (a *App) installDroppedFiles(deviceID string, files []string) {
 }
 
 func (a *App) emitAppInstallDrop(event appInstallDropEvent) {
+	if a.onAppInstallDrop != nil {
+		a.onAppInstallDrop(event)
+		return
+	}
 	if a.app == nil {
 		return
 	}

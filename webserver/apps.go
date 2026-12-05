@@ -251,8 +251,10 @@ func MatchAppPackage(deviceID string, localPaths []string) (localPath, name stri
 
 // InstallAppPath installs a package that MatchAppPackage already validated. It
 // shares the upload handler's install gate so a drop cannot race another
-// install for the same device.
-func InstallAppPath(deviceID, localPath string) error {
+// install for the same device. onStart, if set, runs after the gate is held and
+// right before the install, so callers only report progress for a slot they
+// actually own.
+func InstallAppPath(deviceID, localPath string, onStart func()) error {
 	_, controller, err := appControllerLookup(deviceID)
 	if err != nil {
 		return err
@@ -263,6 +265,9 @@ func InstallAppPath(deviceID, localPath string) error {
 	}
 	defer release()
 
+	if onStart != nil {
+		onStart()
+	}
 	return controller.InstallApp(localPath)
 }
 

@@ -394,8 +394,12 @@ func TestInstallAppPathInstallsValidatedPackage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("match: %v", err)
 	}
-	if err := InstallAppPath("test", path); err != nil {
+	started := 0
+	if err := InstallAppPath("test", path, func() { started++ }); err != nil {
 		t.Fatalf("install: %v", err)
+	}
+	if started != 1 {
+		t.Fatalf("onStart calls = %d, want 1", started)
 	}
 	if controller.installedPath != pkg {
 		t.Fatalf("installer got %q, want %q", controller.installedPath, pkg)
@@ -465,8 +469,12 @@ func TestInstallAppPathRejectsBusyDevice(t *testing.T) {
 	}
 	defer release()
 
-	if err := InstallAppPath("test", pkg); !errors.Is(err, errAppInstallBusy) {
+	started := 0
+	if err := InstallAppPath("test", pkg, func() { started++ }); !errors.Is(err, errAppInstallBusy) {
 		t.Fatalf("expected a busy device error, got %v", err)
+	}
+	if started != 0 {
+		t.Fatalf("onStart calls = %d, want 0 when the slot is busy", started)
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)

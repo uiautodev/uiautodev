@@ -9,7 +9,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { useElementSize } from "$lib/utils/size.svelte";
   import { getWindowSize, installDeviceApp } from "$lib/api/api";
-  import { appPackageExtension } from "$lib/api/schemas";
+  import { appPackageExtension, type AppInstallStatus } from "$lib/api/schemas";
   import { isWailsEnv } from "$lib/wails-env";
   import Separator from "$lib/components/ui/separator/separator.svelte";
   import { Spinner } from "$lib/components/ui/spinner";
@@ -179,7 +179,7 @@
   interface AppInstallDropEvent {
     deviceId?: string;
     fileName?: string;
-    status?: "installing" | "success" | "error";
+    status?: AppInstallStatus;
     error?: string;
   }
 
@@ -429,16 +429,32 @@
   }
 
   function handleDragEnter(e: DragEvent) {
-    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (!isFileDrag(e.dataTransfer)) return;
+    // A dropped file must never navigate the SPA away, even when this screen
+    // cannot install it (readonly, dump or demo). The Wails runtime already
+    // blocks that itself and needs the event to keep bubbling for native drops,
+    // so only the web build stops the browser default here.
+    if (!nativeDrop) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (!browserDrop) return;
     dropActive = true;
   }
 
   function handleDragOver(e: DragEvent) {
-    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (!isFileDrag(e.dataTransfer)) return;
+    if (!nativeDrop) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (!browserDrop) {
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = "none";
+      }
+      dropActive = false;
+      return;
+    }
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = "copy";
     }
@@ -446,7 +462,6 @@
   }
 
   function handleDragLeave(e: DragEvent) {
-    if (!browserDrop) return;
     const current = e.currentTarget as HTMLElement;
     const next = e.relatedTarget;
     if (next instanceof Node && current.contains(next)) return;
@@ -454,10 +469,13 @@
   }
 
   async function handleDrop(e: DragEvent) {
-    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (!isFileDrag(e.dataTransfer)) return;
+    if (!nativeDrop) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     dropActive = false;
+    if (!browserDrop) return;
     const files = Array.from(e.dataTransfer?.files ?? []);
     const file = files.find((candidate) => isPackageFile(candidate.name));
     if (!file) {

@@ -1,12 +1,15 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +142,10 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 		return writeAPI(c, http.StatusBadGateway, 502, "slave is offline", nil)
 	}
 	targetPath := strings.Replace(path, "/"+globalID, "/"+localID, 1)
+	// Task payloads from a slave carry slave-local device IDs. Rewrite them on
+	// the two proxied task responses so clients can keep using the global ID
+	// they used in the request path (and in /api/v1/tasks).
+	rewriteTaskIDs := isTaskResponse(c.Request().Method, path)
 
 	base, direct := m.slaveBaseURL(slaveID)
 	transport := m.proxyTransport(slaveID, kind, direct != nil, c.Request().Method, path)
@@ -186,6 +193,16 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 				resp.Header.Del("Set-Cookie")
 				resp.Header.Del("WWW-Authenticate")
 			}
+			if rewriteTaskIDs && resp.Body != nil {
+				body, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if err == nil {
+					body = rewriteTaskDeviceIDs(body, slaveID)
+				}
+				resp.Body = io.NopCloser(bytes.NewReader(body))
+				resp.ContentLength = int64(len(body))
+				resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -194,6 +211,48 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 	}
 	proxy.ServeHTTP(c.Response(), c.Request())
 	return nil
+}
+
+// isTaskResponse reports whether a proxied device request returns task
+// payloads whose device_id must be mapped into the master namespace.
+func isTaskResponse(method, path string) bool {
+	if method == http.MethodPost && strings.HasSuffix(path, "/apps") {
+		return true
+	}
+	return method == http.MethodGet && strings.HasSuffix(path, "/tasks")
+}
+
+// rewriteTaskDeviceIDs rewrites every device_id in a task response. The two
+// endpoints it is used for only carry Task or {tasks: []Task} payloads, so a
+// recursive walk is enough and keeps the rewrite independent of the envelope
+// shape.
+func rewriteTaskDeviceIDs(body []byte, slaveID string) []byte {
+	var payload any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return body
+	}
+	rewriteDeviceIDs(payload, slaveID)
+	rewritten, err := json.Marshal(payload)
+	if err != nil {
+		return body
+	}
+	return rewritten
+}
+
+func rewriteDeviceIDs(value any, slaveID string) {
+	switch node := value.(type) {
+	case map[string]any:
+		if id, ok := node["device_id"].(string); ok {
+			node["device_id"] = GlobalTaskDeviceID(slaveID, id)
+		}
+		for _, child := range node {
+			rewriteDeviceIDs(child, slaveID)
+		}
+	case []any:
+		for _, child := range node {
+			rewriteDeviceIDs(child, slaveID)
+		}
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status, code int, message string, data json.RawMessage) {

@@ -39,7 +39,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/devices/:device_id/actions/swipe` | Swipes between two points on the device. |
 | POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
 | GET | `/api/v1/devices/:device_id/apps` | Lists installed apps on the device. |
-| POST | `/api/v1/devices/:device_id/apps` | Uploads a device package and installs it. |
+| POST | `/api/v1/devices/:device_id/apps` | Uploads a device package and starts installing it. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
 | GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
@@ -56,6 +56,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/screens` | Lists the displays or screens available on the device. |
 | GET | `/api/v1/devices/:device_id/screenshot` | Captures a PNG screenshot of the device. |
 | POST | `/api/v1/devices/:device_id/shell` | Runs a shell command on the device. |
+| GET | `/api/v1/devices/:device_id/tasks` | Lists asynchronous tasks for one device. |
 | GET | `/api/v1/devices/:device_id/ui/tree` | Returns the UI hierarchy of the device. (deprecated) |
 | GET | `/api/v1/devices/:device_id/uitree` | Returns the UI hierarchy of the device. |
 | GET | `/api/v1/devices/:device_id/window/size` | Returns the device screen size. |
@@ -83,6 +84,8 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/plugins/auth/setup` | Sets the first plugin-management password and issues a session token. |
 | GET | `/api/v1/presence` | Returns the occupancy snapshot visible to the caller. |
 | PUT | `/api/v1/presence` | Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired. |
+| GET | `/api/v1/tasks` | Lists asynchronous tasks across all devices. |
+| GET | `/api/v1/tasks/:task_id` | Returns one asynchronous task. |
 | GET | `/api/v1/tokens` | Lists API tokens without their secrets. |
 | POST | `/api/v1/tokens` | Creates an API token; the server generates its value. |
 | DELETE | `/api/v1/tokens/:id` | Deletes an API token by id. |
@@ -281,13 +284,14 @@ Parameters:
 
 #### `POST /api/v1/devices/:device_id/apps`
 
-Uploads a device package and installs it.
+Uploads a device package and starts installing it.
 
 Parameters:
 - `device_id` (path): string
 
 - Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
-- Response: APIResponse<{file_name: string, installed: boolean}>
+- Response: 202 with APIResponse<Task>
+- Notes: When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
 #### `POST /api/v1/devices/:device_id/apps/:app_id/start`
 
@@ -452,6 +456,17 @@ Parameters:
 
 - Request: JSON device.ShellRequest
 - Response: APIResponse{data: {output: string}}
+
+#### `GET /api/v1/devices/:device_id/tasks`
+
+Lists asynchronous tasks for one device.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse{data: {tasks: []Task}}
+- Notes: When the master proxies this route to a slave, each task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`).
 
 #### `GET /api/v1/devices/:device_id/ui/tree`
 
@@ -703,6 +718,26 @@ Acquires or renews presence for several devices in one call. Unknown devices rej
 
 - Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 - Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+
+### `tasks`
+
+#### `GET /api/v1/tasks`
+
+Lists asynchronous tasks across all devices.
+
+- Request: none
+- Response: APIResponse{data: {tasks: []Task}}
+- Notes: Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-<slave>-<local>`), the same ID used to reach the device.
+
+#### `GET /api/v1/tasks/:task_id`
+
+Returns one asynchronous task.
+
+Parameters:
+- `task_id` (path): string
+
+- Request: none
+- Response: APIResponse<Task>
 
 ### `tokens`
 
@@ -1469,6 +1504,86 @@ TapRequest is the request body for the tap action.
 | `screenWidth` | number | no |  |
 | `x` | number | yes |  |
 | `y` | number | yes |  |
+
+### `Task`
+
+Task is one asynchronous operation tracked by the server.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `created_at` | string | yes |  |
+| `device_id` | string | yes |  |
+| `error` | string | no |  |
+| `finished_at` | string | no |  |
+| `id` | string | yes |  |
+| `input` | [TaskInput](#taskinput) | yes |  |
+| `progress` | [TaskProgress](#taskprogress) | yes |  |
+| `started_at` | string | no |  |
+| `status` | [TaskStatus](#taskstatus) | yes |  |
+| `type` | [TaskType](#tasktype) | yes |  |
+
+### `TaskInput`
+
+TaskInput holds the type-specific input that describes a task.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file_name` | string | no |  |
+
+### `TaskProgress`
+
+TaskProgress is the live progress of a running task. Percent reaches 100 before the task necessarily finishes; Stage finalizing means the bytes arrived and the device is still committing the install.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `percent` | integer | yes |  |
+| `stage` | [TaskStage](#taskstage) | no |  |
+
+### `TaskStage`
+
+TaskStage refines a running task with the phase its implementation reached.
+
+```json
+{
+  "description": "TaskStage refines a running task with the phase its implementation reached.",
+  "enum": [
+    "installing",
+    "finalizing"
+  ],
+  "type": "string"
+}
+```
+
+### `TaskStatus`
+
+TaskStatus is the lifecycle state of a task.
+
+```json
+{
+  "description": "TaskStatus is the lifecycle state of a task.",
+  "enum": [
+    "queued",
+    "running",
+    "succeeded",
+    "failed"
+  ],
+  "type": "string"
+}
+```
+
+### `TaskType`
+
+TaskType names the work an asynchronous task performs.
+
+```json
+{
+  "description": "TaskType names the work an asynchronous task performs.",
+  "enum": [
+    "app-install"
+  ],
+  "type": "string"
+}
+```
 
 ### `TerminalMessage`
 

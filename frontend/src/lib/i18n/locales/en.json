@@ -436,8 +436,13 @@
       "chooseFile": "Choose package",
       "install": "Install",
       "installing": "Installing...",
+      "queued": "Queued…",
+      "uploading": "Uploading {percent}%",
+      "installingProgress": "Installing {percent}%",
+      "finalizing": "Finishing installation…",
       "invalidFile": "Choose a {ext} package",
       "success": "Installed {name}",
+      "untracked": "The install task is no longer tracked; refresh to check the result",
       "failed": "Install failed: {error}"
     },
     "screenControls": {
@@ -502,8 +507,11 @@
       "hint": "Drop a {ext} package here to install",
       "invalid": "Drop a {ext} package",
       "installing": "Installing {name}...",
-      "installingUnknown": "Installing...",
+      "queued": "Queued…",
+      "installingProgress": "Installing {percent}%",
+      "finalizing": "Finishing installation…",
       "success": "Installed {name}",
+      "untracked": "The install task is no longer tracked; refresh to check the result",
       "failed": "Install failed: {error}"
     },
     "encoderDialog": {

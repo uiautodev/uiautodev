@@ -1157,6 +1157,103 @@
         ],
         "type": "object"
       },
+      "Task": {
+        "description": "Task is one asynchronous operation tracked by the server.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/components/schemas/TaskInput"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/TaskProgress"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TaskType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "device_id",
+          "status",
+          "progress",
+          "input",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TaskInput": {
+        "description": "TaskInput holds the type-specific input that describes a task.",
+        "properties": {
+          "file_name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TaskProgress": {
+        "description": "TaskProgress is the live progress of a running task. Percent reaches 100 before the task necessarily finishes; Stage finalizing means the bytes arrived and the device is still committing the install.",
+        "properties": {
+          "percent": {
+            "type": "integer"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/TaskStage"
+          }
+        },
+        "required": [
+          "percent"
+        ],
+        "type": "object"
+      },
+      "TaskStage": {
+        "description": "TaskStage refines a running task with the phase its implementation reached.",
+        "enum": [
+          "installing",
+          "finalizing"
+        ],
+        "type": "string"
+      },
+      "TaskStatus": {
+        "description": "TaskStatus is the lifecycle state of a task.",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "TaskType": {
+        "description": "TaskType names the work an asynchronous task performs.",
+        "enum": [
+          "app-install"
+        ],
+        "type": "string"
+      },
       "TerminalMessage": {
         "description": "TerminalMessage is the JSON envelope of a terminal control frame.",
         "properties": {
@@ -3100,6 +3197,7 @@
         ]
       },
       "post": {
+        "description": "When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), matching the ID used in the request path.",
         "operationId": "postApiV1DevicesDeviceIdApps",
         "parameters": [
           {
@@ -3132,46 +3230,19 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
+                "description": "202 with APIResponse\u003cTask\u003e",
                 "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "properties": {
-                        "file_name": {
-                          "type": "string"
-                        },
-                        "installed": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "file_name",
-                        "installed"
-                      ],
-                      "type": "object"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
+                  "description": "202 with APIResponse\u003cTask\u003e"
                 }
               }
             },
-            "description": "OK"
+            "description": "Accepted"
           }
         },
-        "summary": "Uploads a device package and installs it.",
+        "summary": "Uploads a device package and starts installing it.",
         "tags": [
           "devices"
         ]
@@ -4492,6 +4563,65 @@
           }
         },
         "summary": "Runs a shell command on the device.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/tasks": {
+      "get": {
+        "description": "When the master proxies this route to a slave, each task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`).",
+        "operationId": "getApiV1DevicesDeviceIdTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "tasks": {
+                          "items": {
+                            "$ref": "#/components/schemas/Task"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "tasks"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Lists asynchronous tasks for one device.",
         "tags": [
           "devices"
         ]
@@ -6946,6 +7076,102 @@
         ]
       }
     },
+    "/api/v1/tasks": {
+      "get": {
+        "description": "Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), the same ID used to reach the device.",
+        "operationId": "getApiV1Tasks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "tasks": {
+                          "items": {
+                            "$ref": "#/components/schemas/Task"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "tasks"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Lists asynchronous tasks across all devices.",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}": {
+      "get": {
+        "operationId": "getApiV1TasksTaskId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Task"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Returns one asynchronous task.",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
     "/api/v1/tokens": {
       "get": {
         "operationId": "getApiV1Tokens",
@@ -7974,6 +8200,9 @@
     },
     {
       "name": "stream"
+    },
+    {
+      "name": "tasks"
     },
     {
       "name": "tokens"

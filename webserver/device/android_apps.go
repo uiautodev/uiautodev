@@ -151,8 +151,8 @@ func (d *AndroidDevice) StopApp(appID string) error {
 
 // installAndroidPackage is a variable so tests can observe the package path
 // without a device.
-var installAndroidPackage = func(device *adb.Device, apkPath string) (bool, error) {
-	return device.Install(apkPath)
+var installAndroidPackage = func(device *adb.Device, apkPath string, onProgress adb.InstallProgressFunc) (bool, error) {
+	return device.InstallWithProgress(apkPath, onProgress)
 }
 
 // androidInstallTimeout bounds one APK install. adbkit's Device.Install only
@@ -164,6 +164,23 @@ var androidInstallTimeout = appInstallTimeout
 // InstallApp installs an APK. adbkit streams the package with abb_exec when the
 // device supports it and falls back to push plus `pm install` otherwise.
 func (d *AndroidDevice) InstallApp(localPath string) error {
+	return d.installApp(localPath, nil)
+}
+
+// InstallAppWithProgress installs an APK and reports how many package bytes
+// have been streamed to the device. Bytes reaching the total does not mean the
+// package manager finished; the install result is the returned error.
+func (d *AndroidDevice) InstallAppWithProgress(localPath string, onProgress func(sent, total int64)) error {
+	var progress adb.InstallProgressFunc
+	if onProgress != nil {
+		progress = func(p adb.InstallProgress) {
+			onProgress(p.Sent, p.Total)
+		}
+	}
+	return d.installApp(localPath, progress)
+}
+
+func (d *AndroidDevice) installApp(localPath string, onProgress adb.InstallProgressFunc) error {
 	if err := validatePackageExtension(localPath, AndroidPackageExtension); err != nil {
 		return err
 	}
@@ -177,7 +194,7 @@ func (d *AndroidDevice) InstallApp(localPath string) error {
 	install := installAndroidPackage
 	done := make(chan installResult, 1)
 	go func() {
-		installed, err := install(d.getAdbkitDevice(), localPath)
+		installed, err := install(d.getAdbkitDevice(), localPath, onProgress)
 		done <- installResult{installed: installed, err: err}
 	}()
 

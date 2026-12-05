@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
 
@@ -30,14 +30,18 @@ var appPackageRequestSlack int64 = 1 << 20
 // shrink it.
 var maxAppPackageFormFieldBytes int64 = 1 << 20
 
-// maxAppPackageInstalls bounds how many uploads install at the same time, so a
-// few clients cannot fill the temporary disk. It is a variable so tests can
-// shrink it.
-var maxAppPackageInstalls = 2
+// maxPendingTasks bounds queued plus running tasks so a burst of uploads cannot
+// fill the temporary disk. It is a variable so tests can shrink it.
+var maxPendingTasks = 100
 
 // appPackageTempDir overrides os.TempDir for uploaded packages. Tests point it
 // at t.TempDir to assert that temporary files are cleaned up.
 var appPackageTempDir = ""
+
+// staleAppPackageAge is how old an upload must be before startup cleanup treats
+// it as orphaned by a previous process. It is a variable so tests can shorten
+// it.
+var staleAppPackageAge = time.Hour
 
 // appControllerLookup resolves the app controller for a device. It is a
 // variable so tests can exercise the upload handler without a real device.
@@ -45,46 +49,8 @@ var appControllerLookup = device.GetAppController
 
 var (
 	errAppPackageTooLarge = errors.New("app package is too large")
-	errAppInstallBusy     = errors.New("an app install is already running for this device")
-	errAppInstallLimited  = errors.New("too many app installs are running; retry later")
+	errTooManyPending     = errors.New("too many pending tasks; retry later")
 )
-
-// appInstallGate caps concurrent installs globally and to one per device. The
-// per-device cap also keeps adbkit's push fallback from two uploads racing on
-// the same /data/local/tmp/install.apk path.
-type appInstallGate struct {
-	mu      sync.Mutex
-	total   int
-	devices map[string]struct{}
-}
-
-func newAppInstallGate() *appInstallGate {
-	return &appInstallGate{devices: make(map[string]struct{})}
-}
-
-// acquire reserves an install slot without waiting; after an upload is open,
-// queueing it behind another install would only hold the request body and the
-// connection. The returned function releases the slot.
-func (g *appInstallGate) acquire(deviceID string) (func(), error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if _, ok := g.devices[deviceID]; ok {
-		return nil, errAppInstallBusy
-	}
-	if g.total >= maxAppPackageInstalls {
-		return nil, errAppInstallLimited
-	}
-	g.total++
-	g.devices[deviceID] = struct{}{}
-	return func() {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		g.total--
-		delete(g.devices, deviceID)
-	}, nil
-}
-
-var appInstalls = newAppInstallGate()
 
 // Lists installed apps on the device.
 //
@@ -178,10 +144,14 @@ func appStopHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Uploads a device package and installs it.
+// Uploads a device package and starts installing it.
 //
 // Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
-// Response: APIResponse<{file_name: string, installed: boolean}>
+// Response: 202 with APIResponse<Task>
+//
+// When the master proxies this route to a slave, the returned task's
+// `device_id` is rewritten to the master's global namespace
+// (`r-<slave>-<local>`), matching the ID used in the request path.
 func appInstallHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	_, controller, err := appControllerLookup(deviceID)
@@ -193,26 +163,43 @@ func appInstallHandler(c echo.Context) error {
 	if length := c.Request().ContentLength; length > maxAppPackageBytes+appPackageRequestSlack {
 		return writeAppError(c, errAppPackageTooLarge)
 	}
-	release, err := appInstalls.acquire(deviceID)
-	if err != nil {
-		return writeAppError(c, err)
+	// Reserve the pending slot before reading the body. Checking the count
+	// before an upload and enqueueing only after it lands lets any number of
+	// concurrent uploads pass the check and fill the temporary disk.
+	if !appTasks.reservePending(maxPendingTasks) {
+		return writeAppError(c, errTooManyPending)
 	}
-	defer release()
+	reserved := true
+	defer func() {
+		if reserved {
+			appTasks.releasePending()
+		}
+	}()
 
 	ext := controller.PackageExtension()
 	localPath, name, err := receiveAppPackage(c, ext)
 	if err != nil {
 		return writeAppError(c, err)
 	}
-	defer os.Remove(localPath)
 
-	if err := controller.InstallApp(localPath); err != nil {
+	task, err := appTasks.enqueue(taskRequest{
+		DeviceID:  deviceID,
+		Type:      TaskTypeAppInstall,
+		FileName:  name,
+		LocalPath: localPath,
+		Temporary: true,
+		Reserved:  true,
+	})
+	if err != nil {
+		os.Remove(localPath)
 		return writeAppError(c, err)
 	}
-	return c.JSONPretty(http.StatusOK, APIResponse{
+	reserved = false
+	c.Response().Header().Set("Location", "/api/v1/tasks/"+task.ID)
+	return c.JSONPretty(http.StatusAccepted, APIResponse{
 		Code:    0,
-		Message: "ok",
-		Data:    map[string]any{"file_name": name, "installed": true},
+		Message: "accepted",
+		Data:    task,
 	}, "  ")
 }
 
@@ -249,26 +236,36 @@ func MatchAppPackage(deviceID string, localPaths []string) (localPath, name stri
 	return localPath, filepath.Base(localPath), nil
 }
 
-// InstallAppPath installs a package that MatchAppPackage already validated. It
-// shares the upload handler's install gate so a drop cannot race another
-// install for the same device. onStart, if set, runs after the gate is held and
-// right before the install, so callers only report progress for a slot they
-// actually own.
+// InstallAppPath installs a package that MatchAppPackage already validated,
+// waiting for the queued task to finish. onStart, if set, runs when the device
+// starts the install, so callers only report progress once it runs.
 func InstallAppPath(deviceID, localPath string, onStart func()) error {
-	_, controller, err := appControllerLookup(deviceID)
-	if err != nil {
-		return err
-	}
-	release, err := appInstalls.acquire(deviceID)
-	if err != nil {
-		return err
-	}
-	defer release()
+	return InstallAppPathWithProgress(deviceID, localPath, onStart, nil)
+}
 
-	if onStart != nil {
-		onStart()
+// InstallAppPathWithProgress is InstallAppPath plus byte progress for callers
+// that install a local path directly, such as the desktop file drop.
+func InstallAppPathWithProgress(deviceID, localPath string, onStart func(), onProgress func(sent, total int64)) error {
+	task, err := appTasks.enqueue(taskRequest{
+		DeviceID:   deviceID,
+		Type:       TaskTypeAppInstall,
+		FileName:   filepath.Base(localPath),
+		LocalPath:  localPath,
+		Temporary:  false,
+		OnStart:    onStart,
+		OnProgress: onProgress,
+	})
+	if err != nil {
+		return err
 	}
-	return controller.InstallApp(localPath)
+	final, ok := appTasks.wait(task.ID)
+	if !ok {
+		return errors.New("install task disappeared")
+	}
+	if final.Status == TaskStatusFailed {
+		return errors.New(final.Error)
+	}
+	return nil
 }
 
 // receiveAppPackage streams the "file" part of a multipart upload into a
@@ -314,6 +311,29 @@ func receiveAppPackage(c echo.Context, ext string) (string, string, error) {
 	}
 }
 
+// cleanupStaleAppPackages removes packages left in the temp directory by a
+// previous process. Tasks only live in memory, so a restart cannot install a
+// queued package; without this they would accumulate forever. Recent files are
+// left alone so an overlapping server cannot lose an upload in flight.
+func cleanupStaleAppPackages() {
+	dir := appPackageTempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "uiautodev-app-*"))
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-staleAppPackageAge)
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+			continue
+		}
+		os.Remove(path)
+	}
+}
+
 // saveAppPackage writes the upload to a temporary file with the platform
 // extension, so the installer can validate a path it fully controls.
 func saveAppPackage(src io.Reader, ext string) (string, error) {
@@ -348,9 +368,7 @@ func writeAppError(c echo.Context, err error) error {
 		status = http.StatusNotImplemented
 	case errors.Is(err, errAppPackageTooLarge):
 		status = http.StatusRequestEntityTooLarge
-	case errors.Is(err, errAppInstallBusy):
-		status = http.StatusConflict
-	case errors.Is(err, errAppInstallLimited):
+	case errors.Is(err, errTooManyPending):
 		status = http.StatusTooManyRequests
 	}
 	return c.JSONPretty(status, APIResponse{Code: status, Message: err.Error()}, "  ")

@@ -199,32 +199,27 @@ func (a *App) OpenUpdateSettings() {
 
 const appInstallDroppedEvent = "app-install-dropped"
 
-// appInstallStatus is the drop outcome reported to the screen. The frontend
-// mirrors this list in APP_INSTALL_STATUS_LIST; keep both in sync.
-type appInstallStatus string
+// appInstallStatus mirrors the webserver task status. The frontend keeps the
+// same list in TASK_STATUS_LIST; keep both in sync.
+type appInstallStatus = webserver.TaskStatus
 
 const (
-	appInstallStatusInstalling appInstallStatus = "installing"
-	appInstallStatusSuccess    appInstallStatus = "success"
-	appInstallStatusError      appInstallStatus = "error"
+	appInstallStatusQueued    = webserver.TaskStatusQueued
+	appInstallStatusRunning   = webserver.TaskStatusRunning
+	appInstallStatusSucceeded = webserver.TaskStatusSucceeded
+	appInstallStatusFailed    = webserver.TaskStatusFailed
 )
 
-// Valid reports whether s is one of the statuses the screen understands.
-func (s appInstallStatus) Valid() bool {
-	switch s {
-	case appInstallStatusInstalling, appInstallStatusSuccess, appInstallStatusError:
-		return true
-	}
-	return false
-}
-
 // appInstallDropEvent keeps the browser and desktop drop feedback on the same
-// shape: the screen listens for this event and shows the install result.
+// shape: the screen listens for this event and shows the install progress and
+// result.
 type appInstallDropEvent struct {
-	DeviceID string           `json:"deviceId"`
-	FileName string           `json:"fileName,omitempty"`
-	Status   appInstallStatus `json:"status"`
-	Error    string           `json:"error,omitempty"`
+	DeviceID string              `json:"deviceId"`
+	FileName string              `json:"fileName,omitempty"`
+	Status   appInstallStatus    `json:"status"`
+	Stage    webserver.TaskStage `json:"stage,omitempty"`
+	Percent  int                 `json:"percent"`
+	Error    string              `json:"error,omitempty"`
 }
 
 // Drop installs go through these seams so desktop tests can exercise the flow
@@ -232,36 +227,61 @@ type appInstallDropEvent struct {
 // webserver helpers.
 var (
 	matchDroppedAppPackage = webserver.MatchAppPackage
-	installDroppedAppPath  = webserver.InstallAppPath
+	installDroppedAppPath  = webserver.InstallAppPathWithProgress
 )
 
 // installDroppedFiles installs the first dropped package that matches the
 // device's format and reports progress to the frontend. It stays unexported so
 // the Wails service does not register it as a binding: only a real file drop
-// may install a local path. The match check runs before any progress event and
-// the install gate is taken before "installing" is emitted, so a non-package or
-// a busy device reports the error without flashing a spinner. The drop itself
-// already carries absolute paths, so the package is installed in place instead
-// of being copied through the upload endpoint.
+// may install a local path. The match check runs before any progress event, so
+// a non-package reports the error without flashing a spinner. The drop already
+// carries absolute paths, so the package is installed in place instead of being
+// copied through the upload endpoint. Like an HTTP install, it queues behind
+// any task already running on the device.
 func (a *App) installDroppedFiles(deviceID string, files []string) {
 	if deviceID == "" || len(files) == 0 {
 		return
 	}
 	localPath, name, err := matchDroppedAppPackage(deviceID, files)
 	if err != nil {
-		a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusError, Error: err.Error()})
+		a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusFailed, Error: err.Error()})
 		return
 	}
 	go func() {
-		event := appInstallDropEvent{DeviceID: deviceID, FileName: name}
+		event := appInstallDropEvent{DeviceID: deviceID, FileName: name, Status: appInstallStatusQueued}
+		a.emitAppInstallDrop(event)
 		err := installDroppedAppPath(deviceID, localPath, func() {
-			a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, FileName: name, Status: appInstallStatusInstalling})
+			event.Status = appInstallStatusRunning
+			event.Stage = webserver.TaskStageInstalling
+			a.emitAppInstallDrop(event)
+		}, func(sent, total int64) {
+			if total <= 0 {
+				return
+			}
+			percent := int(sent * 100 / total)
+			if percent > 100 {
+				percent = 100
+			}
+			stage := webserver.TaskStageInstalling
+			if sent >= total {
+				// The bytes are on the device; the package manager still has to
+				// verify and commit, and it exposes no percentage for that.
+				stage = webserver.TaskStageFinalizing
+			}
+			if event.Status == appInstallStatusRunning && event.Stage == stage && event.Percent == percent {
+				return
+			}
+			event.Status = appInstallStatusRunning
+			event.Stage = stage
+			event.Percent = percent
+			a.emitAppInstallDrop(event)
 		})
 		if err != nil {
-			event.Status = appInstallStatusError
+			event.Status = appInstallStatusFailed
 			event.Error = err.Error()
 		} else {
-			event.Status = appInstallStatusSuccess
+			event.Status = appInstallStatusSucceeded
+			event.Percent = 100
 		}
 		a.emitAppInstallDrop(event)
 	}()

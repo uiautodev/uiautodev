@@ -140,7 +140,7 @@ func TestAndroidInstallApp(t *testing.T) {
 	t.Cleanup(func() { installAndroidPackage = original })
 
 	var got string
-	installAndroidPackage = func(_ *adb.Device, apkPath string) (bool, error) {
+	installAndroidPackage = func(_ *adb.Device, apkPath string, _ adb.InstallProgressFunc) (bool, error) {
 		got = apkPath
 		return true, nil
 	}
@@ -157,6 +157,36 @@ func TestAndroidInstallApp(t *testing.T) {
 	}
 }
 
+func TestAndroidInstallAppWithProgress(t *testing.T) {
+	original := installAndroidPackage
+	t.Cleanup(func() { installAndroidPackage = original })
+
+	installAndroidPackage = func(_ *adb.Device, _ string, onProgress adb.InstallProgressFunc) (bool, error) {
+		if onProgress != nil {
+			onProgress(adb.InstallProgress{Sent: 2, Total: 8})
+			onProgress(adb.InstallProgress{Sent: 8, Total: 8})
+		}
+		return true, nil
+	}
+
+	d := &AndroidDevice{serial: "test"}
+	var updates [][2]int64
+	if err := d.InstallAppWithProgress("/tmp/game.apk", func(sent, total int64) {
+		updates = append(updates, [2]int64{sent, total})
+	}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	want := [][2]int64{{2, 8}, {8, 8}}
+	if len(updates) != len(want) {
+		t.Fatalf("progress updates = %v, want %v", updates, want)
+	}
+	for i := range want {
+		if updates[i] != want[i] {
+			t.Fatalf("progress updates = %v, want %v", updates, want)
+		}
+	}
+}
+
 func TestAndroidInstallAppRejectsOtherPackages(t *testing.T) {
 	d := &AndroidDevice{serial: "test"}
 	if err := d.InstallApp("/tmp/game.hap"); err == nil {
@@ -167,7 +197,7 @@ func TestAndroidInstallAppRejectsOtherPackages(t *testing.T) {
 func TestAndroidInstallAppReportsRejectedPackage(t *testing.T) {
 	original := installAndroidPackage
 	t.Cleanup(func() { installAndroidPackage = original })
-	installAndroidPackage = func(_ *adb.Device, _ string) (bool, error) {
+	installAndroidPackage = func(_ *adb.Device, _ string, _ adb.InstallProgressFunc) (bool, error) {
 		return false, nil
 	}
 
@@ -187,7 +217,7 @@ func TestAndroidInstallAppTimesOut(t *testing.T) {
 
 	release := make(chan struct{})
 	defer close(release)
-	installAndroidPackage = func(_ *adb.Device, _ string) (bool, error) {
+	installAndroidPackage = func(_ *adb.Device, _ string, _ adb.InstallProgressFunc) (bool, error) {
 		<-release
 		return true, nil
 	}

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/uiautodev/uiautodev/webserver"
 )
 
 // dropEventRecorder captures the events installDroppedFiles emits so the test
@@ -42,7 +44,7 @@ func (r *dropEventRecorder) waitForTerminal(t *testing.T) []appInstallDropEvent 
 	for {
 		select {
 		case event := <-r.ch:
-			if event.Status == appInstallStatusSuccess || event.Status == appInstallStatusError {
+			if event.Status == appInstallStatusSucceeded || event.Status == appInstallStatusFailed {
 				return r.snapshot()
 			}
 		case <-timer.C:
@@ -57,7 +59,7 @@ func (r *dropEventRecorder) waitForTerminal(t *testing.T) []appInstallDropEvent 
 func stubDropSeams(
 	t *testing.T,
 	match func(deviceID string, localPaths []string) (localPath, name string, err error),
-	install func(deviceID, localPath string, onStart func()) error,
+	install func(deviceID, localPath string, onStart func(), onProgress func(sent, total int64)) error,
 ) {
 	t.Helper()
 	previousMatch := matchDroppedAppPackage
@@ -70,11 +72,56 @@ func stubDropSeams(
 	installDroppedAppPath = install
 }
 
+func TestInstallDroppedFilesReportsProgress(t *testing.T) {
+	recorder := newDropEventRecorder()
+	stubDropSeams(t,
+		func(string, []string) (string, string, error) {
+			return "/tmp/game.apk", "game.apk", nil
+		},
+		func(_ string, _ string, onStart func(), onProgress func(int64, int64)) error {
+			onStart()
+			onProgress(0, 100)
+			onProgress(50, 100)
+			onProgress(100, 100)
+			return nil
+		},
+	)
+	app := &App{onAppInstallDrop: recorder.record}
+
+	app.installDroppedFiles("device", []string{"/tmp/game.apk"})
+	events := recorder.waitForTerminal(t)
+
+	type wantEvent struct {
+		status  appInstallStatus
+		stage   webserver.TaskStage
+		percent int
+	}
+	want := []wantEvent{
+		{status: appInstallStatusQueued, percent: 0},
+		{status: appInstallStatusRunning, stage: webserver.TaskStageInstalling, percent: 0},
+		{status: appInstallStatusRunning, stage: webserver.TaskStageInstalling, percent: 50},
+		{status: appInstallStatusRunning, stage: webserver.TaskStageFinalizing, percent: 100},
+		{status: appInstallStatusSucceeded, stage: webserver.TaskStageFinalizing, percent: 100},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("events = %#v, want %d", events, len(want))
+	}
+	for i, expected := range want {
+		got := events[i]
+		if got.Status != expected.status || got.Stage != expected.stage || got.Percent != expected.percent {
+			t.Fatalf("event %d = {%q %q %d}, want {%q %q %d}",
+				i, got.Status, got.Stage, got.Percent,
+				expected.status, expected.stage, expected.percent)
+		}
+	}
+}
+
 func TestAppInstallStatusValid(t *testing.T) {
 	for _, status := range []appInstallStatus{
-		appInstallStatusInstalling,
-		appInstallStatusSuccess,
-		appInstallStatusError,
+		appInstallStatusQueued,
+		appInstallStatusRunning,
+		appInstallStatusSucceeded,
+		appInstallStatusFailed,
 	} {
 		if !status.Valid() {
 			t.Fatalf("%q should be valid", status)
@@ -115,7 +162,7 @@ func TestInstallDroppedFilesReportsMatchError(t *testing.T) {
 		func(string, []string) (string, string, error) {
 			return "", "", errors.New("drop a .apk package")
 		},
-		func(string, string, func()) error {
+		func(string, string, func(), func(int64, int64)) error {
 			installCalled = true
 			return nil
 		},
@@ -131,8 +178,8 @@ func TestInstallDroppedFilesReportsMatchError(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %#v, want one error", events)
 	}
-	if events[0].Status != appInstallStatusError {
-		t.Fatalf("status = %q, want %q", events[0].Status, appInstallStatusError)
+	if events[0].Status != appInstallStatusFailed {
+		t.Fatalf("status = %q, want %q", events[0].Status, appInstallStatusFailed)
 	}
 	if !strings.Contains(events[0].Error, "apk") {
 		t.Fatalf("error = %q, want the match error", events[0].Error)
@@ -152,21 +199,21 @@ func TestInstallDroppedFilesReportsInstallResult(t *testing.T) {
 		{
 			name:       "success",
 			start:      true,
-			wantStatus: []appInstallStatus{appInstallStatusInstalling, appInstallStatusSuccess},
+			wantStatus: []appInstallStatus{appInstallStatusQueued, appInstallStatusRunning, appInstallStatusSucceeded},
 		},
 		{
 			name:        "install error",
 			installErr:  errors.New("device gone"),
 			start:       true,
-			wantStatus:  []appInstallStatus{appInstallStatusInstalling, appInstallStatusError},
+			wantStatus:  []appInstallStatus{appInstallStatusQueued, appInstallStatusRunning, appInstallStatusFailed},
 			wantErrText: "device gone",
 		},
 		{
-			// A busy device never takes the slot, so no spinner may appear.
-			name:        "busy device",
+			// A failed task never starts, so it reports queued then failed.
+			name:        "installation failed before start",
 			installErr:  errors.New("an app install is already running for this device"),
 			start:       false,
-			wantStatus:  []appInstallStatus{appInstallStatusError},
+			wantStatus:  []appInstallStatus{appInstallStatusQueued, appInstallStatusFailed},
 			wantErrText: "already running",
 		},
 	}
@@ -181,7 +228,7 @@ func TestInstallDroppedFilesReportsInstallResult(t *testing.T) {
 					}
 					return localPaths[0], "game.apk", nil
 				},
-				func(deviceID, localPath string, onStart func()) error {
+				func(deviceID, localPath string, onStart func(), _ func(int64, int64)) error {
 					if deviceID != "device" || localPath != "/tmp/game.apk" {
 						t.Fatalf("unexpected install input %q %q", deviceID, localPath)
 					}

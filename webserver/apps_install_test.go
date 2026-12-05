@@ -407,14 +407,43 @@ func TestInstallAppFromPathsRejectsEmptyAndDirectoryPackages(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		t.Fatalf("write empty package: %v", err)
 	}
+	folder := filepath.Join(dir, "folder.apk")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatalf("create package directory: %v", err)
+	}
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
 
 	if _, err := InstallAppFromPaths("test", []string{empty}); err == nil {
 		t.Fatal("expected an empty package error")
 	}
-	if _, err := InstallAppFromPaths("test", []string{dir + "/folder.apk"}); err == nil {
-		t.Fatal("expected a missing package error")
+	if _, err := InstallAppFromPaths("test", []string{folder}); err == nil {
+		t.Fatal("expected a directory package error")
+	} else if !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("directory package should hit the regular-file check: %q", err)
+	}
+	if controller.installedPath != "" {
+		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestInstallAppFromPathsRejectsBusyDevice(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "game.apk")
+	if err := os.WriteFile(pkg, []byte("apk-bytes"), 0o644); err != nil {
+		t.Fatalf("write package: %v", err)
+	}
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	release, err := appInstalls.acquire("test")
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer release()
+
+	if _, err := InstallAppFromPaths("test", []string{pkg}); !errors.Is(err, errAppInstallBusy) {
+		t.Fatalf("expected a busy device error, got %v", err)
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)

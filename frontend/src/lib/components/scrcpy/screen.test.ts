@@ -49,9 +49,16 @@ test("screen exposes a package drop target for controllable devices", async () =
   expect(source).toContain("ondrop={handleDrop}");
   expect(source).toContain("await installDeviceApp(deviceId, file)");
   expect(source).toContain("isPackageFile(candidate.name)");
+  // Text, link and image drags carry no files; they must not show the overlay
+  // or report an invalid package.
+  expect(source).toContain('dataTransfer.types).includes("Files")');
   // The desktop handles the drop natively; HTML5 drop must not install twice.
   expect(source).toContain("!nativeDrop");
   expect(source).toContain('Events.On("app-install-dropped"');
+  // A result event must still clear an installing spinner after the screen
+  // becomes read-only or enters dump mode.
+  expect(source).toContain('if (data.status === "installing")');
+  expect(source).toContain("if (!canInstallDropped) return;");
 });
 
 test("platform screens pass their package format to the drop target", async () => {

@@ -194,8 +194,12 @@
       unsubscribes.push(
         Events.On("app-install-dropped", (event) => {
           const data = event.data as AppInstallDropEvent | undefined;
-          if (!data || data.deviceId !== deviceId || !canInstallDropped) return;
+          if (!data || data.deviceId !== deviceId) return;
           if (data.status === "installing") {
+            // A drop that started before the screen switched to dump/readonly
+            // must not pop up a spinner now; the final success/error below is
+            // still delivered so an earlier spinner can be cleared.
+            if (!canInstallDropped) return;
             setInstallNotice("info", $t("screen.drop.installingUnknown"));
           } else if (data.status === "success") {
             setInstallNotice(
@@ -395,6 +399,10 @@
     }
   }
 
+  function isFileDrag(dataTransfer: DataTransfer | null): boolean {
+    return !!dataTransfer && Array.from(dataTransfer.types).includes("Files");
+  }
+
   function isPackageFile(name: string): boolean {
     return name.toLowerCase().endsWith(packageExtension);
   }
@@ -433,14 +441,14 @@
   }
 
   function handleDragEnter(e: DragEvent) {
-    if (!browserDrop) return;
+    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     dropActive = true;
   }
 
   function handleDragOver(e: DragEvent) {
-    if (!browserDrop) return;
+    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) {
@@ -458,7 +466,7 @@
   }
 
   async function handleDrop(e: DragEvent) {
-    if (!browserDrop) return;
+    if (!browserDrop || !isFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     dropActive = false;

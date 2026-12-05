@@ -2,6 +2,8 @@ package device
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -149,10 +151,61 @@ func (d *AndroidDevice) StopApp(appID string) error {
 	return err
 }
 
+// newAndroidInstallTransport is a variable so tests can provide a transport
+// without a device.
+var newAndroidInstallTransport = func(device *adb.Device) (*adb.Transport, error) {
+	return device.Transport()
+}
+
 // installAndroidPackage is a variable so tests can observe the package path
 // without a device.
 var installAndroidPackage = func(device *adb.Device, apkPath string) (bool, error) {
+	hasAbbExec, err := device.HasFeature("abb_exec")
+	if err == nil && hasAbbExec {
+		return installAndroidPackageStreamed(device, apkPath)
+	}
+	// adbkit falls back to push plus `pm install` when the device has no
+	// abb_exec service.
 	return device.Install(apkPath)
+}
+
+// installAndroidPackageStreamed installs an APK through abb_exec. adbkit
+// v0.4.0 joins abb_exec arguments with spaces, but the service expects NUL
+// separators, so every Android 11+ install ended with "Success" on the device
+// while adbkit reported false. Build the command here until adbkit is fixed.
+func installAndroidPackageStreamed(device *adb.Device, apkPath string) (bool, error) {
+	file, err := os.Open(apkPath)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+
+	transport, err := newAndroidInstallTransport(device)
+	if err != nil {
+		return false, err
+	}
+	defer transport.Close()
+
+	args := []string{"package", "install", "-S", fmt.Sprintf("%d", info.Size())}
+	command := "abb_exec:" + strings.Join(args, "\x00")
+	if _, err := fmt.Fprintf(transport, "%04x%s", len(command), command); err != nil {
+		return false, fmt.Errorf("start abb_exec install: %w", err)
+	}
+	if err := transport.ValidateOkayStatus(); err != nil {
+		return false, fmt.Errorf("start abb_exec install: %w", err)
+	}
+	if _, err := io.Copy(transport, file); err != nil {
+		return false, fmt.Errorf("stream package to device: %w", err)
+	}
+	output, err := io.ReadAll(transport)
+	if err != nil {
+		return false, fmt.Errorf("read install result: %w", err)
+	}
+	return strings.Contains(string(output), "Success"), nil
 }
 
 // androidInstallTimeout bounds one APK install. adbkit's Device.Install only

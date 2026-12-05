@@ -216,6 +216,49 @@ func appInstallHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// InstallAppFromPaths installs the first dropped local package that matches the
+// device's package extension. The desktop app uses it after a native file drop,
+// where the file already lives on this machine. It shares the upload handler's
+// install gate so a drop cannot race another install for the same device.
+func InstallAppFromPaths(deviceID string, localPaths []string) (string, error) {
+	_, controller, err := appControllerLookup(deviceID)
+	if err != nil {
+		return "", err
+	}
+	ext := controller.PackageExtension()
+	localPath := ""
+	for _, path := range localPaths {
+		if strings.EqualFold(filepath.Ext(path), ext) {
+			localPath = path
+			break
+		}
+	}
+	if localPath == "" {
+		return "", fmt.Errorf("drop a %s package", ext)
+	}
+	name := filepath.Base(localPath)
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return "", fmt.Errorf("read dropped package: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("dropped package is not a regular file")
+	}
+	if info.Size() == 0 {
+		return "", errors.New("dropped package is empty")
+	}
+	release, err := appInstalls.acquire(deviceID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
+	if err := controller.InstallApp(localPath); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 // receiveAppPackage streams the "file" part of a multipart upload into a
 // temporary file and returns its path and the client filename.
 func receiveAppPackage(c echo.Context, ext string) (string, string, error) {

@@ -498,6 +498,14 @@
     "recording": {
       "stop": "停止录制"
     },
+    "drop": {
+      "hint": "将 {ext} 安装包拖到这里安装",
+      "invalid": "请拖入 {ext} 格式的安装包",
+      "installing": "正在安装 {name}...",
+      "installingUnknown": "正在安装...",
+      "success": "已安装 {name}",
+      "failed": "安装失败：{error}"
+    },
     "encoderDialog": {
       "title": "视频编码器",
       "description": "选择该设备使用的 scrcpy 视频编码器。",

@@ -185,6 +185,7 @@
   {screenWidth}
   {screenHeight}
   {deviceId}
+  platform="ios"
   status={connection.status}
   retrySeconds={connection.retrySeconds}
   {reconnect}

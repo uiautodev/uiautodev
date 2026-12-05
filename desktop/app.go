@@ -194,6 +194,52 @@ func (a *App) OpenUpdateSettings() {
 	a.app.Event.Emit("open-update-settings")
 }
 
+const appInstallDroppedEvent = "app-install-dropped"
+
+const (
+	appInstallStatusInstalling = "installing"
+	appInstallStatusSuccess    = "success"
+	appInstallStatusError      = "error"
+)
+
+// appInstallDropEvent keeps the browser and desktop drop feedback on the same
+// shape: the screen listens for this event and shows the install result.
+type appInstallDropEvent struct {
+	DeviceID string `json:"deviceId"`
+	FileName string `json:"fileName,omitempty"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+}
+
+// InstallDroppedFiles installs the first dropped package that matches the
+// device's format and reports progress to the frontend. The drop itself already
+// carries absolute paths, so the package is installed in place instead of being
+// copied through the upload endpoint.
+func (a *App) InstallDroppedFiles(deviceID string, files []string) {
+	if deviceID == "" || len(files) == 0 {
+		return
+	}
+	a.emitAppInstallDrop(appInstallDropEvent{DeviceID: deviceID, Status: appInstallStatusInstalling})
+	go func() {
+		name, err := webserver.InstallAppFromPaths(deviceID, files)
+		event := appInstallDropEvent{DeviceID: deviceID, FileName: name}
+		if err != nil {
+			event.Status = appInstallStatusError
+			event.Error = err.Error()
+		} else {
+			event.Status = appInstallStatusSuccess
+		}
+		a.emitAppInstallDrop(event)
+	}()
+}
+
+func (a *App) emitAppInstallDrop(event appInstallDropEvent) {
+	if a.app == nil {
+		return
+	}
+	a.app.Event.Emit(appInstallDroppedEvent, event)
+}
+
 func (a *App) SaveFileDialog(defaultFilename string, exts []string) (string, error) {
 	if a.app == nil {
 		return "", fmt.Errorf("application is not ready")

@@ -8,13 +8,15 @@
   } from "@yume-chan/scrcpy";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { useElementSize } from "$lib/utils/size.svelte";
-  import { getWindowSize } from "$lib/api/api";
+  import { getWindowSize, installDeviceApp } from "$lib/api/api";
+  import { appPackageExtension } from "$lib/api/schemas";
+  import { isWailsEnv } from "$lib/wails-env";
   import Separator from "$lib/components/ui/separator/separator.svelte";
   import { Spinner } from "$lib/components/ui/spinner";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { hoverStore } from "$lib/stores/hover.svelte";
   import { emitScreenTap } from "$lib/stores/screen-events.js";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { t } from "svelte-i18n";
   import { type ScreenHandler, type ScreenConnectionStatus } from "./types";
   import { ConnectionStatus } from "$lib/hooks/connection";
@@ -33,6 +35,7 @@
     LightbulbOff,
     Link,
     Unlink,
+    Upload,
   } from "lucide-svelte";
   import ButtonCopyScreenshot from "./button-copy-screenshot.svelte";
   import ButtonRecord from "./button-record.svelte";
@@ -48,6 +51,8 @@
   interface ScreenProps {
     name?: string;
     deviceId: string;
+    // The device platform decides which dropped package format is installable.
+    platform?: string;
     sizeLimit?: string;
     message?: string;
     screenHandler: ScreenHandler;
@@ -92,6 +97,7 @@
   let {
     name: deviceName = "",
     deviceId,
+    platform = "",
     sizeLimit = "",
     message = "",
     control = $bindable(true),
@@ -135,6 +141,8 @@
   onDestroy(() => {
     if (tapFlashTimer) clearTimeout(tapFlashTimer);
     tapFlashTimer = undefined;
+    if (installNoticeTimer) clearTimeout(installNoticeTimer);
+    installNoticeTimer = undefined;
   });
   const blockSize = useElementSize();
   const canvasSize = useElementSize();
@@ -147,6 +155,15 @@
   let controlsEnabled = $derived(
     control && mode !== ScreenMode.Readonly && !deviceStore.dumpImage && !deviceStore.node,
   );
+  let packageExtension = $derived(appPackageExtension(platform));
+  // Both the web build and the desktop webview accept drops, but the desktop
+  // gets native paths through Wails, so only one route may install a file.
+  const nativeDrop = isWailsEnv();
+  let canInstallDropped = $derived(controlsEnabled && !!packageExtension);
+  let browserDrop = $derived(canInstallDropped && !nativeDrop);
+  let dropActive = $state(false);
+  let installNotice = $state<{ tone: "info" | "success" | "error"; text: string } | null>(null);
+  let installNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let capturing = $derived(ctrlPressed || recording);
   let cursorRingClass = $derived(tapFlash ? "cursor-ring-active" : capturing ? "cursor-ring-recording" : "cursor-ring");
 
@@ -157,6 +174,49 @@
       cursorVisible = false;
       cursorDragging = false;
     }
+  });
+
+  interface AppInstallDropEvent {
+    deviceId?: string;
+    fileName?: string;
+    status?: "installing" | "success" | "error";
+    error?: string;
+  }
+
+  // The desktop app resolves native paths itself and sends the result back as
+  // events; subscribing here keeps the same overlay as the browser drop.
+  onMount(() => {
+    if (!nativeDrop) return;
+    let disposed = false;
+    const unsubscribes: Array<() => void> = [];
+    void import("@wailsio/runtime").then(({ Events }) => {
+      if (disposed) return;
+      unsubscribes.push(
+        Events.On("app-install-dropped", (event) => {
+          const data = event.data as AppInstallDropEvent | undefined;
+          if (!data || data.deviceId !== deviceId || !canInstallDropped) return;
+          if (data.status === "installing") {
+            setInstallNotice("info", $t("screen.drop.installingUnknown"));
+          } else if (data.status === "success") {
+            setInstallNotice(
+              "success",
+              $t("screen.drop.success", { values: { name: data.fileName || "" } }),
+              true,
+            );
+          } else if (data.status === "error") {
+            setInstallNotice(
+              "error",
+              $t("screen.drop.failed", { values: { error: data.error || "" } }),
+              true,
+            );
+          }
+        }),
+      );
+    });
+    return () => {
+      disposed = true;
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
   });
   let statusLabel = $derived(
     status === ConnectionStatus.Connected ? "已连接" : status === ConnectionStatus.Connecting ? "连接中..." : "已断开",
@@ -333,6 +393,86 @@
     } else {
       dumpHierarchy();
     }
+  }
+
+  function isPackageFile(name: string): boolean {
+    return name.toLowerCase().endsWith(packageExtension);
+  }
+
+  function installErrorMessage(err: unknown): string {
+    const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+    if (message) return message;
+    return err instanceof Error ? err.message : String(err);
+  }
+
+  function setInstallNotice(tone: "info" | "success" | "error", text: string, autoClear = false) {
+    if (installNoticeTimer) clearTimeout(installNoticeTimer);
+    installNoticeTimer = undefined;
+    installNotice = { tone, text };
+    if (autoClear) {
+      installNoticeTimer = setTimeout(() => {
+        installNotice = null;
+        installNoticeTimer = undefined;
+      }, 5000);
+    }
+  }
+
+  async function installDroppedFile(file: File) {
+    if (!canInstallDropped || installNotice?.tone === "info") return;
+    setInstallNotice("info", $t("screen.drop.installing", { values: { name: file.name } }));
+    try {
+      await installDeviceApp(deviceId, file);
+      setInstallNotice("success", $t("screen.drop.success", { values: { name: file.name } }), true);
+    } catch (err) {
+      setInstallNotice(
+        "error",
+        $t("screen.drop.failed", { values: { error: installErrorMessage(err) } }),
+        true,
+      );
+    }
+  }
+
+  function handleDragEnter(e: DragEvent) {
+    if (!browserDrop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dropActive = true;
+  }
+
+  function handleDragOver(e: DragEvent) {
+    if (!browserDrop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = "copy";
+    }
+    dropActive = true;
+  }
+
+  function handleDragLeave(e: DragEvent) {
+    if (!browserDrop) return;
+    const current = e.currentTarget as HTMLElement;
+    const next = e.relatedTarget;
+    if (next instanceof Node && current.contains(next)) return;
+    dropActive = false;
+  }
+
+  async function handleDrop(e: DragEvent) {
+    if (!browserDrop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dropActive = false;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    const file = files.find((candidate) => isPackageFile(candidate.name));
+    if (!file) {
+      setInstallNotice(
+        "error",
+        $t("screen.drop.invalid", { values: { ext: packageExtension } }),
+        true,
+      );
+      return;
+    }
+    await installDroppedFile(file);
   }
 
   function updateCursor(e: PointerEvent, rect: DOMRect) {
@@ -736,7 +876,15 @@
     class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-center justify-center {isPortrait
       ? 'h-full'
       : 'w-full'}"
-    style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}>
+    class:file-drop-target-active={dropActive}
+    role={canInstallDropped ? "group" : undefined}
+    data-file-drop-target={canInstallDropped ? "" : undefined}
+    data-device-id={canInstallDropped ? deviceId : undefined}
+    style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}
+    ondragenter={handleDragEnter}
+    ondragover={handleDragOver}
+    ondragleave={handleDragLeave}
+    ondrop={handleDrop}>
     {#key wsURL}
       <canvas
         class="max-h-full max-w-full object-contain rounded-md ring-1 ring-gray-300 ring-inset transition-opacity dark:ring-slate-700"
@@ -770,6 +918,32 @@
         oncompositionend={handleCompositionEnd}
         onpaste={handlePaste} />
     {/key}
+    {#if dropActive && browserDrop}
+      <div
+        class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary bg-background/80 p-3 text-center backdrop-blur-sm"
+        role="status"
+        aria-label={$t("screen.drop.hint", { values: { ext: packageExtension } })}>
+        <Upload class="size-8 text-primary" />
+        <span class="text-sm font-medium text-foreground">
+          {$t("screen.drop.hint", { values: { ext: packageExtension } })}
+        </span>
+      </div>
+    {/if}
+    {#if installNotice && !dropActive}
+      <div
+        class="pointer-events-none absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1.5 rounded-md border bg-background/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm {installNotice.tone ===
+        'success'
+          ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
+          : installNotice.tone === 'error'
+            ? 'border-destructive/50 text-destructive'
+            : 'border-border text-foreground'}"
+        role={installNotice.tone === "error" ? "alert" : "status"}>
+        {#if installNotice.tone === "info"}
+          <Spinner class="size-3 shrink-0" />
+        {/if}
+        <span class="truncate">{installNotice.text}</span>
+      </div>
+    {/if}
     {#if cursorVisible}
       <div
         class={`pointer-events-none fixed z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${cursorRingClass}`}
@@ -996,3 +1170,13 @@
     </div>
   </main>
 </div>
+
+<style>
+  /* Wails adds this class to the native drop target itself while a file hovers
+     over the webview, so the desktop needs no JS listener for the highlight. */
+  .file-drop-target-active {
+    outline: 2px dashed var(--primary);
+    outline-offset: -2px;
+    border-radius: 0.375rem;
+  }
+</style>

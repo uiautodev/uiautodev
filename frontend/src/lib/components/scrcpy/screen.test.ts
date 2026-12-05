@@ -38,6 +38,34 @@ test("screen body keeps a definite height chain", async () => {
   expect(canvasRowTag).toContain("justify-center");
 });
 
+// Dropping a package onto the screen must only be offered for devices that can
+// install apps and accept control; the same drop target is what the Wails
+// runtime looks for when it resolves a native file drop.
+test("screen exposes a package drop target for controllable devices", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("appPackageExtension(platform)");
+  expect(source).toContain("data-file-drop-target={canInstallDropped");
+  expect(source).toContain("data-device-id={canInstallDropped ? deviceId");
+  expect(source).toContain("ondrop={handleDrop}");
+  expect(source).toContain("await installDeviceApp(deviceId, file)");
+  expect(source).toContain("isPackageFile(candidate.name)");
+  // The desktop handles the drop natively; HTML5 drop must not install twice.
+  expect(source).toContain("!nativeDrop");
+  expect(source).toContain('Events.On("app-install-dropped"');
+});
+
+test("platform screens pass their package format to the drop target", async () => {
+  const cases = [
+    ["screen-android.svelte", "android"],
+    ["screen-ios.svelte", "ios"],
+    ["screen-harmony.svelte", "harmony"],
+  ] as const;
+  for (const [file, platform] of cases) {
+    const source = await Bun.file(new URL(file, import.meta.url)).text();
+    expect(source).toContain(`platform="${platform}"`);
+  }
+});
+
 // The screen must not reserve space for a toolbar anymore: the controls live in
 // the device page's "common" tab, so the canvas can use the full pane width.
 test("screen leaves no toolbar gutter", async () => {

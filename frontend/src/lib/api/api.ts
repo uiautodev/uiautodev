@@ -271,8 +271,8 @@ export async function getLatestVersion(): Promise<VersionCheckResult> {
   return response.data;
 }
 
-export async function getUpdateInfo(): Promise<UpdateInfo> {
-  const response = await api.get<UpdateInfo>("/api/v1/update");
+export async function getUpdateInfo(signal?: AbortSignal): Promise<UpdateInfo> {
+  const response = await api.get<UpdateInfo>("/api/v1/update", { signal });
   return response.data;
 }
 

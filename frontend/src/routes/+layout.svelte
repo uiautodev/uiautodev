@@ -43,7 +43,13 @@
     (async () => {
       serverConfig = await getServerConfig();
     })();
-    updateStore.checkVersion();
+    // The desktop client checks on every launch and whenever the window
+    // regains focus; the web build keeps the cached version endpoint.
+    if (isWailsEnv()) {
+      void updateStore.autoCheck(true);
+    } else {
+      updateStore.checkVersion();
+    }
 
     // Cmd+, (macOS) / Ctrl+, (Windows/Linux) opens the settings page. The
     // desktop app also registers this accelerator in the native menu, so the
@@ -67,6 +73,9 @@
           }),
           Events.On("open-settings", () => {
             goto("/config");
+          }),
+          Events.On("common:WindowFocus", () => {
+            void updateStore.autoCheck();
           }),
         );
       });

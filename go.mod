@@ -13,7 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.5.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.0
-	github.com/codeskyblue/go-adbkit v0.4.0
+	github.com/codeskyblue/go-adbkit v0.4.2
 	github.com/codeskyblue/jsonc v0.1.1
 	github.com/danielpaulus/go-ios v1.0.202
 	github.com/golang-jwt/jwt/v5 v5.3.1

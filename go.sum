@@ -53,8 +53,8 @@ github.com/chzyer/readline v0.0.0-20180603132655-2972be24d48e/go.mod h1:nSuG5e5P
 github.com/chzyer/test v0.0.0-20180213035817-a1ea475d72b1/go.mod h1:Q3SI9o4m/ZMnBNeIyt5eFwwo7qiLfzFZmjNmxjkiQlU=
 github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
-github.com/codeskyblue/go-adbkit v0.4.2 h1:dsDvga33YA8WEmp+TOTyUoLlEqHWxihQ06lJvBtOjUc=
-github.com/codeskyblue/go-adbkit v0.4.2/go.mod h1:DkCO9KqYcOtsHP+/kcmJiTRDChKz4VzLqAahhkE7ZmY=
+github.com/codeskyblue/go-adbkit v0.4.3 h1:1jTp0ai62bcmLkZ0vu6/6wiNO4XH9aM1jkjlfs0rKj4=
+github.com/codeskyblue/go-adbkit v0.4.3/go.mod h1:DkCO9KqYcOtsHP+/kcmJiTRDChKz4VzLqAahhkE7ZmY=
 github.com/codeskyblue/jsonc v0.1.1 h1:WE58rfX6cTXVvOce0QpTH+yydWTohNE+9cT37Tux4Ik=
 github.com/codeskyblue/jsonc v0.1.1/go.mod h1:VXXufR2vvNKcgXL7AiDHuna8HRgBQFotD2Tk3lSknmY=
 github.com/danielpaulus/go-ios v1.0.202 h1:an/DY7rr7bQ5Bowc3Pw5zfMSYFjrEYD4lY557lt2GKM=

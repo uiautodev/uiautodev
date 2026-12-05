@@ -232,10 +232,42 @@ export function appPackageExtension(platform: string): string {
     return APP_PACKAGE_EXTENSION[platform as AppPackagePlatform] ?? "";
 }
 
-// Install outcomes reported by the desktop app's app-install-dropped event. The
-// Go side mirrors these in appInstallStatus; keep both lists in sync.
-export const APP_INSTALL_STATUS_LIST = ["installing", "success", "error"] as const;
-export type AppInstallStatus = (typeof APP_INSTALL_STATUS_LIST)[number];
+// Task lifecycle states. The Go side mirrors these in webserver.TaskStatus;
+// keep both lists in sync.
+export const TASK_STATUS_LIST = ["queued", "running", "succeeded", "failed"] as const;
+export type TaskStatus = (typeof TASK_STATUS_LIST)[number];
+
+// Task stages refine a running task with the phase its implementation reached.
+// The Go side mirrors these in webserver.TaskStage.
+export const TASK_STAGE_LIST = ["installing", "finalizing"] as const;
+export type TaskStage = (typeof TASK_STAGE_LIST)[number];
+
+export interface TaskProgress {
+  percent: number;
+  stage?: TaskStage;
+}
+
+export interface TaskInput {
+  file_name?: string;
+}
+
+// Task is one asynchronous operation tracked by the server.
+export interface Task {
+  id: string;
+  type: string;
+  device_id: string;
+  status: TaskStatus;
+  progress: TaskProgress;
+  input: TaskInput;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface TaskList {
+  tasks: Task[];
+}
 
 export interface DeviceAppList {
     apps: string[];

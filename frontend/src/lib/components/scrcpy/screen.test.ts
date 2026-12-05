@@ -47,7 +47,7 @@ test("screen exposes a package drop target for controllable devices", async () =
   expect(source).toContain("data-file-drop-target={canInstallDropped");
   expect(source).toContain("data-device-id={canInstallDropped ? deviceId");
   expect(source).toContain("ondrop={handleDrop}");
-  expect(source).toContain("await installDeviceApp(deviceId, file)");
+  expect(source).toContain("await installDeviceApp(deviceId, file");
   expect(source).toContain("isPackageFile(candidate.name)");
   // Text, link and image drags carry no files; they must not show the overlay
   // or report an invalid package.
@@ -55,9 +55,10 @@ test("screen exposes a package drop target for controllable devices", async () =
   // The desktop handles the drop natively; HTML5 drop must not install twice.
   expect(source).toContain("!nativeDrop");
   expect(source).toContain('Events.On("app-install-dropped"');
-  // A result event must still clear an installing spinner after the screen
+  // Task updates must still clear an installing spinner after the screen
   // becomes read-only or enters dump mode.
-  expect(source).toContain('if (data.status === "installing")');
+  expect(source).toContain('if (data.status === "queued")');
+  expect(source).toContain('if (data.status === "running")');
   expect(source).toContain("if (!canInstallDropped) return;");
 });
 
@@ -92,11 +93,11 @@ test("screen blocks file drag defaults even when it cannot install", async () =>
   expect(dragOver).toContain('e.dataTransfer.dropEffect = "none"');
 });
 
-test("screen shares the desktop install status list", async () => {
+test("screen shares the desktop task status list", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
-  expect(source).toContain("type AppInstallStatus");
+  expect(source).toContain("type TaskStatus");
   const schemas = await Bun.file(new URL("../../api/schemas.ts", import.meta.url)).text();
-  expect(schemas).toContain("APP_INSTALL_STATUS_LIST");
+  expect(schemas).toContain("TASK_STATUS_LIST");
 });
 
 // The screen must not reserve space for a toolbar anymore: the controls live in

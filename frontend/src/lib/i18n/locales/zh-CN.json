@@ -436,6 +436,10 @@
       "chooseFile": "选择安装包",
       "install": "安装",
       "installing": "安装中...",
+      "queued": "排队中…",
+      "uploading": "上传中 {percent}%",
+      "installingProgress": "安装中 {percent}%",
+      "finalizing": "正在完成安装…",
       "invalidFile": "请选择 {ext} 格式的安装包",
       "success": "已安装 {name}",
       "failed": "安装失败：{error}"
@@ -502,7 +506,9 @@
       "hint": "将 {ext} 安装包拖到这里安装",
       "invalid": "请拖入 {ext} 格式的安装包",
       "installing": "正在安装 {name}...",
-      "installingUnknown": "正在安装...",
+      "queued": "排队中…",
+      "installingProgress": "正在安装 {percent}%",
+      "finalizing": "正在完成安装…",
       "success": "已安装 {name}",
       "failed": "安装失败：{error}"
     },

@@ -70,8 +70,23 @@ type AppController interface {
 	PackageExtension() string
 }
 
+// ProgressAppInstaller is implemented by app controllers that can report how
+// many package bytes have been streamed to the device.
+type ProgressAppInstaller interface {
+	InstallAppWithProgress(localPath string, onProgress func(sent, total int64)) error
+}
+
 // ErrAppManagementUnsupported is returned for platforms without app APIs.
 var ErrAppManagementUnsupported = errors.New("app management is not supported on this device")
+
+// InstallAppWithProgress installs through the controller's progress-aware path
+// when it has one and falls back to the blocking installer otherwise.
+func InstallAppWithProgress(controller AppController, localPath string, onProgress func(sent, total int64)) error {
+	if progress, ok := controller.(ProgressAppInstaller); ok {
+		return progress.InstallAppWithProgress(localPath, onProgress)
+	}
+	return controller.InstallApp(localPath)
+}
 
 // validatePackageExtension rejects packages that are not of the platform's
 // installable format. The extension check mirrors what the platform installers

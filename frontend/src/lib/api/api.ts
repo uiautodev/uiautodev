@@ -13,6 +13,8 @@ import type {
   DeviceMeta,
   DeviceEncoderList,
   DeviceAppList,
+  Task,
+  TaskList,
   CurrentApp,
   DeviceClipboard,
   AppScope,
@@ -255,10 +257,33 @@ export async function stopDeviceApp(deviceId: string, appId: string): Promise<vo
   await api.post(`${deviceAppPath(deviceId, appId)}/stop`);
 }
 
-export async function installDeviceApp(deviceId: string, file: File): Promise<void> {
+export async function installDeviceApp(
+  deviceId: string,
+  file: File,
+  onUploadProgress?: (percent: number) => void,
+): Promise<Task> {
   const form = new FormData();
   form.append("file", file);
-  await api.post(`/api/v1/devices/${encodeURIComponent(deviceId)}/apps`, form);
+  const res = await api.post<Task>(`/api/v1/devices/${encodeURIComponent(deviceId)}/apps`, form, {
+    onUploadProgress: (event) => {
+      if (!onUploadProgress || !event.total) return;
+      const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+      onUploadProgress(percent);
+    },
+  });
+  return res.data;
+}
+
+/** Returns one asynchronous task. */
+export async function getTask(taskId: string): Promise<Task> {
+  const res = await api.get<Task>(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
+  return res.data;
+}
+
+/** Lists the asynchronous tasks for a device, newest first. */
+export async function getDeviceTasks(deviceId: string): Promise<Task[]> {
+  const res = await api.get<TaskList>(`/api/v1/devices/${encodeURIComponent(deviceId)}/tasks`);
+  return res.data.tasks;
 }
 
 export async function getServerConfig(): Promise<ServerConfig> {

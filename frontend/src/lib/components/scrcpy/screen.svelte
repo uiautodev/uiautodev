@@ -8,8 +8,8 @@
   } from "@yume-chan/scrcpy";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { useElementSize } from "$lib/utils/size.svelte";
-  import { getWindowSize, installDeviceApp } from "$lib/api/api";
-  import { appPackageExtension, type AppInstallStatus } from "$lib/api/schemas";
+  import { getTask, getWindowSize, installDeviceApp } from "$lib/api/api";
+  import { appPackageExtension, type Task, type TaskStage, type TaskStatus } from "$lib/api/schemas";
   import { isWailsEnv } from "$lib/wails-env";
   import Separator from "$lib/components/ui/separator/separator.svelte";
   import { Spinner } from "$lib/components/ui/spinner";
@@ -179,8 +179,39 @@
   interface AppInstallDropEvent {
     deviceId?: string;
     fileName?: string;
-    status?: AppInstallStatus;
+    status?: TaskStatus;
+    stage?: TaskStage;
+    percent?: number;
     error?: string;
+  }
+
+  let installFollowGeneration = 0;
+
+  onDestroy(() => {
+    installFollowGeneration++;
+  });
+
+  // The install request returns after the upload; the device keeps working in
+  // an async task, so follow it until it reaches a terminal state.
+  async function followInstallTask(id: string): Promise<Task | null> {
+    const generation = ++installFollowGeneration;
+    while (generation === installFollowGeneration) {
+      const task = await getTask(id);
+      if (generation !== installFollowGeneration) return null;
+      if (task.status === "queued") {
+        setInstallNotice("info", $t("screen.drop.queued"));
+      } else if (task.status === "running") {
+        if (task.progress.stage === "finalizing") {
+          setInstallNotice("info", $t("screen.drop.finalizing"));
+        } else {
+          setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent: task.progress.percent ?? 0 } }));
+        }
+      } else if (task.status === "succeeded" || task.status === "failed") {
+        return task;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    return null;
   }
 
   // The desktop app resolves native paths itself and sends the result back as
@@ -195,15 +226,22 @@
         Events.On("app-install-dropped", (event) => {
           const data = event.data as AppInstallDropEvent | undefined;
           if (!data || data.deviceId !== deviceId) return;
-          if (data.status === "installing") {
+          if (data.status === "queued") {
             // A drop that started before the screen switched to dump/readonly
-            // must not pop up a spinner now; the final success/error below is
-            // still delivered so an earlier spinner can be cleared.
+            // must not pop up a spinner now; the final result below is still
+            // delivered so an earlier spinner can be cleared.
             if (!canInstallDropped) return;
-            setInstallNotice("info", $t("screen.drop.installingUnknown"));
-          } else if (data.status === "success") {
+            setInstallNotice("info", $t("screen.drop.queued"));
+          } else if (data.status === "running") {
+            if (!canInstallDropped) return;
+            if (data.stage === "finalizing") {
+              setInstallNotice("info", $t("screen.drop.finalizing"));
+            } else {
+              setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent: data.percent ?? 0 } }));
+            }
+          } else if (data.status === "succeeded") {
             setInstallNotice("success", $t("screen.drop.success", { values: { name: data.fileName || "" } }), true);
-          } else if (data.status === "error") {
+          } else if (data.status === "failed") {
             setInstallNotice("error", $t("screen.drop.failed", { values: { error: data.error || "" } }), true);
           }
         }),
@@ -421,8 +459,16 @@
     if (!canInstallDropped || installNotice?.tone === "info") return;
     setInstallNotice("info", $t("screen.drop.installing", { values: { name: file.name } }));
     try {
-      await installDeviceApp(deviceId, file);
-      setInstallNotice("success", $t("screen.drop.success", { values: { name: file.name } }), true);
+      const task = await installDeviceApp(deviceId, file, (percent) => {
+        setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent } }));
+      });
+      const final = await followInstallTask(task.id);
+      if (!final) return;
+      if (final.status === "failed") {
+        setInstallNotice("error", $t("screen.drop.failed", { values: { error: final.error || "" } }), true);
+      } else {
+        setInstallNotice("success", $t("screen.drop.success", { values: { name: file.name } }), true);
+      }
     } catch (err) {
       setInstallNotice("error", $t("screen.drop.failed", { values: { error: installErrorMessage(err) } }), true);
     }

@@ -7,6 +7,8 @@ const PROGRESS_POLL_MS = 500;
 const RESTART_PROBE_DELAY_MS = 3000;
 const RESTART_PROBE_ATTEMPTS = 60;
 const RESTART_PROBE_INTERVAL_MS = 1000;
+const AUTO_CHECK_TIMEOUT_MS = 8000;
+const AUTO_CHECK_THROTTLE_MS = 30_000;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -26,6 +28,7 @@ class UpdateStore {
   error = $state("");
 
   #progressTimer: ReturnType<typeof setInterval> | null = null;
+  #lastAutoCheck = 0;
 
   get percent(): number {
     return Math.max(0, Math.min(100, this.progress?.percent ?? 0));
@@ -47,19 +50,33 @@ class UpdateStore {
   }
 
   /** Silent, uncached check used on desktop launch and window focus. */
-  async autoCheck(): Promise<void> {
+  async autoCheck(force = false): Promise<void> {
     if (this.checking || this.installing) return;
+    const now = Date.now();
+    // Focus can fire repeatedly while switching windows; only the launch
+    // check is forced so those events cannot hammer the uncached endpoint.
+    if (!force && now - this.#lastAutoCheck < AUTO_CHECK_THROTTLE_MS) return;
+    this.#lastAutoCheck = now;
+
     this.checking = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), AUTO_CHECK_TIMEOUT_MS);
+    let failed = false;
     try {
-      const info = await getUpdateInfo();
+      const info = await getUpdateInfo(controller.signal);
       this.info = info;
       this.latestVersion = info.latest;
       this.available = info.available;
+      this.error = "";
     } catch {
-      // Automatic checks are best-effort: keep the previous state and error.
+      // Automatic checks are best-effort. Fall back to the cached endpoint so
+      // a hanging uncached request cannot keep the UI in the checking state.
+      failed = true;
     } finally {
+      clearTimeout(timeout);
       this.checking = false;
     }
+    if (failed) await this.checkVersion();
   }
 
   /** Load full update details (release notes, asset, desktop flag). */

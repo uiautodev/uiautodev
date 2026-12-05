@@ -46,7 +46,7 @@
     // The desktop client checks on every launch and whenever the window
     // regains focus; the web build keeps the cached version endpoint.
     if (isWailsEnv()) {
-      void updateStore.autoCheck();
+      void updateStore.autoCheck(true);
     } else {
       updateStore.checkVersion();
     }

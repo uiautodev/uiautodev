@@ -46,6 +46,22 @@ class UpdateStore {
     }
   }
 
+  /** Silent, uncached check used on desktop launch and window focus. */
+  async autoCheck(): Promise<void> {
+    if (this.checking || this.installing) return;
+    this.checking = true;
+    try {
+      const info = await getUpdateInfo();
+      this.info = info;
+      this.latestVersion = info.latest;
+      this.available = info.available;
+    } catch {
+      // Automatic checks are best-effort: keep the previous state and error.
+    } finally {
+      this.checking = false;
+    }
+  }
+
   /** Load full update details (release notes, asset, desktop flag). */
   async check(): Promise<void> {
     if (this.checking || this.installing) return;

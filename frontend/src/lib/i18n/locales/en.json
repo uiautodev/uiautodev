@@ -498,6 +498,14 @@
     "recording": {
       "stop": "Stop Recording"
     },
+    "drop": {
+      "hint": "Drop a {ext} package here to install",
+      "invalid": "Drop a {ext} package",
+      "installing": "Installing {name}...",
+      "installingUnknown": "Installing...",
+      "success": "Installed {name}",
+      "failed": "Install failed: {error}"
+    },
     "encoderDialog": {
       "title": "Video encoder",
       "description": "Choose the video encoder scrcpy uses for this device.",

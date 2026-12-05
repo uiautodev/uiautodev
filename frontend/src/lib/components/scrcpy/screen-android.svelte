@@ -451,6 +451,7 @@
   <Screen
     bind:control
     {deviceId}
+    platform="android"
     {screenWidth}
     {screenHeight}
     {screenHandler}

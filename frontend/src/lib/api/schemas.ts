@@ -232,6 +232,11 @@ export function appPackageExtension(platform: string): string {
     return APP_PACKAGE_EXTENSION[platform as AppPackagePlatform] ?? "";
 }
 
+// Install outcomes reported by the desktop app's app-install-dropped event. The
+// Go side mirrors these in appInstallStatus; keep both lists in sync.
+export const APP_INSTALL_STATUS_LIST = ["installing", "success", "error"] as const;
+export type AppInstallStatus = (typeof APP_INSTALL_STATUS_LIST)[number];
+
 export interface DeviceAppList {
     apps: string[];
 }

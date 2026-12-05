@@ -11,6 +11,7 @@ import (
 
 	"github.com/adrg/xdg"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/uiautodev/uiautodev/frontend"
 	"github.com/uiautodev/uiautodev/webserver"
@@ -162,12 +163,20 @@ func main() {
 	})
 	app.app = wailsApp
 	wailsApp.RegisterService(application.NewService(app))
-	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            loadWindowTitle(),
 		Width:            1024,
 		Height:           768,
 		BackgroundColour: application.NewRGB(27, 38, 54),
 		URL:              "/",
+		EnableFileDrop:   true,
+	})
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		details := event.Context().DropTargetDetails()
+		if details == nil {
+			return
+		}
+		app.installDroppedFiles(strings.TrimSpace(details.Attributes["data-device-id"]), event.Context().DroppedFiles())
 	})
 	wailsApp.Menu.Set(createMenu(app))
 

@@ -38,6 +38,67 @@ test("screen body keeps a definite height chain", async () => {
   expect(canvasRowTag).toContain("justify-center");
 });
 
+// Dropping a package onto the screen must only be offered for devices that can
+// install apps and accept control; the same drop target is what the Wails
+// runtime looks for when it resolves a native file drop.
+test("screen exposes a package drop target for controllable devices", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("appPackageExtension(platform)");
+  expect(source).toContain("data-file-drop-target={canInstallDropped");
+  expect(source).toContain("data-device-id={canInstallDropped ? deviceId");
+  expect(source).toContain("ondrop={handleDrop}");
+  expect(source).toContain("await installDeviceApp(deviceId, file)");
+  expect(source).toContain("isPackageFile(candidate.name)");
+  // Text, link and image drags carry no files; they must not show the overlay
+  // or report an invalid package.
+  expect(source).toContain('dataTransfer.types).includes("Files")');
+  // The desktop handles the drop natively; HTML5 drop must not install twice.
+  expect(source).toContain("!nativeDrop");
+  expect(source).toContain('Events.On("app-install-dropped"');
+  // A result event must still clear an installing spinner after the screen
+  // becomes read-only or enters dump mode.
+  expect(source).toContain('if (data.status === "installing")');
+  expect(source).toContain("if (!canInstallDropped) return;");
+});
+
+test("platform screens pass their package format to the drop target", async () => {
+  const cases = [
+    ["screen-android.svelte", "android"],
+    ["screen-ios.svelte", "ios"],
+    ["screen-harmony.svelte", "harmony"],
+  ] as const;
+  for (const [file, platform] of cases) {
+    const source = await Bun.file(new URL(file, import.meta.url)).text();
+    expect(source).toContain(`platform="${platform}"`);
+  }
+});
+
+// Dropping a file on a screen that cannot install it (readonly, dump, demo)
+// must still block the browser default, otherwise the SPA navigates to the
+// local file instead of just ignoring the drop. The Wails runtime handles this
+// itself, so the guard is web-only and runs before the installability check.
+test("screen blocks file drag defaults even when it cannot install", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  const dragEnter = source.slice(source.indexOf("function handleDragEnter"), source.indexOf("function handleDragOver"));
+  const dragOver = source.slice(source.indexOf("function handleDragOver"), source.indexOf("function handleDragLeave"));
+  const drop = source.slice(source.indexOf("async function handleDrop"), source.indexOf("function updateCursor"));
+
+  for (const handler of [dragEnter, dragOver, drop]) {
+    expect(handler).toContain("if (!isFileDrag(e.dataTransfer)) return;");
+    expect(handler).toContain("if (!nativeDrop)");
+    expect(handler.indexOf("e.preventDefault();")).toBeGreaterThan(-1);
+    expect(handler.indexOf("e.preventDefault();")).toBeLessThan(handler.indexOf("if (!browserDrop"));
+  }
+  expect(dragOver).toContain('e.dataTransfer.dropEffect = "none"');
+});
+
+test("screen shares the desktop install status list", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("type AppInstallStatus");
+  const schemas = await Bun.file(new URL("../../api/schemas.ts", import.meta.url)).text();
+  expect(schemas).toContain("APP_INSTALL_STATUS_LIST");
+});
+
 // The screen must not reserve space for a toolbar anymore: the controls live in
 // the device page's "common" tab, so the canvas can use the full pane width.
 test("screen leaves no toolbar gutter", async () => {

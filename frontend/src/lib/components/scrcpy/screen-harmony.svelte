@@ -160,6 +160,7 @@
   {screenWidth}
   {screenHeight}
   {deviceId}
+  platform="harmony"
   status={connection.status}
   retrySeconds={connection.retrySeconds}
   {reconnect}

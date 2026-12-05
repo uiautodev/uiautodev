@@ -216,6 +216,61 @@ func appInstallHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// MatchAppPackage returns the first dropped local package that matches the
+// device's package extension, validating that it is a non-empty regular file.
+// The desktop app calls it before reporting install progress, so dropping a
+// non-package never flashes "installing". It shares the upload handler's
+// extension and file checks.
+func MatchAppPackage(deviceID string, localPaths []string) (localPath, name string, err error) {
+	_, controller, err := appControllerLookup(deviceID)
+	if err != nil {
+		return "", "", err
+	}
+	ext := controller.PackageExtension()
+	for _, path := range localPaths {
+		if strings.EqualFold(filepath.Ext(path), ext) {
+			localPath = path
+			break
+		}
+	}
+	if localPath == "" {
+		return "", "", fmt.Errorf("drop a %s package", ext)
+	}
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return "", "", fmt.Errorf("read dropped package: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", errors.New("dropped package is not a regular file")
+	}
+	if info.Size() == 0 {
+		return "", "", errors.New("dropped package is empty")
+	}
+	return localPath, filepath.Base(localPath), nil
+}
+
+// InstallAppPath installs a package that MatchAppPackage already validated. It
+// shares the upload handler's install gate so a drop cannot race another
+// install for the same device. onStart, if set, runs after the gate is held and
+// right before the install, so callers only report progress for a slot they
+// actually own.
+func InstallAppPath(deviceID, localPath string, onStart func()) error {
+	_, controller, err := appControllerLookup(deviceID)
+	if err != nil {
+		return err
+	}
+	release, err := appInstalls.acquire(deviceID)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if onStart != nil {
+		onStart()
+	}
+	return controller.InstallApp(localPath)
+}
+
 // receiveAppPackage streams the "file" part of a multipart upload into a
 // temporary file and returns its path and the client filename.
 func receiveAppPackage(c echo.Context, ext string) (string, string, error) {

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -106,8 +105,9 @@ func testDevicekitAsset(t *testing.T, archive []byte) devicekitAsset {
 	digest := sha256.Sum256(archive)
 	// Use the real release asset name, not the bundle name: the archive entries
 	// are rooted at the bundle, so a test that names the asset after the bundle
-	// would hide a mismatch between the two.
-	asset, err := devicekitAssetFor(devicekitTargetSimulator, runtime.GOARCH)
+	// would hide a mismatch between the two. Pin the architecture instead of
+	// using runtime.GOARCH so the test also runs where no asset is published.
+	asset, err := devicekitAssetFor(devicekitTargetSimulator, "arm64")
 	if err != nil {
 		t.Fatalf("resolve devicekit asset: %v", err)
 	}

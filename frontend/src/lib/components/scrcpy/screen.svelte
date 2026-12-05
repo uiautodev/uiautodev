@@ -202,17 +202,9 @@
             if (!canInstallDropped) return;
             setInstallNotice("info", $t("screen.drop.installingUnknown"));
           } else if (data.status === "success") {
-            setInstallNotice(
-              "success",
-              $t("screen.drop.success", { values: { name: data.fileName || "" } }),
-              true,
-            );
+            setInstallNotice("success", $t("screen.drop.success", { values: { name: data.fileName || "" } }), true);
           } else if (data.status === "error") {
-            setInstallNotice(
-              "error",
-              $t("screen.drop.failed", { values: { error: data.error || "" } }),
-              true,
-            );
+            setInstallNotice("error", $t("screen.drop.failed", { values: { error: data.error || "" } }), true);
           }
         }),
       );
@@ -432,11 +424,7 @@
       await installDeviceApp(deviceId, file);
       setInstallNotice("success", $t("screen.drop.success", { values: { name: file.name } }), true);
     } catch (err) {
-      setInstallNotice(
-        "error",
-        $t("screen.drop.failed", { values: { error: installErrorMessage(err) } }),
-        true,
-      );
+      setInstallNotice("error", $t("screen.drop.failed", { values: { error: installErrorMessage(err) } }), true);
     }
   }
 
@@ -473,11 +461,7 @@
     const files = Array.from(e.dataTransfer?.files ?? []);
     const file = files.find((candidate) => isPackageFile(candidate.name));
     if (!file) {
-      setInstallNotice(
-        "error",
-        $t("screen.drop.invalid", { values: { ext: packageExtension } }),
-        true,
-      );
+      setInstallNotice("error", $t("screen.drop.invalid", { values: { ext: packageExtension } }), true);
       return;
     }
     await installDroppedFile(file);

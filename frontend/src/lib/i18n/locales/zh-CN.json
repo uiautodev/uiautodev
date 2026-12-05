@@ -442,6 +442,7 @@
       "finalizing": "正在完成安装…",
       "invalidFile": "请选择 {ext} 格式的安装包",
       "success": "已安装 {name}",
+      "untracked": "安装任务已不再跟踪，请刷新查看结果",
       "failed": "安装失败：{error}"
     },
     "screenControls": {
@@ -510,6 +511,7 @@
       "installingProgress": "正在安装 {percent}%",
       "finalizing": "正在完成安装…",
       "success": "已安装 {name}",
+      "untracked": "安装任务已不再跟踪，请刷新查看结果",
       "failed": "安装失败：{error}"
     },
     "encoderDialog": {

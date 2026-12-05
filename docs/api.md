@@ -291,6 +291,7 @@ Parameters:
 
 - Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
 - Response: 202 with APIResponse<Task>
+- Notes: When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
 #### `POST /api/v1/devices/:device_id/apps/:app_id/start`
 
@@ -465,6 +466,7 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{data: {tasks: []Task}}
+- Notes: When the master proxies this route to a slave, each task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`).
 
 #### `GET /api/v1/devices/:device_id/ui/tree`
 
@@ -725,6 +727,7 @@ Lists asynchronous tasks across all devices.
 
 - Request: none
 - Response: APIResponse{data: {tasks: []Task}}
+- Notes: Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-<slave>-<local>`), the same ID used to reach the device.
 
 #### `GET /api/v1/tasks/:task_id`
 

@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -94,9 +93,15 @@ type Task struct {
 	FinishedAt *time.Time   `json:"finished_at,omitempty"`
 }
 
-// maxRetainedTasks bounds finished task history. Running and queued tasks are
-// never pruned.
-const maxRetainedTasks = 100
+// maxRetainedTasks is a hard upper bound on finished task history. Queued and
+// running tasks are never pruned and do not consume this budget; the normal
+// retention rule is terminalTaskRetention.
+const maxRetainedTasks = 1000
+
+// terminalTaskRetention keeps a finished task queryable for a while so a
+// client polling the result of an install does not turn a successful install
+// into a spurious 404. It is a variable so tests can shorten it.
+var terminalTaskRetention = 10 * time.Minute
 
 type taskRequest struct {
 	DeviceID   string
@@ -104,6 +109,7 @@ type taskRequest struct {
 	FileName   string
 	LocalPath  string
 	Temporary  bool
+	Reserved   bool
 	OnStart    func()
 	OnProgress func(sent, total int64)
 }
@@ -125,6 +131,10 @@ type taskManager struct {
 	order   []string
 	queues  map[string][]string
 	running map[string]bool
+	// reserved counts uploads that are still reading their request body. They
+	// hold a pending slot so a burst of concurrent uploads cannot bypass the
+	// limit before the task exists.
+	reserved int
 }
 
 var appTasks = newTaskManager()
@@ -137,7 +147,7 @@ func newTaskManager() *taskManager {
 	}
 }
 
-func (m *taskManager) enqueue(req taskRequest) *Task {
+func (m *taskManager) enqueue(req taskRequest) (*Task, error) {
 	job := &taskJob{
 		task: Task{
 			ID:        newTaskID(),
@@ -155,6 +165,19 @@ func (m *taskManager) enqueue(req taskRequest) *Task {
 	}
 
 	m.mu.Lock()
+	if req.Reserved {
+		if m.reserved > 0 {
+			m.reserved--
+		} else if m.accountedLocked() >= maxPendingTasks {
+			// A reservation should always be there; do not silently exceed the
+			// limit if it was lost.
+			m.mu.Unlock()
+			return nil, errTooManyPending
+		}
+	} else if m.accountedLocked() >= maxPendingTasks {
+		m.mu.Unlock()
+		return nil, errTooManyPending
+	}
 	m.jobs[job.task.ID] = job
 	m.order = append(m.order, job.task.ID)
 	m.queues[req.DeviceID] = append(m.queues[req.DeviceID], job.task.ID)
@@ -164,7 +187,40 @@ func (m *taskManager) enqueue(req taskRequest) *Task {
 	}
 	snapshot := job.task
 	m.mu.Unlock()
-	return &snapshot
+	return &snapshot, nil
+}
+
+// reservePending atomically claims a pending slot before an upload reads its
+// body. It returns false when the queue is already full.
+func (m *taskManager) reservePending(limit int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.accountedLocked() >= limit {
+		return false
+	}
+	m.reserved++
+	return true
+}
+
+// releasePending returns a reservation that did not become a task.
+func (m *taskManager) releasePending() {
+	m.mu.Lock()
+	if m.reserved > 0 {
+		m.reserved--
+	}
+	m.mu.Unlock()
+}
+
+// accountedLocked counts queued and running tasks plus uploads that reserved a
+// slot but have not enqueued yet.
+func (m *taskManager) accountedLocked() int {
+	count := m.reserved
+	for _, job := range m.jobs {
+		if !job.task.Status.Terminal() {
+			count++
+		}
+	}
+	return count
 }
 
 // drain executes queued tasks for one device until its queue is empty.
@@ -184,12 +240,7 @@ func (m *taskManager) drain(deviceID string) {
 		job.task.Status = TaskStatusRunning
 		job.task.StartedAt = &started
 		job.task.Progress = TaskProgress{Stage: TaskStageInstalling}
-		onStart := job.onStart
 		m.mu.Unlock()
-
-		if onStart != nil {
-			onStart()
-		}
 
 		err := m.execute(job)
 		if job.temporary {
@@ -222,6 +273,12 @@ func (m *taskManager) execute(job *taskJob) (err error) {
 	if job.task.Type != TaskTypeAppInstall {
 		return fmt.Errorf("unsupported task type %q", job.task.Type)
 	}
+	// onStart belongs inside the recover too: it is a desktop callback and a
+	// panic here used to kill the drain goroutine, leaving the device marked
+	// running forever with the waiters blocked.
+	if job.onStart != nil {
+		job.onStart()
+	}
 	_, controller, err := appControllerLookup(job.task.DeviceID)
 	if err != nil {
 		return err
@@ -253,7 +310,10 @@ func (m *taskManager) updateProgress(job *taskJob, sent, total int64) {
 	m.mu.Unlock()
 }
 
-// wait blocks until the task finishes and returns its final snapshot.
+// wait blocks until the task finishes and returns its final snapshot. The job
+// itself is used instead of a second map lookup: drain may prune the task
+// immediately after closing done, and a wait on a successful install must not
+// report it as disappeared.
 func (m *taskManager) wait(id string) (Task, bool) {
 	m.mu.Lock()
 	job, ok := m.jobs[id]
@@ -261,8 +321,17 @@ func (m *taskManager) wait(id string) (Task, bool) {
 	if !ok {
 		return Task{}, false
 	}
+	return m.waitJob(job), true
+}
+
+// waitJob returns the final snapshot of job even if drain already pruned it
+// from the map. It never looks the task up again after done closes.
+func (m *taskManager) waitJob(job *taskJob) Task {
 	<-job.done
-	return m.get(id)
+	m.mu.Lock()
+	snapshot := job.task
+	m.mu.Unlock()
+	return snapshot
 }
 
 func (m *taskManager) get(id string) (Task, bool) {
@@ -293,28 +362,31 @@ func (m *taskManager) list(deviceID string) []Task {
 	return tasks
 }
 
-// pending counts queued and running tasks.
+// pending counts queued and running tasks plus uploads that reserved a slot.
 func (m *taskManager) pending() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	count := 0
-	for _, job := range m.jobs {
-		if !job.task.Status.Terminal() {
-			count++
-		}
-	}
-	return count
+	return m.accountedLocked()
 }
 
+// pruneLocked drops finished tasks older than terminalTaskRetention and keeps
+// the terminal history under maxRetainedTasks. Pending work never consumes the
+// history budget, so a full queue cannot evict a result a client still polls.
 func (m *taskManager) pruneLocked() {
-	if len(m.order) <= maxRetainedTasks {
-		return
+	now := time.Now().UTC()
+	terminal := 0
+	for _, id := range m.order {
+		if job := m.jobs[id]; job != nil && job.task.Status.Terminal() {
+			terminal++
+		}
 	}
-	remove := len(m.order) - maxRetainedTasks
+	remove := terminal - maxRetainedTasks
 	kept := make([]string, 0, len(m.order))
 	for _, id := range m.order {
-		if remove > 0 {
-			if job := m.jobs[id]; job != nil && job.task.Status.Terminal() {
+		job := m.jobs[id]
+		if job != nil && job.task.Status.Terminal() {
+			expired := job.task.FinishedAt != nil && now.Sub(*job.task.FinishedAt) > terminalTaskRetention
+			if expired || remove > 0 {
 				delete(m.jobs, id)
 				remove--
 				continue
@@ -337,6 +409,9 @@ func newTaskID() string {
 //
 // Request: none
 // Response: APIResponse{data: {tasks: []Task}}
+//
+// Tasks aggregated from a cluster slave report `device_id` in the master's
+// global namespace (`r-<slave>-<local>`), the same ID used to reach the device.
 func tasksListHandler(c echo.Context) error {
 	filter := deviceAccessFrom(c)
 	tasks := appTasks.list("")
@@ -362,6 +437,9 @@ func tasksListHandler(c echo.Context) error {
 //
 // Request: none
 // Response: APIResponse{data: {tasks: []Task}}
+//
+// When the master proxies this route to a slave, each task's `device_id` is
+// rewritten to the master's global namespace (`r-<slave>-<local>`).
 func deviceTasksListHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
@@ -443,10 +521,6 @@ func remoteTask(ctx context.Context, id string) (Task, bool) {
 }
 
 // globalTaskDeviceID maps a slave-local device ID into the master namespace.
-// Tasks from a nested master already carry a global ID.
 func globalTaskDeviceID(slaveID, deviceID string) string {
-	if strings.HasPrefix(deviceID, "r-") {
-		return deviceID
-	}
-	return cluster.GlobalDeviceID(slaveID, deviceID)
+	return cluster.GlobalTaskDeviceID(slaveID, deviceID)
 }

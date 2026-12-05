@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,62 @@ func TestIsAppInstallRequest(t *testing.T) {
 	assert.False(t, isAppInstallRequest(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x/start"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
+}
+
+// TestProxyRewritesTaskDeviceIDsToGlobal keeps the ID inside a task payload in
+// the same namespace as the ID the client used in the proxied request path.
+func TestProxyRewritesTaskDeviceIDsToGlobal(t *testing.T) {
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/apps"):
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"code":0,"message":"accepted","data":{"id":"tsk_1","device_id":"a-1","type":"app-install","status":"queued","progress":{},"input":{}}}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/tasks"):
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"tasks":[{"id":"tsk_1","device_id":"a-1"},{"id":"tsk_2","device_id":"r-nested-a-2"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+		}
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	notProxied := func(c echo.Context) error { return c.NoContent(http.StatusInternalServerError) }
+	e.POST("/api/v1/devices/:device_id/apps", notProxied)
+	e.GET("/api/v1/devices/:device_id/tasks", notProxied)
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	globalID := GlobalDeviceID("s9", "a-1")
+	resp, err := http.Post(server.URL+"/api/v1/devices/"+globalID+"/apps", "application/octet-stream", nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	var created struct {
+		Data struct {
+			DeviceID string `json:"device_id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	assert.Equal(t, globalID, created.Data.DeviceID)
+
+	listResp, err := http.Get(server.URL + "/api/v1/devices/" + globalID + "/tasks")
+	require.NoError(t, err)
+	defer listResp.Body.Close()
+	var list struct {
+		Data struct {
+			Tasks []struct {
+				DeviceID string `json:"device_id"`
+			} `json:"tasks"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(listResp.Body).Decode(&list))
+	require.Len(t, list.Data.Tasks, 2)
+	assert.Equal(t, globalID, list.Data.Tasks[0].DeviceID)
+	// A nested master's task already carries its global ID; do not double-wrap.
+	assert.Equal(t, "r-nested-a-2", list.Data.Tasks[1].DeviceID)
 }
 
 func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {

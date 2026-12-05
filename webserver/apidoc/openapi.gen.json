@@ -3197,6 +3197,7 @@
         ]
       },
       "post": {
+        "description": "When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), matching the ID used in the request path.",
         "operationId": "postApiV1DevicesDeviceIdApps",
         "parameters": [
           {
@@ -4569,6 +4570,7 @@
     },
     "/api/v1/devices/{device_id}/tasks": {
       "get": {
+        "description": "When the master proxies this route to a slave, each task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`).",
         "operationId": "getApiV1DevicesDeviceIdTasks",
         "parameters": [
           {
@@ -7076,6 +7078,7 @@
     },
     "/api/v1/tasks": {
       "get": {
+        "description": "Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), the same ID used to reach the device.",
         "operationId": "getApiV1Tasks",
         "responses": {
           "200": {

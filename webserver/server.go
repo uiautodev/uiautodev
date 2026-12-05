@@ -490,6 +490,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if config.Audience == "" {
 		config.Audience = AudienceServer
 	}
+	cleanupStaleAppPackages()
 
 	// Load the device access list files before any route is registered so a
 	// misconfigured path fails the start instead of leaving devices exposed.

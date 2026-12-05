@@ -442,6 +442,7 @@
       "finalizing": "Finishing installation…",
       "invalidFile": "Choose a {ext} package",
       "success": "Installed {name}",
+      "untracked": "The install task is no longer tracked; refresh to check the result",
       "failed": "Install failed: {error}"
     },
     "screenControls": {
@@ -510,6 +511,7 @@
       "installingProgress": "Installing {percent}%",
       "finalizing": "Finishing installation…",
       "success": "Installed {name}",
+      "untracked": "The install task is no longer tracked; refresh to check the result",
       "failed": "Install failed: {error}"
     },
     "encoderDialog": {

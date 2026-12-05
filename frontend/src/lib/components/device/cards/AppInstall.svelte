@@ -23,6 +23,9 @@
   let status = $state("");
 
   const installing = $derived(phase !== "idle");
+  // An install is bounded by the backend, but a lost task must not poll
+  // forever. This also covers a server restart that dropped the in-memory task.
+  const pollTimeoutMs = 15 * 60 * 1000;
   let followGeneration = 0;
 
   onDestroy(() => {
@@ -39,12 +42,25 @@
     }
   }
 
+  function taskGone(err: unknown): boolean {
+    return (err as { response?: { status?: number } })?.response?.status === 404;
+  }
+
   // The install request returns as soon as the package is uploaded; the device
   // keeps installing in a task, so follow it until it reaches a terminal state.
+  // A 404 means the server no longer tracks it (retention or a restart); that
+  // is not an install failure, so stop polling without blaming the device.
   async function followTask(id: string): Promise<Task | null> {
     const generation = ++followGeneration;
-    while (generation === followGeneration) {
-      const task = await getTask(id);
+    const deadline = Date.now() + pollTimeoutMs;
+    while (generation === followGeneration && Date.now() <= deadline) {
+      let task: Task;
+      try {
+        task = await getTask(id);
+      } catch (err) {
+        if (taskGone(err)) return null;
+        throw err;
+      }
       if (generation !== followGeneration) return null;
       applyTask(task);
       if (task.status === "succeeded" || task.status === "failed") return task;
@@ -116,7 +132,11 @@
       });
       applyTask(task);
       const final = await followTask(task.id);
-      if (!final) return;
+      if (!final) {
+        status = $t("device.appInstall.untracked");
+        resetSelection();
+        return;
+      }
       if (final.status === "failed") {
         error = $t("device.appInstall.failed", { values: { error: final.error || "" } });
       } else {

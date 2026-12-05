@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
 
@@ -36,6 +37,11 @@ var maxPendingTasks = 100
 // appPackageTempDir overrides os.TempDir for uploaded packages. Tests point it
 // at t.TempDir to assert that temporary files are cleaned up.
 var appPackageTempDir = ""
+
+// staleAppPackageAge is how old an upload must be before startup cleanup treats
+// it as orphaned by a previous process. It is a variable so tests can shorten
+// it.
+var staleAppPackageAge = time.Hour
 
 // appControllerLookup resolves the app controller for a device. It is a
 // variable so tests can exercise the upload handler without a real device.
@@ -142,6 +148,10 @@ func appStopHandler(c echo.Context) error {
 //
 // Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
 // Response: 202 with APIResponse<Task>
+//
+// When the master proxies this route to a slave, the returned task's
+// `device_id` is rewritten to the master's global namespace
+// (`r-<slave>-<local>`), matching the ID used in the request path.
 func appInstallHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	_, controller, err := appControllerLookup(deviceID)
@@ -153,9 +163,18 @@ func appInstallHandler(c echo.Context) error {
 	if length := c.Request().ContentLength; length > maxAppPackageBytes+appPackageRequestSlack {
 		return writeAppError(c, errAppPackageTooLarge)
 	}
-	if appTasks.pending() >= maxPendingTasks {
+	// Reserve the pending slot before reading the body. Checking the count
+	// before an upload and enqueueing only after it lands lets any number of
+	// concurrent uploads pass the check and fill the temporary disk.
+	if !appTasks.reservePending(maxPendingTasks) {
 		return writeAppError(c, errTooManyPending)
 	}
+	reserved := true
+	defer func() {
+		if reserved {
+			appTasks.releasePending()
+		}
+	}()
 
 	ext := controller.PackageExtension()
 	localPath, name, err := receiveAppPackage(c, ext)
@@ -163,13 +182,19 @@ func appInstallHandler(c echo.Context) error {
 		return writeAppError(c, err)
 	}
 
-	task := appTasks.enqueue(taskRequest{
+	task, err := appTasks.enqueue(taskRequest{
 		DeviceID:  deviceID,
 		Type:      TaskTypeAppInstall,
 		FileName:  name,
 		LocalPath: localPath,
 		Temporary: true,
+		Reserved:  true,
 	})
+	if err != nil {
+		os.Remove(localPath)
+		return writeAppError(c, err)
+	}
+	reserved = false
 	c.Response().Header().Set("Location", "/api/v1/tasks/"+task.ID)
 	return c.JSONPretty(http.StatusAccepted, APIResponse{
 		Code:    0,
@@ -221,7 +246,7 @@ func InstallAppPath(deviceID, localPath string, onStart func()) error {
 // InstallAppPathWithProgress is InstallAppPath plus byte progress for callers
 // that install a local path directly, such as the desktop file drop.
 func InstallAppPathWithProgress(deviceID, localPath string, onStart func(), onProgress func(sent, total int64)) error {
-	task := appTasks.enqueue(taskRequest{
+	task, err := appTasks.enqueue(taskRequest{
 		DeviceID:   deviceID,
 		Type:       TaskTypeAppInstall,
 		FileName:   filepath.Base(localPath),
@@ -230,6 +255,9 @@ func InstallAppPathWithProgress(deviceID, localPath string, onStart func(), onPr
 		OnStart:    onStart,
 		OnProgress: onProgress,
 	})
+	if err != nil {
+		return err
+	}
 	final, ok := appTasks.wait(task.ID)
 	if !ok {
 		return errors.New("install task disappeared")
@@ -280,6 +308,29 @@ func receiveAppPackage(c echo.Context, ext string) (string, string, error) {
 			return "", "", err
 		}
 		return localPath, name, nil
+	}
+}
+
+// cleanupStaleAppPackages removes packages left in the temp directory by a
+// previous process. Tasks only live in memory, so a restart cannot install a
+// queued package; without this they would accumulate forever. Recent files are
+// left alone so an overlapping server cannot lose an upload in flight.
+func cleanupStaleAppPackages() {
+	dir := appPackageTempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "uiautodev-app-*"))
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-staleAppPackageAge)
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+			continue
+		}
+		os.Remove(path)
 	}
 }
 

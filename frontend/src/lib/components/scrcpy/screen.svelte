@@ -186,17 +186,32 @@
   }
 
   let installFollowGeneration = 0;
+  // The backend bounds an install, but polling must not run forever if the
+  // server restarts and drops its in-memory tasks.
+  const installPollTimeoutMs = 15 * 60 * 1000;
 
   onDestroy(() => {
     installFollowGeneration++;
   });
 
+  function taskGone(err: unknown): boolean {
+    return (err as { response?: { status?: number } })?.response?.status === 404;
+  }
+
   // The install request returns after the upload; the device keeps working in
-  // an async task, so follow it until it reaches a terminal state.
+  // an async task, so follow it until it reaches a terminal state. A 404 means
+  // the server no longer tracks it, which is not an install failure.
   async function followInstallTask(id: string): Promise<Task | null> {
     const generation = ++installFollowGeneration;
-    while (generation === installFollowGeneration) {
-      const task = await getTask(id);
+    const deadline = Date.now() + installPollTimeoutMs;
+    while (generation === installFollowGeneration && Date.now() <= deadline) {
+      let task: Task;
+      try {
+        task = await getTask(id);
+      } catch (err) {
+        if (taskGone(err)) return null;
+        throw err;
+      }
       if (generation !== installFollowGeneration) return null;
       if (task.status === "queued") {
         setInstallNotice("info", $t("screen.drop.queued"));
@@ -463,7 +478,10 @@
         setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent } }));
       });
       const final = await followInstallTask(task.id);
-      if (!final) return;
+      if (!final) {
+        setInstallNotice("info", $t("screen.drop.untracked"));
+        return;
+      }
       if (final.status === "failed") {
         setInstallNotice("error", $t("screen.drop.failed", { values: { error: final.error || "" } }), true);
       } else {

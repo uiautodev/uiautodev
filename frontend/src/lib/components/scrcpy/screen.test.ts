@@ -100,6 +100,16 @@ test("screen shares the desktop task status list", async () => {
   expect(schemas).toContain("TASK_STATUS_LIST");
 });
 
+// A task can age out of the in-memory task table (retention or a server
+// restart). That 404 must end polling as "no longer tracked" instead of being
+// reported as an install failure, and polling must have a deadline.
+test("screen stops following an untracked install task", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("installPollTimeoutMs");
+  expect(source).toContain("status === 404");
+  expect(source).toContain('$t("screen.drop.untracked")');
+});
+
 // The screen must not reserve space for a toolbar anymore: the controls live in
 // the device page's "common" tab, so the canvas can use the full pane width.
 test("screen leaves no toolbar gutter", async () => {

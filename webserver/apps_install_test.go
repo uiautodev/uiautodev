@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
 
@@ -296,7 +297,7 @@ func TestAppInstallHandlerReportsDeviceFailureAsynchronously(t *testing.T) {
 
 func TestAppInstallHandlerRejectsWrongExtension(t *testing.T) {
 	useAppPackageTempDir(t)
-	useTaskManager(t)
+	manager := useTaskManager(t)
 	controller := &fakeAppController{extension: device.IOSPackageExtension}
 	useFakeAppController(t, controller, nil)
 
@@ -311,6 +312,9 @@ func TestAppInstallHandlerRejectsWrongExtension(t *testing.T) {
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+	if pending := manager.pending(); pending != 0 {
+		t.Fatalf("upload slot leaked after a rejected upload: %d", pending)
 	}
 }
 
@@ -389,6 +393,52 @@ func TestAppInstallHandlerRejectsWhenTooManyTasksArePending(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("temporary directory is not empty: %v %v", entries, err)
+	}
+}
+
+// TestAppInstallHandlerRejectsReservedSlotBeforeReading proves the pending
+// limit is claimed before receiveAppPackage streams the body. Without the
+// reservation every concurrent upload would pass the check and fill the temp
+// disk before any task exists.
+func TestAppInstallHandlerRejectsReservedSlotBeforeReading(t *testing.T) {
+	dir := useAppPackageTempDir(t)
+	manager := useTaskManager(t)
+	originalLimit := maxPendingTasks
+	t.Cleanup(func() { maxPendingTasks = originalLimit })
+	maxPendingTasks = 1
+
+	if !manager.reservePending(maxPendingTasks) {
+		t.Fatal("first reservation should succeed")
+	}
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	body := &trackingReader{}
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/test/apps", body)
+	req.ContentLength = 0
+	req.Header.Set(echo.HeaderContentType, "multipart/form-data; boundary=test")
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("device_id")
+	c.SetParamValues("test")
+	if err := appInstallHandler(c); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if body.reads != 0 {
+		t.Fatalf("handler read the request body despite a full queue: %d reads", body.reads)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary directory is not empty: %v %v", entries, err)
+	}
+
+	manager.releasePending()
+	if pending := manager.pending(); pending != 0 {
+		t.Fatalf("released reservation still counts: %d", pending)
 	}
 }
 
@@ -616,6 +666,131 @@ func TestTaskHandlersHideFilteredDevices(t *testing.T) {
 	}
 }
 
+func TestWaitJobReturnsFinalSnapshotAfterPrune(t *testing.T) {
+	manager := useTaskManager(t)
+	finished := time.Now().UTC()
+	job := &taskJob{
+		task: Task{
+			ID:         "tsk_pruned",
+			Status:     TaskStatusSucceeded,
+			FinishedAt: &finished,
+		},
+		done: make(chan struct{}),
+	}
+	close(job.done)
+	// The job is already gone from the map, as drain's prune would leave it.
+	final := manager.waitJob(job)
+	if final.Status != TaskStatusSucceeded || final.ID != job.task.ID {
+		t.Fatalf("waitJob = %+v, want the succeeded snapshot", final)
+	}
+}
+
+func TestTaskPanicInOnStartDoesNotWedgeQueue(t *testing.T) {
+	manager := useTaskManager(t)
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.apk")
+	second := filepath.Join(dir, "second.apk")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, []byte("apk-bytes"), 0o644); err != nil {
+			t.Fatalf("write package: %v", err)
+		}
+	}
+	var installs int32
+	controller := &fakeAppController{
+		extension: device.AndroidPackageExtension,
+		onInstall: func() {
+			atomic.AddInt32(&installs, 1)
+		},
+	}
+	useFakeAppController(t, controller, nil)
+
+	firstTask, err := manager.enqueue(taskRequest{
+		DeviceID:  "test",
+		Type:      TaskTypeAppInstall,
+		FileName:  "first.apk",
+		LocalPath: first,
+		Temporary: true,
+		OnStart:   func() { panic("desktop callback failed") },
+	})
+	if err != nil {
+		t.Fatalf("enqueue first: %v", err)
+	}
+	secondTask, err := manager.enqueue(taskRequest{
+		DeviceID:  "test",
+		Type:      TaskTypeAppInstall,
+		FileName:  "second.apk",
+		LocalPath: second,
+		Temporary: true,
+	})
+	if err != nil {
+		t.Fatalf("enqueue second: %v", err)
+	}
+
+	finalFirst := awaitTask(t, manager, firstTask.ID)
+	if finalFirst.Status != TaskStatusFailed || !strings.Contains(finalFirst.Error, "panicked") {
+		t.Fatalf("first task = %+v, want a recovered panic", finalFirst)
+	}
+	finalSecond := awaitTask(t, manager, secondTask.ID)
+	if finalSecond.Status != TaskStatusSucceeded {
+		t.Fatalf("second task = %+v, want the queue to keep running", finalSecond)
+	}
+	if installs != 1 {
+		t.Fatalf("installs = %d, want only the second task to reach the device", installs)
+	}
+	for _, path := range []string{first, second} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temporary package %q was not cleaned up: %v", path, err)
+		}
+	}
+}
+
+func awaitTask(t *testing.T, manager *taskManager, id string) Task {
+	t.Helper()
+	type result struct {
+		task Task
+		ok   bool
+	}
+	ch := make(chan result, 1)
+	go func() {
+		task, ok := manager.wait(id)
+		ch <- result{task: task, ok: ok}
+	}()
+	select {
+	case got := <-ch:
+		if !got.ok {
+			t.Fatalf("task %q disappeared while waiting", id)
+		}
+		return got.task
+	case <-time.After(2 * time.Second):
+		t.Fatalf("waiting for task %q blocked after a callback panic", id)
+		return Task{}
+	}
+}
+
+func TestCleanupStaleAppPackagesRemovesOldUploads(t *testing.T) {
+	dir := useAppPackageTempDir(t)
+	oldPath := filepath.Join(dir, "uiautodev-app-old.apk")
+	freshPath := filepath.Join(dir, "uiautodev-app-fresh.apk")
+	for _, path := range []string{oldPath, freshPath} {
+		if err := os.WriteFile(path, []byte("apk-bytes"), 0o644); err != nil {
+			t.Fatalf("write package: %v", err)
+		}
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
+		t.Fatalf("age package: %v", err)
+	}
+
+	cleanupStaleAppPackages()
+
+	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale package was not removed: %v", err)
+	}
+	if _, err := os.Stat(freshPath); err != nil {
+		t.Fatalf("fresh package should survive startup cleanup: %v", err)
+	}
+}
+
 func TestMatchAppPackageSelectsFirstMatchingPackage(t *testing.T) {
 	dir := t.TempDir()
 	notes := filepath.Join(dir, "notes.txt")
@@ -638,6 +813,28 @@ func TestMatchAppPackageSelectsFirstMatchingPackage(t *testing.T) {
 	}
 	// Matching must not install: the desktop reports progress only after this
 	// returned a real package, then calls InstallAppPath.
+	if controller.installedPath != "" {
+		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestInstallAppPathRespectsPendingLimit(t *testing.T) {
+	useTaskManager(t)
+	originalLimit := maxPendingTasks
+	t.Cleanup(func() { maxPendingTasks = originalLimit })
+	maxPendingTasks = 0
+
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "game.apk")
+	if err := os.WriteFile(pkg, []byte("apk-bytes"), 0o644); err != nil {
+		t.Fatalf("write package: %v", err)
+	}
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	if err := InstallAppPath("test", pkg, nil); !errors.Is(err, errTooManyPending) {
+		t.Fatalf("InstallAppPath error = %v, want %v", err, errTooManyPending)
+	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)
 	}
@@ -692,5 +889,57 @@ func TestMatchAppPackageRejectsWrongExtension(t *testing.T) {
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestMatchAppPackageRejectsEmptyAndDirectoryPackages(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.apk")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatalf("write empty package: %v", err)
+	}
+	folder := filepath.Join(dir, "folder.apk")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatalf("create package directory: %v", err)
+	}
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	if _, _, err := MatchAppPackage("test", []string{empty}); err == nil {
+		t.Fatal("expected an empty package error")
+	}
+	if _, _, err := MatchAppPackage("test", []string{folder}); err == nil {
+		t.Fatal("expected a directory package error")
+	} else if !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("directory package should hit the regular-file check: %q", err)
+	}
+	if controller.installedPath != "" {
+		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestWriteAppErrorStatusCodes(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"too large", errAppPackageTooLarge, http.StatusRequestEntityTooLarge},
+		{"slots exhausted", errTooManyPending, http.StatusTooManyRequests},
+		{"unsupported", device.ErrAppManagementUnsupported, http.StatusNotImplemented},
+		{"other", errors.New("boom"), http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			rec := httptest.NewRecorder()
+			c := e.NewContext(httptest.NewRequest(http.MethodPost, "/api/v1/devices/test/apps", nil), rec)
+			if err := writeAppError(c, tc.err); err != nil {
+				t.Fatalf("writeAppError: %v", err)
+			}
+			if rec.Code != tc.want {
+				t.Fatalf("status %d, want %d", rec.Code, tc.want)
+			}
+		})
 	}
 }

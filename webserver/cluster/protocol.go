@@ -297,3 +297,13 @@ func ParseGlobalDeviceID(id string) (slaveID, localID string, ok bool) {
 func GlobalDeviceID(slaveID, localID string) string {
 	return "r-" + slaveID + "-" + localID
 }
+
+// GlobalTaskDeviceID maps the device ID inside a slave's task payload into the
+// master namespace. A task that already carries a global ID came from a nested
+// master and is left untouched.
+func GlobalTaskDeviceID(slaveID, deviceID string) string {
+	if strings.HasPrefix(deviceID, "r-") {
+		return deviceID
+	}
+	return GlobalDeviceID(slaveID, deviceID)
+}

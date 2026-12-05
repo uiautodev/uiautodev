@@ -157,16 +157,27 @@ var newAndroidInstallTransport = func(device *adb.Device) (*adb.Transport, error
 	return device.Transport()
 }
 
+// androidSupportsAbbExec is a variable so tests can exercise the install
+// strategy split without a device.
+var androidSupportsAbbExec = func(device *adb.Device) (bool, error) {
+	return device.HasFeature("abb_exec")
+}
+
+// installAndroidPackageFallback is adbkit's push plus `pm install` path, for
+// devices without the abb_exec service. It is a variable so tests can observe
+// the branch without a device.
+var installAndroidPackageFallback = func(device *adb.Device, apkPath string) (bool, error) {
+	return device.Install(apkPath)
+}
+
 // installAndroidPackage is a variable so tests can observe the package path
 // without a device.
 var installAndroidPackage = func(device *adb.Device, apkPath string) (bool, error) {
-	hasAbbExec, err := device.HasFeature("abb_exec")
+	hasAbbExec, err := androidSupportsAbbExec(device)
 	if err == nil && hasAbbExec {
 		return installAndroidPackageStreamed(device, apkPath)
 	}
-	// adbkit falls back to push plus `pm install` when the device has no
-	// abb_exec service.
-	return device.Install(apkPath)
+	return installAndroidPackageFallback(device, apkPath)
 }
 
 // installAndroidPackageStreamed installs an APK through abb_exec. adbkit
@@ -189,6 +200,9 @@ func installAndroidPackageStreamed(device *adb.Device, apkPath string) (bool, er
 		return false, err
 	}
 	defer transport.Close()
+	if err := transport.SetDeadline(time.Now().Add(androidInstallTimeout)); err != nil {
+		return false, fmt.Errorf("set install deadline: %w", err)
+	}
 
 	args := []string{"package", "install", "-S", fmt.Sprintf("%d", info.Size())}
 	command := "abb_exec:" + strings.Join(args, "\x00")
@@ -205,7 +219,14 @@ func installAndroidPackageStreamed(device *adb.Device, apkPath string) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("read install result: %w", err)
 	}
-	return strings.Contains(string(output), "Success"), nil
+	if !strings.Contains(string(output), "Success") {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = "no output from device"
+		}
+		return false, fmt.Errorf("device rejected install: %s", message)
+	}
+	return true, nil
 }
 
 // androidInstallTimeout bounds one APK install. adbkit's Device.Install only

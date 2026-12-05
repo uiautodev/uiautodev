@@ -164,9 +164,33 @@ func TestAndroidInstallApp(t *testing.T) {
 	}
 }
 
+// deadlineConn records the deadline installed by the streaming installer.
+type deadlineConn struct {
+	net.Conn
+	deadline time.Time
+}
+
+func (c *deadlineConn) SetDeadline(deadline time.Time) error {
+	c.deadline = deadline
+	return c.Conn.SetDeadline(deadline)
+}
+
 func TestAndroidInstallPackageStreamsNulSeparatedAbbExec(t *testing.T) {
-	original := newAndroidInstallTransport
-	t.Cleanup(func() { newAndroidInstallTransport = original })
+	originalTransport := newAndroidInstallTransport
+	originalSupports := androidSupportsAbbExec
+	originalFallback := installAndroidPackageFallback
+	t.Cleanup(func() {
+		newAndroidInstallTransport = originalTransport
+		androidSupportsAbbExec = originalSupports
+		installAndroidPackageFallback = originalFallback
+	})
+
+	androidSupportsAbbExec = func(*adb.Device) (bool, error) { return true, nil }
+	fallbackCalled := false
+	installAndroidPackageFallback = func(*adb.Device, string) (bool, error) {
+		fallbackCalled = true
+		return false, nil
+	}
 
 	packageBytes := []byte("apk-bytes")
 	apkPath := filepath.Join(t.TempDir(), "game.apk")
@@ -175,8 +199,9 @@ func TestAndroidInstallPackageStreamsNulSeparatedAbbExec(t *testing.T) {
 	}
 
 	clientConn, serverConn := net.Pipe()
+	recording := &deadlineConn{Conn: clientConn}
 	newAndroidInstallTransport = func(*adb.Device) (*adb.Transport, error) {
-		return adb.NewTransport(clientConn), nil
+		return adb.NewTransport(recording), nil
 	}
 
 	serverErr := make(chan error, 1)
@@ -222,15 +247,72 @@ func TestAndroidInstallPackageStreamsNulSeparatedAbbExec(t *testing.T) {
 		serverErr <- nil
 	}()
 
-	installed, err := installAndroidPackageStreamed(&adb.Device{}, apkPath)
+	installed, err := installAndroidPackage(&adb.Device{}, apkPath)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	if !installed {
 		t.Fatal("expected the install to succeed")
 	}
+	if fallbackCalled {
+		t.Fatal("used the fallback installer despite abb_exec support")
+	}
+	if recording.deadline.IsZero() {
+		t.Fatal("install transport has no deadline")
+	}
 	if err := <-serverErr; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAndroidInstallPackageFallsBackWithoutAbbExec(t *testing.T) {
+	originalTransport := newAndroidInstallTransport
+	originalSupports := androidSupportsAbbExec
+	originalFallback := installAndroidPackageFallback
+	t.Cleanup(func() {
+		newAndroidInstallTransport = originalTransport
+		androidSupportsAbbExec = originalSupports
+		installAndroidPackageFallback = originalFallback
+	})
+
+	tests := []struct {
+		name      string
+		supported bool
+		probeErr  error
+	}{
+		{name: "no abb_exec", supported: false},
+		{name: "probe error", probeErr: fmt.Errorf("features unavailable")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			androidSupportsAbbExec = func(*adb.Device) (bool, error) {
+				return tt.supported, tt.probeErr
+			}
+			transportCalled := false
+			newAndroidInstallTransport = func(*adb.Device) (*adb.Transport, error) {
+				transportCalled = true
+				return nil, fmt.Errorf("unexpected streaming install")
+			}
+			var gotPath string
+			installAndroidPackageFallback = func(_ *adb.Device, apkPath string) (bool, error) {
+				gotPath = apkPath
+				return true, nil
+			}
+
+			installed, err := installAndroidPackage(&adb.Device{}, "/tmp/game.apk")
+			if err != nil {
+				t.Fatalf("install: %v", err)
+			}
+			if !installed {
+				t.Fatal("expected the fallback install to succeed")
+			}
+			if transportCalled {
+				t.Fatal("used the streaming transport without abb_exec")
+			}
+			if gotPath != "/tmp/game.apk" {
+				t.Fatalf("fallback got %q", gotPath)
+			}
+		})
 	}
 }
 
@@ -281,11 +363,14 @@ func TestAndroidInstallPackageStreamedReportsDeviceFailure(t *testing.T) {
 	}()
 
 	installed, err := installAndroidPackageStreamed(&adb.Device{}, apkPath)
-	if err != nil {
-		t.Fatalf("install: %v", err)
+	if err == nil {
+		t.Fatal("expected the install to report a failure")
 	}
 	if installed {
-		t.Fatal("expected the install to report a failure")
+		t.Fatal("expected the install result to be false")
+	}
+	if !strings.Contains(err.Error(), "INSTALL_FAILED_INVALID_APK") {
+		t.Fatalf("error %q lost the device reason", err)
 	}
 	if err := <-serverErr; err != nil {
 		t.Fatal(err)

@@ -195,6 +195,13 @@ func TestMarketInstallHandler(t *testing.T) {
 	assert.FileExists(t, filepath.Join(pluginDir, id, "plugin.json"))
 	assert.FileExists(t, filepath.Join(pluginDir, id, "index.html"))
 
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &data))
+	assert.Equal(t, id, data["id"])
+	assert.Equal(t, "Foo", data["name"])
+	assert.Equal(t, "1.0.0", data["version"])
+	assert.Equal(t, false, data["official"])
+
 	records, err := getPluginRecords()
 	require.NoError(t, err)
 	assert.Equal(t, "1.0.0", records[id].Version)
@@ -203,6 +210,47 @@ func TestMarketInstallHandler(t *testing.T) {
 	// Re-installing the same version is a no-op and returns 200.
 	rec = callMarketHandler(t, handler, http.MethodPost, "/api/v1/market/plugins/"+id+"/install", nil)
 	assert.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &data))
+	assert.Equal(t, false, data["official"])
+}
+
+func TestMarketInstallReturnsLocalOfficialStatus(t *testing.T) {
+	_, pluginDir := setupMarketTest(t)
+	priv := useTestSigningKey(t)
+
+	id := "test-plugin"
+	dir := writeSignedPluginFiles(t, map[string]string{
+		"plugin.json": `{"id":"` + id + `","name":"Signed","version":"1.0.0"}`,
+		"index.html":  "<html></html>",
+	})
+	signTestPlugin(t, dir, priv)
+
+	zipPath := filepath.Join(t.TempDir(), "signed.zip")
+	zipTestDir(t, dir, zipPath)
+	zipBytes, err := os.ReadFile(zipPath)
+	require.NoError(t, err)
+	sum := sha256.Sum256(zipBytes)
+
+	reg := newFakeRegistry(t, nil,
+		map[string]PluginVersion{id: {
+			Version:     "1.0.0",
+			Sha256:      hex.EncodeToString(sum[:]),
+			DownloadURL: "/zips/" + id + ".zip",
+			Official:    true,
+		}},
+		map[string][]byte{id: zipBytes},
+	)
+	require.NoError(t, setMarketSource(reg.URL))
+
+	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
+		"/api/v1/market/plugins/"+id+"/install", nil)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &data))
+	assert.Equal(t, true, data["official"])
+	assert.Equal(t, "Signed", data["name"])
+	assert.FileExists(t, filepath.Join(pluginDir, id, "signature.json"))
 }
 
 func TestMarketInstallChecksumMismatchKeepsOldVersion(t *testing.T) {

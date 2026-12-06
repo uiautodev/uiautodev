@@ -572,7 +572,7 @@ Parameters:
 - `id` (path): string
 
 - Request: JSON {version?: string}
-- Response: APIResponse<{id: string, name?: string, version: string}>
+- Response: APIResponse<{id: string, name: string, version: string, official: boolean}>
 
 #### `GET /api/v1/market/source`
 

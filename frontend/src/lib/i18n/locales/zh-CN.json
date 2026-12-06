@@ -274,6 +274,8 @@
     "marketPrev": "上一页",
     "marketNext": "下一页",
     "marketPage": "第 {page} / {total} 页",
+    "marketSigned": "市场标注",
+    "marketSignedHint": "由市场源标注；安装后以本地验签结果为准",
     "tabMarket": "插件市场",
     "tabInstalled": "已安装",
     "tabUpload": "手动安装"

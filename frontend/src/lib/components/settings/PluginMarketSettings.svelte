@@ -200,8 +200,9 @@
                 <span class="font-medium text-foreground">{item.name}</span>
                 <span class="rounded bg-muted px-1.5 py-px text-xs font-medium">v{item.latest_version}</span>
                 {#if item.official}
-                  <span class="rounded bg-primary/10 text-primary px-1.5 py-px text-xs font-medium"
-                    >{$t("plugin.official")}</span>
+                  <span
+                    class="rounded bg-muted text-muted-foreground px-1.5 py-px text-xs font-medium"
+                    title={$t("plugin.marketSignedHint")}>{$t("plugin.marketSigned")}</span>
                 {/if}
                 {#if item.author}
                   <span class="text-xs text-muted-foreground">{item.author}</span>

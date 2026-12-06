@@ -94,8 +94,11 @@ GET {base}/api/v1/market/plugins
 | `latest_version` | string | 最新版本号 |
 | `downloads` | int | 累计下载次数 |
 | `updated_at` | string | 最近更新时间 |
-| `official` | bool | 最新版本是否带官方签名 |
+| `official` | bool | 最新版本是否带官方签名（Registry 标注，非本地验签结果） |
 | `key_id` | string? | 官方签名使用的公钥 ID |
+
+`official` 只是 Registry 的展示元数据，App 的市场列表不会据此显示「官方」徽标，而是显示中性的
+「市场标注」；安装后由本地验签决定是否显示官方。
 
 ### A2. 插件详情
 
@@ -151,8 +154,10 @@ GET {base}/api/v1/market/plugins/{id}
 ```
 
 签名覆盖插件 id、版本、签名元数据以及除 `signature.json` 和系统垃圾文件外的所有普通文件。
-客户端用内置公钥验签，验签通过才算官方；与插件是从市场安装、手动上传还是直接复制目录无关。
+客户端用内置公钥验签，并把签名里的 `plugin_id` / `plugin_version` 与安装目录、`plugin.json`
+比对，全部一致才算官方；与插件是从市场安装、手动上传还是直接复制目录无关。
 签名由 Registry 在发布时生成，`official` / `key_id` 字段只是展示用的元数据，客户端仍须本地验签。
+因此市场列表不直接展示「官方」徽标，只显示中性的「市场标注」；安装后以本地验签结果为准。
 
 ### A3. 版本列表
 
@@ -313,8 +318,9 @@ Content-Type: application/json
 5. 复用 `extractPluginZip` 解压到临时目录，校验 `plugin.json` 合法（`id` 与路径 `{id}`
    一致、字符集符合 `[a-z0-9._-]`）后，再原子替换到 `<config-dir>/plugins/{id}`；
    解压或校验任一步失败都必须保留原有已安装版本，不得先删旧目录。
-6. 若包内存在 `signature.json`，用客户端内置公钥验签；签名无效则拒绝安装，无签名或未知
-   `key_id` 允许安装但不显示官方。
+6. 若包内存在 `signature.json`，用客户端内置公钥验签，并校验签名里的 `plugin_id` /
+   `plugin_version` 与安装 ID、`plugin.json` 一致；签名无效或身份不一致则拒绝安装，无签名或
+   未知 `key_id` 允许安装但不显示官方。
 7. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
 8. `LoadAll` 重新加载插件。
 
@@ -395,8 +401,9 @@ Content-Type: application/json
 - 市场的展示元数据（`author` / `tags` / `license` 等）全部来自 Registry 的
   `PluginSummary`，不写入本地 `plugin.json`；`PluginManifest` 字段保持不变。
 - 新增 `internal/pluginsign`：验证根目录 `signature.json` 的 Ed25519 签名并比对文件摘要。
-  安装时签名无效直接拒绝，列表时重新验证；`PluginInfo` 增加 `signature` / `key_id` /
-  `source` 字段，`source` 取值 `builtin` / `market` / `user`。
+  `VerifyDir` 会先把插件目录解析为真实路径，兼容以符号链接安装的插件。安装时签名无效或
+  id/version 与清单不一致直接拒绝，列表时重新验证并按文件元数据缓存结果；`PluginInfo` 增加
+  `signature` / `key_id` / `source` 字段，`source` 取值 `builtin` / `market` / `user`。
 - Registry 在发布时用 `PLUGIN_SIGNING_KEY_PATH` 指向的 Ed25519 私钥签名，写入
   `signature.json` 并重新计算 zip 的 `sha256` / `size`；索引记录 `official` / `key_id` /
   `signed_at`。

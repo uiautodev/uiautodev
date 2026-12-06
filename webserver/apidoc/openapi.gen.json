@@ -5510,13 +5510,18 @@
                         "name": {
                           "type": "string"
                         },
+                        "official": {
+                          "type": "boolean"
+                        },
                         "version": {
                           "type": "string"
                         }
                       },
                       "required": [
                         "id",
-                        "version"
+                        "name",
+                        "version",
+                        "official"
                       ],
                       "type": "object"
                     },

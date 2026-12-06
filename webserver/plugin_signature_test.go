@@ -27,7 +27,8 @@ func useTestSigningKey(t *testing.T) ed25519.PrivateKey {
 
 func writeSignedPluginFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "test-plugin")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
 	for name, content := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -146,7 +147,79 @@ func TestVerifyInstalledPluginRejectsTamperedSignature(t *testing.T) {
 	signTestPlugin(t, dir, priv)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("tampered"), 0o644))
 
-	assert.Error(t, verifyInstalledPlugin(dir))
+	assert.Error(t, verifyInstalledPlugin(dir, "test-plugin"))
+}
+
+func TestVerifyInstalledPluginRejectsIdentityMismatch(t *testing.T) {
+	priv := useTestSigningKey(t)
+	dir := writeSignedPluginFiles(t, map[string]string{
+		"plugin.json": `{"id":"other-plugin","version":"1.0.0"}`,
+		"index.html":  "ok",
+	})
+	signTestPlugin(t, dir, priv)
+
+	assert.Error(t, verifyInstalledPlugin(dir, "other-plugin"))
+}
+
+func TestLoadPluginRejectsRenamedOfficialPlugin(t *testing.T) {
+	priv := useTestSigningKey(t)
+	dir := writeSignedPluginFiles(t, map[string]string{
+		"plugin.json": `{"id":"test-plugin","name":"Test","version":"1.0.0"}`,
+		"index.html":  "ok",
+	})
+	signTestPlugin(t, dir, priv)
+
+	renamed := filepath.Join(filepath.Dir(dir), "renamed-plugin")
+	require.NoError(t, os.Rename(dir, renamed))
+
+	manager := &PluginManager{plugins: make(map[string]*PluginInfo)}
+	_, err := manager.loadPlugin(renamed)
+	require.NoError(t, err)
+
+	plugin, ok := manager.GetPlugin("renamed-plugin")
+	require.True(t, ok)
+	assert.Equal(t, string(pluginsign.StatusInvalid), plugin.Signature)
+}
+
+func TestLoadPluginRejectsVersionMismatch(t *testing.T) {
+	priv := useTestSigningKey(t)
+	dir := writeSignedPluginFiles(t, map[string]string{
+		"plugin.json": `{"id":"test-plugin","name":"Test","version":"2.0.0"}`,
+		"index.html":  "ok",
+	})
+	signTestPlugin(t, dir, priv)
+
+	manager := &PluginManager{plugins: make(map[string]*PluginInfo)}
+	_, err := manager.loadPlugin(dir)
+	require.NoError(t, err)
+
+	plugin, ok := manager.GetPlugin("test-plugin")
+	require.True(t, ok)
+	assert.Equal(t, string(pluginsign.StatusInvalid), plugin.Signature)
+}
+
+func TestLoadPluginAcceptsSymlinkedOfficialDir(t *testing.T) {
+	priv := useTestSigningKey(t)
+	dir := writeSignedPluginFiles(t, map[string]string{
+		"plugin.json": `{"id":"test-plugin","name":"Test","version":"1.0.0"}`,
+		"index.html":  "ok",
+	})
+	signTestPlugin(t, dir, priv)
+
+	pluginsDir := t.TempDir()
+	link := filepath.Join(pluginsDir, "test-plugin")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlink not supported on this platform/filesystem: %v", err)
+	}
+
+	manager := &PluginManager{plugins: make(map[string]*PluginInfo)}
+	_, err := manager.loadPlugin(link)
+	require.NoError(t, err)
+
+	plugin, ok := manager.GetPlugin("test-plugin")
+	require.True(t, ok)
+	assert.Equal(t, string(pluginsign.StatusValid), plugin.Signature)
+	assert.Equal(t, link, plugin.Dir, "the symlink path stays the plugin identity")
 }
 
 func TestExtractPluginZipRejectsInvalidSignature(t *testing.T) {

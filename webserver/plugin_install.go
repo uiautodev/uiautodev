@@ -99,21 +99,28 @@ func extractPluginZip(zipPath, userDir string) (string, string, error) {
 	if err := extractZipEntries(zipReader, tmpDir, rootDir); err != nil {
 		return "", "", err
 	}
-	if err := verifyInstalledPlugin(tmpDir); err != nil {
+	if err := verifyInstalledPlugin(tmpDir, pluginName); err != nil {
 		return "", "", err
 	}
 	if err := replaceDir(tmpDir, targetDir); err != nil {
 		return "", "", err
 	}
+	invalidatePluginVerification(tmpDir)
+	invalidatePluginVerification(targetDir)
 
 	return pluginName, targetDir, nil
 }
 
 // verifyInstalledPlugin rejects packages whose signature exists but does not
-// match their contents. Unsigned packages and packages signed by an unknown key
-// are allowed; they simply do not receive the official badge.
-func verifyInstalledPlugin(dir string) error {
-	if result := pluginsign.VerifyDir(dir, pluginOfficialKeys); result.Status == pluginsign.StatusInvalid {
+// match their contents or the identity they will be installed under. Unsigned
+// packages and packages signed by an unknown key are allowed; they simply do not
+// receive the official badge.
+func verifyInstalledPlugin(dir, expectedID string) error {
+	manifest, err := readPluginManifest(dir)
+	if err != nil {
+		return err
+	}
+	if result := verifyPluginSignature(dir, manifest, expectedID); result.Status == pluginsign.StatusInvalid {
 		return fmt.Errorf("invalid plugin signature")
 	}
 	return nil
@@ -201,7 +208,7 @@ func installPluginFromMarketZip(zipPath, expectedID, userDir string) (string, er
 	if _, err := readPluginManifest(tmpDir); err != nil {
 		return "", fmt.Errorf("invalid plugin: %w", err)
 	}
-	if err := verifyInstalledPlugin(tmpDir); err != nil {
+	if err := verifyInstalledPlugin(tmpDir, expectedID); err != nil {
 		return "", err
 	}
 
@@ -209,6 +216,8 @@ func installPluginFromMarketZip(zipPath, expectedID, userDir string) (string, er
 	if err := replaceDir(tmpDir, targetDir); err != nil {
 		return "", err
 	}
+	invalidatePluginVerification(tmpDir)
+	invalidatePluginVerification(targetDir)
 	return targetDir, nil
 }
 

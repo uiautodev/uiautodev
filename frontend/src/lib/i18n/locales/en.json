@@ -274,6 +274,8 @@
     "marketPrev": "Previous",
     "marketNext": "Next",
     "marketPage": "Page {page} / {total}",
+    "marketSigned": "Market label",
+    "marketSignedHint": "Labeled by the market source; the local signature check decides after install.",
     "tabMarket": "Market",
     "tabInstalled": "Installed",
     "tabUpload": "Upload"

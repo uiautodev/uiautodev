@@ -320,7 +320,7 @@ func (pm *PluginManager) loadPlugin(pluginDir string) (string, error) {
 	// override key: same-basename plugins in different directories are
 	// deduplicated.
 	pluginID := pm.generateID(pluginDir)
-	signature := pluginsign.VerifyDir(pluginDir, pluginOfficialKeys)
+	signature := verifyPluginSignature(pluginDir, manifest, pluginID)
 
 	pm.mutex.Lock()
 	pm.plugins[pluginID] = &PluginInfo{
@@ -689,6 +689,7 @@ func pluginUninstallHandler(c echo.Context) error {
 			Message: "failed to remove plugin directory: " + err.Error(),
 		}, "  ")
 	}
+	invalidatePluginVerification(p.Dir)
 	pm.mutex.Lock()
 	delete(pm.plugins, pluginID)
 	pm.mutex.Unlock()

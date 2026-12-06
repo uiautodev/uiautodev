@@ -45,10 +45,14 @@ const (
 	StatusUnknownKey Status = "unknown_key"
 )
 
-// Result describes a verification outcome.
+// Result describes a verification outcome. PluginID and PluginVersion come
+// from the signed document so callers can bind the signature to the installed
+// manifest identity.
 type Result struct {
-	Status Status
-	KeyID  string
+	Status        Status
+	KeyID         string
+	PluginID      string
+	PluginVersion string
 }
 
 type signatureDocument struct {
@@ -66,7 +70,18 @@ type signatureDocument struct {
 // reported as unsigned; a present but unverifiable signature never counts as
 // official.
 func VerifyDir(dir string, keys map[string]ed25519.PublicKey) Result {
-	raw, err := os.ReadFile(filepath.Join(dir, SignatureFile))
+	// resolveEntryDir keeps the symlink path as the plugin identity, but the
+	// signature and contents live in the target. WalkDir does not follow a
+	// symlinked root, so resolve it only for verification.
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Result{Status: StatusUnsigned}
+		}
+		return Result{Status: StatusInvalid}
+	}
+
+	raw, err := os.ReadFile(filepath.Join(resolved, SignatureFile))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return Result{Status: StatusUnsigned}
@@ -78,20 +93,29 @@ func VerifyDir(dir string, keys map[string]ed25519.PublicKey) Result {
 	if err := json.Unmarshal(raw, &document); err != nil {
 		return Result{Status: StatusInvalid}
 	}
+	identity := Result{
+		KeyID:         document.KeyID,
+		PluginID:      document.PluginID,
+		PluginVersion: document.PluginVersion,
+	}
 	if document.Schema != SignatureSchema || document.Algorithm != SignatureAlgorithm {
-		return Result{Status: StatusInvalid}
+		identity.Status = StatusInvalid
+		return identity
 	}
 	if len(document.Files) == 0 {
-		return Result{Status: StatusInvalid}
+		identity.Status = StatusInvalid
+		return identity
 	}
 
 	key, ok := keys[document.KeyID]
 	if !ok {
-		return Result{Status: StatusUnknownKey, KeyID: document.KeyID}
+		identity.Status = StatusUnknownKey
+		return identity
 	}
 	signature, err := base64.StdEncoding.DecodeString(document.Signature)
 	if err != nil {
-		return Result{Status: StatusInvalid, KeyID: document.KeyID}
+		identity.Status = StatusInvalid
+		return identity
 	}
 	payload := canonicalPayload(
 		document.PluginID,
@@ -101,17 +125,21 @@ func VerifyDir(dir string, keys map[string]ed25519.PublicKey) Result {
 		document.Files,
 	)
 	if !ed25519.Verify(key, payload, signature) {
-		return Result{Status: StatusInvalid, KeyID: document.KeyID}
+		identity.Status = StatusInvalid
+		return identity
 	}
 
-	actual, err := fileDigests(dir)
+	actual, err := fileDigests(resolved)
 	if err != nil {
-		return Result{Status: StatusInvalid, KeyID: document.KeyID}
+		identity.Status = StatusInvalid
+		return identity
 	}
 	if !sameDigests(actual, document.Files) {
-		return Result{Status: StatusInvalid, KeyID: document.KeyID}
+		identity.Status = StatusInvalid
+		return identity
 	}
-	return Result{Status: StatusValid, KeyID: document.KeyID}
+	identity.Status = StatusValid
+	return identity
 }
 
 // SignDir adds signature.json to dir. It exists for tests and local tooling;

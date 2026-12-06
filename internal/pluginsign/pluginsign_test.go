@@ -133,6 +133,35 @@ func TestVerifyWrongKey(t *testing.T) {
 	}
 }
 
+func TestVerifySymlinkDir(t *testing.T) {
+	pub, priv := newKey(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "real-plugin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"com.example.foo","version":"1.0.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	signPlugin(t, dir, priv)
+
+	link := filepath.Join(root, "linked-plugin")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlink not supported on this platform/filesystem: %v", err)
+	}
+
+	got := VerifyDir(link, map[string]ed25519.PublicKey{"test-key": pub})
+	if got.Status != StatusValid {
+		t.Fatalf("status = %s, want %s", got.Status, StatusValid)
+	}
+	if got.PluginID != "com.example.foo" || got.PluginVersion != "1.0.0" {
+		t.Fatalf("identity = %s %s", got.PluginID, got.PluginVersion)
+	}
+}
+
 func TestVerifyIgnoresOSMetadata(t *testing.T) {
 	pub, priv := newKey(t)
 	dir := writePlugin(t, map[string]string{

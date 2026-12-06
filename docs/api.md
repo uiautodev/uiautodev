@@ -1179,9 +1179,11 @@ MarketItem is a PluginSummary enriched with local installation state.
 | `id` | string | yes |  |
 | `installed` | boolean | yes |  |
 | `installed_version` | string | no |  |
+| `key_id` | string | no |  |
 | `latest_version` | string | yes |  |
 | `license` | string | no |  |
 | `name` | string | yes |  |
+| `official` | boolean | yes |  |
 | `platforms` | []string | yes |  |
 | `repository` | string | no |  |
 | `tags` | []string | yes |  |
@@ -1320,7 +1322,10 @@ PluginInfo represents the plugin information returned to the client
 | `builtin` | boolean | yes | Whether the plugin ships with the app (cannot be uninstalled) |
 | `enabled` | boolean | yes | Whether the plugin is enabled |
 | `id` | string | yes | Unique identifier for the plugin (dir basename) |
+| `key_id` | string | no | Signature key id when present |
 | `manifest` | [PluginManifest](#pluginmanifest) | yes |  |
+| `signature` | string | yes | valid \| invalid \| unsigned \| unknown_key |
+| `source` | string | yes | builtin \| market \| user |
 | `src` | string | yes | https or /plugins/{id}/... |
 
 ### `PluginManifest`

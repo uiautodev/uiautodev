@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/codeskyblue/jsonc"
+
+	"github.com/uiautodev/uiautodev/internal/pluginsign"
 )
 
 // pluginZipMaxSize caps the uploaded plugin archive size (100 MB).
@@ -22,6 +24,12 @@ const pluginZipMaxSize = 100 << 20
 // pluginSourceUpload marks a plugin record whose archive came from a manual
 // upload rather than a plugin market.
 const pluginSourceUpload = "upload"
+
+const (
+	pluginSourceBuiltin = "builtin"
+	pluginSourceMarket  = "market"
+	pluginSourceUser    = "user"
+)
 
 // pluginIDPattern matches the allowed characters of a plugin id. A leading dot
 // is rejected because dot-prefixed directories are reserved for internal
@@ -82,16 +90,33 @@ func extractPluginZip(zipPath, userDir string) (string, string, error) {
 	}
 
 	targetDir := filepath.Join(userDir, pluginName)
-	if err := os.MkdirAll(targetDir, 0755); err != nil {
+	tmpDir, err := os.MkdirTemp("", "uiautodev-upload-*")
+	if err != nil {
 		return "", "", err
 	}
+	defer os.RemoveAll(tmpDir)
 
-	if err := extractZipEntries(zipReader, targetDir, rootDir); err != nil {
-		os.RemoveAll(targetDir)
+	if err := extractZipEntries(zipReader, tmpDir, rootDir); err != nil {
+		return "", "", err
+	}
+	if err := verifyInstalledPlugin(tmpDir); err != nil {
+		return "", "", err
+	}
+	if err := replaceDir(tmpDir, targetDir); err != nil {
 		return "", "", err
 	}
 
 	return pluginName, targetDir, nil
+}
+
+// verifyInstalledPlugin rejects packages whose signature exists but does not
+// match their contents. Unsigned packages and packages signed by an unknown key
+// are allowed; they simply do not receive the official badge.
+func verifyInstalledPlugin(dir string) error {
+	if result := pluginsign.VerifyDir(dir, pluginOfficialKeys); result.Status == pluginsign.StatusInvalid {
+		return fmt.Errorf("invalid plugin signature")
+	}
+	return nil
 }
 
 // extractZipEntries writes all files from the archive into targetDir, stripping
@@ -175,6 +200,9 @@ func installPluginFromMarketZip(zipPath, expectedID, userDir string) (string, er
 	}
 	if _, err := readPluginManifest(tmpDir); err != nil {
 		return "", fmt.Errorf("invalid plugin: %w", err)
+	}
+	if err := verifyInstalledPlugin(tmpDir); err != nil {
+		return "", err
 	}
 
 	targetDir := filepath.Join(userDir, expectedID)

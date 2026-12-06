@@ -94,6 +94,8 @@ GET {base}/api/v1/market/plugins
 | `latest_version` | string | 最新版本号 |
 | `downloads` | int | 累计下载次数 |
 | `updated_at` | string | 最近更新时间 |
+| `official` | bool | 最新版本是否带官方签名 |
+| `key_id` | string? | 官方签名使用的公钥 ID |
 
 ### A2. 插件详情
 
@@ -122,8 +124,35 @@ GET {base}/api/v1/market/plugins/{id}
 | `changelog` | string? | 更新日志 |
 | `published_at` | string | 发布时间 |
 | `download_url` | string | 下载地址（绝对 URL） |
+| `official` | bool | 该版本是否带官方签名 |
+| `key_id` | string? | 官方签名使用的公钥 ID |
+| `signed_at` | string? | 官方签名时间 |
 
 `versions` 按版本号从新到旧排列。
+
+### A2.1. 官方签名
+
+官方插件包在根目录包含 `signature.json`：
+
+```json
+{
+  "schema": 1,
+  "algorithm": "ed25519",
+  "key_id": "uiautodev-2026",
+  "plugin_id": "com.example.foo",
+  "plugin_version": "1.0.0",
+  "signed_at": "2026-12-06T00:00:00Z",
+  "files": {
+    "plugin.json": "<sha256>",
+    "index.html": "<sha256>"
+  },
+  "signature": "<base64>"
+}
+```
+
+签名覆盖插件 id、版本、签名元数据以及除 `signature.json` 和系统垃圾文件外的所有普通文件。
+客户端用内置公钥验签，验签通过才算官方；与插件是从市场安装、手动上传还是直接复制目录无关。
+签名由 Registry 在发布时生成，`official` / `key_id` 字段只是展示用的元数据，客户端仍须本地验签。
 
 ### A3. 版本列表
 
@@ -284,13 +313,15 @@ Content-Type: application/json
 5. 复用 `extractPluginZip` 解压到临时目录，校验 `plugin.json` 合法（`id` 与路径 `{id}`
    一致、字符集符合 `[a-z0-9._-]`）后，再原子替换到 `<config-dir>/plugins/{id}`；
    解压或校验任一步失败都必须保留原有已安装版本，不得先删旧目录。
-6. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
-7. `LoadAll` 重新加载插件。
+6. 若包内存在 `signature.json`，用客户端内置公钥验签；签名无效则拒绝安装，无签名或未知
+   `key_id` 允许安装但不显示官方。
+7. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
+8. `LoadAll` 重新加载插件。
 
 - 成功返回 `201 Created`，`Location: /api/v1/plugins/{id}`（指向已安装的插件资源）。
 - 目标版本已安装且无需变更时返回 `200`。
 
-响应 `data`：`{ "name": "Foo", "id": "com.example.foo", "version": "1.2.0" }`
+响应 `data`：`{ "name": "Foo", "id": "com.example.foo", "version": "1.2.0", "official": true }`
 
 ### B3. 读取市场源
 
@@ -339,7 +370,9 @@ Content-Type: application/json
 
 - Registry 读接口公开，发布接口使用单一 admin token。
 - App 侧配置的市场源必须 HTTPS（回环除外）；下载包强制校验 `sha256` 与大小上限。
-- Registry 是信任根，索引/包被篡改等同于任意代码执行；签名校验列为后续增强项。
+- Registry 是信任根，索引/包被篡改等同于任意代码执行；官方身份由包内 `signature.json`
+  决定，客户端必须本地验签，不能只相信 Registry 返回的 `official` 字段。
+- 官方签名私钥只保存在 Registry 服务器；发布 CI 不持有私钥。
 - `min_app_version` 高于当前 App 版本时，App 后端拒绝安装并返回 `400`；前端不额外拦截。
 
 ## 版本与更新语义
@@ -361,5 +394,12 @@ Content-Type: application/json
   `GET /plugins`、`POST /plugins/:id/install`、`GET|PUT /source`（均需管理鉴权）。
 - 市场的展示元数据（`author` / `tags` / `license` 等）全部来自 Registry 的
   `PluginSummary`，不写入本地 `plugin.json`；`PluginManifest` 字段保持不变。
+- 新增 `internal/pluginsign`：验证根目录 `signature.json` 的 Ed25519 签名并比对文件摘要。
+  安装时签名无效直接拒绝，列表时重新验证；`PluginInfo` 增加 `signature` / `key_id` /
+  `source` 字段，`source` 取值 `builtin` / `market` / `user`。
+- Registry 在发布时用 `PLUGIN_SIGNING_KEY_PATH` 指向的 Ed25519 私钥签名，写入
+  `signature.json` 并重新计算 zip 的 `sha256` / `size`；索引记录 `official` / `key_id` /
+  `signed_at`。
 - 前端 `api.ts` 增加市场函数（列表 / 安装 / 源读写）；`PluginMarketSettings.svelte` 市场
-  区块负责源读写；i18n 中英文件同步新增 key。
+  区块负责源读写；`PluginSettings.svelte` 按签名显示官方徽标、按安装记录显示来源；
+  i18n 中英文件同步新增 key。

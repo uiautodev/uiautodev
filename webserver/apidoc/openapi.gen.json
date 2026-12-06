@@ -459,6 +459,9 @@
           "installed_version": {
             "type": "string"
           },
+          "key_id": {
+            "type": "string"
+          },
           "latest_version": {
             "type": "string"
           },
@@ -467,6 +470,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "official": {
+            "type": "boolean"
           },
           "platforms": {
             "items": {
@@ -500,6 +506,7 @@
           "latest_version",
           "downloads",
           "updated_at",
+          "official",
           "installed",
           "update_available"
         ],
@@ -779,8 +786,20 @@
             "description": "Unique identifier for the plugin (dir basename)",
             "type": "string"
           },
+          "key_id": {
+            "description": "Signature key id when present",
+            "type": "string"
+          },
           "manifest": {
             "$ref": "#/components/schemas/PluginManifest"
+          },
+          "signature": {
+            "description": "valid | invalid | unsigned | unknown_key",
+            "type": "string"
+          },
+          "source": {
+            "description": "builtin | market | user",
+            "type": "string"
           },
           "src": {
             "description": "https or /plugins/{id}/...",
@@ -792,7 +811,9 @@
           "src",
           "manifest",
           "enabled",
-          "builtin"
+          "builtin",
+          "signature",
+          "source"
         ],
         "type": "object"
       },

@@ -44,6 +44,8 @@ type PluginSummary struct {
 	LatestVersion string   `json:"latest_version"`
 	Downloads     int      `json:"downloads"`
 	UpdatedAt     string   `json:"updated_at"`
+	Official      bool     `json:"official"`
+	KeyID         string   `json:"key_id,omitempty"`
 }
 
 // PluginVersion mirrors the Registry plugin version payload.
@@ -55,6 +57,9 @@ type PluginVersion struct {
 	Changelog     string `json:"changelog,omitempty"`
 	PublishedAt   string `json:"published_at"`
 	DownloadURL   string `json:"download_url"`
+	Official      bool   `json:"official"`
+	KeyID         string `json:"key_id,omitempty"`
+	SignedAt      string `json:"signed_at,omitempty"`
 }
 
 // MarketItem is a PluginSummary enriched with local installation state.

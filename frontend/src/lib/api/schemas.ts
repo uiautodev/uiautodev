@@ -84,12 +84,18 @@ export interface PluginManifest {
     allowed_hosts?: string[];
 }
 
+export type PluginSignatureStatus = "valid" | "invalid" | "unsigned" | "unknown_key";
+export type PluginSource = "builtin" | "market" | "user";
+
 export interface Plugin {
     id: string;
     src: string;
     manifest: PluginManifest;
     enabled: boolean;
     builtin?: boolean;
+    signature?: PluginSignatureStatus;
+    key_id?: string;
+    source?: PluginSource;
 }
 
 export interface OpenAIConfig {
@@ -127,6 +133,8 @@ export interface PluginSummary {
     latest_version: string;
     downloads: number;
     updated_at: string;
+    official?: boolean;
+    key_id?: string;
 }
 
 export interface PluginVersion {

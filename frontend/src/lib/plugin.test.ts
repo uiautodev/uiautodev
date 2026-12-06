@@ -1,7 +1,16 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
 import { afterEach, expect, test } from "bun:test";
-import { clampPluginHeight, PLUGIN_MAX_HEIGHT_RATIO, pluginCardHeight, pluginMaxHeight } from "./plugin";
+import {
+  clampPluginHeight,
+  isOfficialPlugin,
+  matchesPluginFilter,
+  PLUGIN_MAX_HEIGHT_RATIO,
+  pluginBadge,
+  pluginCardHeight,
+  pluginMaxHeight,
+  pluginSourceKey,
+} from "./plugin";
 
 const globals = globalThis as { window?: unknown };
 
@@ -97,4 +106,43 @@ test("the default cap comes from the viewport", () => {
   viewport(1440, 1000);
   expect(pluginMaxHeight()).toBe(500);
   expect(clampPluginHeight(999999)).toBe(500);
+});
+
+test("official status comes from the package signature, not the id", () => {
+  expect(isOfficialPlugin({ signature: "valid" })).toBe(true);
+  expect(isOfficialPlugin({ signature: "unsigned" })).toBe(false);
+  expect(isOfficialPlugin({ signature: "invalid" })).toBe(false);
+  expect(isOfficialPlugin({ signature: "unknown_key" })).toBe(false);
+  expect(isOfficialPlugin({})).toBe(false);
+});
+
+test("filters separate official, third-party and builtin plugins", () => {
+  const official = { id: "a", signature: "valid", builtin: false };
+  const uploaded = { id: "b", signature: "unsigned", builtin: false };
+  const builtin = { id: "c", signature: "unsigned", builtin: true };
+
+  expect(matchesPluginFilter(official, "all")).toBe(true);
+  expect(matchesPluginFilter(official, "official")).toBe(true);
+  expect(matchesPluginFilter(official, "third-party")).toBe(false);
+
+  expect(matchesPluginFilter(uploaded, "official")).toBe(false);
+  expect(matchesPluginFilter(uploaded, "third-party")).toBe(true);
+
+  expect(matchesPluginFilter(builtin, "official")).toBe(false);
+  expect(matchesPluginFilter(builtin, "third-party")).toBe(false);
+});
+
+test("badge prefers builtin, then signature validity", () => {
+  expect(pluginBadge({ builtin: true, signature: "valid" })).toBe("builtin");
+  expect(pluginBadge({ builtin: false, signature: "valid" })).toBe("official");
+  expect(pluginBadge({ builtin: false, signature: "invalid" })).toBe("signatureInvalid");
+  expect(pluginBadge({ builtin: false, signature: "unsigned" })).toBe("thirdParty");
+  expect(pluginBadge({ builtin: false })).toBe("thirdParty");
+});
+
+test("source labels distinguish market installs from user imports", () => {
+  expect(pluginSourceKey("market")).toBe("plugin.sourceMarket");
+  expect(pluginSourceKey("user")).toBe("plugin.sourceUser");
+  expect(pluginSourceKey("builtin")).toBe(null);
+  expect(pluginSourceKey(undefined)).toBe(null);
 });

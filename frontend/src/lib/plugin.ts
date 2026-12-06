@@ -1,7 +1,33 @@
-export const OFFICIAL_PLUGIN_PREFIX = "uiautodev-";
+import type { Plugin, PluginSource } from "$lib/api/schemas.js";
 
-export function isOfficialPlugin(id: string): boolean {
-  return id.startsWith(OFFICIAL_PLUGIN_PREFIX);
+export type PluginFilter = "all" | "official" | "third-party";
+
+// The official badge is driven by the package signature, never by the install
+// source or the plugin id. Manual uploads of an officially signed package stay
+// official.
+export function isOfficialPlugin(plugin: Pick<Plugin, "signature">): boolean {
+  return plugin.signature === "valid";
+}
+
+export function matchesPluginFilter(plugin: Plugin, filter: PluginFilter): boolean {
+  if (filter === "official") return isOfficialPlugin(plugin);
+  if (filter === "third-party") return !isOfficialPlugin(plugin) && !plugin.builtin;
+  return true;
+}
+
+export type PluginBadge = "builtin" | "official" | "signatureInvalid" | "thirdParty";
+
+export function pluginBadge(plugin: Pick<Plugin, "signature" | "builtin">): PluginBadge {
+  if (plugin.builtin) return "builtin";
+  if (plugin.signature === "valid") return "official";
+  if (plugin.signature === "invalid") return "signatureInvalid";
+  return "thirdParty";
+}
+
+export function pluginSourceKey(source?: PluginSource): string | null {
+  if (source === "market") return "plugin.sourceMarket";
+  if (source === "user") return "plugin.sourceUser";
+  return null;
 }
 
 // A card plugin may grow with its content, but never beyond half of the space

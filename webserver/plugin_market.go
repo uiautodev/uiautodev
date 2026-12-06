@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/uiautodev/uiautodev/internal/pluginsign"
 	"github.com/uiautodev/uiautodev/version"
 
 	"github.com/Masterminds/semver"
@@ -44,6 +45,8 @@ type PluginSummary struct {
 	LatestVersion string   `json:"latest_version"`
 	Downloads     int      `json:"downloads"`
 	UpdatedAt     string   `json:"updated_at"`
+	Official      bool     `json:"official"`
+	KeyID         string   `json:"key_id,omitempty"`
 }
 
 // PluginVersion mirrors the Registry plugin version payload.
@@ -55,6 +58,9 @@ type PluginVersion struct {
 	Changelog     string `json:"changelog,omitempty"`
 	PublishedAt   string `json:"published_at"`
 	DownloadURL   string `json:"download_url"`
+	Official      bool   `json:"official"`
+	KeyID         string `json:"key_id,omitempty"`
+	SignedAt      string `json:"signed_at,omitempty"`
 }
 
 // MarketItem is a PluginSummary enriched with local installation state.
@@ -377,7 +383,7 @@ type marketInstallRequest struct {
 // Installs a plugin from the configured market.
 //
 // Request: JSON {version?: string}
-// Response: APIResponse<{id: string, name?: string, version: string}>
+// Response: APIResponse<{id: string, name: string, version: string, official: boolean}>
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("id")
@@ -413,15 +419,18 @@ func marketInstallHandler() echo.HandlerFunc {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
 		}
 
+		pm := GetPluginManager()
+
 		// Already installed at the requested version: nothing to do.
 		if records, _ := getPluginRecords(); records != nil {
 			if rec, ok := records[id]; ok && rec.Version == pv.Version {
 				if _, statErr := os.Stat(filepath.Join(GetUserPluginDir(), id, "plugin.json")); statErr == nil {
+					pm.LoadAll(getPluginDirs())
 					c.Response().Header().Set("Location", "/api/v1/plugins/"+id)
 					return c.JSONPretty(http.StatusOK, APIResponse{
 						Code:    0,
 						Message: "ok",
-						Data:    map[string]string{"id": id, "version": pv.Version},
+						Data:    marketInstallData(pm, id, pv.Version),
 					}, "  ")
 				}
 			}
@@ -451,9 +460,7 @@ func marketInstallHandler() echo.HandlerFunc {
 			}, "  ")
 		}
 
-		pm := GetPluginManager()
 		pm.LoadAll(getPluginDirs())
-		p, _ := pm.GetPlugin(id)
 
 		now := time.Now()
 		if err := recordPluginInstall(id, PluginRecord{
@@ -465,17 +472,32 @@ func marketInstallHandler() echo.HandlerFunc {
 			slog.Warn("failed to record plugin install", "id", id, "error", err)
 		}
 
-		name := id
-		if p != nil && p.Manifest.Name != "" {
-			name = p.Manifest.Name
-		}
 		slog.Info("installed plugin from market", "id", id, "version", pv.Version, "dir", targetDir)
 		c.Response().Header().Set("Location", "/api/v1/plugins/"+id)
 		return c.JSONPretty(http.StatusCreated, APIResponse{
 			Code:    0,
 			Message: "ok",
-			Data:    map[string]string{"id": id, "name": name, "version": pv.Version},
+			Data:    marketInstallData(pm, id, pv.Version),
 		}, "  ")
+	}
+}
+
+// marketInstallData builds the install response from the local verification
+// result, not from the registry's official metadata.
+func marketInstallData(pm *PluginManager, id, version string) map[string]any {
+	name := id
+	official := false
+	if p, ok := pm.GetPlugin(id); ok {
+		if p.Manifest.Name != "" {
+			name = p.Manifest.Name
+		}
+		official = p.Signature == string(pluginsign.StatusValid)
+	}
+	return map[string]any{
+		"id":       id,
+		"name":     name,
+		"version":  version,
+		"official": official,
 	}
 }
 

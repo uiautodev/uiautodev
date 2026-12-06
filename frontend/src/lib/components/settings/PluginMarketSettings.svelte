@@ -7,7 +7,6 @@
   import { Search, Store } from "lucide-svelte";
   import { listMarketPlugins, installMarketPlugin, getMarketSource, setMarketSource } from "$lib/api/api.js";
   import type { MarketItem, MarketSource } from "$lib/api/schemas.js";
-  import { isOfficialPlugin } from "$lib/plugin.js";
   import { t } from "svelte-i18n";
 
   let { token, onAuthExpired, onInstalled } = $props<{
@@ -200,9 +199,10 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-medium text-foreground">{item.name}</span>
                 <span class="rounded bg-muted px-1.5 py-px text-xs font-medium">v{item.latest_version}</span>
-                {#if isOfficialPlugin(item.id)}
-                  <span class="rounded bg-primary/10 text-primary px-1.5 py-px text-xs font-medium"
-                    >{$t("plugin.official")}</span>
+                {#if item.official}
+                  <span
+                    class="rounded bg-muted text-muted-foreground px-1.5 py-px text-xs font-medium"
+                    title={$t("plugin.marketSignedHint")}>{$t("plugin.marketSigned")}</span>
                 {/if}
                 {#if item.author}
                   <span class="text-xs text-muted-foreground">{item.author}</span>

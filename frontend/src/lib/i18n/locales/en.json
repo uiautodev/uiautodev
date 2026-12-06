@@ -235,6 +235,9 @@
     "builtin": "Built-in",
     "official": "Official",
     "thirdParty": "Third-party",
+    "signatureInvalid": "Invalid signature",
+    "sourceMarket": "Market",
+    "sourceUser": "User import",
     "filterAll": "All",
     "filterEmpty": "No matching plugins",
     "tagTab": "Tab",
@@ -271,6 +274,8 @@
     "marketPrev": "Previous",
     "marketNext": "Next",
     "marketPage": "Page {page} / {total}",
+    "marketSigned": "Market label",
+    "marketSignedHint": "Labeled by the market source; the local signature check decides after install.",
     "tabMarket": "Market",
     "tabInstalled": "Installed",
     "tabUpload": "Upload"

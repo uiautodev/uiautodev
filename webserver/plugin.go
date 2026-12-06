@@ -18,6 +18,8 @@ import (
 
 	"github.com/codeskyblue/jsonc"
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/internal/pluginsign"
 )
 
 //go:embed plugin_runtime.js
@@ -120,14 +122,21 @@ type PluginManifest struct {
 	AllowedHosts []string    `json:"allowed_hosts,omitempty"` // 允许代理的目标host，支持通配符 *
 }
 
+// pluginOfficialKeys is the set of signing keys trusted for installed plugins.
+// It is a variable so tests can substitute an ephemeral key pair.
+var pluginOfficialKeys = pluginsign.OfficialKeys()
+
 // PluginInfo represents the plugin information returned to the client
 type PluginInfo struct {
-	ID       string         `json:"id"`  // Unique identifier for the plugin (dir basename)
-	Dir      string         `json:"-"`   // Plugin directory (internal only)
-	Src      string         `json:"src"` // https or /plugins/{id}/...
-	Manifest PluginManifest `json:"manifest"`
-	Enabled  bool           `json:"enabled"` // Whether the plugin is enabled
-	Builtin  bool           `json:"builtin"` // Whether the plugin ships with the app (cannot be uninstalled)
+	ID        string         `json:"id"`  // Unique identifier for the plugin (dir basename)
+	Dir       string         `json:"-"`   // Plugin directory (internal only)
+	Src       string         `json:"src"` // https or /plugins/{id}/...
+	Manifest  PluginManifest `json:"manifest"`
+	Enabled   bool           `json:"enabled"`          // Whether the plugin is enabled
+	Builtin   bool           `json:"builtin"`          // Whether the plugin ships with the app (cannot be uninstalled)
+	Signature string         `json:"signature"`        // valid | invalid | unsigned | unknown_key
+	KeyID     string         `json:"key_id,omitempty"` // Signature key id when present
+	Source    string         `json:"source"`           // builtin | market | user
 }
 
 // PluginManager manages plugin loading, registration, and file serving (singleton)
@@ -311,14 +320,17 @@ func (pm *PluginManager) loadPlugin(pluginDir string) (string, error) {
 	// override key: same-basename plugins in different directories are
 	// deduplicated.
 	pluginID := pm.generateID(pluginDir)
+	signature := verifyPluginSignature(pluginDir, manifest, pluginID)
 
 	pm.mutex.Lock()
 	pm.plugins[pluginID] = &PluginInfo{
-		ID:       pluginID,
-		Dir:      pluginDir,
-		Src:      pm.genPluginSrc(pluginID, manifest.Main),
-		Manifest: *manifest,
-		Enabled:  pm.isEnabled(pluginID),
+		ID:        pluginID,
+		Dir:       pluginDir,
+		Src:       pm.genPluginSrc(pluginID, manifest.Main),
+		Manifest:  *manifest,
+		Enabled:   pm.isEnabled(pluginID),
+		Signature: string(signature.Status),
+		KeyID:     signature.KeyID,
 	}
 	pm.mutex.Unlock()
 
@@ -562,6 +574,19 @@ func FilterPluginsByPlatform(plugins []PluginInfo, platform string) []PluginInfo
 	return filtered
 }
 
+// pluginInstallSource classifies how an installed plugin got onto this
+// machine. User imports include manual uploads and directories copied into the
+// plugin folder without an install record.
+func pluginInstallSource(p PluginInfo, rec PluginRecord, hasRecord bool) string {
+	if p.Builtin {
+		return pluginSourceBuiltin
+	}
+	if hasRecord && rec.Source != "" && rec.Source != pluginSourceUpload {
+		return pluginSourceMarket
+	}
+	return pluginSourceUser
+}
+
 // Lists installed plugins.
 //
 // Request: query `platform` and `enabled=enabled`
@@ -586,6 +611,11 @@ func pluginsHandler(c echo.Context) error {
 			}
 		}
 		filteredPlugins = enabled
+	}
+	records, _ := getPluginRecords()
+	for i := range filteredPlugins {
+		rec, ok := records[filteredPlugins[i].ID]
+		filteredPlugins[i].Source = pluginInstallSource(filteredPlugins[i], rec, ok)
 	}
 	slices.SortFunc(filteredPlugins, func(a, b PluginInfo) int {
 		return strings.Compare(a.Manifest.Name, b.Manifest.Name)
@@ -659,6 +689,7 @@ func pluginUninstallHandler(c echo.Context) error {
 			Message: "failed to remove plugin directory: " + err.Error(),
 		}, "  ")
 	}
+	invalidatePluginVerification(p.Dir)
 	pm.mutex.Lock()
 	delete(pm.plugins, pluginID)
 	pm.mutex.Unlock()

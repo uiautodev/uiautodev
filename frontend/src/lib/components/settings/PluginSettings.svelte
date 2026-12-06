@@ -8,7 +8,12 @@
   import { Download, PackageOpen, RefreshCw, Trash2 } from "lucide-svelte";
   import { listPlugins, setPluginEnabled, installPlugin, uninstallPlugin } from "$lib/api/api.js";
   import type { Plugin } from "$lib/api/schemas.js";
-  import { isOfficialPlugin } from "$lib/plugin.js";
+  import {
+    matchesPluginFilter,
+    pluginBadge,
+    pluginSourceKey,
+    type PluginFilter,
+  } from "$lib/plugin.js";
   import PluginMarketSettings from "./PluginMarketSettings.svelte";
   import { alertStore } from "$lib/stores/alert.svelte";
   import { cn } from "$lib/utils.js";
@@ -34,7 +39,6 @@
 
   let activeTab = $state("installed");
 
-  type PluginFilter = "all" | "official" | "third-party";
   let pluginFilter = $state<PluginFilter>("all");
 
   const filterOptions: { value: PluginFilter; label: string }[] = [
@@ -43,20 +47,39 @@
     { value: "third-party", label: "plugin.thirdParty" },
   ];
 
-  function matchesFilter(plugin: Plugin, filter: PluginFilter): boolean {
-    const official = isOfficialPlugin(plugin.id);
-    if (filter === "official") return official;
-    if (filter === "third-party") return !official && !plugin.builtin;
-    return true;
+  function badgeLabelKey(plugin: Plugin): string {
+    switch (pluginBadge(plugin)) {
+      case "builtin":
+        return "plugin.builtin";
+      case "official":
+        return "plugin.official";
+      case "signatureInvalid":
+        return "plugin.signatureInvalid";
+      default:
+        return "plugin.thirdParty";
+    }
+  }
+
+  function badgeClass(plugin: Plugin): string {
+    switch (pluginBadge(plugin)) {
+      case "official":
+        return "bg-primary/10 text-primary";
+      case "signatureInvalid":
+        return "bg-destructive/10 text-destructive";
+      case "builtin":
+        return "bg-muted text-foreground";
+      default:
+        return "bg-muted text-muted-foreground";
+    }
   }
 
   const filterCounts = $derived({
     all: plugins.length,
-    official: plugins.filter((p) => matchesFilter(p, "official")).length,
-    "third-party": plugins.filter((p) => matchesFilter(p, "third-party")).length,
+    official: plugins.filter((p) => matchesPluginFilter(p, "official")).length,
+    "third-party": plugins.filter((p) => matchesPluginFilter(p, "third-party")).length,
   });
 
-  const filteredPlugins = $derived(plugins.filter((p) => matchesFilter(p, pluginFilter)));
+  const filteredPlugins = $derived(plugins.filter((p) => matchesPluginFilter(p, pluginFilter)));
   async function refreshPlugins(manual = false) {
     if (!token) return;
     loadingPlugins = true;
@@ -213,15 +236,11 @@
                           v{plugin.manifest.version}
                         </span>
                       {/if}
-                      {#if plugin.builtin}
-                        <span class="rounded bg-muted text-foreground px-1.5 py-px text-xs font-medium"
-                          >{$t("plugin.builtin")}</span>
-                      {:else if isOfficialPlugin(plugin.id)}
-                        <span class="rounded bg-primary/10 text-primary px-1.5 py-px text-xs font-medium"
-                          >{$t("plugin.official")}</span>
-                      {:else}
-                        <span class="rounded bg-muted text-muted-foreground px-1.5 py-px text-xs font-medium"
-                          >{$t("plugin.thirdParty")}</span>
+                      <span class={cn("rounded px-1.5 py-px text-xs font-medium", badgeClass(plugin))}
+                        >{$t(badgeLabelKey(plugin))}</span>
+                      {#if pluginSourceKey(plugin.source)}
+                        <span class="rounded bg-muted px-1.5 py-px text-xs font-medium text-muted-foreground"
+                          >{$t(pluginSourceKey(plugin.source)!)}</span>
                       {/if}
                       {#if plugin.manifest.display === "tab"}
                         <span class="rounded bg-accent text-accent-foreground px-1.5 py-px text-xs font-medium"

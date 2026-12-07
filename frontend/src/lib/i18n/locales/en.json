@@ -405,7 +405,10 @@
       "dumpBackend": "Dump method",
       "dumpBackendYadb": "yadb (fast)",
       "dumpBackendUiautomator": "adb (all windows)",
-      "xpathHint": "Supports XPath; press Enter to query"
+      "xpathHint": "Supports XPath; press Enter to query",
+      "layoutToggle": "Toggle the inspect split layout",
+      "layoutToVertical": "Switch to a stacked split",
+      "layoutToHorizontal": "Switch to a side-by-side split"
     },
     "layout": {
       "toggle": "Toggle layout",

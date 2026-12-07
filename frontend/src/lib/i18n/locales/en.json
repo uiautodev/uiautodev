@@ -240,7 +240,11 @@
     "sourceUser": "User import",
     "filterAll": "All",
     "filterEmpty": "No matching plugins",
-    "tagTab": "Tab",
+    "displayLabel": "Display mode",
+    "display": {
+      "card": "Card",
+      "tab": "Tab"
+    },
     "dragToSort": "Drag to sort",
     "openInNewTab": "Open in New Tab",
     "version": "Version:",

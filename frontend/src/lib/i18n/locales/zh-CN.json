@@ -240,7 +240,11 @@
     "sourceUser": "用户导入",
     "filterAll": "全部",
     "filterEmpty": "没有符合条件的插件",
-    "tagTab": "标签页",
+    "displayLabel": "展示方式",
+    "display": {
+      "card": "卡片",
+      "tab": "标签页"
+    },
     "dragToSort": "拖动排序",
     "openInNewTab": "在新标签页打开",
     "version": "版本：",

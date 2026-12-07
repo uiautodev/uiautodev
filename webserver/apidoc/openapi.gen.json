@@ -1471,15 +1471,17 @@
         ],
         "type": "object"
       },
-      "pluginSetEnabledRequest": {
+      "pluginUpdateRequest": {
         "properties": {
+          "display": {
+            "$ref": "#/components/schemas/DisplayMode",
+            "description": "Display overrides the manifest display mode (\"card\" or \"tab\") when present."
+          },
           "enabled": {
+            "description": "Enabled updates the plugin's enabled state when present.",
             "type": "boolean"
           }
         },
-        "required": [
-          "enabled"
-        ],
         "type": "object"
       },
       "presenceBatchRequest": {
@@ -6792,7 +6794,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/pluginSetEnabledRequest"
+                "$ref": "#/components/schemas/pluginUpdateRequest"
               }
             }
           },
@@ -6809,6 +6811,9 @@
                     },
                     "data": {
                       "properties": {
+                        "display": {
+                          "type": "string"
+                        },
                         "enabled": {
                           "type": "boolean"
                         },
@@ -6818,7 +6823,8 @@
                       },
                       "required": [
                         "id",
-                        "enabled"
+                        "enabled",
+                        "display"
                       ],
                       "type": "object"
                     },
@@ -6880,9 +6886,31 @@
               }
             },
             "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
-        "summary": "Enables or disables an installed plugin.",
+        "summary": "Updates an installed plugin's enabled state and/or display mode.",
         "tags": [
           "plugins"
         ]

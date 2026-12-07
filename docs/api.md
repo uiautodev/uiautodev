@@ -78,7 +78,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/plugins` | Lists installed plugins. |
 | POST | `/api/v1/plugins` | Installs a plugin from an uploaded zip archive. |
 | DELETE | `/api/v1/plugins/:id` | Removes an installed plugin. |
-| PUT | `/api/v1/plugins/:id` | Enables or disables an installed plugin. |
+| PUT | `/api/v1/plugins/:id` | Updates an installed plugin's enabled state and/or display mode. |
 | GET | `/api/v1/plugins/auth` | Reports the plugin-management auth state and config location. |
 | POST | `/api/v1/plugins/auth` | Verifies the plugin-management password and issues a session token. |
 | POST | `/api/v1/plugins/auth/setup` | Sets the first plugin-management password and issues a session token. |
@@ -672,13 +672,13 @@ Parameters:
 
 #### `PUT /api/v1/plugins/:id`
 
-Enables or disables an installed plugin.
+Updates an installed plugin's enabled state and/or display mode.
 
 Parameters:
 - `id` (path): string
 
-- Request: JSON {enabled: boolean}
-- Response: APIResponse<{id: string, enabled: boolean}>
+- Request: JSON {enabled?: boolean, display?: "card"|"tab"}
+- Response: APIResponse<{id: string, enabled: boolean, display: string}>
 
 #### `GET /api/v1/plugins/auth`
 
@@ -1716,11 +1716,12 @@ openAIModelsRequest carries the provider endpoint to query. The UI passes the ju
 | --- | --- | --- | --- |
 | `password` | string | yes |  |
 
-### `pluginSetEnabledRequest`
+### `pluginUpdateRequest`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `enabled` | boolean | yes |  |
+| `display` | [DisplayMode](#displaymode) | no | Display overrides the manifest display mode ("card" or "tab") when present. |
+| `enabled` | boolean | no | Enabled updates the plugin's enabled state when present. |
 
 ### `presenceBatchRequest`
 

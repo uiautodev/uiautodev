@@ -640,7 +640,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/plugins/auth", managementAuthStatusHandler)
 	e.POST("/api/v1/plugins/auth", managementAuthLoginHandler)
 	e.POST("/api/v1/plugins/auth/setup", managementAuthSetupHandler)
-	e.PUT("/api/v1/plugins/:id", pluginSetEnabledHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/plugins/:id", pluginUpdateHandler, managementAuthMiddleware(config))
 	e.DELETE("/api/v1/plugins/:id", pluginUninstallHandler, managementAuthMiddleware(config))
 
 	// Plugin market routes (client side of the registry, guarded by management auth)

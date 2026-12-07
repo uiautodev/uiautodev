@@ -256,7 +256,6 @@
     "marketTitle": "Plugin Market",
     "marketDesc": "Browse plugins from the market source and install or update with one click.",
     "marketOfficialLink": "Official plugin market",
-    "marketSourceConfigHint": "To use a custom market source, edit plugin_market_source in config.json.",
     "marketSearchPlaceholder": "Search plugins...",
     "marketLoading": "Loading...",
     "marketEmpty": "No plugins found",

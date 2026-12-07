@@ -256,7 +256,6 @@
     "marketTitle": "插件市场",
     "marketDesc": "浏览市场源中的插件，一键安装或更新。",
     "marketOfficialLink": "官方插件市场",
-    "marketSourceConfigHint": "自定义市场源请在 config.json 的 plugin_market_source 中修改。",
     "marketSearchPlaceholder": "搜索插件...",
     "marketLoading": "加载中...",
     "marketEmpty": "没有找到插件",

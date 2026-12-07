@@ -19,8 +19,9 @@ test("PluginMarketSettings links to the official market through openExternalURL"
   expect(source).toContain('import { openExternalURL } from "$lib/compat";');
   expect(source).toContain("openExternalURL(marketSource.default_url)");
   expect(source).toContain("onclick={openOfficialMarket}");
-  expect(source).toContain('$t("plugin.marketOfficialLink")');
-  expect(source).toContain('$t("plugin.marketSourceConfigHint")');
+  expect(source).toContain('title={$t("plugin.marketOfficialLink")}');
+  expect(source).toContain('aria-label={$t("plugin.marketOfficialLink")}');
+  expect(source).not.toContain("marketSourceConfigHint");
 });
 
 test("market source i18n keys match in every locale", async () => {
@@ -29,8 +30,7 @@ test("market source i18n keys match in every locale", async () => {
     const plugin = messages.plugin;
 
     expect(plugin.marketOfficialLink.length).toBeGreaterThan(0);
-    expect(plugin.marketSourceConfigHint).toContain("plugin_market_source");
-    expect(plugin.marketSourceConfigHint).toContain("config.json");
+    expect(plugin.marketSourceConfigHint).toBeUndefined();
     expect(plugin.marketSourceLabel).toBeUndefined();
     expect(plugin.marketSourceSave).toBeUndefined();
   }

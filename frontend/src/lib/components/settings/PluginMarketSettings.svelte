@@ -115,22 +115,20 @@
 <Card.Root>
   <Card.Header>
     <Card.Title class="flex items-center gap-2">
-      <Store />
-      {$t("plugin.marketTitle")}
+      <button
+        type="button"
+        class="flex items-center gap-2 rounded-sm text-left outline-hidden transition-colors hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        title={$t("plugin.marketOfficialLink")}
+        aria-label={$t("plugin.marketOfficialLink")}
+        onclick={openOfficialMarket}>
+        <Store />
+        {$t("plugin.marketTitle")}
+        <ExternalLink class="size-4 text-muted-foreground" />
+      </button>
     </Card.Title>
     <Card.Description>{$t("plugin.marketDesc")}</Card.Description>
   </Card.Header>
   <Card.Content class="space-y-4">
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-      {#if marketSource}
-        <Button variant="link" size="sm" class="h-auto p-0" onclick={openOfficialMarket}>
-          {$t("plugin.marketOfficialLink")}
-          <ExternalLink />
-        </Button>
-      {/if}
-      <span class="text-xs text-muted-foreground">{$t("plugin.marketSourceConfigHint")}</span>
-    </div>
-
     <InputGroup.Root>
       <InputGroup.Input
         type="search"

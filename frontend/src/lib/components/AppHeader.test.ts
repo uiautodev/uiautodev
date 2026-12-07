@@ -2,17 +2,16 @@
 // @ts-nocheck
 import { expect, test } from "bun:test";
 
-// The header used to have no way back to the repository. A plain anchor would
-// navigate the Wails webview away from the app (losing device state), so the
-// entry point must open the URL through the compat helper.
-test("AppHeader links to the GitHub repository", async () => {
+// The header used to have no way back to the repository. The link details live
+// in the shared GithubButton so the device page can use the same button.
+test("AppHeader uses the shared GitHub repository button", async () => {
   const source = await Bun.file(new URL("./AppHeader.svelte", import.meta.url)).text();
 
-  expect(source).toContain('const repositoryURL = "https://github.com/uiautodev/uiautodev";');
-  expect(source).toContain("onclick={() => openExternalURL(repositoryURL)}");
-  expect(source).toContain('import { openExternalURL } from "$lib/compat";');
-  expect(source).toContain('const githubLabel = $derived($t("common.github"));');
-  expect(source).toContain("aria-label={githubLabel}");
+  expect(source).toContain('import GithubButton from "$lib/components/ui/github-button/github-button.svelte";');
+  expect(source).toContain("<GithubButton />");
+  // URL, label and openExternalURL are owned by the shared component.
+  expect(source).not.toContain("https://github.com/uiautodev/uiautodev");
+  expect(source).not.toContain("openExternalURL");
   // No hardcoded label text: the tooltip and the aria-label share the i18n key.
   expect(source).not.toContain("GitHub Repository");
   expect(source).not.toContain("GitHub 仓库");
@@ -47,7 +46,7 @@ test("navigation collapses to icons on narrow screens", async () => {
 
   // The 5 nav entries plus the right-side controls no longer fit a 390px
   // viewport, so labels are hidden below md and both groups may wrap.
-  expect(source).toContain('flex flex-wrap items-center');
+  expect(source).toContain("flex flex-wrap items-center");
   expect(source).toContain('class="hidden md:inline"');
   expect(source).toContain('class="ml-auto flex flex-wrap items-center justify-end gap-2"');
 });

@@ -4,8 +4,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { Layers, Maximize2, Minimize2, Settings, Smartphone, Braces } from "lucide-svelte";
   import { t } from "svelte-i18n";
-  import { openExternalURL } from "$lib/compat";
-  import GithubIcon from "$lib/components/icons/github.svelte";
+  import GithubButton from "$lib/components/ui/github-button/github-button.svelte";
   import McpIcon from "$lib/components/icons/mcp.svelte";
   import LanguageSwitcher from "$lib/components/ui/language-switcher/language-switcher.svelte";
   import ThemeToggle from "$lib/components/ui/theme-toggle/theme-toggle.svelte";
@@ -18,8 +17,6 @@
 
   const container = $derived(containerClass(widthMode));
   const widthLabel = $derived($t(widthMode === "wide" ? "common.width.narrow" : "common.width.wide"));
-  const githubLabel = $derived($t("common.github"));
-  const repositoryURL = "https://github.com/uiautodev/uiautodev";
 </script>
 
 <header class="shrink-0 border-b border-border bg-card py-2">
@@ -76,23 +73,7 @@
       {/if}
       <LanguageSwitcher />
       <ThemeToggle />
-      <Tooltip.Root>
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <Button
-              {...props}
-              onclick={() => openExternalURL(repositoryURL)}
-              variant="ghost"
-              size="icon"
-              aria-label={githubLabel}>
-              <GithubIcon />
-            </Button>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content side="bottom">
-          <p>{githubLabel}</p>
-        </Tooltip.Content>
-      </Tooltip.Root>
+      <GithubButton />
     </div>
   </div>
 </header>

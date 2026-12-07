@@ -11,8 +11,12 @@
 		this?: ResizablePrimitive.PaneGroup;
 	} = $props();
 
-	// Re-exported so consumers that bind this wrapper can still reset the split
-	// after a direction change without remounting the panes.
+	// Re-exported so consumers that bind this wrapper can still inspect and
+	// reset the split after a direction change without remounting the panes.
+	export function getLayout() {
+		return paneGroup?.getLayout() ?? [];
+	}
+
 	export function setLayout(layout: number[]) {
 		paneGroup?.setLayout(layout);
 	}

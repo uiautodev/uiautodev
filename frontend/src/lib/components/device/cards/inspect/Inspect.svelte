@@ -27,7 +27,10 @@
   const storedInspectLayout = useLocalStorage<unknown>("device-inspect-layout", "horizontal");
   let inspectLayout = $state<InspectLayout>(normalizeInspectLayout(storedInspectLayout.current));
   let isStacked = $derived(inspectLayout === "vertical");
-  let paneGroup = $state<{ setLayout: (layout: number[]) => void } | null>(null);
+  let paneGroup = $state<{
+    getLayout: () => number[];
+    setLayout: (layout: number[]) => void;
+  } | null>(null);
 
   async function toggleInspectLayout() {
     inspectLayout = nextInspectLayout(inspectLayout);
@@ -36,7 +39,13 @@
     // orientation can leave one side almost collapsed after rotating. Reset
     // once the new direction has rendered, without remounting the panes.
     await tick();
-    paneGroup?.setLayout([50, 50]);
+    const group = paneGroup;
+    const paneCount = group?.getLayout().length ?? 0;
+    if (group && paneCount > 0) {
+      // Keep every pane an even share instead of assuming two. setLayout skips
+      // paneforge's min/max validation, so revisit this if panes gain limits.
+      group.setLayout(Array.from({ length: paneCount }, () => 100 / paneCount));
+    }
   }
 
   // The dump method only varies on Android (and the demo); other platforms
@@ -111,7 +120,8 @@
             size="sm"
             class="px-2"
             title={isStacked ? $t("device.inspect.layoutToHorizontal") : $t("device.inspect.layoutToVertical")}
-            aria-label={$t("device.inspect.layoutToggle")}>
+            aria-label={$t("device.inspect.layoutToggle")}
+            aria-pressed={isStacked}>
             {#if isStacked}
               <Columns2 size={16} />
             {:else}

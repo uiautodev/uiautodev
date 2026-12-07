@@ -2,10 +2,11 @@
 // @ts-nocheck
 import { expect, test } from "bun:test";
 
-test("inspect tab binds the pane group direction to the saved layout", async () => {
+test("inspect tab wires the toggle button to the persisted layout", async () => {
   const source = await Bun.file(new URL("./Inspect.svelte", import.meta.url)).text();
 
-  expect(source).toContain("direction={inspectLayout}");
+  expect(source).toContain("onclick={toggleInspectLayout}");
+  expect(source).toContain('"device-inspect-layout"');
 });
 
 // The header already has a device.layout.* toggle; the inspect toggle needs its

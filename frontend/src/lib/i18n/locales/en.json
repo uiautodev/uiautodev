@@ -108,7 +108,14 @@
     "cardNoTokenHint": "No API tokens yet, so the MCP endpoint is open. Create one on the Tokens settings tab, or keep using login auth.",
     "piHint": "Written to .pi/mcp.json (project) or ~/.pi/agent/mcp.json (global); configuration below.",
     "tokenLockedHint": "API tokens require the admin password. Unlock the settings page, then come back to this page.",
-    "openSettings": "Open settings"
+    "openSettings": "Open settings",
+    "availableTools": "Available Tools",
+    "toolCount": "{count, plural, one {# tool} other {# tools}}",
+    "noTools": "No tools available",
+    "toolsLoading": "Loading tools…",
+    "toolsLoadFailed": "Failed to load the tool list. Refresh the page to try again.",
+    "toolName": "Tool",
+    "toolDescription": "Description"
   },
   "cluster": {
     "title": "Remote Nodes",

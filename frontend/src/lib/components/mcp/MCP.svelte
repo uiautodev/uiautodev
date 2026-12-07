@@ -5,7 +5,8 @@
   import * as InputGroup from "$lib/components/ui/input-group/index.js";
   import CopyButton from "$lib/components/ui/copy-button/copy-button.svelte";
   import { Switch } from "$lib/components/ui/switch/index.js";
-  import { Braces, BugPlay, ExternalLink, Lock } from "lucide-svelte";
+  import { Braces, BugPlay, ChevronDown, ExternalLink, Lock } from "lucide-svelte";
+  import * as Collapsible from "$lib/components/ui/collapsible/index.js";
   import { managementAuth } from "$lib/stores/management-auth.svelte";
   import OpenCodeIcon from "$lib/components/icons/opencode.svelte";
   import ClaudeIcon from "$lib/components/icons/claude.svelte";
@@ -40,6 +41,13 @@
   };
 
   let tools = $state<ToolInfo[]>([]);
+  // Distinguish "not loaded yet" and "failed to load" from a genuinely empty
+  // list; otherwise a failed request looks like a server with no tools.
+  let toolsLoaded = $state(false);
+  let toolsError = $state(false);
+  // Collapsed by default: a full tool list pushes the configuration that users
+  // actually come here for off screen.
+  let toolsOpen = $state(false);
 
   onMount(async () => {
     try {
@@ -57,7 +65,9 @@
       // Tool metadata is public; the token is only needed for actual calls.
       const res = await api.get<ToolInfo[]>("/mcp/tools");
       tools = res.data;
+      toolsLoaded = true;
     } catch (e) {
+      toolsError = true;
       console.error("failed to load MCP tools", e);
     }
   });
@@ -250,22 +260,52 @@
   </div>
 
   <!-- Tools Section -->
-  <div class="mt-6">
-    <div class="flex items-center justify-between mb-3">
-      <h4 class="text-base font-medium text-foreground">Available Tools</h4>
-      <span class="text-xs text-muted-foreground bg-muted px-2 py-1 rounded-full">{tools.length} tools</span>
-    </div>
+  <Collapsible.Root bind:open={toolsOpen} class="mt-6">
+    <Collapsible.Trigger
+      class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/50">
+      <span class="flex min-w-0 items-center gap-2">
+        <ChevronDown
+          class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 {toolsOpen
+            ? ''
+            : '-rotate-90'}" />
+        <span class="text-base font-medium text-foreground">{$t("mcp.availableTools")}</span>
+      </span>
+      {#if toolsLoaded}
+        <span class="shrink-0 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
+          {$t("mcp.toolCount", { values: { count: tools.length } })}
+        </span>
+      {/if}
+    </Collapsible.Trigger>
 
-    <div class="p-4 border rounded-lg bg-background border-border">
-      <div class="space-y-2">
-        <ul>
-          {#each tools as tool}
-            <li>
-              <span>{tool.name}</span> <span class="text-sm text-muted-foreground">- {tool.description}</span>
-            </li>
-          {/each}
-        </ul>
+    <Collapsible.Content>
+      <div class="mt-2 rounded-lg border border-border bg-background p-4">
+        {#if toolsError}
+          <p class="text-sm text-destructive">{$t("mcp.toolsLoadFailed")}</p>
+        {:else if !toolsLoaded}
+          <p class="text-sm text-muted-foreground">{$t("mcp.toolsLoading")}</p>
+        {:else if tools.length === 0}
+          <p class="text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
+        {:else}
+          <div class="overflow-x-auto rounded-md border border-border">
+            <table class="w-full text-sm">
+              <thead class="bg-muted/50 text-xs text-muted-foreground">
+                <tr>
+                  <th class="w-40 px-3 py-2 text-start font-medium">{$t("mcp.toolName")}</th>
+                  <th class="px-3 py-2 text-start font-medium">{$t("mcp.toolDescription")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each tools as tool}
+                  <tr class="border-t border-border align-top">
+                    <td class="break-words px-3 py-2 font-mono text-xs font-medium text-foreground">{tool.name}</td>
+                    <td class="break-words px-3 py-2 text-xs text-muted-foreground">{tool.description}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
       </div>
-    </div>
-  </div>
+    </Collapsible.Content>
+  </Collapsible.Root>
 </div>

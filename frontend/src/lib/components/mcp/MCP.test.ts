@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 
 // The tool list is long enough to push the client configuration below the
 // fold, so it starts collapsed behind a clickable header and renders as a
-// responsive grid instead of one long list.
+// table instead of one long list.
 test("available tools are collapsed by default behind a trigger", async () => {
   const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
 
@@ -16,13 +16,18 @@ test("available tools are collapsed by default behind a trigger", async () => {
   expect(source).toContain('{$t("mcp.availableTools")}');
 });
 
-test("tool cards use a responsive grid", async () => {
+test("tools render in a scrollable table with a name and description column", async () => {
   const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
 
-  expect(source).toContain('class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3"');
-  expect(source).toContain("font-mono text-sm font-medium text-foreground");
+  expect(source).toContain('class="overflow-x-auto rounded-md border border-border"');
+  expect(source).toContain('<table class="w-full text-sm">');
+  expect(source).toContain('{$t("mcp.toolName")}');
+  expect(source).toContain('{$t("mcp.toolDescription")}');
+  expect(source).toContain("font-mono text-xs font-medium text-foreground");
   expect(source).toContain("text-xs text-muted-foreground");
   expect(source).toContain('{$t("mcp.noTools")}');
+  // The owner asked for a table, not the earlier grid layout.
+  expect(source).not.toContain("grid-cols");
 });
 
 test("a failed tool request is not reported as an empty list", async () => {
@@ -56,5 +61,7 @@ test("mcp tool strings are translated in every locale", async () => {
     expect(messages.mcp.noTools.length).toBeGreaterThan(0);
     expect(messages.mcp.toolsLoading.length).toBeGreaterThan(0);
     expect(messages.mcp.toolsLoadFailed.length).toBeGreaterThan(0);
+    expect(messages.mcp.toolName.length).toBeGreaterThan(0);
+    expect(messages.mcp.toolDescription.length).toBeGreaterThan(0);
   }
 });

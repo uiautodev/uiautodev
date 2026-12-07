@@ -113,7 +113,9 @@
     "toolCount": "{count} 个工具",
     "noTools": "暂无工具",
     "toolsLoading": "正在加载工具…",
-    "toolsLoadFailed": "工具列表加载失败，请刷新页面重试。"
+    "toolsLoadFailed": "工具列表加载失败，请刷新页面重试。",
+    "toolName": "工具",
+    "toolDescription": "描述"
   },
   "cluster": {
     "title": "远程节点",

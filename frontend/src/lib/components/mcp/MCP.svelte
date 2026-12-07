@@ -286,14 +286,24 @@
         {:else if tools.length === 0}
           <p class="text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
         {:else}
-          <ul class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {#each tools as tool}
-              <li class="min-w-0 rounded-md border border-border bg-card p-3">
-                <p class="break-words font-mono text-sm font-medium text-foreground">{tool.name}</p>
-                <p class="mt-1 break-words text-xs text-muted-foreground">{tool.description}</p>
-              </li>
-            {/each}
-          </ul>
+          <div class="overflow-x-auto rounded-md border border-border">
+            <table class="w-full text-sm">
+              <thead class="bg-muted/50 text-xs text-muted-foreground">
+                <tr>
+                  <th class="w-40 px-3 py-2 text-start font-medium">{$t("mcp.toolName")}</th>
+                  <th class="px-3 py-2 text-start font-medium">{$t("mcp.toolDescription")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each tools as tool}
+                  <tr class="border-t border-border align-top">
+                    <td class="break-words px-3 py-2 font-mono text-xs font-medium text-foreground">{tool.name}</td>
+                    <td class="break-words px-3 py-2 text-xs text-muted-foreground">{tool.description}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {/if}
       </div>
     </Collapsible.Content>

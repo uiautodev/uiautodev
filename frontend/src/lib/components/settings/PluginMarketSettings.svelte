@@ -2,11 +2,11 @@
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
-  import Input from "$lib/components/ui/input/input.svelte";
   import * as InputGroup from "$lib/components/ui/input-group/index.js";
-  import { Search, Store } from "lucide-svelte";
-  import { listMarketPlugins, installMarketPlugin, getMarketSource, setMarketSource } from "$lib/api/api.js";
+  import { ExternalLink, Search, Store } from "lucide-svelte";
+  import { listMarketPlugins, installMarketPlugin, getMarketSource } from "$lib/api/api.js";
   import type { MarketItem, MarketSource } from "$lib/api/schemas.js";
+  import { openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
 
   let { token, onAuthExpired, onInstalled } = $props<{
@@ -16,10 +16,6 @@
   }>();
 
   let marketSource = $state<MarketSource | null>(null);
-  let sourceInput = $state("");
-  let savingSource = $state(false);
-  let sourceSaved = $state(false);
-  let sourceError = $state("");
 
   let marketItems = $state<MarketItem[]>([]);
   let marketLoading = $state(false);
@@ -51,13 +47,16 @@
   async function loadMarketSource() {
     if (!token) return;
     try {
-      const source = await getMarketSource(token);
-      marketSource = source;
-      sourceInput = source.is_custom ? source.url : "";
+      marketSource = await getMarketSource(token);
     } catch (e) {
       console.error("failed to load market source", e);
       if (isUnauthorized(e)) onAuthExpired();
     }
+  }
+
+  async function openOfficialMarket() {
+    if (!marketSource) return;
+    await openExternalURL(marketSource.default_url);
   }
 
   async function loadMarket() {
@@ -77,24 +76,6 @@
       if (isUnauthorized(e)) onAuthExpired();
     } finally {
       marketLoading = false;
-    }
-  }
-
-  async function handleSaveSource() {
-    savingSource = true;
-    sourceError = "";
-    sourceSaved = false;
-    try {
-      marketSource = await setMarketSource(token, sourceInput.trim());
-      sourceInput = marketSource.is_custom ? marketSource.url : "";
-      sourceSaved = true;
-      marketPage = 1;
-      await loadMarket();
-    } catch (e) {
-      sourceError = e instanceof Error ? e.message : $t("plugin.marketSourceSaveFailed");
-      if (isUnauthorized(e)) onAuthExpired();
-    } finally {
-      savingSource = false;
     }
   }
 
@@ -134,43 +115,20 @@
 <Card.Root>
   <Card.Header>
     <Card.Title class="flex items-center gap-2">
-      <Store />
-      {$t("plugin.marketTitle")}
+      <button
+        type="button"
+        class="flex items-center gap-2 rounded-sm text-left outline-hidden transition-colors hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        title={$t("plugin.marketOfficialLink")}
+        aria-label={$t("plugin.marketOfficialLink")}
+        onclick={openOfficialMarket}>
+        <Store />
+        {$t("plugin.marketTitle")}
+        <ExternalLink class="size-4 text-muted-foreground" />
+      </button>
     </Card.Title>
     <Card.Description>{$t("plugin.marketDesc")}</Card.Description>
   </Card.Header>
   <Card.Content class="space-y-4">
-    <div>
-      <label for="market-source" class="text-sm font-medium text-foreground block mb-1">
-        {$t("plugin.marketSourceLabel")}
-      </label>
-      <div class="flex items-center gap-2">
-        <Input
-          id="market-source"
-          type="text"
-          bind:value={sourceInput}
-          placeholder={$t("plugin.marketSourcePlaceholder")}
-          class="flex-1"
-          spellcheck="false"
-          autocomplete="off"
-          onkeydown={(e) => e.key === "Enter" && handleSaveSource()} />
-        <Button onclick={handleSaveSource} disabled={savingSource}>
-          {$t("plugin.marketSourceSave")}
-        </Button>
-      </div>
-      {#if marketSource && !marketSource.is_custom}
-        <p class="text-xs text-muted-foreground mt-1.5">
-          {$t("plugin.marketSourceDefault")}: <code class="font-mono">{marketSource.default_url}</code>
-        </p>
-      {/if}
-      {#if sourceSaved}
-        <p class="text-xs text-emerald-600 mt-1.5">{$t("plugin.marketSourceSaved")}</p>
-      {/if}
-      {#if sourceError}
-        <p class="text-sm text-destructive mt-1.5">{sourceError}</p>
-      {/if}
-    </div>
-
     <InputGroup.Root>
       <InputGroup.Input
         type="search"

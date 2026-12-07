@@ -411,7 +411,10 @@
       "dumpBackend": "抓取方式",
       "dumpBackendYadb": "yadb（快速）",
       "dumpBackendUiautomator": "adb（全部窗口）",
-      "xpathHint": "支持 XPath，可编辑后回车查询"
+      "xpathHint": "支持 XPath，可编辑后回车查询",
+      "layoutToggle": "切换元素查看分栏布局",
+      "layoutToVertical": "切换为上下分栏",
+      "layoutToHorizontal": "切换为左右分栏"
     },
     "layout": {
       "toggle": "切换布局",

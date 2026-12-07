@@ -7,16 +7,44 @@
   import * as Select from "$lib/components/ui/select/index.js";
   import * as ButtonGroup from "$lib/components/ui/button-group/index.js";
   import { ScrollArea } from "$lib/components/ui/scroll-area/index.js";
-  import { BrushCleaning, Import, RefreshCw, Save, Zap } from "lucide-svelte";
+  import { BrushCleaning, Columns2, Import, RefreshCw, Rows2, Save, Zap } from "lucide-svelte";
   import { Button } from "$lib/components/ui/button";
   import { exportUItoZip, importUIFromZip } from "./ui-export";
   import { alertStore } from "$lib/stores/alert.svelte";
+  import { createLayoutStore } from "$lib/stores/layout.svelte";
+  import { tick } from "svelte";
   import { t } from "svelte-i18n";
 
   let isDumping = $derived(deviceStore.dumping);
   let isExporting = $state(false);
   let isImporting = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
+
+  // The tab splits the operation/properties area from the element tree. A
+  // stacked layout keeps both usable in a narrow window; remember the choice
+  // per browser, defaulting to the original side-by-side split.
+  const inspectLayoutStore = createLayoutStore("device-inspect-layout");
+  let inspectLayout = $derived(inspectLayoutStore.value);
+  let isStacked = $derived(inspectLayout === "vertical");
+  let paneGroup = $state<{
+    getLayout: () => number[];
+    setLayout: (layout: number[]) => void;
+  } | null>(null);
+
+  async function toggleInspectLayout() {
+    inspectLayoutStore.toggle();
+    // Pane sizes survive a direction change, so a split dragged in the old
+    // orientation can leave one side almost collapsed after rotating. Reset
+    // once the new direction has rendered, without remounting the panes.
+    await tick();
+    const group = paneGroup;
+    const paneCount = group?.getLayout().length ?? 0;
+    if (group && paneCount > 0) {
+      // Keep every pane an even share instead of assuming two. setLayout skips
+      // paneforge's min/max validation, so revisit this if panes gain limits.
+      group.setLayout(Array.from({ length: paneCount }, () => 100 / paneCount));
+    }
+  }
 
   // The dump method only varies on Android (and the demo); other platforms
   // have a single path.
@@ -77,13 +105,27 @@
 </script>
 
 <div class="h-full flex flex-col p-1 pt-0">
-  <Resizable.PaneGroup direction="horizontal" class="flex-1">
-    <Resizable.Pane class="pr-2">
+  <Resizable.PaneGroup bind:this={paneGroup} direction={inspectLayout} class="flex-1">
+    <Resizable.Pane class={isStacked ? "pb-2" : "pr-2"}>
       <ScrollArea orientation="vertical" class="h-full">
         <XPathLocator />
 
         <!-- Action Buttons -->
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            onclick={toggleInspectLayout}
+            variant="outline"
+            size="sm"
+            class="px-2"
+            title={isStacked ? $t("device.inspect.layoutToHorizontal") : $t("device.inspect.layoutToVertical")}
+            aria-label={$t("device.inspect.layoutToggle")}
+            aria-pressed={isStacked}>
+            {#if isStacked}
+              <Columns2 size={16} />
+            {:else}
+              <Rows2 size={16} />
+            {/if}
+          </Button>
           <ButtonGroup.Root>
             <Button onclick={dumpHierarchy} disabled={isDumping} variant="outline" size="sm">
               {#if isDumping}
@@ -153,7 +195,7 @@
       </ScrollArea>
     </Resizable.Pane>
     <Resizable.Handle withHandle />
-    <Resizable.Pane defaultSize={50} class="pl-2">
+    <Resizable.Pane defaultSize={50} class={isStacked ? "pt-2" : "pl-2"}>
       <ScrollArea orientation="both" class="h-full w-full">
         <ElementTree />
       </ScrollArea>

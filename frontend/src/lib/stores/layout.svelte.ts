@@ -1,25 +1,28 @@
+import { nextLayoutDirection, readLayoutDirection, writeLayoutDirection, type LayoutDirection } from "./layout";
+
 const LAYOUT_KEY = "uiautodev-device-layout";
 
-function getStoredLayout(): "horizontal" | "vertical" {
-  if (typeof window === "undefined") return "horizontal";
-  try {
-    return window.localStorage.getItem(LAYOUT_KEY) === "vertical" ? "vertical" : "horizontal";
-  } catch {
-    return "horizontal";
+export function createLayoutStore(key: string) {
+  let value = $state<LayoutDirection>(readLayoutDirection(key));
+
+  function set(next: LayoutDirection) {
+    value = next;
+    writeLayoutDirection(key, next);
   }
+
+  return {
+    get value(): LayoutDirection {
+      return value;
+    },
+    set,
+    toggle() {
+      set(nextLayoutDirection(value));
+    },
+  };
 }
 
-export const layoutStore = $state({
-  value: getStoredLayout(),
-});
+export const layoutStore = createLayoutStore(LAYOUT_KEY);
 
 export function toggleLayout() {
-  layoutStore.value = layoutStore.value === "horizontal" ? "vertical" : "horizontal";
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(LAYOUT_KEY, layoutStore.value);
-    } catch {
-      // Ignore storage write failures (quota / private mode / disabled storage)
-    }
-  }
+  layoutStore.toggle();
 }

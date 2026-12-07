@@ -286,7 +286,7 @@
         {:else if tools.length === 0}
           <p class="text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
         {:else}
-          <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {#each tools as tool}
               <li class="min-w-0 rounded-md border border-border bg-card p-3">
                 <p class="break-words font-mono text-sm font-medium text-foreground">{tool.name}</p>

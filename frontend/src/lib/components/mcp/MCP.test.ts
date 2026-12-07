@@ -19,7 +19,7 @@ test("available tools are collapsed by default behind a trigger", async () => {
 test("tool cards use a responsive grid", async () => {
   const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
 
-  expect(source).toContain('class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"');
+  expect(source).toContain('class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3"');
   expect(source).toContain("font-mono text-sm font-medium text-foreground");
   expect(source).toContain("text-xs text-muted-foreground");
   expect(source).toContain('{$t("mcp.noTools")}');
@@ -48,7 +48,11 @@ test("mcp tool strings are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../../i18n/locales/${locale}.json`, import.meta.url)).json();
     expect(messages.mcp.availableTools.length).toBeGreaterThan(0);
-    expect(messages.mcp.toolCount).toContain("{count}");
+    expect(messages.mcp.toolCount).toContain("{count");
+    if (locale === "en") {
+      // ICU plural: a single tool must not render as "1 tools".
+      expect(messages.mcp.toolCount).toContain("one {# tool}");
+    }
     expect(messages.mcp.noTools.length).toBeGreaterThan(0);
     expect(messages.mcp.toolsLoading.length).toBeGreaterThan(0);
     expect(messages.mcp.toolsLoadFailed.length).toBeGreaterThan(0);

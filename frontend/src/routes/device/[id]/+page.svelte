@@ -12,6 +12,7 @@
   import { deviceStore } from "$lib/stores/device.svelte.js";
   import { layoutStore, toggleLayout } from "$lib/stores/layout.svelte";
   import { t } from "svelte-i18n";
+  import GithubButton from "$lib/components/ui/github-button/github-button.svelte";
   import LanguageSwitcher from "$lib/components/ui/language-switcher/language-switcher.svelte";
   import ThemeToggle from "$lib/components/ui/theme-toggle/theme-toggle.svelte";
   import UpdateButton from "$lib/components/ui/update-button/update-button.svelte";
@@ -143,6 +144,7 @@
       <div class="hidden items-center gap-1 sm:flex">
         <ThemeToggle />
       </div>
+      <GithubButton />
     </div>
   </header>
   <DeviceGuard {deviceId} {initialMode} onstate={(next) => (presence = next)}>

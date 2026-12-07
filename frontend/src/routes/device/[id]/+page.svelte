@@ -12,6 +12,8 @@
   import { deviceStore } from "$lib/stores/device.svelte.js";
   import { layoutStore, toggleLayout } from "$lib/stores/layout.svelte";
   import { t } from "svelte-i18n";
+  import { openExternalURL } from "$lib/compat";
+  import GithubIcon from "$lib/components/icons/github.svelte";
   import LanguageSwitcher from "$lib/components/ui/language-switcher/language-switcher.svelte";
   import ThemeToggle from "$lib/components/ui/theme-toggle/theme-toggle.svelte";
   import UpdateButton from "$lib/components/ui/update-button/update-button.svelte";
@@ -42,6 +44,8 @@
   let presence = $state<Occupancy | null>(null);
   const readOnly = $derived(presence?.state === "readonly");
   const mineId = $derived(identityStore.me?.id ?? "");
+  const githubLabel = $derived($t("common.github"));
+  const repositoryURL = "https://github.com/uiautodev/uiautodev";
 
   function goBack() {
     goto("/");
@@ -143,6 +147,23 @@
       <div class="hidden items-center gap-1 sm:flex">
         <ThemeToggle />
       </div>
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <Button
+              {...props}
+              onclick={() => openExternalURL(repositoryURL)}
+              variant="ghost"
+              size="icon"
+              aria-label={githubLabel}>
+              <GithubIcon />
+            </Button>
+          {/snippet}
+        </Tooltip.Trigger>
+        <Tooltip.Content side="bottom">
+          <p>{githubLabel}</p>
+        </Tooltip.Content>
+      </Tooltip.Root>
     </div>
   </header>
   <DeviceGuard {deviceId} {initialMode} onstate={(next) => (presence = next)}>

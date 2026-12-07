@@ -7,6 +7,8 @@ test("inspect tab wires the toggle button to the persisted layout", async () => 
 
   expect(source).toContain("onclick={toggleInspectLayout}");
   expect(source).toContain('"device-inspect-layout"');
+  expect(source).toContain("direction={inspectLayout}");
+  expect(source).toContain("bind:this={paneGroup}");
 });
 
 // The header already has a device.layout.* toggle; the inspect toggle needs its

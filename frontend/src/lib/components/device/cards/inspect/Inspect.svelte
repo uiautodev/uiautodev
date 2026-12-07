@@ -11,8 +11,7 @@
   import { Button } from "$lib/components/ui/button";
   import { exportUItoZip, importUIFromZip } from "./ui-export";
   import { alertStore } from "$lib/stores/alert.svelte";
-  import { useLocalStorage } from "$lib/utils/localstorage.svelte";
-  import { normalizeInspectLayout, nextInspectLayout, type InspectLayout } from "./inspect-layout";
+  import { createLayoutStore } from "$lib/stores/layout.svelte";
   import { tick } from "svelte";
   import { t } from "svelte-i18n";
 
@@ -24,8 +23,8 @@
   // The tab splits the operation/properties area from the element tree. A
   // stacked layout keeps both usable in a narrow window; remember the choice
   // per browser, defaulting to the original side-by-side split.
-  const storedInspectLayout = useLocalStorage<unknown>("device-inspect-layout", "horizontal");
-  let inspectLayout = $state<InspectLayout>(normalizeInspectLayout(storedInspectLayout.current));
+  const inspectLayoutStore = createLayoutStore("device-inspect-layout");
+  let inspectLayout = $derived(inspectLayoutStore.value);
   let isStacked = $derived(inspectLayout === "vertical");
   let paneGroup = $state<{
     getLayout: () => number[];
@@ -33,8 +32,7 @@
   } | null>(null);
 
   async function toggleInspectLayout() {
-    inspectLayout = nextInspectLayout(inspectLayout);
-    storedInspectLayout.current = inspectLayout;
+    inspectLayoutStore.toggle();
     // Pane sizes survive a direction change, so a split dragged in the old
     // orientation can leave one side almost collapsed after rotating. Reset
     // once the new direction has rendered, without remounting the panes.

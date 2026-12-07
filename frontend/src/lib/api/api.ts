@@ -401,15 +401,6 @@ export async function getMarketSource(token: string): Promise<MarketSource> {
   return res.data;
 }
 
-export async function setMarketSource(token: string, url: string): Promise<MarketSource> {
-  const res = await api.put<MarketSource>(
-    "/api/v1/market/source",
-    { url },
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  return res.data;
-}
-
 // --- Cluster ---
 
 export async function listClusterSlaves(token: string): Promise<ClusterSlave[]> {

@@ -370,6 +370,9 @@ Content-Type: application/json
 
 响应 `data`：同 B3。
 
+App 设置界面不暴露这个入口：自定义源在 `config.json` 的 `plugin_market_source` 中修改，
+界面只展示指向 `default_url` 的官方链接。
+
 ---
 
 ## 安全要求
@@ -407,6 +410,7 @@ Content-Type: application/json
 - Registry 在发布时用 `PLUGIN_SIGNING_KEY_PATH` 指向的 Ed25519 私钥签名，写入
   `signature.json` 并重新计算 zip 的 `sha256` / `size`；索引记录 `official` / `key_id` /
   `signed_at`。
-- 前端 `api.ts` 增加市场函数（列表 / 安装 / 源读写）；`PluginMarketSettings.svelte` 市场
-  区块负责源读写；`PluginSettings.svelte` 按签名显示官方徽标、按安装记录显示来源；
-  i18n 中英文件同步新增 key。
+- 前端 `api.ts` 增加市场函数（列表 / 安装 / 读取源）；`PluginMarketSettings.svelte` 市场
+  区块只读取 `default_url` 展示可跳转的官方链接，不再提供源读写入口，自定义源在
+  `config.json` 的 `plugin_market_source` 中修改；`PluginSettings.svelte` 按签名显示官方徽标、
+  按安装记录显示来源；i18n 中英文件同步新增 key。

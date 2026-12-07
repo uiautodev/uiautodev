@@ -273,7 +273,10 @@
                           handleDisplayChange(plugin, value as PluginDisplay);
                         }
                       }}>
-                      <Select.Trigger class="w-24" aria-label={$t("plugin.displayLabel")}>
+                      <Select.Trigger
+                        size="sm"
+                        class="h-6! gap-1 px-1.5 text-xs"
+                        aria-label={$t("plugin.displayLabel")}>
                         {$t(`plugin.display.${plugin.manifest.display === "tab" ? "tab" : "card"}`)}
                       </Select.Trigger>
                       <Select.Content>

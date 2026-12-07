@@ -106,6 +106,16 @@ const (
 	DisplayTab  DisplayMode = "tab"  // 独立标签页模式
 )
 
+// Valid reports whether the display mode is one of the supported values.
+func (m DisplayMode) Valid() bool {
+	switch m {
+	case DisplayCard, DisplayTab:
+		return true
+	default:
+		return false
+	}
+}
+
 // PluginManifest represents the plugin.json of a plugin
 //
 //go:generate go run ../cmd/generate-plugin-schema plugin.go
@@ -574,6 +584,19 @@ func FilterPluginsByPlatform(plugins []PluginInfo, platform string) []PluginInfo
 	return filtered
 }
 
+// applyPluginDisplayOverrides replaces the manifest display mode with the
+// user's persisted preference. A missing or invalid override keeps the
+// manifest value, so plugin.json remains the default.
+func applyPluginDisplayOverrides(plugins []PluginInfo, records map[string]PluginRecord) {
+	for i := range plugins {
+		rec, ok := records[plugins[i].ID]
+		if !ok || rec.Display == nil || !rec.Display.Valid() {
+			continue
+		}
+		plugins[i].Manifest.Display = *rec.Display
+	}
+}
+
 // pluginInstallSource classifies how an installed plugin got onto this
 // machine. User imports include manual uploads and directories copied into the
 // plugin folder without an install record.
@@ -617,6 +640,7 @@ func pluginsHandler(c echo.Context) error {
 		rec, ok := records[filteredPlugins[i].ID]
 		filteredPlugins[i].Source = pluginInstallSource(filteredPlugins[i], rec, ok)
 	}
+	applyPluginDisplayOverrides(filteredPlugins, records)
 	slices.SortFunc(filteredPlugins, func(a, b PluginInfo) int {
 		return strings.Compare(a.Manifest.Name, b.Manifest.Name)
 	})
@@ -628,36 +652,70 @@ func pluginsHandler(c echo.Context) error {
 	}, "  ")
 }
 
-type pluginSetEnabledRequest struct {
-	Enabled bool `json:"enabled"`
+type pluginUpdateRequest struct {
+	// Enabled updates the plugin's enabled state when present.
+	Enabled *bool `json:"enabled"`
+	// Display overrides the manifest display mode ("card" or "tab") when present.
+	Display *DisplayMode `json:"display"`
 }
 
-// Enables or disables an installed plugin.
+// Updates an installed plugin's enabled state and/or display mode.
 //
-// Request: JSON {enabled: boolean}
-// Response: APIResponse<{id: string, enabled: boolean}>
-func pluginSetEnabledHandler(c echo.Context) error {
+// Request: JSON {enabled?: boolean, display?: "card"|"tab"}
+// Response: APIResponse<{id: string, enabled: boolean, display: string}>
+func pluginUpdateHandler(c echo.Context) error {
 	pluginID := c.Param("id")
-	var req pluginSetEnabledRequest
+	var req pluginUpdateRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
 			Message: "invalid request body: " + err.Error(),
 		}, "  ")
 	}
+	if req.Enabled == nil && req.Display == nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{
+			Code:    400,
+			Message: "no fields to update",
+		}, "  ")
+	}
+	if req.Display != nil && !req.Display.Valid() {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{
+			Code:    400,
+			Message: `invalid display: must be "card" or "tab"`,
+		}, "  ")
+	}
 	pm := GetPluginManager()
 	pm.LoadAll(getPluginDirs())
-	if _, ok := pm.GetPlugin(pluginID); !ok {
+	p, ok := pm.GetPlugin(pluginID)
+	if !ok {
 		return c.JSONPretty(http.StatusNotFound, APIResponse{
 			Code:    404,
 			Message: "plugin not found",
 		}, "  ")
 	}
-	pm.setEnabled(pluginID, req.Enabled)
+	if req.Enabled != nil {
+		pm.setEnabled(pluginID, *req.Enabled)
+	}
+	if req.Display != nil {
+		if err := setPluginDisplay(pluginID, *req.Display); err != nil {
+			return c.JSONPretty(http.StatusInternalServerError, APIResponse{
+				Code:    500,
+				Message: "failed to save plugin display: " + err.Error(),
+			}, "  ")
+		}
+	}
+	display := p.Manifest.Display
+	if req.Display != nil {
+		display = *req.Display
+	} else if records, err := getPluginRecords(); err == nil {
+		if rec, ok := records[pluginID]; ok && rec.Display != nil && rec.Display.Valid() {
+			display = *rec.Display
+		}
+	}
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "ok",
-		Data:    map[string]any{"id": pluginID, "enabled": req.Enabled},
+		Data:    map[string]any{"id": pluginID, "enabled": pm.isEnabled(pluginID), "display": display},
 	}, "  ")
 }
 

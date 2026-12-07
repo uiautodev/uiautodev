@@ -6,6 +6,7 @@ import type {
   UINode,
   ServerConfig,
   Plugin,
+  PluginDisplay,
   OpenAIConfig,
   JevConfig,
   MarketList,
@@ -356,6 +357,16 @@ export async function setPluginEnabled(token: string, id: string, enabled: boole
   );
 }
 
+export async function setPluginDisplay(token: string, id: string, display: PluginDisplay): Promise<void> {
+  await api.put(
+    `/api/v1/plugins/${id}`,
+    { display },
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+}
+
 export async function installPlugin(token: string, file: File): Promise<void> {
   const formData = new FormData();
   formData.append("file", file);
@@ -461,10 +472,7 @@ export async function listTokens(token: string): Promise<ApiToken[]> {
   return res.data ?? [];
 }
 
-export async function createToken(
-  token: string,
-  input: { name: string; role: ApiTokenRole },
-): Promise<ApiToken> {
+export async function createToken(token: string, input: { name: string; role: ApiTokenRole }): Promise<ApiToken> {
   const res = await api.post<ApiToken>("/api/v1/tokens", input, {
     headers: { Authorization: `Bearer ${token}` },
   });

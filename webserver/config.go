@@ -68,15 +68,17 @@ var (
 	errTokenNotFound   = errors.New("token not found")
 )
 
-// PluginRecord is the persisted per-plugin state: the enabled flag plus the
-// install metadata (version / source / sha256 / installed_at). A nil Enabled
-// means the plugin has no explicit state and defaults to enabled.
+// PluginRecord is the persisted per-plugin state: the enabled flag, the display
+// mode override plus the install metadata (version / source / sha256 /
+// installed_at). A nil Enabled means the plugin has no explicit state and
+// defaults to enabled; a nil Display means the manifest's display value wins.
 type PluginRecord struct {
-	Enabled     *bool      `json:"enabled,omitempty"`
-	Version     string     `json:"version,omitempty"`
-	Source      string     `json:"source,omitempty"`
-	Sha256      string     `json:"sha256,omitempty"`
-	InstalledAt *time.Time `json:"installed_at,omitempty"`
+	Enabled     *bool        `json:"enabled,omitempty"`
+	Display     *DisplayMode `json:"display,omitempty"`
+	Version     string       `json:"version,omitempty"`
+	Source      string       `json:"source,omitempty"`
+	Sha256      string       `json:"sha256,omitempty"`
+	InstalledAt *time.Time   `json:"installed_at,omitempty"`
 }
 
 // UnmarshalJSON accepts either the legacy bool form (e.g. {"a":false}) or the
@@ -812,6 +814,18 @@ func recordPluginInstall(id string, rec PluginRecord) error {
 		cur.Sha256 = rec.Sha256
 		cur.InstalledAt = rec.InstalledAt
 		cfg.Plugins[id] = cur
+	})
+}
+
+// setPluginDisplay persists the user's display preference for a plugin,
+// preserving its enabled state and install metadata. Deleting the record (e.g.
+// on uninstall) drops the preference and the manifest default applies again.
+func setPluginDisplay(id string, display DisplayMode) error {
+	return mutateConfig(func(cfg *appConfig) {
+		rec := cfg.Plugins[id]
+		value := display
+		rec.Display = &value
+		cfg.Plugins[id] = rec
 	})
 }
 

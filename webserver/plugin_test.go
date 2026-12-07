@@ -857,6 +857,208 @@ func TestPluginAuthStatusSetupAndLoginHandlers(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
+func TestApplyPluginDisplayOverrides(t *testing.T) {
+	tab := DisplayTab
+	card := DisplayCard
+	invalid := DisplayMode("grid")
+
+	plugins := []PluginInfo{
+		{ID: "no-record", Manifest: PluginManifest{Display: DisplayCard}},
+		{ID: "override-tab", Manifest: PluginManifest{Display: DisplayCard}},
+		{ID: "override-card", Manifest: PluginManifest{Display: DisplayTab}},
+		{ID: "manifest-default", Manifest: PluginManifest{Display: DisplayTab}},
+		{ID: "invalid-override", Manifest: PluginManifest{Display: DisplayTab}},
+	}
+	records := map[string]PluginRecord{
+		"override-tab":     {Display: &tab},
+		"override-card":    {Display: &card},
+		"manifest-default": {},
+		"invalid-override": {Display: &invalid},
+	}
+
+	applyPluginDisplayOverrides(plugins, records)
+
+	assert.Equal(t, DisplayCard, plugins[0].Manifest.Display, "missing record keeps the manifest value")
+	assert.Equal(t, DisplayTab, plugins[1].Manifest.Display, "override wins over the manifest")
+	assert.Equal(t, DisplayCard, plugins[2].Manifest.Display, "override can switch a tab plugin to a card")
+	assert.Equal(t, DisplayTab, plugins[3].Manifest.Display, "nil override keeps the manifest value")
+	assert.Equal(t, DisplayTab, plugins[4].Manifest.Display, "invalid override falls back to the manifest value")
+}
+
+func TestSetPluginDisplayPreservesMetadata(t *testing.T) {
+	dir := t.TempDir()
+	SetConfigFile(filepath.Join(dir, configFileName))
+	t.Cleanup(func() { SetConfigFile("") })
+
+	installedAt := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, recordPluginInstall("plugin-a", PluginRecord{
+		Version:     "1.2.0",
+		Source:      defaultPluginMarketURL,
+		Sha256:      "abc",
+		InstalledAt: &installedAt,
+	}))
+	require.NoError(t, setPluginEnabledStates(map[string]bool{"plugin-a": false}))
+
+	require.NoError(t, setPluginDisplay("plugin-a", DisplayTab))
+
+	records, err := getPluginRecords()
+	require.NoError(t, err)
+	rec := records["plugin-a"]
+	require.NotNil(t, rec.Enabled)
+	assert.False(t, *rec.Enabled)
+	require.NotNil(t, rec.Display)
+	assert.Equal(t, DisplayTab, *rec.Display)
+	assert.Equal(t, "1.2.0", rec.Version)
+	assert.Equal(t, defaultPluginMarketURL, rec.Source)
+	assert.Equal(t, "abc", rec.Sha256)
+	require.NotNil(t, rec.InstalledAt)
+
+	// Reinstalling updates install metadata without dropping the preference.
+	require.NoError(t, recordPluginInstall("plugin-a", PluginRecord{Version: "2.0.0"}))
+	records, err = getPluginRecords()
+	require.NoError(t, err)
+	require.NotNil(t, records["plugin-a"].Display)
+	assert.Equal(t, DisplayTab, *records["plugin-a"].Display)
+}
+
+// newPluginHandlerTestEnv isolates the config and user plugin dirs and loads
+// the given plugins into the singleton manager used by the handlers.
+func newPluginHandlerTestEnv(t *testing.T, plugins map[string]string) {
+	t.Helper()
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	pluginDir := filepath.Join(root, "plugins")
+	require.NoError(t, os.MkdirAll(configDir, 0755))
+	SetConfigFile(filepath.Join(configDir, configFileName))
+	SetUserPluginDir(pluginDir)
+	t.Cleanup(func() {
+		SetConfigFile("")
+		SetUserPluginDir("")
+	})
+	for id, manifest := range plugins {
+		dir := filepath.Join(pluginDir, id)
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0644))
+	}
+	GetPluginManager().LoadAll(getPluginDirs())
+}
+
+func TestPluginsHandlerAppliesDisplayOverride(t *testing.T) {
+	newPluginHandlerTestEnv(t, map[string]string{
+		"grid-plugin":    `{"name":"grid-plugin","version":"1.0.0"}`,
+		"tab-plugin":     `{"name":"tab-plugin","version":"1.0.0","display":"tab"}`,
+		"default-plugin": `{"name":"default-plugin","version":"1.0.0","display":"tab"}`,
+	})
+	require.NoError(t, setPluginDisplay("grid-plugin", DisplayTab))
+	require.NoError(t, setPluginDisplay("tab-plugin", DisplayCard))
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/plugins", nil)
+	rec := httptest.NewRecorder()
+	require.NoError(t, pluginsHandler(e.NewContext(req, rec)))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Data []PluginInfo `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	byID := make(map[string]PluginInfo, len(resp.Data))
+	for _, p := range resp.Data {
+		byID[p.ID] = p
+	}
+	require.Contains(t, byID, "grid-plugin")
+	assert.Equal(t, DisplayTab, byID["grid-plugin"].Manifest.Display, "user preference overrides the card default")
+	require.Contains(t, byID, "tab-plugin")
+	assert.Equal(t, DisplayCard, byID["tab-plugin"].Manifest.Display, "user preference overrides the manifest tab")
+	require.Contains(t, byID, "default-plugin")
+	assert.Equal(t, DisplayTab, byID["default-plugin"].Manifest.Display, "manifest default applies without a preference")
+}
+
+func TestPluginUpdateHandler(t *testing.T) {
+	newPluginHandlerTestEnv(t, map[string]string{
+		"demo": `{"name":"demo","version":"1.0.0"}`,
+	})
+
+	put := func(body string, target any) int {
+		t.Helper()
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/plugins/demo", strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		c.SetParamNames("id")
+		c.SetParamValues("demo")
+		require.NoError(t, pluginUpdateHandler(c))
+		if target != nil {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), target))
+		}
+		return rec.Code
+	}
+
+	var updated struct {
+		Data struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+			Display string `json:"display"`
+		} `json:"data"`
+	}
+	require.Equal(t, http.StatusOK, put(`{"display":"tab"}`, &updated))
+	assert.Equal(t, "demo", updated.Data.ID)
+	assert.True(t, updated.Data.Enabled)
+	assert.Equal(t, "tab", updated.Data.Display)
+
+	records, err := getPluginRecords()
+	require.NoError(t, err)
+	require.NotNil(t, records["demo"].Display)
+	assert.Equal(t, DisplayTab, *records["demo"].Display)
+
+	// An enabled-only update keeps the persisted display preference.
+	require.Equal(t, http.StatusOK, put(`{"enabled":false}`, &updated))
+	assert.False(t, updated.Data.Enabled)
+	assert.Equal(t, "tab", updated.Data.Display)
+	records, err = getPluginRecords()
+	require.NoError(t, err)
+	require.NotNil(t, records["demo"].Enabled)
+	assert.False(t, *records["demo"].Enabled)
+	require.NotNil(t, records["demo"].Display)
+	assert.Equal(t, DisplayTab, *records["demo"].Display)
+
+	// Invalid and empty payloads are rejected without changing the record.
+	assert.Equal(t, http.StatusBadRequest, put(`{"display":"grid"}`, nil))
+	assert.Equal(t, http.StatusBadRequest, put(`{}`, nil))
+	records, err = getPluginRecords()
+	require.NoError(t, err)
+	assert.Equal(t, DisplayTab, *records["demo"].Display)
+
+	// The list endpoint reflects the persisted preference.
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/plugins", nil)
+	rec := httptest.NewRecorder()
+	require.NoError(t, pluginsHandler(e.NewContext(req, rec)))
+	var listResp struct {
+		Data []PluginInfo `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Data, 1)
+	assert.Equal(t, DisplayTab, listResp.Data[0].Manifest.Display)
+}
+
+func TestPluginUpdateHandlerNotFound(t *testing.T) {
+	newPluginHandlerTestEnv(t, map[string]string{
+		"demo": `{"name":"demo","version":"1.0.0"}`,
+	})
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/plugins/missing", strings.NewReader(`{"display":"card"}`))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues("missing")
+	require.NoError(t, pluginUpdateHandler(c))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
 func TestRequireManagementAuthMiddleware(t *testing.T) {
 	handler := requireManagementAuth(func(c echo.Context) error {
 		return c.JSON(http.StatusOK, APIResponse{Code: 0, Message: "ok"})

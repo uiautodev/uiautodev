@@ -71,6 +71,9 @@ export interface VersionInfo {
     build_time: string;
 }
 
+export const PLUGIN_DISPLAY_LIST = ["card", "tab"] as const;
+export type PluginDisplay = (typeof PLUGIN_DISPLAY_LIST)[number];
+
 export interface PluginManifest {
     id?: string;
     name: string;
@@ -80,7 +83,7 @@ export interface PluginManifest {
     homepage?: string;
     height?: number;
     platforms?: string[];
-    display?: string;
+    display?: PluginDisplay;
     allowed_hosts?: string[];
 }
 

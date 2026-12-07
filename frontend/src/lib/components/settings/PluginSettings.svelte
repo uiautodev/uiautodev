@@ -4,16 +4,12 @@
   import * as Alert from "$lib/components/ui/alert-dialog/index.js";
   import Input from "$lib/components/ui/input/input.svelte";
   import { Switch } from "$lib/components/ui/switch/index.js";
+  import * as Select from "$lib/components/ui/select/index.js";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs/index.js";
   import { Download, PackageOpen, RefreshCw, Trash2 } from "lucide-svelte";
-  import { listPlugins, setPluginEnabled, installPlugin, uninstallPlugin } from "$lib/api/api.js";
-  import type { Plugin } from "$lib/api/schemas.js";
-  import {
-    matchesPluginFilter,
-    pluginBadge,
-    pluginSourceKey,
-    type PluginFilter,
-  } from "$lib/plugin.js";
+  import { listPlugins, setPluginEnabled, setPluginDisplay, installPlugin, uninstallPlugin } from "$lib/api/api.js";
+  import { PLUGIN_DISPLAY_LIST, type Plugin, type PluginDisplay } from "$lib/api/schemas.js";
+  import { matchesPluginFilter, pluginBadge, pluginSourceKey, type PluginFilter } from "$lib/plugin.js";
   import PluginMarketSettings from "./PluginMarketSettings.svelte";
   import { alertStore } from "$lib/stores/alert.svelte";
   import { cn } from "$lib/utils.js";
@@ -105,6 +101,17 @@
       plugins = plugins.map((p) => (p.id === plugin.id ? { ...p, enabled: !plugin.enabled } : p));
     } catch (e) {
       console.error("failed to toggle plugin", e);
+      if (isUnauthorized(e)) onAuthExpired();
+    }
+  }
+
+  async function handleDisplayChange(plugin: Plugin, display: PluginDisplay) {
+    if ((plugin.manifest.display ?? "card") === display) return;
+    try {
+      await setPluginDisplay(token, plugin.id, display);
+      plugins = plugins.map((p) => (p.id === plugin.id ? { ...p, manifest: { ...p.manifest, display } } : p));
+    } catch (e) {
+      console.error("failed to update plugin display", e);
       if (isUnauthorized(e)) onAuthExpired();
     }
   }
@@ -227,7 +234,7 @@
           {:else}
             <ul class="divide-y divide-border">
               {#each filteredPlugins as plugin (plugin.id)}
-                <li class="py-3 flex items-start gap-3">
+                <li class="py-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2">
                       <span class="font-medium text-foreground">{plugin.manifest.name}</span>
@@ -241,10 +248,6 @@
                       {#if pluginSourceKey(plugin.source)}
                         <span class="rounded bg-muted px-1.5 py-px text-xs font-medium text-muted-foreground"
                           >{$t(pluginSourceKey(plugin.source)!)}</span>
-                      {/if}
-                      {#if plugin.manifest.display === "tab"}
-                        <span class="rounded bg-accent text-accent-foreground px-1.5 py-px text-xs font-medium"
-                          >{$t("plugin.tagTab")}</span>
                       {/if}
                     </div>
                     <p class="text-xs text-muted-foreground mt-0.5">
@@ -260,7 +263,28 @@
                       </p>
                     {/if}
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
+                  <div
+                    class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-nowrap sm:shrink-0">
+                    <Select.Root
+                      type="single"
+                      value={plugin.manifest.display ?? "card"}
+                      onValueChange={(value) => {
+                        if (PLUGIN_DISPLAY_LIST.includes(value as PluginDisplay)) {
+                          handleDisplayChange(plugin, value as PluginDisplay);
+                        }
+                      }}>
+                      <Select.Trigger
+                        size="sm"
+                        class="h-6! gap-1 px-1.5 text-xs"
+                        aria-label={$t("plugin.displayLabel")}>
+                        {$t(`plugin.display.${plugin.manifest.display === "tab" ? "tab" : "card"}`)}
+                      </Select.Trigger>
+                      <Select.Content>
+                        {#each PLUGIN_DISPLAY_LIST as value (value)}
+                          <Select.Item {value}>{$t(`plugin.display.${value}`)}</Select.Item>
+                        {/each}
+                      </Select.Content>
+                    </Select.Root>
                     <Switch
                       checked={plugin.enabled}
                       onCheckedChange={() => handleToggleEnabled(plugin)}

@@ -9,6 +9,7 @@
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenControls from "$lib/components/device/cards/ScreenControls.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
@@ -194,7 +195,7 @@
                   class="w-4 h-4 accent-primary rounded border-input focus:ring-2 focus:ring-ring cursor-pointer mt-0.5" />
                 <div class="flex-1">
                   <div class="text-sm font-medium text-foreground">
-                    {device.props.model}
+                    <DevicePropsValue value={device.props.model} loading={device.props_loading} />
                   </div>
                   <div class="text-xs text-muted-foreground mt-0.5">
                     {device.id}

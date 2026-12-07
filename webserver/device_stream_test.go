@@ -60,7 +60,21 @@ func TestDeviceListStreamPushesInitialListAndSkipsUnchanged(t *testing.T) {
 	assert.Equal(t, "demo", first.Devices[0].Platform)
 	assert.Equal(t, "d-demo", first.Devices[0].ID)
 
-	// The demo device list does not change, so no further message is sent.
+	// The slow props (model/product) may arrive in one additional push after
+	// the serial-only list, then the demo list stops changing.
+	last := first
+	for last.Devices[0].Props["model"] == nil {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+		var next deviceListMessage
+		if err := conn.ReadJSON(&next); err != nil {
+			break
+		}
+		require.Empty(t, next.Error)
+		last = next
+	}
+	require.Equal(t, "Demo Phone", last.Devices[0].Props["model"])
+	assert.False(t, last.Devices[0].PropsLoading)
+
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(350*time.Millisecond)))
 	_, _, err = conn.ReadMessage()
 	require.Error(t, err)

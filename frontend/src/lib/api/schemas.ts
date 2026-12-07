@@ -15,6 +15,8 @@ export interface APIDevice {
         [key: string]: any;
     };
     disabled: boolean;
+    // True while the backend is still reading the slow props (model/product).
+    props_loading?: boolean;
     meta?: DeviceMeta;
     slave_id?: string;
     slave_name?: string;

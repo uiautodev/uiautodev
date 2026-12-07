@@ -15,6 +15,7 @@
   import AppHeader from "$lib/components/AppHeader.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import { containerClass } from "$lib/stores/width";
@@ -246,10 +247,10 @@
                   </span>
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  {device.props?.model || "N/A"}
+                  <DevicePropsValue value={device.props?.model} loading={device.props_loading} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  {device.props?.product || "N/A"}
+                  <DevicePropsValue value={device.props?.product} loading={device.props_loading} />
                 </td>
                 <td class="px-4 py-4 max-w-[220px]">
                   <DeviceRemark deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />

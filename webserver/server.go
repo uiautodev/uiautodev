@@ -38,15 +38,18 @@ type APIResponse struct {
 }
 
 type APIDevice struct {
-	Platform    string         `json:"platform"`
-	ID          string         `json:"id"`
-	Props       map[string]any `json:"props"`
-	Disabled    bool           `json:"disabled"`
-	Meta        *DeviceMeta    `json:"meta,omitempty"`
-	SlaveID     string         `json:"slave_id,omitempty"`
-	SlaveName   string         `json:"slave_name,omitempty"`
-	Remote      bool           `json:"remote"`
-	SlaveOnline bool           `json:"slave_online"`
+	Platform string         `json:"platform"`
+	ID       string         `json:"id"`
+	Props    map[string]any `json:"props"`
+	// PropsLoading is true while the slow device props (model, product) are
+	// being loaded in the background.
+	PropsLoading bool        `json:"props_loading"` // no omitempty: false must clear the frontend's cached flag
+	Disabled     bool        `json:"disabled"`
+	Meta         *DeviceMeta `json:"meta,omitempty"`
+	SlaveID      string      `json:"slave_id,omitempty"`
+	SlaveName    string      `json:"slave_name,omitempty"`
+	Remote       bool        `json:"remote"`
+	SlaveOnline  bool        `json:"slave_online"`
 	// Chain lists the cluster node IDs the device came through (see
 	// cluster.Device.Chain); it is used to display nested aggregation and to
 	// stop cycles.
@@ -93,9 +96,6 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 	localAllowed := nodeID == "" || !visited[nodeID]
 	if localAllowed {
 		for _, serial := range serials {
-			props := map[string]any{
-				"serial": serial,
-			}
 			prefix := "a-"
 			switch deviceType {
 			case device.IOS:
@@ -109,7 +109,14 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 			if !filter.Allowed(id) {
 				continue
 			}
-			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: false}
+			props, propsLoading := localDeviceProps(id, serial)
+			dev := APIDevice{
+				Platform:     platformFilter,
+				ID:           id,
+				Props:        props,
+				PropsLoading: propsLoading,
+				Disabled:     false,
+			}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
 			}

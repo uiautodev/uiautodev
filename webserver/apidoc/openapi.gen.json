@@ -30,6 +30,10 @@
             "additionalProperties": {},
             "type": "object"
           },
+          "props_loading": {
+            "description": "PropsLoading is true while the slow device props (model, product) are being loaded in the background.",
+            "type": "boolean"
+          },
           "remote": {
             "type": "boolean"
           },
@@ -47,6 +51,7 @@
           "platform",
           "id",
           "props",
+          "props_loading",
           "disabled",
           "remote",
           "slave_online"

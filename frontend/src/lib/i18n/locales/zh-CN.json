@@ -108,7 +108,10 @@
     "cardNoTokenHint": "还没有 API Token，MCP 接口当前完全开放。请到设置页的 Token 页创建，或继续使用登录鉴权。",
     "piHint": "写入 .pi/mcp.json（项目）或 ~/.pi/agent/mcp.json（全局）；配置内容如下。",
     "tokenLockedHint": "API Token 需要管理密码。请先在设置页解锁，再回到本页查看。",
-    "openSettings": "去设置页"
+    "openSettings": "去设置页",
+    "availableTools": "可用工具",
+    "toolCount": "{count} 个工具",
+    "noTools": "暂无工具"
   },
   "cluster": {
     "title": "远程节点",

@@ -25,11 +25,32 @@ test("tool cards use a responsive grid", async () => {
   expect(source).toContain('{$t("mcp.noTools")}');
 });
 
+test("a failed tool request is not reported as an empty list", async () => {
+  const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
+
+  expect(source).toContain("let toolsLoaded = $state(false);");
+  expect(source).toContain("let toolsError = $state(false);");
+  expect(source).toContain("toolsLoaded = true;");
+  expect(source).toContain("toolsError = true;");
+  // Error and loading branches must be checked before the empty-list branch,
+  // otherwise a failed request renders the misleading "no tools" text.
+  const errorAt = source.indexOf("{#if toolsError}");
+  const loadingAt = source.indexOf("{:else if !toolsLoaded}");
+  const emptyAt = source.indexOf("{:else if tools.length === 0}");
+  expect(errorAt).toBeGreaterThan(0);
+  expect(loadingAt).toBeGreaterThan(errorAt);
+  expect(emptyAt).toBeGreaterThan(loadingAt);
+  expect(source).toContain('{$t("mcp.toolsLoadFailed")}');
+  expect(source).toContain('{$t("mcp.toolsLoading")}');
+});
+
 test("mcp tool strings are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../../i18n/locales/${locale}.json`, import.meta.url)).json();
     expect(messages.mcp.availableTools.length).toBeGreaterThan(0);
     expect(messages.mcp.toolCount).toContain("{count}");
     expect(messages.mcp.noTools.length).toBeGreaterThan(0);
+    expect(messages.mcp.toolsLoading.length).toBeGreaterThan(0);
+    expect(messages.mcp.toolsLoadFailed.length).toBeGreaterThan(0);
   }
 });

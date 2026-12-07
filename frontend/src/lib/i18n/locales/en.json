@@ -111,7 +111,9 @@
     "openSettings": "Open settings",
     "availableTools": "Available Tools",
     "toolCount": "{count} tools",
-    "noTools": "No tools available"
+    "noTools": "No tools available",
+    "toolsLoading": "Loading tools…",
+    "toolsLoadFailed": "Failed to load the tool list. Refresh the page to try again."
   },
   "cluster": {
     "title": "Remote Nodes",

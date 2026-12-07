@@ -41,6 +41,10 @@
   };
 
   let tools = $state<ToolInfo[]>([]);
+  // Distinguish "not loaded yet" and "failed to load" from a genuinely empty
+  // list; otherwise a failed request looks like a server with no tools.
+  let toolsLoaded = $state(false);
+  let toolsError = $state(false);
   // Collapsed by default: a full tool list pushes the configuration that users
   // actually come here for off screen.
   let toolsOpen = $state(false);
@@ -61,7 +65,9 @@
       // Tool metadata is public; the token is only needed for actual calls.
       const res = await api.get<ToolInfo[]>("/mcp/tools");
       tools = res.data;
+      toolsLoaded = true;
     } catch (e) {
+      toolsError = true;
       console.error("failed to load MCP tools", e);
     }
   });
@@ -264,14 +270,20 @@
             : '-rotate-90'}" />
         <span class="text-base font-medium text-foreground">{$t("mcp.availableTools")}</span>
       </span>
-      <span class="shrink-0 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
-        {$t("mcp.toolCount", { values: { count: tools.length } })}
-      </span>
+      {#if toolsLoaded}
+        <span class="shrink-0 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
+          {$t("mcp.toolCount", { values: { count: tools.length } })}
+        </span>
+      {/if}
     </Collapsible.Trigger>
 
     <Collapsible.Content>
       <div class="mt-2 rounded-lg border border-border bg-background p-4">
-        {#if tools.length === 0}
+        {#if toolsError}
+          <p class="text-sm text-destructive">{$t("mcp.toolsLoadFailed")}</p>
+        {:else if !toolsLoaded}
+          <p class="text-sm text-muted-foreground">{$t("mcp.toolsLoading")}</p>
+        {:else if tools.length === 0}
           <p class="text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
         {:else}
           <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

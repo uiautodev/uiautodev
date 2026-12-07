@@ -33,6 +33,7 @@ test("the GitHub entry sits at the far right of the device header", async () => 
   // The screenshot in the issue points at the trailing controls (language,
   // layout, theme); the GitHub icon must follow them.
   const themeToggle = source.indexOf("<ThemeToggle />");
+  expect(themeToggle).toBeGreaterThanOrEqual(0);
   const githubEntry = source.indexOf("<GithubButton />");
   expect(githubEntry).toBeGreaterThan(themeToggle);
 

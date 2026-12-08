@@ -24,4 +24,9 @@ test("the active tab is revealed after restoring a plugin tab", async () => {
   expect(source).toContain("bind:ref={tabsList}");
   expect(source).toContain('data-slot="tabs-trigger"');
   expect(source).toContain("revealActiveTab(list, value)");
+  // The strip and its tabs must be measured in the same viewport coordinates;
+  // offsetLeft is relative to the outer padded pane and over-scrolls the list.
+  expect(source).toContain("list.getBoundingClientRect()");
+  expect(source).toContain("active.getBoundingClientRect()");
+  expect(source).not.toContain("active.offsetLeft");
 });

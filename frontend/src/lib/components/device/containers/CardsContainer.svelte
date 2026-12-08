@@ -52,12 +52,12 @@
       (tab) => tab.dataset.value === value,
     );
     if (!active) return;
-    const left = active.offsetLeft;
-    const right = left + active.offsetWidth;
-    if (left < list.scrollLeft) {
-      list.scrollLeft = left;
-    } else if (right > list.scrollLeft + list.clientWidth) {
-      list.scrollLeft = right - list.clientWidth;
+    const listRect = list.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.left < listRect.left) {
+      list.scrollLeft -= listRect.left - activeRect.left;
+    } else if (activeRect.right > listRect.right) {
+      list.scrollLeft += activeRect.right - listRect.right;
     }
   }
 

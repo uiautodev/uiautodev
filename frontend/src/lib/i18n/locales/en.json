@@ -72,6 +72,12 @@
       "upToDate": "You are up to date",
       "devBuild": "This is a development build. You can still install a newer release.",
       "openRelease": "Open download page",
+      "serverHint": "The server cannot update in place. Quit below and let the supervisor start `npx uiautodev` again; it downloads the latest version on restart.",
+      "quitAndRestart": "Quit and update",
+      "quitTitle": "Quit the server to update?",
+      "quitDesc": "The current server process stops. A supervisor (for example supervisor + npx uiautodev) starts it again and downloads the latest version. Without a supervisor the service stays down until you start it manually.",
+      "quitConfirm": "Quit and restart",
+      "quitRequested": "Quit requested. The server will be available again once the supervisor restarts it.",
       "releaseNotes": "Release notes",
       "restartTimeout": "The update was installed but the app did not come back in time. Please restart it manually."
     }

@@ -266,7 +266,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Quitting from the dashboard lets a supervisor (for example supervisor
+	// running `npx uiautodev`) start the process again and pick up the latest
+	// release. Close the background services before stopping the listener so
+	// the restart does not inherit orphaned tunnels or log handles.
+	var echoServer *echo.Echo
+	cfg.Quit = func() {
+		slog.Info("shutdown requested from dashboard")
+		webserver.CloseCluster()
+		webserver.CloseProxyLogger()
+		if echoServer != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := echoServer.Shutdown(ctx); err != nil {
+				slog.Error("graceful shutdown failed", "error", err)
+			}
+		}
+	}
+
 	e := webserver.CreateEchoServerWithConfig(cfg)
+	echoServer = e
+
 	// mount embedded frontend build located under `frontend_build` in the embed.FS
 	if err := handleStaticSPA(e, assets, "frontend_build"); err != nil {
 		slog.Error("failed to mount static assets", "err", err)

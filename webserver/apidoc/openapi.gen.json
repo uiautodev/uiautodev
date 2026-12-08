@@ -7130,6 +7130,74 @@
         ]
       }
     },
+    "/api/v1/server/quit": {
+      "post": {
+        "description": "The dashboard cannot update a standalone server in place. Quitting lets the supervisor (for example `supervisor` running `npx uiautodev`) start the process again, which downloads the latest release. The handler answers before quitting so the caller sees the 202 instead of a dropped connection.",
+        "operationId": "postApiV1ServerQuit",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Asks the server process to exit so a supervisor can start it again.",
+        "tags": [
+          "server"
+        ]
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "description": "Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), the same ID used to reach the device.",
@@ -8251,6 +8319,9 @@
     },
     {
       "name": "presence"
+    },
+    {
+      "name": "server"
     },
     {
       "name": "stream"

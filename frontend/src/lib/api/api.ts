@@ -306,6 +306,11 @@ export async function startUpdate(): Promise<void> {
   await api.post("/api/v1/update");
 }
 
+/** Asks the standalone server to exit so its supervisor can restart it. */
+export async function quitServer(token: string): Promise<void> {
+  await api.post("/api/v1/server/quit", {}, { headers: { Authorization: `Bearer ${token}` } });
+}
+
 export async function getUpdateProgress(): Promise<UpdateProgress> {
   const response = await api.get<UpdateProgress>("/api/v1/update/status");
   return response.data;

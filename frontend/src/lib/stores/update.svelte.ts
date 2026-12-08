@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import { t } from "svelte-i18n";
-import { getLatestVersion, getUpdateInfo, getUpdateProgress, startUpdate } from "$lib/api/api";
+import { getLatestVersion, getUpdateInfo, getUpdateProgress, quitServer, startUpdate } from "$lib/api/api";
 import type { UpdateInfo, UpdateProgress } from "$lib/api/schemas";
 
 const PROGRESS_POLL_MS = 500;
@@ -26,6 +26,8 @@ class UpdateStore {
   info = $state<UpdateInfo | null>(null);
   progress = $state<UpdateProgress | null>(null);
   error = $state("");
+  quitting = $state(false);
+  quitRequested = $state(false);
 
   #progressTimer: ReturnType<typeof setInterval> | null = null;
   #lastAutoCheck = 0;
@@ -110,6 +112,24 @@ class UpdateStore {
       this.installing = false;
       this.progress = null;
       this.error = errorMessage(e);
+    }
+  }
+
+  /**
+   * Ask the standalone server to quit. A supervisor restarts it, which picks
+   * up the release the dashboard cannot install in place.
+   */
+  async quit(token: string): Promise<void> {
+    if (this.quitting || this.quitRequested) return;
+    this.quitting = true;
+    this.error = "";
+    try {
+      await quitServer(token);
+      this.quitRequested = true;
+    } catch (e) {
+      this.error = errorMessage(e);
+    } finally {
+      this.quitting = false;
     }
   }
 

@@ -18,6 +18,7 @@
   import type { Plugin as PluginData } from "$lib/api/schemas.js";
   import { t } from "svelte-i18n";
   import { onMount } from "svelte";
+  import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";
 
   let { deviceId, platform, remote = false, ...restProps } = $props();
 
@@ -62,7 +63,7 @@
 
 <div class="card-container" {...restProps}>
   <Tabs.Root bind:value={tabValue.current} class="background-white h-full flex flex-col">
-    <Tabs.List>
+    <Tabs.List class="w-fit max-w-full justify-start overflow-x-auto overflow-y-hidden" onwheel={scrollTabsOnWheel}>
       <Tabs.Trigger value="common" class="w-30">{$t("device.tabs.common")}</Tabs.Trigger>
       <Tabs.Trigger value="inspect" class="w-30">{$t("device.tabs.inspect")}</Tabs.Trigger>
       <Tabs.Trigger disabled={!terminalEnabled} value="terminal" class="w-30"

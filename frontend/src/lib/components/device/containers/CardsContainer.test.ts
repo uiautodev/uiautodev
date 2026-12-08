@@ -9,8 +9,19 @@ test("the device tab strip scrolls when its tabs do not fit", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
 
   expect(source).toContain('import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";');
+  expect(source).toContain("device-tabs-scroll");
   expect(source).toContain("w-fit max-w-full");
   expect(source).toContain("overflow-x-auto");
   expect(source).toContain("overflow-y-hidden");
   expect(source).toContain("onwheel={scrollTabsOnWheel}");
+  // Hidden scrollbar keeps the fixed h-9 strip from collapsing on Windows.
+  expect(source).toContain("scrollbar-width: none");
+});
+
+test("the active tab is revealed after restoring a plugin tab", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+
+  expect(source).toContain("bind:ref={tabsList}");
+  expect(source).toContain('data-slot="tabs-trigger"');
+  expect(source).toContain("revealActiveTab(list, value)");
 });

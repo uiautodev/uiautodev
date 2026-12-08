@@ -38,6 +38,7 @@
   }
   const cards = $derived(cardsFor(platform));
   let tabValue = useLocalStorage("device-cards-tab", "inspect");
+  let tabsList: HTMLElement | null = $state(null);
 
   // 从屏幕或元素树选中元素时，自动切换到 inspect 标签
   $effect(() => {
@@ -46,9 +47,31 @@
     }
   });
 
+  function revealActiveTab(list: HTMLElement, value: string) {
+    const active = [...list.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]')].find(
+      (tab) => tab.dataset.value === value,
+    );
+    if (!active) return;
+    const left = active.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left < list.scrollLeft) {
+      list.scrollLeft = left;
+    } else if (right > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = right - list.clientWidth;
+    }
+  }
+
   let allPlugins: PluginData[] = $state([]);
   let cardPlugins = $derived(allPlugins.filter((p) => p.manifest.display !== "tab"));
   let tabPlugins = $derived(allPlugins.filter((p) => p.manifest.display === "tab"));
+
+  // A restored plugin tab can be outside the visible strip after reload.
+  $effect(() => {
+    const list = tabsList;
+    const value = tabValue.current;
+    if (!list || !value || (tabPlugins.length === 0 && value.startsWith("plugin-tab-"))) return;
+    revealActiveTab(list, value);
+  });
 
   async function loadPlugins() {
     const query = new URLSearchParams({ platform, enabled: "enabled" });
@@ -63,7 +86,10 @@
 
 <div class="card-container" {...restProps}>
   <Tabs.Root bind:value={tabValue.current} class="background-white h-full flex flex-col">
-    <Tabs.List class="w-fit max-w-full justify-start overflow-x-auto overflow-y-hidden" onwheel={scrollTabsOnWheel}>
+    <Tabs.List
+      bind:ref={tabsList}
+      class="device-tabs-scroll w-fit max-w-full justify-start overflow-x-auto overflow-y-hidden"
+      onwheel={scrollTabsOnWheel}>
       <Tabs.Trigger value="common" class="w-30">{$t("device.tabs.common")}</Tabs.Trigger>
       <Tabs.Trigger value="inspect" class="w-30">{$t("device.tabs.inspect")}</Tabs.Trigger>
       <Tabs.Trigger disabled={!terminalEnabled} value="terminal" class="w-30"
@@ -113,6 +139,16 @@
   .card-container {
     container-type: inline-size;
   }
+
+  :global(.device-tabs-scroll) {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  :global(.device-tabs-scroll::-webkit-scrollbar) {
+    display: none;
+  }
+
   @container (width >= 800px) {
   }
 </style>

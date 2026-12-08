@@ -171,3 +171,56 @@ func TestUpdateApplyRunsInBackground(t *testing.T) {
 	// before the next test starts.
 	time.Sleep(1500 * time.Millisecond)
 }
+
+func TestServerQuitHandler(t *testing.T) {
+	setupUpdateConfig(t)
+	quit := make(chan struct{}, 2)
+	c, rec := updateContext(http.MethodPost, "/api/v1/server/quit")
+	require.NoError(t, serverQuitHandler(ServerConfig{
+		Audience: AudienceServer,
+		Quit:     func() { quit <- struct{}{} },
+	})(c))
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+
+	select {
+	case <-quit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("quit was not called")
+	}
+	select {
+	case <-quit:
+		t.Fatal("quit was called more than once")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestServerQuitRejectsDesktop(t *testing.T) {
+	setupUpdateConfig(t)
+	called := false
+	c, rec := updateContext(http.MethodPost, "/api/v1/server/quit")
+	require.NoError(t, serverQuitHandler(ServerConfig{
+		Audience: AudienceDesktop,
+		Quit:     func() { called = true },
+	})(c))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	time.Sleep(250 * time.Millisecond)
+	assert.False(t, called)
+}
+
+func TestServerQuitRejectsUnconfigured(t *testing.T) {
+	setupUpdateConfig(t)
+	c, rec := updateContext(http.MethodPost, "/api/v1/server/quit")
+	require.NoError(t, serverQuitHandler(ServerConfig{Audience: AudienceServer})(c))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+}
+
+func TestServerQuitRequiresManagementAuth(t *testing.T) {
+	setupUpdateConfig(t)
+	config := ServerConfig{Audience: AudienceServer, Quit: func() {}}
+	e := echo.New()
+	e.POST("/api/v1/server/quit", serverQuitHandler(config), managementAuthMiddleware(config))
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/server/quit", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}

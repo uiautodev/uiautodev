@@ -72,6 +72,12 @@
       "upToDate": "已是最新版本",
       "devBuild": "当前为开发版本；如果有更新的正式版本，可直接安装。",
       "openRelease": "前往下载页",
+      "serverHint": "服务器无法在应用内更新。点击下方退出后，由 supervisor 重新启动 `npx uiautodev`，启动时会自动下载最新版本。",
+      "quitAndRestart": "退出并重启更新",
+      "quitTitle": "退出服务器以完成更新？",
+      "quitDesc": "当前服务器进程将退出。由 supervisor（例如 supervisor + npx uiautodev）托管时会自动重新拉起并下载最新版本；未托管时服务会停止，需要手动启动。",
+      "quitConfirm": "退出并重启",
+      "quitRequested": "已请求退出，supervisor 重新拉起后即可继续使用。",
       "releaseNotes": "发布说明",
       "restartTimeout": "更新已安装，但等待应用重启超时，请手动重启。"
     }

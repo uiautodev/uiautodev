@@ -1,18 +1,33 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
-  import { ArrowUpCircle, Download, ExternalLink, RefreshCw } from "lucide-svelte";
+  import { ArrowUpCircle, Download, ExternalLink, Power, RefreshCw } from "lucide-svelte";
   import { openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
   import { updateStore } from "$lib/stores/update.svelte";
+
+  let { token }: { token: string } = $props();
+
+  // The server cannot install in place; this page is the stable download entry.
+  const DOWNLOAD_URL = "https://get.uiauto.dev/download";
 
   let info = $derived(updateStore.info);
   let checking = $derived(updateStore.checking);
   let starting = $derived(updateStore.installing);
   let percent = $derived(updateStore.percent);
   let error = $derived(updateStore.error);
+  let quitting = $derived(updateStore.quitting);
+  let quitRequested = $derived(updateStore.quitRequested);
+  let releaseURL = $derived(info?.release_url ?? "");
+  let quitOpen = $state(false);
+
+  async function confirmQuit() {
+    await updateStore.quit(token);
+    if (updateStore.quitRequested) quitOpen = false;
+  }
 
   onMount(async () => {
     // An update may already be running when the native menu started it.
@@ -70,25 +85,48 @@
             <pre
               class="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted p-3 text-xs text-foreground">{info.notes}</pre>
           {/if}
-          <div class="flex flex-wrap items-center gap-2">
-            {#if info.desktop}
+          {#if info.desktop}
+            <div class="flex flex-wrap items-center gap-2">
               <Button onclick={() => updateStore.install()} disabled={starting}>
                 <Download />
                 {$t("config.update.install")}
               </Button>
-            {:else}
-              <Button onclick={() => openExternalURL(info?.release_url || "https://get.uiauto.dev")}>
+              {#if releaseURL}
+                <Button variant="ghost" size="sm" onclick={() => openExternalURL(releaseURL)}>
+                  <ExternalLink />
+                  {$t("config.update.releaseNotes")}
+                </Button>
+              {/if}
+            </div>
+          {:else}
+            <p class="text-sm text-muted-foreground">{$t("config.update.serverHint")}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button onclick={() => openExternalURL(DOWNLOAD_URL)}>
                 <ExternalLink />
                 {$t("config.update.openRelease")}
               </Button>
-            {/if}
-            {#if info.release_url}
-              <Button variant="ghost" size="sm" onclick={() => openExternalURL(info!.release_url!)}>
-                <ExternalLink />
-                {$t("config.update.releaseNotes")}
+              <Button
+                variant="outline"
+                onclick={() => (quitOpen = true)}
+                disabled={quitting || quitRequested}>
+                {#if quitting}
+                  <Spinner />
+                {:else}
+                  <Power />
+                {/if}
+                {$t("config.update.quitAndRestart")}
               </Button>
+              {#if releaseURL}
+                <Button variant="ghost" size="sm" onclick={() => openExternalURL(releaseURL)}>
+                  <ExternalLink />
+                  {$t("config.update.releaseNotes")}
+                </Button>
+              {/if}
+            </div>
+            {#if quitRequested}
+              <p class="text-sm text-muted-foreground">{$t("config.update.quitRequested")}</p>
             {/if}
-          </div>
+          {/if}
         </div>
       {:else}
         <p class="text-sm text-muted-foreground">
@@ -97,4 +135,22 @@
       {/if}
     {/if}
   </Card.Content>
+
+  <AlertDialog.Root bind:open={quitOpen}>
+    <AlertDialog.Content>
+      <AlertDialog.Header>
+        <AlertDialog.Title>{$t("config.update.quitTitle")}</AlertDialog.Title>
+        <AlertDialog.Description>{$t("config.update.quitDesc")}</AlertDialog.Description>
+      </AlertDialog.Header>
+      <AlertDialog.Footer>
+        <AlertDialog.Cancel>{$t("common.cancel")}</AlertDialog.Cancel>
+        <Button variant="destructive" onclick={confirmQuit} disabled={quitting}>
+          {#if quitting}
+            <Spinner />
+          {/if}
+          {$t("config.update.quitConfirm")}
+        </Button>
+      </AlertDialog.Footer>
+    </AlertDialog.Content>
+  </AlertDialog.Root>
 </Card.Root>

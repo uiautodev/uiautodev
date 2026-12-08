@@ -84,6 +84,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/plugins/auth/setup` | Sets the first plugin-management password and issues a session token. |
 | GET | `/api/v1/presence` | Returns the occupancy snapshot visible to the caller. |
 | PUT | `/api/v1/presence` | Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired. |
+| POST | `/api/v1/server/quit` | Asks the server process to exit so a supervisor can start it again. |
 | GET | `/api/v1/tasks` | Lists asynchronous tasks across all devices. |
 | GET | `/api/v1/tasks/:task_id` | Returns one asynchronous task. |
 | GET | `/api/v1/tokens` | Lists API tokens without their secrets. |
@@ -718,6 +719,16 @@ Acquires or renews presence for several devices in one call. Unknown devices rej
 
 - Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 - Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+
+### `server`
+
+#### `POST /api/v1/server/quit`
+
+Asks the server process to exit so a supervisor can start it again.
+
+- Request: none
+- Response: APIResponse<{status: string}>
+- Notes: The dashboard cannot update a standalone server in place. Quitting lets the supervisor (for example `supervisor` running `npx uiautodev`) start the process again, which downloads the latest release. The handler answers before quitting so the caller sees the 202 instead of a dropped connection.
 
 ### `tasks`
 

@@ -157,6 +157,34 @@ func updateStatusHandler() echo.HandlerFunc {
 	}
 }
 
+// Asks the server process to exit so a supervisor can start it again.
+//
+// Request: none
+// Response: APIResponse<{status: string}>
+//
+// The dashboard cannot update a standalone server in place. Quitting lets the
+// supervisor (for example `supervisor` running `npx uiautodev`) start the
+// process again, which downloads the latest release. The handler answers
+// before quitting so the caller sees the 202 instead of a dropped connection.
+func serverQuitHandler(config ServerConfig) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if config.Audience != AudienceServer || config.Quit == nil {
+			return updateError(c, http.StatusConflict, errors.New("quit is only available on the standalone server"))
+		}
+		quit := config.Quit
+		go func() {
+			// Give Echo time to write the response before the listener closes.
+			time.Sleep(200 * time.Millisecond)
+			quit()
+		}()
+		return c.JSONPretty(http.StatusAccepted, APIResponse{
+			Code:    0,
+			Message: "quitting",
+			Data:    map[string]any{"status": "quitting"},
+		}, "  ")
+	}
+}
+
 func updateError(c echo.Context, status int, err error) error {
 	return c.JSONPretty(status, APIResponse{Code: status, Message: err.Error()}, "  ")
 }

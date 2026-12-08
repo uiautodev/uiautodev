@@ -316,7 +316,7 @@
             <AccessSettings {token} onAuthExpired={resetAuth} />
           </Tabs.Content>
           <Tabs.Content value="update" class="min-w-0">
-            <UpdateSettings />
+            <UpdateSettings {token} />
           </Tabs.Content>
         </Tabs.Root>
       </div>

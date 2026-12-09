@@ -186,15 +186,18 @@ xattr -dr com.apple.quarantine "/Applications/Uiautodev Desktop.app"
 
 `GET /api/v1/devices/:id/uitree` 的 `backend` 参数：
 
-- 省略：先走 `a11y`（常驻无障碍 helper，主屏所有窗口，通常几百毫秒），失败后依次回退 yadb、uiautomator、uiautomator2。
-- `a11y`：使用 `app_process` 常驻的 `UiAutomation` helper，一次连接反复 dump；超时、进程退出或启动失败时回退 yadb，再回退 uiautomator。
+- 省略：先走 `a11y`（常驻无障碍 helper，主屏所有窗口，通常几百毫秒），失败后依次回退 uiautomator（Android 12+ 的 `--windows` 多窗口 dump）、yadb、uiautomator2。
+- `a11y`：使用 `app_process` 常驻的 `UiAutomation` helper，一次连接反复 dump；超时、进程退出或启动失败时回退 uiautomator，再回退 yadb。
 - `uiautomator`：优先 `uiautomator dump --windows`（Android 12+），Android 11 及以下回退普通 dump。
 - `yadb`：只走 yadb 的快速单窗口布局 dump（失败再回退 uiautomator）。
 
 `a11y` helper 的源码在 `webserver/device/static/a11y-helper/`，编译产物
-`a11y-helper.jar` 由 Go 端嵌入并推送到 `/data/local/tmp`，在抽象 socket
-`uiautodev_a11y` 上提供服务。helper 首次启动失败后会退避 30 秒，避免每个请求
-都等待冷启动；失败或超时始终回退到其他后端。
+`a11y-helper.jar` 由 Go 端嵌入并推送到 `/data/local/tmp`，在带版本号的抽象
+socket（如 `uiautodev_a11y_2`）上提供服务。helper 连接后会把
+`FLAG_RETRIEVE_INTERACTIVE_WINDOWS` 写入 service info，`getWindows()` 才能返回
+全部窗口。首次请求发现 helper 未运行时只在后台启动并立即回退，不阻塞当前请求；
+启动失败或 3 秒内未就绪会退避 30 秒，helper 输出写到
+`/data/local/tmp/uiautodev-a11y.log` 便于排查。
 
 `--windows` 的 `displays/display/window/hierarchy` 结构由 `ParseUIXML` 解析：按 display 0 过滤，并把各窗口节点按文档顺序合并到同一个 `<hierarchy>` 根，已有 XPath 不用改。`a11y` helper 直接输出合并后的 `<hierarchy>`，窗口节点额外带 `window-id`、`window-type`、`window-layer`、`visible-to-user` 等属性。
 

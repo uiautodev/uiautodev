@@ -45,46 +45,46 @@ func TestDumpPageXMLByBackend(t *testing.T) {
 			wantCalls: []string{"a11y"},
 		},
 		{
-			name:    "default falls back to yadb when a11y fails",
+			name:    "default falls back to the multi-window dump when a11y fails",
 			backend: "",
 			results: map[string]stubResult{
-				"a11y": {err: errors.New("helper down")},
-				"yadb": {data: "<hierarchy yadb/>"},
+				"a11y":        {err: errors.New("helper down")},
+				"uiautomator": {data: "<hierarchy uia/>"},
 			},
-			want:      "<hierarchy yadb/>",
-			wantCalls: []string{"a11y", "yadb"},
+			want:      "<hierarchy uia/>",
+			wantCalls: []string{"a11y", "uiautomator"},
 		},
 		{
-			name:    "empty a11y output falls through",
+			name:    "empty a11y output falls through to yadb after uiautomator",
 			backend: "",
 			results: map[string]stubResult{
-				"yadb": {data: "<hierarchy yadb/>"},
+				"uiautomator": {err: errors.New("uiautomator down")},
+				"yadb":        {data: "<hierarchy yadb/>"},
 			},
 			want:      "<hierarchy yadb/>",
-			wantCalls: []string{"a11y", "yadb"},
+			wantCalls: []string{"a11y", "uiautomator", "yadb"},
 		},
 		{
 			name:    "default falls back to uiautomator2 last",
 			backend: "",
 			results: map[string]stubResult{
 				"a11y":         {err: errors.New("helper down")},
-				"yadb":         {err: errors.New("yadb down")},
 				"uiautomator":  {err: errors.New("uiautomator down")},
+				"yadb":         {err: errors.New("yadb down")},
 				"uiautomator2": {data: "<hierarchy u2/>"},
 			},
 			want:      "<hierarchy u2/>",
-			wantCalls: []string{"a11y", "yadb", "uiautomator", "uiautomator2"},
+			wantCalls: []string{"a11y", "uiautomator", "yadb", "uiautomator2"},
 		},
 		{
 			name:    "explicit a11y keeps the full fallback chain",
 			backend: UITreeBackendA11y,
 			results: map[string]stubResult{
 				"a11y":        {err: errors.New("helper down")},
-				"yadb":        {err: errors.New("yadb down")},
 				"uiautomator": {data: "<hierarchy uia/>"},
 			},
 			want:      "<hierarchy uia/>",
-			wantCalls: []string{"a11y", "yadb", "uiautomator"},
+			wantCalls: []string{"a11y", "uiautomator"},
 		},
 		{
 			name:    "explicit yadb skips a11y",
@@ -109,11 +109,11 @@ func TestDumpPageXMLByBackend(t *testing.T) {
 			backend: "",
 			results: map[string]stubResult{
 				"a11y":         {err: errors.New("helper down")},
-				"yadb":         {err: errors.New("yadb down")},
 				"uiautomator":  {err: errors.New("uiautomator down")},
+				"yadb":         {err: errors.New("yadb down")},
 				"uiautomator2": {err: errors.New("u2 down")},
 			},
-			wantCalls: []string{"a11y", "yadb", "uiautomator", "uiautomator2"},
+			wantCalls: []string{"a11y", "uiautomator", "yadb", "uiautomator2"},
 			wantErr:   true,
 		},
 	}
@@ -206,6 +206,19 @@ func TestReadA11yDumpRejectsInvalidOutput(t *testing.T) {
 
 	if _, err := readA11yDump(client, time.Second); err == nil {
 		t.Fatal("expected an error for a non-hierarchy response")
+	}
+}
+
+func TestReadA11yDumpRejectsEmptyHierarchy(t *testing.T) {
+	client, server := net.Pipe()
+	defer server.Close()
+	go func() {
+		_, _ = io.WriteString(server, `<?xml version="1.0"?><hierarchy width="1080" height="1920"></hierarchy>`)
+		_ = server.Close()
+	}()
+
+	if _, err := readA11yDump(client, time.Second); err == nil {
+		t.Fatal("expected an error for a hierarchy without window nodes")
 	}
 }
 

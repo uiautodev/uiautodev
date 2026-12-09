@@ -6,8 +6,8 @@ UNIX socket `uiautodev_a11y`，每次连接返回一份与 `uiautomator dump --w
 兼容的 `<hierarchy>` XML（主屏所有窗口，按从下到上的层级顺序合并）。
 
 ```bash
-adb shell app_process -Djava.class.path=/data/local/tmp/uiautodev-a11y-1.jar \
-  /data/local/tmp com.uiautodev.a11y.Main uiautodev_a11y_1
+adb shell app_process -Djava.class.path=/data/local/tmp/uiautodev-a11y-2.jar \
+  /data/local/tmp com.uiautodev.a11y.Main uiautodev_a11y_2
 ```
 
 节点属性沿用 uiautomator 的命名（`text`、`resource-id`、`class`、`package`、

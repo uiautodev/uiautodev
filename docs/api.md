@@ -481,7 +481,7 @@ Parameters:
 
 - Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.
+- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb.
 
 #### `GET /api/v1/devices/:device_id/uitree`
 
@@ -493,7 +493,7 @@ Parameters:
 
 - Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.
+- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb.
 
 #### `GET /api/v1/devices/:device_id/window/size`
 

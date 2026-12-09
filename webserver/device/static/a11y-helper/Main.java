@@ -1,5 +1,6 @@
 package com.uiautodev.a11y;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.content.res.Resources;
 import android.graphics.Rect;
@@ -96,7 +97,28 @@ public final class Main {
         UiAutomation uiAutomation = constructor.newInstance(Looper.getMainLooper(), connection);
         Method connect = UiAutomation.class.getMethod("connect", int.class);
         connect.invoke(uiAutomation, FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        automation = uiAutomation;
+        enableInteractiveWindows();
         return uiAutomation;
+    }
+
+    /**
+     * UiAutomation.getWindows() returns an empty list until the service info
+     * asks for interactive windows. uiautomator dump --windows does the same
+     * before reading the hierarchy.
+     */
+    private static void enableInteractiveWindows() {
+        try {
+            AccessibilityServiceInfo info = automation.getServiceInfo();
+            if (info == null) {
+                System.out.println("uiautodev a11y service info is null");
+                return;
+            }
+            info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            automation.setServiceInfo(info);
+        } catch (Throwable t) {
+            System.out.println("uiautodev a11y could not enable interactive windows: " + t);
+        }
     }
 
     private static void reconnectAutomation() throws Exception {
@@ -285,7 +307,34 @@ public final class Main {
     }
 
     private static String safe(CharSequence value) {
-        return value == null ? "" : value.toString();
+        return value == null ? "" : stripInvalidXMLChars(value);
+    }
+
+    /**
+     * Removes characters that XML 1.0 cannot represent. Real app text contains
+     * control characters and unpaired surrogates, and one of them would make
+     * the whole dump unparseable.
+     *
+     * See androidx.test.uiautomator.AccessibilityNodeInfoDumper.
+     */
+    private static String stripInvalidXMLChars(CharSequence cs) {
+        StringBuilder out = new StringBuilder(cs.length());
+        for (int i = 0; i < cs.length(); i++) {
+            char ch = cs.charAt(i);
+            if ((ch >= 0x00 && ch <= 0x08)
+                    || (ch >= 0x0B && ch <= 0x0C)
+                    || (ch >= 0x0E && ch <= 0x1F)
+                    || (ch >= 0x7F && ch <= 0x84)
+                    || (ch >= 0x86 && ch <= 0x9F)
+                    || (ch >= 0xD800 && ch <= 0xDFFF)
+                    || (ch >= 0xFDD0 && ch <= 0xFDDF)
+                    || (ch >= 0xFFFE && ch <= 0xFFFF)) {
+                out.append('.');
+            } else {
+                out.append(ch);
+            }
+        }
+        return out.toString();
     }
 
     private static String bounds(Rect rect) {

@@ -76,8 +76,8 @@ func deviceScreensHandler(c echo.Context) error {
 //
 // a11y uses a persistent accessibility helper that dumps every window quickly;
 // yadb only dumps the focused window, while uiautomator dumps every window on
-// Android 12+. When omitted, the server tries a11y, then yadb, then
-// uiautomator.
+// Android 12+. When omitted, the server tries a11y, then the multi-window
+// uiautomator dump, then yadb.
 func deviceUITreeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)

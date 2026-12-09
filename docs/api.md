@@ -1348,7 +1348,7 @@ PluginManifest represents the plugin.json of a plugin
 | `allowed_hosts` | []string | no | 允许代理的目标host，支持通配符 * |
 | `description` | string | no | 插件描述 |
 | `display` | [DisplayMode](#displaymode) | no | 显示模式: "card"(默认,网格卡片) 或 "tab"(独立标签页) |
-| `height` | integer | no | 插件窗口最小高度，内容更矮时保持该高度，默认按内容自适应，上限为窗口与显示器较小高度的一半 |
+| `height` | integer | no | 插件卡片固定高度(px)，默认 300，上限为窗口与显示器较小高度的一半；插件可通过 $u.setHeight 在运行时覆盖 |
 | `homepage` | string | no | 插件主页链接 |
 | `id` | string | no | 插件唯一ID，zip安装时用作目录名，默认使用name |
 | `main` | string | no | 入口文件，默认 index.html |

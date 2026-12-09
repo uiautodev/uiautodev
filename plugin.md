@@ -50,7 +50,7 @@ plugins/
   "description": "插件描述",     // 可选，在卡片中显示
   "homepage": "https://...",    // 可选，插件主页链接
   "main": "index.html",         // 可选，入口文件，默认 index.html
-  "height": 0,                  // 可选，卡片最小高度（px）；内容更矮时保持该高度，内容更高时跟随内容，最大不超过窗口/显示器较小高度的一半；不填时完全按内容自适应
+  "height": 300,                // 可选，卡片固定高度（px），默认 300，最大不超过窗口/显示器较小高度的一半；插件也可用 $u.setHeight 在运行时覆盖
   "platforms": ["android"],     // 可选，支持的平台，空数组或不填表示全平台
   "display": "card",            // 可选，默认展示方式：card（网格卡片，默认）或 tab（独立标签页）
 }
@@ -62,7 +62,7 @@ plugins/
 
 ## $u API 参考
 
-插件 iframe 中可通过全局对象 `$u` 调用宿主能力。所有方法均为异步，返回 Promise。
+插件 iframe 中可通过全局对象 `$u` 调用宿主能力。除 `$u.setHeight`、`$u.onScreenTap`、`$u.onModeChange` 外，其余方法均为异步，返回 Promise。
 
 ### 属性
 
@@ -248,6 +248,31 @@ const unsubscribe = $u.onModeChange((mode) => {
 });
 ```
 
+#### `$u.setHeight(height: number): void`
+
+声明插件卡片的高度（px）。宿主不再探测 iframe 内容高度，卡片高度只由插件决定：
+
+- 未调用时使用 `plugin.json` 的 `height`，两者都没有则默认 300px；
+- 调用后覆盖 `plugin.json` 的 `height`，调小也会生效；
+- 内容发生变化后需要再次调用，否则卡片高度不会跟随；
+- iframe 在切换主题或设备时会重新加载，插件应在页面加载完成时也调用一次 `$u.setHeight`。
+
+传入非正数或非有限数会抛出 `TypeError`。卡片高度上限为窗口与显示器较小高度的一半，超出部分在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，无需调用。
+
+`document.body.scrollHeight` 不包含 body 的上下 margin。插件页面若使用浏览器默认 margin，请先清零，否则上报高度会比实际内容少 16px，卡片里会多出一条滚动条：
+
+```css
+html, body { margin: 0; }
+```
+
+```js
+// 内容渲染完成后同步高度
+$u.setHeight(document.body.scrollHeight);
+
+// 内容变化后再次同步
+new ResizeObserver(() => $u.setHeight(document.body.scrollHeight)).observe(document.body);
+```
+
 #### `$u.openai(params): Promise<OpenAIChatCompletion | AsyncIterable<OpenAIChatCompletionChunk>>`
 
 调用「设置 → OpenAI 配置」中已配置的 OpenAI 兼容接口。入参与 OpenAI SDK 的 `client.chat.completions.create()` 一致：`messages` 必填，`model` 缺省时使用已配置的模型。密钥由宿主注入，插件无需也无法接触 api_key。
@@ -305,13 +330,35 @@ if (res.answers.needs_human.noul > 0.8) {
 console.log(res.answers.queue.choice, res.answers.queue.confidence);
 ```
 
-## 自动高度
+## 插件声明高度
 
-插件 iframe 会自动根据内容高度调整大小，无需手动设置。使用 ResizeObserver 监听 `document.body` 变化，上报的是内容高度而不是 iframe 视口高度，因此内容变矮时卡片也会跟着缩回。
+父界面不再探测插件内容高度，卡片高度完全由插件自己声明，有两种方式：
 
-`plugin.json` 里的 `height` 是卡片的最小高度：内容比声明值矮时卡片保持声明高度（可用于在内容渲染前占位、避免首帧塌陷后再撑开），内容比声明值高时跟随内容高度。未声明时完全按内容自适应。
+1. **在 `plugin.json` 里固定高度**：`"height": 320`。适合内容高度固定的插件，无需写额外代码。
+2. **运行时通过 `$u.setHeight(px)` 同步**：适合内容会变化的插件。内容变化（展开/收起、加载完成等）后需要再次调用，宿主不会自动跟进。
 
-卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，声明高度和内容高度都要受该上限约束，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，则需在 `plugin.json` 里声明 `height`，否则没有内容高度可上报。
+取值优先级为：`$u.setHeight` 上报值 > `plugin.json` 的 `height` > 默认 300px。
+
+> **迁移提示**：旧版本依赖父界面自动探测内容高度，而且 `height` 只是最小高度（用于占位，内容更高时还会继续长高）。升级后：
+>
+> - 未声明 `height`、也未调用 `$u.setHeight` 的插件会固定为 300px 卡片；
+> - 之前声明过 `height` 的插件现在会固定在声明值，内容不会再自动长高；请检查声明值是否足够，偏小就调大，或改用 `$u.setHeight`。
+>
+> 超出固定高度的内容都会在 iframe 内滚动。
+
+卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。
+
+`$u.setHeight` 适合 body 高度随内容自适应的页面：设置 `html, body { margin: 0 }` 后上报 `document.body.scrollHeight`。若插件用 `html, body { height: 100% }` 铺满 iframe，body 的高度会被 iframe 当前高度托底，上报 `document.body.scrollHeight` 只能把卡片撑大、无法缩小，而且内容溢出时 body 盒子尺寸不变，`ResizeObserver` 也不会触发。这类页面请改用 `plugin.json` 的 `height` 固定高度，或让 body 自适应高度、只测量实际内容容器后再上报。
+
+```js
+// body 自适应高度时（并设置 html, body { margin: 0 }）
+$u.setHeight(document.body.scrollHeight);
+
+// 使用 html, body { height: 100% } 时不要测量 body，
+// 改为测量实际内容容器，否则卡片只能变大、不能变小
+const content = document.body.firstElementChild;
+$u.setHeight(content.getBoundingClientRect().height);
+```
 
 ## TypeScript 支持
 
@@ -326,18 +373,30 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 ```html
 <!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"></head>
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body { margin: 0; }
+    body { padding: 12px; font-family: system-ui, sans-serif; }
+  </style>
+</head>
 <body>
   <h1 id="name"></h1>
   <button onclick="run()">列出包名</button>
   <pre id="output"></pre>
 
   <script>
+    function syncHeight() {
+      $u.setHeight(document.body.scrollHeight);
+    }
+
     document.getElementById("name").textContent = $u.plugin.name;
+    syncHeight(); // 页面加载完成时同步一次（主题/设备切换导致 iframe 重新加载后也会执行）
 
     async function run() {
       const result = await $u.shell("pm list packages -3");
       document.getElementById("output").textContent = result.output;
+      syncHeight(); // 内容变化后再次同步
     }
   </script>
 </body>

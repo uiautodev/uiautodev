@@ -75,6 +75,24 @@ export interface OpenAPIEndpoint extends OpenAPIOperation {
   path: string;
 }
 
+export interface ApiTreeLeaf {
+  name: string;
+  method: string;
+  path: string;
+  endpoint: OpenAPIEndpoint;
+}
+
+/** One directory in the API browser; endpoints below it are grouped by path prefix. */
+export interface ApiTreeNode {
+  name: string;
+  path: string;
+  children: ApiTreeNode[];
+  /** Every endpoint at or below this node, used for the directory view. */
+  endpoints: OpenAPIEndpoint[];
+  /** Endpoints whose final segment sits directly in this directory. */
+  leaves: ApiTreeLeaf[];
+}
+
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
 export function iterateEndpoints(document: OpenAPIDocument): OpenAPIEndpoint[] {
@@ -88,6 +106,64 @@ export function iterateEndpoints(document: OpenAPIDocument): OpenAPIEndpoint[] {
   return endpoints.sort(
     (a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
   );
+}
+
+/**
+ * Builds the path-prefix tree shown in the API browser. Every endpoint becomes
+ * a leaf in its parent directory, while intermediate segments become folders.
+ * A path that is both a route and a prefix of longer routes therefore keeps its
+ * folder and also appears as a leaf next to it.
+ */
+export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
+  const root: ApiTreeNode = { name: "/", path: "/", children: [], endpoints: [], leaves: [] };
+  for (const endpoint of endpoints) {
+    root.endpoints.push(endpoint);
+    const segments = endpoint.path.split("/").filter(Boolean);
+    let node = root;
+    let prefix = "";
+    for (const segment of segments.slice(0, -1)) {
+      prefix += "/" + segment;
+      let child = node.children.find((candidate) => candidate.path === prefix);
+      if (!child) {
+        child = { name: segment, path: prefix, children: [], endpoints: [], leaves: [] };
+        node.children.push(child);
+      }
+      child.endpoints.push(endpoint);
+      node = child;
+    }
+    node.leaves.push({
+      name: segments[segments.length - 1] ?? endpoint.path,
+      method: endpoint.method,
+      path: endpoint.path,
+      endpoint,
+    });
+  }
+  // A path can be both an endpoint and the prefix of longer routes. The folder
+  // still lists its own endpoint when selected, in addition to the leaf row
+  // rendered next to it.
+  for (const endpoint of endpoints) {
+    const self = findTreeNode(root, endpoint.path);
+    if (self && self !== root) self.endpoints.push(endpoint);
+  }
+  sortTree(root);
+  return root;
+}
+
+function sortTree(node: ApiTreeNode) {
+  node.children.sort((a, b) => a.name.localeCompare(b.name));
+  node.leaves.sort(
+    (a, b) => a.name.localeCompare(b.name) || a.method.localeCompare(b.method),
+  );
+  for (const child of node.children) sortTree(child);
+}
+
+export function findTreeNode(node: ApiTreeNode, path: string): ApiTreeNode | undefined {
+  if (node.path === path) return node;
+  for (const child of node.children) {
+    const found = findTreeNode(child, path);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 export function decodeRef(ref: string): string {

@@ -525,7 +525,9 @@ var httpStatusCodes = map[string]int{
 }
 
 func inScope(path string) bool {
-	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/stream/")
+	return path == "/openapi.json" ||
+		strings.HasPrefix(path, "/api/") ||
+		strings.HasPrefix(path, "/stream/")
 }
 
 // collectGroupAssignment records `name := receiver.Group("prefix")`.

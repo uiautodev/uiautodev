@@ -6,27 +6,36 @@
   import Input from "$lib/components/ui/input/input.svelte";
   import EndpointCard from "$lib/components/api-docs/EndpointCard.svelte";
   import SchemaTable from "$lib/components/api-docs/SchemaTable.svelte";
+  import { methodBadgeClass } from "$lib/components/api-docs/method";
   import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
-  import { iterateEndpoints } from "$lib/api/openapi.js";
-  import type { OpenAPIDocument, OpenAPIEndpoint } from "$lib/api/openapi.js";
+  import { buildTree, findTreeNode, iterateEndpoints } from "$lib/api/openapi.js";
+  import type {
+    ApiTreeLeaf,
+    ApiTreeNode,
+    OpenAPIDocument,
+    OpenAPIEndpoint,
+  } from "$lib/api/openapi.js";
 
-  interface TreeNode {
-    name: string;
-    path: string;
-    children: TreeNode[];
-    endpoints: OpenAPIEndpoint[];
-  }
-
-  interface VisibleNode {
-    node: TreeNode;
+  interface VisibleDirectory {
+    kind: "directory";
+    node: ApiTreeNode;
     depth: number;
   }
+
+  interface VisibleLeaf {
+    kind: "leaf";
+    leaf: ApiTreeLeaf;
+    depth: number;
+  }
+
+  type VisibleRow = VisibleDirectory | VisibleLeaf;
 
   let apiDoc = $state<OpenAPIDocument | null>(null);
   let loading = $state(true);
   let error = $state("");
   let query = $state("");
   let selected = $state("/api/v1");
+  let selectedLeaf = $state<OpenAPIEndpoint | null>(null);
   let expanded = $state(new Set<string>(["/api", "/api/v1", "/api/v1/devices"]));
   let view = $state<"endpoints" | "schemas">("endpoints");
 
@@ -50,15 +59,21 @@
   // A filtered tree is always fully expanded so matches deeper in the path stay
   // reachable; otherwise only the paths the user opened are flattened.
   const visibleNodes = $derived.by(() => {
-    const out: VisibleNode[] = [];
+    const out: VisibleRow[] = [];
     flatten(tree, 0, out, filtering);
     return out;
   });
 
-  const selectedNode = $derived(findNode(tree, selected) ?? tree);
+  const selectedNode = $derived(findTreeNode(tree, selected) ?? tree);
   // A search is global: keep the selected directory highlighted in the tree,
   // but list every match instead of only the matches under that directory.
-  const selectedEndpoints = $derived(filtering ? filtered : (selectedNode?.endpoints ?? filtered));
+  const selectedEndpoints = $derived(
+    filtering
+      ? filtered
+      : selectedLeaf
+        ? [selectedLeaf]
+        : (selectedNode?.endpoints ?? filtered),
+  );
 
   const schemaEntries = $derived.by(() => {
     const term = query.trim().toLowerCase();
@@ -73,51 +88,21 @@
       .sort(([a], [b]) => a.localeCompare(b));
   });
 
-  const rawSpecURL = `${baseURL}/api/v1/openapi.json`;
+  const rawSpecURL = `${baseURL}/openapi.json`;
 
-  function buildTree(list: OpenAPIEndpoint[]): TreeNode {
-    const root: TreeNode = { name: "/", path: "/", children: [], endpoints: [] };
-    for (const endpoint of list) {
-      root.endpoints.push(endpoint);
-      const segments = endpoint.path.split("/").filter(Boolean);
-      let node = root;
-      let prefix = "";
-      // The final segment is the endpoint itself, not a directory, so only the
-      // segments before it become tree folders.
-      for (const segment of segments.slice(0, -1)) {
-        prefix += "/" + segment;
-        let child = node.children.find((candidate) => candidate.path === prefix);
-        if (!child) {
-          child = { name: segment, path: prefix, children: [], endpoints: [] };
-          node.children.push(child);
-        }
-        child.endpoints.push(endpoint);
-        node = child;
-      }
-    }
-    sortTree(root);
-    return root;
-  }
-
-  function sortTree(node: TreeNode) {
-    node.children.sort((a, b) => a.name.localeCompare(b.name));
-    for (const child of node.children) sortTree(child);
-  }
-
-  function flatten(node: TreeNode, depth: number, out: VisibleNode[], forceOpen: boolean) {
+  function flatten(
+    node: ApiTreeNode,
+    depth: number,
+    out: VisibleRow[],
+    forceOpen: boolean,
+  ) {
     for (const child of node.children) {
-      out.push({ node: child, depth });
+      out.push({ kind: "directory", node: child, depth });
       if (forceOpen || expanded.has(child.path)) flatten(child, depth + 1, out, forceOpen);
     }
-  }
-
-  function findNode(node: TreeNode, path: string): TreeNode | undefined {
-    if (node.path === path) return node;
-    for (const child of node.children) {
-      const found = findNode(child, path);
-      if (found) return found;
-    }
-    return undefined;
+    // Leaves only appear while their directory is open, so collapsing a folder
+    // keeps the sidebar short even when it holds many endpoints.
+    for (const leaf of node.leaves) out.push({ kind: "leaf", leaf, depth });
   }
 
   function toggle(path: string) {
@@ -127,10 +112,20 @@
     expanded = next;
   }
 
-  function select(node: TreeNode) {
+  function hasChildren(node: ApiTreeNode): boolean {
+    return node.children.length > 0 || node.leaves.length > 0;
+  }
+
+  function select(node: ApiTreeNode) {
     selected = node.path;
+    selectedLeaf = null;
     view = "endpoints";
-    if (node.children.length > 0 && !expanded.has(node.path)) toggle(node.path);
+    if (hasChildren(node) && !expanded.has(node.path)) toggle(node.path);
+  }
+
+  function selectLeaf(leaf: ApiTreeLeaf) {
+    selectedLeaf = leaf.endpoint;
+    view = "endpoints";
   }
 
   onMount(async () => {
@@ -191,12 +186,15 @@
                   <button
                     type="button"
                     class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-muted {view ===
-                      'endpoints' && selected === '/'
+                      'endpoints' && !selectedLeaf && selected === '/'
                       ? 'bg-secondary text-secondary-foreground'
                       : ''}"
-                    aria-current={view === "endpoints" && selected === "/" ? "true" : undefined}
+                    aria-current={view === "endpoints" && !selectedLeaf && selected === "/"
+                      ? "true"
+                      : undefined}
                     onclick={() => {
                       selected = "/";
+                      selectedLeaf = null;
                       view = "endpoints";
                     }}
                   >
@@ -205,49 +203,80 @@
                     <span class="ms-auto text-xs text-muted-foreground">{filtered.length}</span>
                   </button>
                 </li>
-                {#each visibleNodes as { node, depth } (node.path)}
+                {#each visibleNodes as row (`${row.kind}:${row.kind === "directory" ? row.node.path : `${row.leaf.method} ${row.leaf.path}`}`)}
                   <li>
-                    <div
-                      class="flex items-center rounded {view === 'endpoints' && selected === node.path
-                        ? 'bg-secondary text-secondary-foreground'
-                        : 'hover:bg-muted'}">
-                      {#if node.children.length > 0}
+                    {#if row.kind === "directory"}
+                      <div
+                        class="flex items-center rounded {view === 'endpoints' &&
+                        !selectedLeaf &&
+                        selected === row.node.path
+                          ? 'bg-secondary text-secondary-foreground'
+                          : 'hover:bg-muted'}">
+                        {#if hasChildren(row.node)}
+                          <button
+                            type="button"
+                            class="flex size-7 shrink-0 items-center justify-center rounded hover:bg-background/60"
+                            style="margin-inline-start: {row.depth * 0.75}rem"
+                            aria-expanded={filtering || expanded.has(row.node.path)}
+                            aria-label={filtering || expanded.has(row.node.path)
+                              ? $t("api.collapse")
+                              : $t("api.expand")}
+                            onclick={() => toggle(row.node.path)}
+                          >
+                            <ChevronRight
+                              class="size-3.5 transition-transform {filtering ||
+                              expanded.has(row.node.path)
+                                ? 'rotate-90'
+                                : ''}"
+                            />
+                          </button>
+                        {:else}
+                          <span
+                            class="size-7 shrink-0"
+                            style="margin-inline-start: {row.depth * 0.75}rem"
+                          ></span>
+                        {/if}
                         <button
                           type="button"
-                          class="flex size-7 shrink-0 items-center justify-center rounded hover:bg-background/60"
-                          style="margin-inline-start: {depth * 0.75}rem"
-                          aria-expanded={filtering || expanded.has(node.path)}
-                          aria-label={filtering || expanded.has(node.path)
-                            ? $t("api.collapse")
-                            : $t("api.expand")}
-                          onclick={() => toggle(node.path)}
+                          class="flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-start"
+                          aria-current={view === "endpoints" &&
+                          !selectedLeaf &&
+                          selected === row.node.path
+                            ? "true"
+                            : undefined}
+                          onclick={() => select(row.node)}
                         >
-                          <ChevronRight
-                            class="size-3.5 transition-transform {filtering || expanded.has(node.path)
-                              ? 'rotate-90'
-                              : ''}"
-                          />
+                          <span class="truncate font-mono text-xs">{row.node.name}</span>
+                          <span class="ms-auto shrink-0 text-xs text-muted-foreground"
+                            >{row.node.endpoints.length}</span
+                          >
                         </button>
-                      {:else}
-                        <span
-                          class="size-7 shrink-0"
-                          style="margin-inline-start: {depth * 0.75}rem"
-                        ></span>
-                      {/if}
+                      </div>
+                    {:else}
                       <button
                         type="button"
-                        class="flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-start"
-                        aria-current={view === "endpoints" && selected === node.path
+                        class="flex w-full min-w-0 items-center gap-2 rounded py-1.5 pe-1 text-start {view ===
+                        'endpoints' &&
+                        selectedLeaf?.method === row.leaf.method &&
+                        selectedLeaf?.path === row.leaf.path
+                          ? 'bg-secondary text-secondary-foreground'
+                          : 'hover:bg-muted'}"
+                        style="margin-inline-start: calc({row.depth * 0.75}rem + 1.75rem)"
+                        aria-current={view === "endpoints" &&
+                        selectedLeaf?.method === row.leaf.method &&
+                        selectedLeaf?.path === row.leaf.path
                           ? "true"
                           : undefined}
-                        onclick={() => select(node)}
+                        onclick={() => selectLeaf(row.leaf)}
                       >
-                        <span class="truncate font-mono text-xs">{node.name}</span>
-                        <span class="ms-auto shrink-0 text-xs text-muted-foreground"
-                          >{node.endpoints.length}</span
+                        <span
+                          class="w-12 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[10px] font-semibold {methodBadgeClass(
+                            row.leaf.method,
+                          )}">{row.leaf.method.toUpperCase()}</span
                         >
+                        <span class="truncate font-mono text-xs">{row.leaf.name}</span>
                       </button>
-                    </div>
+                    {/if}
                   </li>
                 {/each}
                 <li class="mt-1 border-t border-border pt-1">
@@ -300,7 +329,11 @@
             {:else}
               <div class="flex flex-wrap items-baseline gap-2">
                 <h2 class="font-mono text-sm font-semibold"
-                  >{filtering ? $t("api.searchResults") : (selectedNode?.path ?? "/")}</h2
+                  >{filtering
+                    ? $t("api.searchResults")
+                    : selectedLeaf
+                      ? `${selectedLeaf.method.toUpperCase()} ${selectedLeaf.path}`
+                      : (selectedNode?.path ?? "/")}</h2
                 >
                 <span class="text-xs text-muted-foreground"
                   >{$t("api.endpointCount", { values: { count: selectedEndpoints.length } })}</span

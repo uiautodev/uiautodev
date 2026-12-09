@@ -606,12 +606,12 @@ export async function putPresenceBatch(
 }
 
 /**
- * Fetches the generated OpenAPI 3.1 document served at GET /api/v1/openapi.json.
+ * Fetches the generated OpenAPI 3.1 document served at GET /openapi.json.
  * This endpoint returns the document directly rather than the usual
  * {code, message, data} envelope, so it bypasses the axios interceptor.
  */
 export async function getOpenAPIDocument(): Promise<OpenAPIDocument> {
-  const res = await fetch(`${baseURL}/api/v1/openapi.json`, {
+  const res = await fetch(`${baseURL}/openapi.json`, {
     credentials: "same-origin",
   });
   if (!res.ok) {

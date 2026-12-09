@@ -4,8 +4,9 @@
 
 API: https://uiautodev.apifox.cn/
 
-服务端内置的 API 文档页在 `/docs`，由 Echo 路由注册和 handler 注释生成，按 OpenAPI 3.1
-schema 渲染参数、请求体、响应字段和示例。标准 OpenAPI 文档在 `GET /api/v1/openapi.json`。
+服务端内置的 API 文档页在 `/docs`，由 Echo 路由注册和 handler 注释生成，左侧目录树同时列出
+目录下的接口，右侧按 OpenAPI 3.1 schema 渲染参数、请求体、响应字段和示例。标准 OpenAPI 文档在
+`GET /openapi.json`。
 面向 coding agent 的接口清单是同一次生成的 [docs/api.md](docs/api.md)；改动路由或注释后执行
 `go generate ./webserver`，`go test ./webserver/apidoc` 会检查生成结果是否已提交。
 

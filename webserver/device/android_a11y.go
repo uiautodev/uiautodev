@@ -27,8 +27,10 @@ const a11yHelperVersion = "1"
 var a11yHelperJar []byte
 
 // a11ySocketName is the abstract UNIX socket the helper listens on. adb
-// exposes it as localabstract:<name> without needing a forwarded TCP port.
-const a11ySocketName = "uiautodev_a11y"
+// exposes it as localabstract:<name> without needing a forwarded TCP port. The
+// version suffix keeps a new server from talking to an old helper after a
+// version bump.
+var a11ySocketName = "uiautodev_a11y_" + a11yHelperVersion
 
 const a11yHelperMainClass = "com.uiautodev.a11y.Main"
 

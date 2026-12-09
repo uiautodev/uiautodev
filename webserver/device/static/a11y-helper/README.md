@@ -7,7 +7,7 @@ UNIX socket `uiautodev_a11y`，每次连接返回一份与 `uiautomator dump --w
 
 ```bash
 adb shell app_process -Djava.class.path=/data/local/tmp/uiautodev-a11y-1.jar \
-  /data/local/tmp com.uiautodev.a11y.Main uiautodev_a11y
+  /data/local/tmp com.uiautodev.a11y.Main uiautodev_a11y_1
 ```
 
 节点属性沿用 uiautomator 的命名（`text`、`resource-id`、`class`、`package`、

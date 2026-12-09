@@ -473,6 +473,10 @@ func setupMiddleware(e *echo.Echo, config ServerConfig) {
 		slog.Info("JWT cookie auth enabled", "users", len(config.AuthUsers))
 	}
 
+	// Route parameters arrive percent-encoded; decode device and app IDs first
+	// so the access filter, presence and handlers all match the same ID.
+	e.Use(unescapeDevicePathParams())
+
 	// Device access lists are enforced after authentication so a rejected
 	// caller cannot probe which IDs exist, and before presence so a hidden
 	// device never creates a session.

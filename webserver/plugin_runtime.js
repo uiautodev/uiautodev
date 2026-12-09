@@ -247,6 +247,18 @@ window.$u = Object.freeze({
   },
 
   /**
+   * Declares the card height in pixels. The host uses the last reported value
+   * and ignores content changes, so call it again whenever the content grows or
+   * shrinks. Tab-displayed plugins fill the tab and do not need this.
+   */
+  setHeight(height) {
+    if (typeof height !== "number" || !Number.isFinite(height) || height <= 0) {
+      throw new TypeError("setHeight expects a positive finite number");
+    }
+    parent.postMessage({ type: "plugin-resize", height: Math.ceil(height) }, "*");
+  },
+
+  /**
    * Calls the configured OpenAI-compatible provider.
    * Mirrors the OpenAI SDK: params is a chat create body ({messages, model?, ...}).
    * With stream:true resolves to an async-iterable of chunk objects.
@@ -267,36 +279,3 @@ window.$u = Object.freeze({
 
   fetch: __proxyFetch,
 });
-
-let __lastHeight = 0;
-function __pluginContentHeight() {
-  const html = document.documentElement;
-  const body = document.body;
-  const viewport = html.clientHeight;
-  /* documentElement.scrollHeight never drops below the iframe viewport, so once
-     the host caps the iframe it keeps reporting the cap after the content
-     shrank. Trust it only while the document really overflows the viewport. */
-  if (html.scrollHeight > viewport) return html.scrollHeight;
-  /* Body margins belong to the content height, but a body that already fills the
-     viewport (e.g. height: 100%) must not grow the iframe by its margins on every
-     resize. */
-  if (body.scrollHeight >= viewport) return body.scrollHeight;
-  const style = getComputedStyle(body);
-  const marginTop = Number.parseFloat(style.marginTop) || 0;
-  const marginBottom = Number.parseFloat(style.marginBottom) || 0;
-  return Math.ceil(body.scrollHeight + marginTop + marginBottom);
-}
-function __pluginResize() {
-  const newHeight = __pluginContentHeight();
-  if (newHeight === __lastHeight) return;
-  __lastHeight = newHeight;
-  parent.postMessage({ type: "plugin-resize", height: newHeight }, "*");
-};
-function __initResize() {
-  if (!document.body) return requestAnimationFrame(__initResize);
-  const ro = new ResizeObserver(__pluginResize)
-  ro.observe(document.body);
-  ro.observe(document.documentElement);
-  __pluginResize();
-}
-__initResize();

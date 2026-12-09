@@ -4,6 +4,7 @@ interface UiautodevPluginManifest {
   version?: string;
   description?: string;
   homepage?: string;
+  /** Fixed card height in pixels; defaults to 300 when omitted. `$u.setHeight` overrides it at runtime. */
   height?: number;
   platforms?: string[];
   allowedHosts?: string[];
@@ -188,6 +189,12 @@ interface UiautodevAPI {
    * 订阅屏幕模式变化。返回取消订阅函数。
    */
   onModeChange(callback: (mode: ScreenMode) => void): () => void;
+  /**
+   * 声明插件卡片高度（px）。宿主不再探测内容高度，内容变化后需要再次调用。
+   * 覆盖 plugin.json 的 height；tab 模式铺满整个标签页，无需调用。
+   * 传入非正数或非有限数会抛出 TypeError。
+   */
+  setHeight(height: number): void;
   /**
    * Proxies an HTTP request through the server to bypass CORS.
    * Compatible with the standard fetch API.

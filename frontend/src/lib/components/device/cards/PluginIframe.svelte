@@ -30,11 +30,11 @@
   } = $props();
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  // Content height reported by plugin_runtime.js; 0 means "not measured yet"
-  // and keeps an undeclared iframe at 0px so the plugin can measure itself.
+  // Height declared by the plugin through $u.setHeight; 0 means "not reported
+  // yet" and falls back to the manifest height or the default.
   let reportedHeight = $state(0);
-  // A manifest height only reserves space: content that renders smaller must
-  // not collapse the card, which would make it flicker on every refresh.
+  // A runtime report wins over the manifest's fixed height, which in turn wins
+  // over the default used when the plugin declares neither.
   const rawHeight = $derived(pluginCardHeight(plugin.manifest.height ?? 0, reportedHeight));
   let maxHeight = $state(pluginMaxHeight());
   const currentHeight = $derived(clampPluginHeight(rawHeight, maxHeight));
@@ -280,7 +280,8 @@
       const targetOrigin = getTargetOrigin();
       if (!targetOrigin || event.origin !== targetOrigin) return;
       if (event.data?.type === "plugin-resize") {
-        reportedHeight = event.data.height;
+        const height = event.data.height;
+        if (Number.isFinite(height) && height > 0) reportedHeight = height;
         return;
       }
 

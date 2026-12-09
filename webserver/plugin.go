@@ -126,7 +126,7 @@ type PluginManifest struct {
 	Version      string      `json:"version,omitempty"`       // 版本号
 	Homepage     string      `json:"homepage,omitempty"`      // 插件主页链接
 	Main         string      `json:"main,omitempty"`          // 入口文件，默认 index.html
-	Height       int         `json:"height,omitempty"`        // 插件窗口最小高度，内容更矮时保持该高度，默认按内容自适应，上限为窗口与显示器较小高度的一半
+	Height       int         `json:"height,omitempty"`        // 插件卡片固定高度(px)，默认 300，上限为窗口与显示器较小高度的一半；插件可通过 $u.setHeight 在运行时覆盖
 	Platforms    []string    `json:"platforms,omitempty"`     // 支持的平台，空数组或不填表示全平台
 	Display      DisplayMode `json:"display,omitempty"`       // 显示模式: "card"(默认,网格卡片) 或 "tab"(独立标签页)
 	AllowedHosts []string    `json:"allowed_hosts,omitempty"` // 允许代理的目标host，支持通配符 *

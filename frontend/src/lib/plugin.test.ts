@@ -5,6 +5,7 @@ import {
   clampPluginHeight,
   isOfficialPlugin,
   matchesPluginFilter,
+  PLUGIN_DEFAULT_HEIGHT,
   PLUGIN_MAX_HEIGHT_RATIO,
   pluginBadge,
   pluginCardHeight,
@@ -45,24 +46,23 @@ test("the cap follows the smaller of the display and the window", () => {
   expect(pluginMaxHeight()).toBe(720);
 });
 
-// A declared manifest height reserves space until the content renders. Treating
-// the first content report as the final height collapsed those cards to a
-// fraction of the declaration and grew them again (a visible flicker).
-test("the declared manifest height is a floor for reported content", () => {
-  expect(pluginCardHeight(400, 116)).toBe(400);
-  expect(pluginCardHeight(400, 0)).toBe(400);
+// The host no longer measures content: a plugin that calls $u.setHeight owns
+// the card height and may shrink it as well as grow it.
+test("the reported height overrides the declared manifest height", () => {
+  expect(pluginCardHeight(400, 116)).toBe(116);
   expect(pluginCardHeight(400, 800)).toBe(800);
 });
 
-test("without a declaration the reported content height is used", () => {
-  expect(pluginCardHeight(0, 116)).toBe(116);
-  expect(pluginCardHeight(Number.NaN, 116)).toBe(116);
-  expect(pluginCardHeight(-10, 116)).toBe(116);
-});
-
-test("an invalid content report keeps the declared height", () => {
+test("the declared manifest height is used until the plugin reports one", () => {
+  expect(pluginCardHeight(400, 0)).toBe(400);
   expect(pluginCardHeight(400, Number.NaN)).toBe(400);
   expect(pluginCardHeight(400, -1)).toBe(400);
+});
+
+test("without either height the default is used", () => {
+  expect(pluginCardHeight(0, 0)).toBe(PLUGIN_DEFAULT_HEIGHT);
+  expect(pluginCardHeight(Number.NaN, Number.NaN)).toBe(PLUGIN_DEFAULT_HEIGHT);
+  expect(pluginCardHeight(-10, -1)).toBe(PLUGIN_DEFAULT_HEIGHT);
 });
 
 test("the cap still wins over a declared height", () => {
@@ -80,9 +80,9 @@ test("heights above the cap are clamped", () => {
   expect(clampPluginHeight(3000, 720)).toBe(720);
 });
 
-// The iframe starts at 0px so the injected plugin_runtime.js measures the
-// content itself. Falling back to the cap here pins every card at half the
-// screen with the rest empty, because the runtime then reports the viewport.
+// The helper is defensive: an unset height must not jump to the cap, so a
+// caller that bypasses pluginCardHeight still gets a hidden iframe, not a huge
+// empty card.
 test("an unset height stays 0 instead of jumping to the cap", () => {
   expect(clampPluginHeight(0, 720)).toBe(0);
   expect(clampPluginHeight(-10, 720)).toBe(0);
@@ -95,9 +95,9 @@ test("without a measurable viewport the reported height is kept", () => {
   expect(clampPluginHeight(120, 0)).toBe(120);
 });
 
-// The regression the cap introduced: after a plugin grew past the cap the host
-// must return to the reported content height, not stay at the capped height.
-test("a plugin that shrank after being capped returns to its content height", () => {
+// After a plugin reported a height past the cap it must be able to report a
+// smaller one; the host should not keep the capped height.
+test("a plugin that shrank after being capped returns to its reported height", () => {
   expect(clampPluginHeight(1200, 720)).toBe(720);
   expect(clampPluginHeight(100, 720)).toBe(100);
 });

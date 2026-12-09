@@ -836,7 +836,7 @@
             "description": "显示模式: \"card\"(默认,网格卡片) 或 \"tab\"(独立标签页)"
           },
           "height": {
-            "description": "插件窗口最小高度，内容更矮时保持该高度，默认按内容自适应，上限为窗口与显示器较小高度的一半",
+            "description": "插件卡片固定高度(px)，默认 300，上限为窗口与显示器较小高度的一半；插件可通过 $u.setHeight 在运行时覆盖",
             "type": "integer"
           },
           "homepage": {

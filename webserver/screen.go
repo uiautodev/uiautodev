@@ -68,15 +68,46 @@ func deviceScreensHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// UITreeFormat selects how the UI hierarchy is encoded in the response.
+type UITreeFormat string
+
+const (
+	// UITreeFormatJSON wraps the tree in the usual APIResponse envelope.
+	UITreeFormatJSON UITreeFormat = "json"
+	// UITreeFormatXML returns the raw Android-style XML dump.
+	UITreeFormatXML UITreeFormat = "xml"
+)
+
+// Valid reports whether the format is supported.
+func (f UITreeFormat) Valid() bool {
+	switch f {
+	case UITreeFormatJSON, UITreeFormatXML:
+		return true
+	}
+	return false
+}
+
 // Returns the UI hierarchy of the device.
 //
 // Request: query `backend`: `yadb` or `uiautomator` (Android only)
-// Params: query backend: string enum(yadb,uiautomator) "Android UI tree backend."
+// Params: query backend: string enum(yadb,uiautomator) "Android UI tree backend.", query format: string enum(json,xml) "Response encoding; json returns the APIResponse envelope."
 // Response: APIResponse<device.Node>
 //
 // yadb only dumps the focused window, while uiautomator dumps every window on
 // Android 12+. When omitted, the server prefers the multi-window dump.
+//
+// With `format=xml` the response body is the raw XML dump
+// (`application/xml`) instead of the JSON envelope, so callers can save it as
+// a file without a second request.
 func deviceUITreeHandler(c echo.Context) error {
+	format := UITreeFormat(c.QueryParam("format"))
+	if format == "" {
+		format = UITreeFormatJSON
+	}
+	if !format.Valid() {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid format: " + string(format)}, "  ")
+	}
+
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
 	if err != nil {
@@ -94,6 +125,15 @@ func deviceUITreeHandler(c echo.Context) error {
 	if err != nil {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: err.Error()}, "  ")
 	}
+
+	if format == UITreeFormatXML {
+		xmlContent, err := tree.ToXML()
+		if err != nil {
+			return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: err.Error()}, "  ")
+		}
+		return c.Blob(http.StatusOK, "application/xml; charset=utf-8", []byte(xmlContent))
+	}
+
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: tree}, "  ")
 }
 

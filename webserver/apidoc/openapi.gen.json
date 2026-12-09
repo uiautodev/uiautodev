@@ -4653,7 +4653,7 @@
     "/api/v1/devices/{device_id}/ui/tree": {
       "get": {
         "deprecated": true,
-        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
+        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump. With `format=xml` the response body is the raw XML dump (`application/xml`) instead of the JSON envelope, so callers can save it as a file without a second request.",
         "operationId": "getApiV1DevicesDeviceIdUiTree",
         "parameters": [
           {
@@ -4673,6 +4673,19 @@
               "enum": [
                 "yadb",
                 "uiautomator"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Response encoding; json returns the APIResponse envelope.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "xml"
               ],
               "type": "string"
             }
@@ -4758,7 +4771,7 @@
     },
     "/api/v1/devices/{device_id}/uitree": {
       "get": {
-        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
+        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump. With `format=xml` the response body is the raw XML dump (`application/xml`) instead of the JSON envelope, so callers can save it as a file without a second request.",
         "operationId": "getApiV1DevicesDeviceIdUitree",
         "parameters": [
           {
@@ -4778,6 +4791,19 @@
               "enum": [
                 "yadb",
                 "uiautomator"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Response encoding; json returns the APIResponse envelope.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "xml"
               ],
               "type": "string"
             }

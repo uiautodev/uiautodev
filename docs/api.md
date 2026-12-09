@@ -478,10 +478,11 @@ Returns the UI hierarchy of the device.
 Parameters:
 - `device_id` (path): string
 - `backend` (query): string (one of yadb, uiautomator) — Android UI tree backend.
+- `format` (query): string (one of json, xml) — Response encoding; json returns the APIResponse envelope.
 
 - Request: query `backend`: `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
+- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump. With `format=xml` the response body is the raw XML dump (`application/xml`) instead of the JSON envelope, so callers can save it as a file without a second request.
 
 #### `GET /api/v1/devices/:device_id/uitree`
 
@@ -490,10 +491,11 @@ Returns the UI hierarchy of the device.
 Parameters:
 - `device_id` (path): string
 - `backend` (query): string (one of yadb, uiautomator) — Android UI tree backend.
+- `format` (query): string (one of json, xml) — Response encoding; json returns the APIResponse envelope.
 
 - Request: query `backend`: `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
+- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump. With `format=xml` the response body is the raw XML dump (`application/xml`) instead of the JSON envelope, so callers can save it as a file without a second request.
 
 #### `GET /api/v1/devices/:device_id/window/size`
 

@@ -346,12 +346,18 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 >
 > 超出固定高度的内容都会在 iframe 内滚动。
 
-卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，建议用 `$u.setHeight` 或 `plugin.json` 显式声明高度，否则会使用默认 300px。
+卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。
+
+`$u.setHeight` 适合 body 高度随内容自适应的页面：设置 `html, body { margin: 0 }` 后上报 `document.body.scrollHeight`。若插件用 `html, body { height: 100% }` 铺满 iframe，body 的高度会被 iframe 当前高度托底，上报 `document.body.scrollHeight` 只能把卡片撑大、无法缩小，而且内容溢出时 body 盒子尺寸不变，`ResizeObserver` 也不会触发。这类页面请改用 `plugin.json` 的 `height` 固定高度，或让 body 自适应高度、只测量实际内容容器后再上报。
 
 ```js
-// 内容变化后同步高度（例如图片加载完成、列表展开收起）
-// 页面需设置 html, body { margin: 0 }，否则 scrollHeight 会少算 body margin
+// body 自适应高度时（并设置 html, body { margin: 0 }）
 $u.setHeight(document.body.scrollHeight);
+
+// 使用 html, body { height: 100% } 时不要测量 body，
+// 改为测量实际内容容器，否则卡片只能变大、不能变小
+const content = document.body.firstElementChild;
+$u.setHeight(content.getBoundingClientRect().height);
 ```
 
 ## TypeScript 支持

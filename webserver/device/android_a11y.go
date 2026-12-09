@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -128,27 +129,57 @@ func truncateForLog(data []byte, limit int) string {
 	return text[:limit] + "..."
 }
 
+// a11yBackoff remembers failed helper starts per serial. Handlers build a new
+// AndroidDevice per request, so this state has to live outside the device value
+// for the default backend not to pay the cold-start timeout every time.
+var a11yBackoff = struct {
+	sync.Mutex
+	until map[string]time.Time
+}{until: map[string]time.Time{}}
+
+// a11yBackoffRemaining reports how long the helper for serial is skipped.
+func a11yBackoffRemaining(serial string, now time.Time) (time.Time, bool) {
+	a11yBackoff.Lock()
+	defer a11yBackoff.Unlock()
+	until, ok := a11yBackoff.until[serial]
+	if !ok || !now.Before(until) {
+		if ok {
+			delete(a11yBackoff.until, serial)
+		}
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+func setA11yBackoff(serial string, until time.Time) {
+	a11yBackoff.Lock()
+	defer a11yBackoff.Unlock()
+	a11yBackoff.until[serial] = until
+}
+
+func clearA11yBackoff(serial string) {
+	a11yBackoff.Lock()
+	defer a11yBackoff.Unlock()
+	delete(a11yBackoff.until, serial)
+}
+
 // getPageXMLByA11y dumps every window through the persistent accessibility
 // helper, starting it on demand. A failed start is remembered for
 // a11yRetryInterval so the default backend does not wait for it every time.
 func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
-	d.a11yMu.Lock()
-	defer d.a11yMu.Unlock()
-
-	now := time.Now()
-	if !d.a11yRetryAt.IsZero() && now.Before(d.a11yRetryAt) {
-		return nil, fmt.Errorf("a11y helper is backing off until %s", d.a11yRetryAt.Format(time.RFC3339))
+	if until, blocked := a11yBackoffRemaining(d.serial, time.Now()); blocked {
+		return nil, fmt.Errorf("a11y helper is backing off until %s", until.Format(time.RFC3339))
 	}
 
 	data, err := d.requestA11yDump()
 	if err == nil {
-		d.a11yRetryAt = time.Time{}
+		clearA11yBackoff(d.serial)
 		return data, nil
 	}
 
 	slog.Debug("a11y helper not reachable, starting it", "serial", d.serial, "error", err)
 	if startErr := d.startA11yHelper(); startErr != nil {
-		d.a11yRetryAt = time.Now().Add(a11yRetryInterval)
+		setA11yBackoff(d.serial, time.Now().Add(a11yRetryInterval))
 		return nil, fmt.Errorf("a11y dump failed: %v; %w", err, startErr)
 	}
 
@@ -156,11 +187,11 @@ func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
 	for {
 		data, err = d.requestA11yDump()
 		if err == nil {
-			d.a11yRetryAt = time.Time{}
+			clearA11yBackoff(d.serial)
 			return data, nil
 		}
 		if time.Now().After(deadline) {
-			d.a11yRetryAt = time.Now().Add(a11yRetryInterval)
+			setA11yBackoff(d.serial, time.Now().Add(a11yRetryInterval))
 			return nil, fmt.Errorf("a11y helper did not answer within %s: %w", a11yStartTimeout, err)
 		}
 		time.Sleep(a11yStartPollInterval)

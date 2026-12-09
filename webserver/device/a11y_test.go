@@ -210,10 +210,10 @@ func TestReadA11yDumpRejectsInvalidOutput(t *testing.T) {
 }
 
 func TestGetPageXMLByA11yHonorsBackoff(t *testing.T) {
-	d := &AndroidDevice{
-		serial:      "test",
-		a11yRetryAt: time.Now().Add(time.Minute),
-	}
+	const serial = "a11y-backoff-test"
+	setA11yBackoff(serial, time.Now().Add(time.Minute))
+	t.Cleanup(func() { clearA11yBackoff(serial) })
+	d := &AndroidDevice{serial: serial}
 
 	start := time.Now()
 	if _, err := d.getPageXMLByA11y(); err == nil {

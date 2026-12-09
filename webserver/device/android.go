@@ -60,12 +60,6 @@ type AndroidDevice struct {
 	adbkitMu     sync.Mutex
 	adbkitServer *tcpusb.Server
 	adbkitPort   int // Track the port used for adbkit
-
-	// a11yMu serializes helper startup and guards a11yRetryAt, which backs off
-	// after a failed start so the default backend does not wait for it on
-	// every dump.
-	a11yMu      sync.Mutex
-	a11yRetryAt time.Time
 }
 
 func NewAndroidDevice(serial string) *AndroidDevice {

@@ -253,29 +253,35 @@
                         </button>
                       </div>
                     {:else}
-                      <button
-                        type="button"
-                        class="flex w-full min-w-0 items-center gap-2 rounded py-1.5 pe-1 text-start {view ===
-                        'endpoints' &&
-                        selectedLeaf?.method === row.leaf.method &&
-                        selectedLeaf?.path === row.leaf.path
-                          ? 'bg-secondary text-secondary-foreground'
-                          : 'hover:bg-muted'}"
-                        style="margin-inline-start: calc({row.depth * 0.75}rem + 1.75rem)"
-                        aria-current={view === "endpoints" &&
-                        selectedLeaf?.method === row.leaf.method &&
-                        selectedLeaf?.path === row.leaf.path
-                          ? "true"
-                          : undefined}
-                        onclick={() => selectLeaf(row.leaf)}
+                      <div
+                        class="flex min-w-0"
+                        style="padding-inline-start: calc({row.depth * 0.75}rem + 1.75rem)"
                       >
-                        <span
-                          class="w-12 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[10px] font-semibold {methodBadgeClass(
-                            row.leaf.method,
-                          )}">{row.leaf.method.toUpperCase()}</span
+                        <button
+                          type="button"
+                          class="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 pe-1 text-start {view ===
+                          'endpoints' &&
+                          selectedLeaf?.method === row.leaf.method &&
+                          selectedLeaf?.path === row.leaf.path
+                            ? 'bg-secondary text-secondary-foreground'
+                            : 'hover:bg-muted'}"
+                          aria-current={view === "endpoints" &&
+                          selectedLeaf?.method === row.leaf.method &&
+                          selectedLeaf?.path === row.leaf.path
+                            ? "true"
+                            : undefined}
+                          onclick={() => selectLeaf(row.leaf)}
                         >
-                        <span class="truncate font-mono text-xs">{row.leaf.name}</span>
-                      </button>
+                          <span
+                            class="w-12 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[10px] font-semibold {methodBadgeClass(
+                              row.leaf.method,
+                            )}">{row.leaf.method.toUpperCase()}</span
+                          >
+                          <span class="min-w-0 flex-1 truncate font-mono text-xs"
+                            >{row.leaf.name}</span
+                          >
+                        </button>
+                      </div>
                     {/if}
                   </li>
                 {/each}

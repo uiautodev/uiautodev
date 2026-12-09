@@ -256,3 +256,26 @@ func TestParseResponseAltRejectsMissingMediaType(t *testing.T) {
 		}
 	}
 }
+
+// TestParseResponseAltsRejectsDuplicateMediaTypes keeps an alternate from
+// overwriting the primary schema or a previously declared alternate.
+func TestParseResponseAltsRejectsDuplicateMediaTypes(t *testing.T) {
+	for _, tt := range []struct {
+		raws     []string
+		primary  string
+		conflict string
+	}{
+		{raws: []string{"application/json string"}, primary: "application/json", conflict: "application/json"},
+		{raws: []string{"application/xml string", "application/xml string"}, primary: "application/json", conflict: "application/xml"},
+	} {
+		_, err := parseResponseAlts(tt.raws, tt.primary)
+		if err == nil {
+			t.Errorf("parseResponseAlts(%q, %q) succeeded, want an error", tt.raws, tt.primary)
+			continue
+		}
+		if !strings.Contains(err.Error(), "duplicate response media type") ||
+			!strings.Contains(err.Error(), tt.conflict) {
+			t.Errorf("parseResponseAlts(%q, %q) error = %v", tt.raws, tt.primary, err)
+		}
+	}
+}

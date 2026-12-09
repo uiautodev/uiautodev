@@ -319,15 +319,6 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
 			return false
 		}
-		var alternates []ResponseAlternate
-		for _, raw := range alternatesRaw {
-			alternate, err := parseResponseAlt(raw)
-			if err != nil {
-				firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
-				return false
-			}
-			alternates = append(alternates, alternate)
-		}
 		if hasDeprecatedComment(fset, file, call) {
 			deprecated = true
 		}
@@ -335,6 +326,11 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 		responseExpr, responseKind := parseResponse(response)
 		if responseKind == "raw" && strings.HasPrefix(path, "/stream/") {
 			responseKind = "stream"
+		}
+		alternates, err := parseResponseAlts(alternatesRaw, responseContentType(responseKind))
+		if err != nil {
+			firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
+			return false
 		}
 		requestExpr, requestDesc := parseRequest(request)
 		inferredBody, queryNames, multipart, status, errorStatus := inspectHandler(doc.body)

@@ -149,11 +149,7 @@ func buildResponses(route Route, registry *typeRegistry) map[string]any {
 	if status == 0 {
 		status = 200
 	}
-	contentType := "application/json"
-	switch route.ResponseKind {
-	case "stream":
-		contentType = "application/octet-stream"
-	}
+	contentType := responseContentType(route.ResponseKind)
 	media := map[string]any{"schema": registry.schemaFor(route.Response, route.Pkg)}
 	if route.ResponseKind == "raw" && route.Response != nil && route.Response.description != "" {
 		media["description"] = route.Response.description

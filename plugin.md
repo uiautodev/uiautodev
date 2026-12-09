@@ -258,6 +258,12 @@ const unsubscribe = $u.onModeChange((mode) => {
 
 传入非正数或非有限数会抛出 `TypeError`。卡片高度上限为窗口与显示器较小高度的一半，超出部分在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，无需调用。
 
+`document.body.scrollHeight` 不包含 body 的上下 margin。插件页面若使用浏览器默认 margin，请先清零，否则上报高度会比实际内容少 16px，卡片里会多出一条滚动条：
+
+```css
+html, body { margin: 0; }
+```
+
 ```js
 // 内容渲染完成后同步高度
 $u.setHeight(document.body.scrollHeight);
@@ -332,10 +338,13 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 
 取值优先级为：`$u.setHeight` 上报值 > `plugin.json` 的 `height` > 默认 300px。
 
+> **迁移提示**：旧版本依赖父界面自动探测内容高度。升级后，既没有在 `plugin.json` 声明 `height`、也没有调用 `$u.setHeight` 的插件会固定为 300px 卡片，超出内容在 iframe 内滚动；如需恢复原来的展示效果，请显式声明高度。
+
 卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，建议用 `$u.setHeight` 或 `plugin.json` 显式声明高度，否则会使用默认 300px。
 
 ```js
 // 内容变化后同步高度（例如图片加载完成、列表展开收起）
+// 页面需设置 html, body { margin: 0 }，否则 scrollHeight 会少算 body margin
 $u.setHeight(document.body.scrollHeight);
 ```
 

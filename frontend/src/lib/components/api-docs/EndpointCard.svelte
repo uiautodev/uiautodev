@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "svelte-i18n";
   import type { OpenAPIDocument, OpenAPIEndpoint } from "$lib/api/openapi";
-  import { otherResponses, primaryResponse, responseContent } from "$lib/api/openapi";
+  import { otherResponses, primaryResponse, responseContents } from "$lib/api/openapi";
   import ParametersTable from "./ParametersTable.svelte";
   import SchemaExample from "./SchemaExample.svelte";
   import SchemaTable from "./SchemaTable.svelte";
@@ -18,7 +18,7 @@
   const requestEntries = $derived(Object.entries(endpoint.requestBody?.content ?? {}));
   const requestMedia = $derived(requestEntries[0]);
   const primary = $derived(primaryResponse(endpoint.responses));
-  const primaryMedia = $derived(responseContent(primary[1]));
+  const primaryMedia = $derived(responseContents(primary[1]));
   const other = $derived(otherResponses(endpoint.responses));
 
   function methodClass(method: string): string {
@@ -101,23 +101,38 @@
           >{primary[0]}</span
         >
         <span class="text-xs text-muted-foreground">{primary[1].description ?? ""}</span>
-        {#if primaryMedia}
-          <span class="ms-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]"
-            >{primaryMedia[0]}</span
-          >
+        {#if primaryMedia.length > 0}
+          <span class="ms-auto flex flex-wrap gap-1">
+            {#each primaryMedia as [contentType] (contentType)}
+              <span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]"
+                >{contentType}</span
+              >
+            {/each}
+          </span>
         {/if}
       </div>
       <div class="p-3">
-        {#if primaryMedia?.[1]?.schema}
-          <SchemaTable schema={primaryMedia[1].schema} {doc} />
-          {#if primaryMedia[1].description}
-            <p class="mt-2 text-xs text-muted-foreground">{primaryMedia[1].description}</p>
-          {/if}
-          <div class="mt-2">
-            <SchemaExample schema={primaryMedia[1].schema} {doc} />
+        {#if primaryMedia.length > 0}
+          <div class="space-y-4">
+            {#each primaryMedia as [contentType, media] (contentType)}
+              <div>
+                {#if primaryMedia.length > 1}
+                  <div class="mb-2 font-mono text-[10px] text-muted-foreground">{contentType}</div>
+                {/if}
+                {#if media?.schema}
+                  <SchemaTable schema={media.schema} {doc} />
+                  {#if media.description}
+                    <p class="mt-2 text-xs text-muted-foreground">{media.description}</p>
+                  {/if}
+                  <div class="mt-2">
+                    <SchemaExample schema={media.schema} {doc} />
+                  </div>
+                {:else if media?.description}
+                  <p class="text-xs text-muted-foreground">{media.description}</p>
+                {/if}
+              </div>
+            {/each}
           </div>
-        {:else if primaryMedia?.[1]?.description}
-          <p class="text-xs text-muted-foreground">{primaryMedia[1].description}</p>
         {:else}
           <p class="text-xs text-muted-foreground">{$t("api.noContent")}</p>
         {/if}
@@ -131,22 +146,33 @@
         </summary>
         <div class="space-y-3 border-t border-border p-3">
           {#each other as [code, response] (code)}
-            {@const media = responseContent(response)}
+            {@const contents = responseContents(response)}
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <span class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{code}</span>
                 <span class="text-xs text-muted-foreground">{response.description ?? ""}</span>
-                {#if media}
-                  <span class="ms-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]"
-                    >{media[0]}</span
-                  >
+                {#if contents.length > 0}
+                  <span class="ms-auto flex flex-wrap gap-1">
+                    {#each contents as [contentType] (contentType)}
+                      <span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]"
+                        >{contentType}</span
+                      >
+                    {/each}
+                  </span>
                 {/if}
               </div>
-              {#if media?.[1]?.schema}
-                <div class="mt-2">
-                  <SchemaTable schema={media[1].schema} {doc} />
-                </div>
-              {/if}
+              {#each contents as [contentType, media] (contentType)}
+                {#if media?.schema}
+                  <div class="mt-2">
+                    {#if contents.length > 1}
+                      <div class="mb-1 font-mono text-[10px] text-muted-foreground"
+                        >{contentType}</div
+                      >
+                    {/if}
+                    <SchemaTable schema={media.schema} {doc} />
+                  </div>
+                {/if}
+              {/each}
             </div>
           {/each}
         </div>

@@ -6,6 +6,7 @@ import {
   decodeRef,
   primaryResponse,
   resolveSchema,
+  responseContents,
   schemaTypeLabel,
 } from "./openapi";
 
@@ -97,4 +98,21 @@ test("primaryResponse prefers the lowest 2xx status", () => {
     "200": { description: "ok" },
   });
   expect(code).toBe("200");
+});
+
+test("responseContents returns every media type of a response", () => {
+  const contents = responseContents({
+    description: "ok",
+    content: {
+      "application/geo+json": { schema: { type: "object" } },
+      "application/json": { schema: { type: "object" } },
+      "application/xml": { schema: { type: "string" } },
+    },
+  });
+  expect(contents.map(([contentType]) => contentType)).toEqual([
+    "application/geo+json",
+    "application/json",
+    "application/xml",
+  ]);
+  expect(contents[2][1].schema).toEqual({ type: "string" });
 });

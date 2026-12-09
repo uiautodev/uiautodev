@@ -36,12 +36,21 @@ type Route struct {
 	Response     *schemaExpr
 	ResponseRaw  string
 	ResponseKind string
+	Alternates   []ResponseAlternate
 	Params       []paramSpec
 	Notes        string
 	Deprecated   bool
 	Multipart    bool
 	Status       int
 	ErrorStatus  []int
+}
+
+// ResponseAlternate is an extra representation served under the same response
+// status, declared with a `ResponseAlt:` comment line.
+type ResponseAlternate struct {
+	ContentType string
+	Schema      *schemaExpr
+	SchemaRaw   string
 }
 
 // FindRoot walks up from dir until it finds the module's go.mod.
@@ -305,7 +314,7 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			firstErr = fmt.Errorf("%s %s: handler %s.%s not found", method, path, pkgName, funcName)
 			return false
 		}
-		summary, request, response, notes, paramsRaw, deprecated, err := parseDoc(doc.lines)
+		summary, request, response, notes, paramsRaw, alternatesRaw, deprecated, err := parseDoc(doc.lines)
 		if err != nil {
 			firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
 			return false
@@ -317,6 +326,11 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 		responseExpr, responseKind := parseResponse(response)
 		if responseKind == "raw" && strings.HasPrefix(path, "/stream/") {
 			responseKind = "stream"
+		}
+		alternates, err := parseResponseAlts(alternatesRaw, responseContentType(responseKind))
+		if err != nil {
+			firstErr = fmt.Errorf("%s %s (%s): %w", method, path, funcName, err)
+			return false
 		}
 		requestExpr, requestDesc := parseRequest(request)
 		inferredBody, queryNames, multipart, status, errorStatus := inspectHandler(doc.body)
@@ -357,6 +371,7 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			Response:     responseExpr,
 			ResponseRaw:  response,
 			ResponseKind: responseKind,
+			Alternates:   alternates,
 			Params:       params,
 			Notes:        notes,
 			Deprecated:   deprecated,
@@ -614,7 +629,7 @@ func handlerRef(expr ast.Expr, currentPkg string, packages map[string]*packageIn
 	return "", "", fmt.Errorf("unsupported handler expression %T", expr)
 }
 
-func parseDoc(lines []string) (summary, request, response, notes, params string, deprecated bool, err error) {
+func parseDoc(lines []string) (summary, request, response, notes, params string, alternates []string, deprecated bool, err error) {
 	var summaryParts, noteParts []string
 	current := ""
 	join := func(base, text string) string {
@@ -628,7 +643,7 @@ func parseDoc(lines []string) (summary, request, response, notes, params string,
 		if text == "" {
 			// A blank line after Response: starts the behaviour-notes paragraph;
 			// before that it is just spacing inside the current field.
-			if current == "response" {
+			if current == "response" || current == "alternate" {
 				current = "responseBlank"
 			}
 			continue
@@ -640,6 +655,9 @@ func parseDoc(lines []string) (summary, request, response, notes, params string,
 		case strings.HasPrefix(text, "Response:"):
 			response = strings.TrimSpace(strings.TrimPrefix(text, "Response:"))
 			current = "response"
+		case strings.HasPrefix(text, "ResponseAlt:"):
+			alternates = append(alternates, strings.TrimSpace(strings.TrimPrefix(text, "ResponseAlt:")))
+			current = "alternate"
 		case strings.HasPrefix(text, "Params:"):
 			params = strings.TrimSpace(strings.TrimPrefix(text, "Params:"))
 			current = "params"
@@ -652,6 +670,9 @@ func parseDoc(lines []string) (summary, request, response, notes, params string,
 				request = join(request, text)
 			case "response":
 				response = join(response, text)
+			case "alternate":
+				last := len(alternates) - 1
+				alternates[last] = join(alternates[last], text)
 			case "responseBlank":
 				current = "notes"
 				noteParts = append(noteParts, text)
@@ -670,15 +691,15 @@ func parseDoc(lines []string) (summary, request, response, notes, params string,
 	summary = strings.Join(summaryParts, " ")
 	notes = strings.Join(noteParts, " ")
 	if summary == "" {
-		return "", "", "", "", "", false, fmt.Errorf("missing summary line")
+		return "", "", "", "", "", nil, false, fmt.Errorf("missing summary line")
 	}
 	if request == "" {
-		return "", "", "", "", "", false, fmt.Errorf("missing `Request:` comment line")
+		return "", "", "", "", "", nil, false, fmt.Errorf("missing `Request:` comment line")
 	}
 	if response == "" {
-		return "", "", "", "", "", false, fmt.Errorf("missing `Response:` comment line")
+		return "", "", "", "", "", nil, false, fmt.Errorf("missing `Response:` comment line")
 	}
-	return summary, request, response, notes, params, deprecated, nil
+	return summary, request, response, notes, params, alternates, deprecated, nil
 }
 
 // hasDeprecatedComment reports whether a `// Deprecated: ...` comment sits on

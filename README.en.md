@@ -193,7 +193,7 @@ MCP requests authenticated with a token act as `token:<id>` with the token name 
 
 The server ships a built-in API reference at `/docs`: the left side is a directory tree of path prefixes, and the right side renders the OpenAPI 3.1 schema for parameters, request bodies, response fields, enums and example JSON. The standard OpenAPI document is served at `GET /api/v1/openapi.json` and can be imported into Postman, Swagger or codegen tools.
 
-Coding agents can read the same inventory as plain Markdown in [docs/api.md](docs/api.md). After adding or changing an endpoint, document its `Request:` / `Response:` in the handler comment (prefer `APIResponse<Type>` with a real Go type), add `Params:` and any behaviour caveat after `Response:`, and run:
+Coding agents can read the same inventory as plain Markdown in [docs/api.md](docs/api.md). After adding or changing an endpoint, document its `Request:` / `Response:` in the handler comment (prefer `APIResponse<Type>` with a real Go type), add `Params:` and any behaviour caveat after `Response:`, and declare any additional representation of the same status code with `ResponseAlt: <media type> <schema>` (for example `ResponseAlt: application/xml string`), then run:
 
 ```sh
 go generate ./webserver

@@ -259,7 +259,7 @@
                       >
                         <button
                           type="button"
-                          class="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 pe-1 text-start {view ===
+                          class="flex min-w-0 flex-1 items-center gap-2 rounded py-0.5 pe-1 text-start {view ===
                           'endpoints' &&
                           selectedLeaf?.method === row.leaf.method &&
                           selectedLeaf?.path === row.leaf.path
@@ -273,7 +273,7 @@
                           onclick={() => selectLeaf(row.leaf)}
                         >
                           <span
-                            class="w-12 shrink-0 rounded px-1 py-0.5 text-center font-mono text-[10px] font-semibold {methodBadgeClass(
+                            class="w-12 shrink-0 rounded px-1 py-0 text-center font-mono text-[9px] leading-4 font-semibold {methodBadgeClass(
                               row.leaf.method,
                             )}">{row.leaf.method.toUpperCase()}</span
                           >

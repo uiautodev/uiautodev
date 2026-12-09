@@ -284,6 +284,9 @@ func collectFileRoutes(fset *token.FileSet, file *ast.File, info *packageInfo, p
 			return true
 		}
 		method := selector.Sel.Name
+		if routeAliases[method+" "+path] {
+			return true
+		}
 		if seen[method+" "+path] {
 			firstErr = fmt.Errorf("duplicate route %s %s", method, path)
 			return false
@@ -528,6 +531,12 @@ func inScope(path string) bool {
 	return path == "/openapi.json" ||
 		strings.HasPrefix(path, "/api/") ||
 		strings.HasPrefix(path, "/stream/")
+}
+
+// routeAliases stay registered for compatibility but are deliberately left out
+// of the generated reference so old locations do not reappear as endpoints.
+var routeAliases = map[string]bool{
+	"GET /api/v1/openapi.json": true,
 }
 
 // collectGroupAssignment records `name := receiver.Group("prefix")`.

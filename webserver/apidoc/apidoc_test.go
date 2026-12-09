@@ -14,6 +14,8 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/apidoc"
 )
 
+const legacyOpenAPIPath = "/api/v1/openapi.json"
+
 type openAPIDocument struct {
 	OpenAPI    string                    `json:"openapi"`
 	Paths      map[string]map[string]any `json:"paths"`
@@ -65,6 +67,9 @@ func TestGeneratedSpecCoversEchoRoutes(t *testing.T) {
 			route.Path != "/openapi.json" {
 			continue
 		}
+		if route.Method+" "+route.Path == "GET "+legacyOpenAPIPath {
+			continue
+		}
 		key := route.Method + " " + route.Path
 		live[key] = true
 		if !generated[key] {
@@ -92,11 +97,14 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("unexpected content type %q", contentType)
 	}
-	legacyReq := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil)
+	legacyReq := httptest.NewRequest(http.MethodGet, legacyOpenAPIPath, nil)
 	legacyRec := httptest.NewRecorder()
 	e.ServeHTTP(legacyRec, legacyReq)
-	if legacyRec.Code != http.StatusNotFound {
-		t.Fatalf("legacy path returned %d, want 404", legacyRec.Code)
+	if legacyRec.Code != http.StatusMovedPermanently {
+		t.Fatalf("legacy path returned %d, want %d", legacyRec.Code, http.StatusMovedPermanently)
+	}
+	if location := legacyRec.Header().Get("Location"); location != "/openapi.json" {
+		t.Fatalf("legacy path redirects to %q, want /openapi.json", location)
 	}
 	var document openAPIDocument
 	if err := json.Unmarshal(rec.Body.Bytes(), &document); err != nil {
@@ -104,6 +112,9 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	}
 	if document.OpenAPI != "3.1.0" {
 		t.Fatalf("unexpected OpenAPI version %q", document.OpenAPI)
+	}
+	if _, ok := document.Paths[legacyOpenAPIPath]; ok {
+		t.Fatalf("legacy alias %s must stay out of the generated document", legacyOpenAPIPath)
 	}
 	operation, ok := document.Paths["/openapi.json"]["get"]
 	if !ok {

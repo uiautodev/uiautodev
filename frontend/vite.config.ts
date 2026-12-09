@@ -17,6 +17,7 @@ export default defineConfig({
 		allowedHosts: true,
 		proxy: {
 			"/api": { target: "http://127.0.0.1:33299", ws: true, changeOrigin: true },
+			"/openapi.json": "http://127.0.0.1:33299",
 			"/mcp/": "http://127.0.0.1:33299",
 			"/plugins/": "http://127.0.0.1:33299",
 			"/stream": { target: "http://127.0.0.1:33299", ws: true, changeOrigin: true },

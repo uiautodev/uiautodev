@@ -254,7 +254,8 @@ const unsubscribe = $u.onModeChange((mode) => {
 
 - 未调用时使用 `plugin.json` 的 `height`，两者都没有则默认 300px；
 - 调用后覆盖 `plugin.json` 的 `height`，调小也会生效；
-- 内容发生变化后需要再次调用，否则卡片高度不会跟随。
+- 内容发生变化后需要再次调用，否则卡片高度不会跟随；
+- iframe 在切换主题或设备时会重新加载，插件应在页面加载完成时也调用一次 `$u.setHeight`。
 
 传入非正数或非有限数会抛出 `TypeError`。卡片高度上限为窗口与显示器较小高度的一半，超出部分在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，无需调用。
 
@@ -338,7 +339,12 @@ console.log(res.answers.queue.choice, res.answers.queue.confidence);
 
 取值优先级为：`$u.setHeight` 上报值 > `plugin.json` 的 `height` > 默认 300px。
 
-> **迁移提示**：旧版本依赖父界面自动探测内容高度。升级后，既没有在 `plugin.json` 声明 `height`、也没有调用 `$u.setHeight` 的插件会固定为 300px 卡片，超出内容在 iframe 内滚动；如需恢复原来的展示效果，请显式声明高度。
+> **迁移提示**：旧版本依赖父界面自动探测内容高度，而且 `height` 只是最小高度（用于占位，内容更高时还会继续长高）。升级后：
+>
+> - 未声明 `height`、也未调用 `$u.setHeight` 的插件会固定为 300px 卡片；
+> - 之前声明过 `height` 的插件现在会固定在声明值，内容不会再自动长高；请检查声明值是否足够，偏小就调大，或改用 `$u.setHeight`。
+>
+> 超出固定高度的内容都会在 iframe 内滚动。
 
 卡片模式下 iframe 高度上限为窗口高度与显示器高度中较小值的一半，超过上限的内容在插件内部滚动；`display: "tab"` 的插件铺满整个标签页，不受该限制。若插件页面用 `html, body { height: 100% }` 铺满 iframe，建议用 `$u.setHeight` 或 `plugin.json` 显式声明高度，否则会使用默认 300px。
 
@@ -361,18 +367,30 @@ $u.setHeight(document.body.scrollHeight);
 ```html
 <!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"></head>
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body { margin: 0; }
+    body { padding: 12px; font-family: system-ui, sans-serif; }
+  </style>
+</head>
 <body>
   <h1 id="name"></h1>
   <button onclick="run()">列出包名</button>
   <pre id="output"></pre>
 
   <script>
+    function syncHeight() {
+      $u.setHeight(document.body.scrollHeight);
+    }
+
     document.getElementById("name").textContent = $u.plugin.name;
+    syncHeight(); // 页面加载完成时同步一次（主题/设备切换导致 iframe 重新加载后也会执行）
 
     async function run() {
       const result = await $u.shell("pm list packages -3");
       document.getElementById("output").textContent = result.output;
+      syncHeight(); // 内容变化后再次同步
     }
   </script>
 </body>

@@ -10,6 +10,7 @@ import {
   pluginBadge,
   pluginCardHeight,
   pluginMaxHeight,
+  pluginReportedHeight,
   pluginSourceKey,
 } from "./plugin";
 
@@ -63,6 +64,14 @@ test("without either height the default is used", () => {
   expect(pluginCardHeight(0, 0)).toBe(PLUGIN_DEFAULT_HEIGHT);
   expect(pluginCardHeight(Number.NaN, Number.NaN)).toBe(PLUGIN_DEFAULT_HEIGHT);
   expect(pluginCardHeight(-10, -1)).toBe(PLUGIN_DEFAULT_HEIGHT);
+});
+
+// Theme/device changes rebuild the iframe src. A height reported by the old
+// document must not keep the reloaded document at that size.
+test("a reported height only applies to the iframe src that reported it", () => {
+  expect(pluginReportedHeight({ src: "plugin?theme=light", height: 420 }, "plugin?theme=light")).toBe(420);
+  expect(pluginReportedHeight({ src: "plugin?theme=light", height: 420 }, "plugin?theme=dark")).toBe(0);
+  expect(pluginReportedHeight({ src: "", height: 0 }, "plugin?theme=light")).toBe(0);
 });
 
 test("the cap still wins over a declared height", () => {

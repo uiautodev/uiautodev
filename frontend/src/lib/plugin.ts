@@ -53,6 +53,14 @@ export function pluginMaxHeight(availableHeight = pluginAvailableHeight()): numb
   return Math.round(availableHeight * PLUGIN_MAX_HEIGHT_RATIO);
 }
 
+// A reported height belongs to the iframe document that sent it. When the src
+// changes the iframe reloads and the new document must report again; keeping
+// the old value would leave the card at a height the new document never asked
+// for.
+export function pluginReportedHeight(reported: { src: string; height: number }, src: string): number {
+  return reported.src === src ? reported.height : 0;
+}
+
 // The host no longer measures plugin content. A height reported through
 // `$u.setHeight` wins over the manifest's fixed height, and a plugin that
 // declares neither falls back to the default.

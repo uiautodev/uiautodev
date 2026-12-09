@@ -11,7 +11,7 @@
     tapDevice,
   } from "$lib/api/api.js";
   import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
-  import { clampPluginHeight, pluginCardHeight, pluginMaxHeight } from "$lib/plugin.js";
+  import { clampPluginHeight, pluginCardHeight, pluginMaxHeight, pluginReportedHeight } from "$lib/plugin.js";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { onScreenTap } from "$lib/stores/screen-events.js";
   import { getScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
@@ -30,9 +30,13 @@
   } = $props();
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  // Height declared by the plugin through $u.setHeight; 0 means "not reported
-  // yet" and falls back to the manifest height or the default.
-  let reportedHeight = $state(0);
+  let windowSearchParams = new URLSearchParams(window.location.search);
+  // The iframe document is reloaded when its src changes (theme, device), so a
+  // height reported by the previous document must not survive the reload.
+  // Remember the src the height belongs to and only trust it while it matches.
+  let reported = $state<{ src: string; height: number }>({ src: "", height: 0 });
+  const iframeSrc = $derived(getIframeSrc());
+  const reportedHeight = $derived(pluginReportedHeight(reported, iframeSrc));
   // A runtime report wins over the manifest's fixed height, which in turn wins
   // over the default used when the plugin declares neither.
   const rawHeight = $derived(pluginCardHeight(plugin.manifest.height ?? 0, reportedHeight));
@@ -40,7 +44,6 @@
   const currentHeight = $derived(clampPluginHeight(rawHeight, maxHeight));
   // Tab plugins fill the whole tab area instead of using a manifest/resized height.
   const isTab = $derived(plugin.manifest.display === "tab");
-  let windowSearchParams = new URLSearchParams(window.location.search);
 
   const SCRCPY_TAP_TIMEOUT_MS = 2000;
 
@@ -281,7 +284,7 @@
       if (!targetOrigin || event.origin !== targetOrigin) return;
       if (event.data?.type === "plugin-resize") {
         const height = event.data.height;
-        if (Number.isFinite(height) && height > 0) reportedHeight = height;
+        if (Number.isFinite(height) && height > 0) reported = { src: iframeSrc, height };
         return;
       }
 
@@ -323,7 +326,7 @@
 
 <iframe
   title={plugin.manifest.name}
-  src={getIframeSrc()}
+  src={iframeSrc}
   class={className}
   style:height={isTab ? "100%" : currentHeight + "px"}
   loading="eager"

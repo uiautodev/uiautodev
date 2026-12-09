@@ -1,0 +1,225 @@
+package device
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+
+	"github.com/uiautodev/uiautodev/webserver/utils"
+)
+
+// a11yHelperVersion is the version of the embedded accessibility dump helper.
+// The helper keeps one UiAutomation connection open so repeated dumps skip the
+// JVM and accessibility connection startup that `uiautomator dump` pays every
+// time.
+const a11yHelperVersion = "1"
+
+//go:embed static/a11y-helper.jar
+var a11yHelperJar []byte
+
+// a11ySocketName is the abstract UNIX socket the helper listens on. adb
+// exposes it as localabstract:<name> without needing a forwarded TCP port.
+const a11ySocketName = "uiautodev_a11y"
+
+const a11yHelperMainClass = "com.uiautodev.a11y.Main"
+
+// a11yHelperRemotePath embeds the version so bumping the helper always results
+// in the new jar being pushed.
+var a11yHelperRemotePath = yadbDir + "/uiautodev-a11y-" + a11yHelperVersion + ".jar"
+
+// The tests override these to keep time-based cases fast.
+var (
+	// a11yDumpTimeout bounds one dump on an already running helper. A healthy
+	// dump is well below this; a hung accessibility connection falls back to
+	// the next backend instead of blocking the request.
+	a11yDumpTimeout = 1500 * time.Millisecond
+	// a11yStartTimeout covers app_process startup on a busy device.
+	a11yStartTimeout = 3 * time.Second
+	// a11yStartPollInterval is how often the socket is retried while the
+	// helper starts.
+	a11yStartPollInterval = 100 * time.Millisecond
+)
+
+const (
+	// a11yMaxDumpBytes bounds one helper response so a misbehaving process
+	// cannot exhaust memory.
+	a11yMaxDumpBytes = 32 << 20
+	// a11yRetryInterval is how long a failed helper start is remembered. The
+	// default backend then uses yadb/uiautomator without paying the startup
+	// cost on every request, but retries later in case the device recovered.
+	a11yRetryInterval = 30 * time.Second
+)
+
+// ensureA11yHelperPushed pushes the embedded helper when it is missing or its
+// size differs from the embedded version.
+func (d *AndroidDevice) ensureA11yHelperPushed() error {
+	if err := d.ensureFilePushed(a11yHelperRemotePath, a11yHelperJar, 0644); err != nil {
+		return errors.Wrap(err, "failed to push a11y helper")
+	}
+	return nil
+}
+
+// startA11yHelper launches the helper in the background. The process exits
+// immediately if another instance already owns the abstract socket, so a
+// duplicate start is harmless.
+func (d *AndroidDevice) startA11yHelper() error {
+	if err := d.ensureA11yHelperPushed(); err != nil {
+		return err
+	}
+	shellArgs := []string{
+		"app_process",
+		"-Djava.class.path=" + a11yHelperRemotePath,
+		yadbDir,
+		a11yHelperMainClass,
+		a11ySocketName,
+	}
+	// nohup plus redirected stdio keeps the process alive after the adb shell
+	// used to start it exits.
+	command := "nohup " + utils.ShellJoin(shellArgs) + " </dev/null >/dev/null 2>&1 &"
+	_, err := d.RunShell(command, 5000)
+	return errors.Wrap(err, "failed to start a11y helper")
+}
+
+// requestA11yDump connects to the running helper and reads one XML document.
+func (d *AndroidDevice) requestA11yDump() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), a11yDumpTimeout)
+	defer cancel()
+	conn, err := d.getAdbkitDevice().OpenSocketContext(ctx, "localabstract:"+a11ySocketName)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to connect to a11y helper")
+	}
+	defer conn.Close()
+	return readA11yDump(conn, a11yDumpTimeout)
+}
+
+// readA11yDump reads the helper response on conn and rejects anything that is
+// not a hierarchy document, so the caller can fall back on a stale or failed
+// helper.
+func readA11yDump(conn net.Conn, timeout time.Duration) ([]byte, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, errors.Wrap(err, "failed to set a11y read deadline")
+	}
+	data, err := io.ReadAll(io.LimitReader(conn, a11yMaxDumpBytes+1))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to read a11y dump")
+	}
+	if len(data) > a11yMaxDumpBytes {
+		return nil, fmt.Errorf("a11y dump is larger than %d bytes", a11yMaxDumpBytes)
+	}
+	if !bytes.Contains(data, []byte("<hierarchy")) {
+		return nil, fmt.Errorf("a11y helper returned no hierarchy: %s", truncateForLog(data, 200))
+	}
+	return data, nil
+}
+
+func truncateForLog(data []byte, limit int) string {
+	text := strings.TrimSpace(string(data))
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit] + "..."
+}
+
+// getPageXMLByA11y dumps every window through the persistent accessibility
+// helper, starting it on demand. A failed start is remembered for
+// a11yRetryInterval so the default backend does not wait for it every time.
+func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
+	d.a11yMu.Lock()
+	defer d.a11yMu.Unlock()
+
+	now := time.Now()
+	if !d.a11yRetryAt.IsZero() && now.Before(d.a11yRetryAt) {
+		return nil, fmt.Errorf("a11y helper is backing off until %s", d.a11yRetryAt.Format(time.RFC3339))
+	}
+
+	data, err := d.requestA11yDump()
+	if err == nil {
+		d.a11yRetryAt = time.Time{}
+		return data, nil
+	}
+
+	slog.Debug("a11y helper not reachable, starting it", "serial", d.serial, "error", err)
+	if startErr := d.startA11yHelper(); startErr != nil {
+		d.a11yRetryAt = time.Now().Add(a11yRetryInterval)
+		return nil, fmt.Errorf("a11y dump failed: %v; %w", err, startErr)
+	}
+
+	deadline := time.Now().Add(a11yStartTimeout)
+	for {
+		data, err = d.requestA11yDump()
+		if err == nil {
+			d.a11yRetryAt = time.Time{}
+			return data, nil
+		}
+		if time.Now().After(deadline) {
+			d.a11yRetryAt = time.Now().Add(a11yRetryInterval)
+			return nil, fmt.Errorf("a11y helper did not answer within %s: %w", a11yStartTimeout, err)
+		}
+		time.Sleep(a11yStartPollInterval)
+	}
+}
+
+// uiTreeDumper is one step of a UI tree backend chain.
+type uiTreeDumper struct {
+	name string
+	dump func() ([]byte, error)
+}
+
+// dumpPageXMLByBackend tries the requested backend and falls back through the
+// remaining Android dumpers, with uiautomator2 always last. nil and empty
+// results count as failures so a backend that silently produced nothing does
+// not hide the next one.
+func dumpPageXMLByBackend(
+	backend UITreeBackend,
+	a11y, yadb, uiautomator, u2 func() ([]byte, error),
+) ([]byte, error) {
+	var chain []uiTreeDumper
+	switch backend {
+	case UITreeBackendA11y:
+		chain = []uiTreeDumper{
+			{"a11y", a11y},
+			{"yadb", yadb},
+			{"uiautomator", uiautomator},
+		}
+	case UITreeBackendYadb:
+		chain = []uiTreeDumper{
+			{"yadb", yadb},
+			{"uiautomator", uiautomator},
+		}
+	case UITreeBackendUiautomator:
+		chain = []uiTreeDumper{
+			{"uiautomator", uiautomator},
+		}
+	default:
+		chain = []uiTreeDumper{
+			{"a11y", a11y},
+			{"yadb", yadb},
+			{"uiautomator", uiautomator},
+		}
+	}
+	chain = append(chain, uiTreeDumper{"uiautomator2", u2})
+
+	var lastErr error
+	for _, step := range chain {
+		data, err := step.dump()
+		if err == nil && len(data) > 0 {
+			return data, nil
+		}
+		if err != nil {
+			slog.Warn("UI tree dump failed, trying next backend", "backend", step.name, "error", err)
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("all UI tree dump backends returned empty output")
+	}
+	return nil, lastErr
+}

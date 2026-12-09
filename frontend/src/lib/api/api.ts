@@ -36,12 +36,13 @@ import type {
 } from "./schemas";
 import type { OpenAPIDocument } from "./openapi";
 
-export type DumpBackend = "yadb" | "uiautomator";
+export const DUMP_BACKENDS = ["a11y", "yadb", "uiautomator"] as const;
+export type DumpBackend = (typeof DUMP_BACKENDS)[number];
 
 /**
  * Fetch UI tree (main screen) for a device by id.
  * `backend` selects the Android dump method; omit it to use the server default
- * (multi-window uiautomator dump on Android 12+).
+ * (persistent accessibility dump, then yadb, then uiautomator).
  * Returns a `UINode` or `null` according to the API spec.
  */
 export async function getUiTree(deviceId: string, backend?: DumpBackend): Promise<UINode | null> {

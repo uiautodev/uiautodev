@@ -477,11 +477,11 @@ Returns the UI hierarchy of the device.
 
 Parameters:
 - `device_id` (path): string
-- `backend` (query): string (one of yadb, uiautomator) — Android UI tree backend.
+- `backend` (query): string (one of a11y, yadb, uiautomator) — Android UI tree backend.
 
-- Request: query `backend`: `yadb` or `uiautomator` (Android only)
+- Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
+- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.
 
 #### `GET /api/v1/devices/:device_id/uitree`
 
@@ -489,11 +489,11 @@ Returns the UI hierarchy of the device.
 
 Parameters:
 - `device_id` (path): string
-- `backend` (query): string (one of yadb, uiautomator) — Android UI tree backend.
+- `backend` (query): string (one of a11y, yadb, uiautomator) — Android UI tree backend.
 
-- Request: query `backend`: `yadb` or `uiautomator` (Android only)
+- Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
 - Response: APIResponse<device.Node>
-- Notes: yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.
+- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.
 
 #### `GET /api/v1/devices/:device_id/window/size`
 

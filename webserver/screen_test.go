@@ -26,6 +26,7 @@ func TestDeviceUITreeHandlerBackend(t *testing.T) {
 	// No backend and known backends are accepted; demo falls back to its
 	// bundled hierarchy.
 	assert.Equal(t, http.StatusOK, get(""))
+	assert.Equal(t, http.StatusOK, get("?backend=a11y"))
 	assert.Equal(t, http.StatusOK, get("?backend=yadb"))
 	assert.Equal(t, http.StatusOK, get("?backend=uiautomator"))
 

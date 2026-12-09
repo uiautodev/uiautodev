@@ -4653,7 +4653,7 @@
     "/api/v1/devices/{device_id}/ui/tree": {
       "get": {
         "deprecated": true,
-        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
+        "description": "a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.",
         "operationId": "getApiV1DevicesDeviceIdUiTree",
         "parameters": [
           {
@@ -4671,6 +4671,7 @@
             "required": false,
             "schema": {
               "enum": [
+                "a11y",
                 "yadb",
                 "uiautomator"
               ],
@@ -4758,7 +4759,7 @@
     },
     "/api/v1/devices/{device_id}/uitree": {
       "get": {
-        "description": "yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server prefers the multi-window dump.",
+        "description": "a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then yadb, then uiautomator.",
         "operationId": "getApiV1DevicesDeviceIdUitree",
         "parameters": [
           {
@@ -4776,6 +4777,7 @@
             "required": false,
             "schema": {
               "enum": [
+                "a11y",
                 "yadb",
                 "uiautomator"
               ],

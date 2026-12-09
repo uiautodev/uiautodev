@@ -1,5 +1,6 @@
 <script lang="ts">
   import { deviceStore, dumpBackendStore } from "$lib/stores/device.svelte";
+  import { DUMP_BACKENDS, type DumpBackend } from "$lib/api/api";
   import ElementTree from "./ElementTree.svelte";
   import Properties from "./Properties.svelte";
   import XPathLocator from "./XPathLocator.svelte";
@@ -51,10 +52,12 @@
   let showBackendSelect = $derived(
     deviceStore.deviceInfo?.platform === "android" || deviceStore.deviceInfo?.platform === "demo",
   );
-  const dumpBackendOptions = [
-    { value: "yadb", label: "device.inspect.dumpBackendYadb", short: "yadb" },
-    { value: "uiautomator", label: "device.inspect.dumpBackendUiautomator", short: "adb" },
-  ] as const;
+  const dumpBackendLabels: Record<DumpBackend, { label: string; short: string }> = {
+    a11y: { label: "device.inspect.dumpBackendA11y", short: "a11y" },
+    yadb: { label: "device.inspect.dumpBackendYadb", short: "yadb" },
+    uiautomator: { label: "device.inspect.dumpBackendUiautomator", short: "adb" },
+  };
+  const dumpBackendOptions = DUMP_BACKENDS.map((value) => ({ value, ...dumpBackendLabels[value] }));
   let currentBackendOption = $derived(
     dumpBackendOptions.find((o) => o.value === dumpBackendStore.current) ?? dumpBackendOptions[0],
   );

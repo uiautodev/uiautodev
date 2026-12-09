@@ -70,12 +70,14 @@ func deviceScreensHandler(c echo.Context) error {
 
 // Returns the UI hierarchy of the device.
 //
-// Request: query `backend`: `yadb` or `uiautomator` (Android only)
-// Params: query backend: string enum(yadb,uiautomator) "Android UI tree backend."
+// Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
+// Params: query backend: string enum(a11y,yadb,uiautomator) "Android UI tree backend."
 // Response: APIResponse<device.Node>
 //
+// a11y uses a persistent accessibility helper that dumps every window quickly;
 // yadb only dumps the focused window, while uiautomator dumps every window on
-// Android 12+. When omitted, the server prefers the multi-window dump.
+// Android 12+. When omitted, the server tries a11y, then yadb, then
+// uiautomator.
 func deviceUITreeHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	dev, err := device.NewDevice(deviceId)
@@ -85,7 +87,7 @@ func deviceUITreeHandler(c echo.Context) error {
 
 	backend := device.UITreeBackend(c.QueryParam("backend"))
 	switch backend {
-	case "", device.UITreeBackendYadb, device.UITreeBackendUiautomator:
+	case "", device.UITreeBackendA11y, device.UITreeBackendYadb, device.UITreeBackendUiautomator:
 	default:
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid backend: " + string(backend)}, "  ")
 	}

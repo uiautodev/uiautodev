@@ -509,6 +509,7 @@
       "turnScreenOn": "Turn screen on",
       "exitInspect": "Exit inspect",
       "copied": "Copied",
+      "copyFailed": "Copy failed",
       "encoder": "Video encoder"
     },
     "status": {

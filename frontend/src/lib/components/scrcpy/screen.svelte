@@ -39,6 +39,7 @@
   } from "lucide-svelte";
   import ButtonCopyScreenshot from "./button-copy-screenshot.svelte";
   import ButtonRecord from "./button-record.svelte";
+  import { copyScreenshotToClipboard } from "./copy-screenshot.js";
   import ButtonTooltip from "./button-tooltip.svelte";
   import CropDialog from "./crop-dialog.svelte";
   import EncoderDialog from "./encoder-dialog.svelte";
@@ -47,7 +48,7 @@
   import type { VideoEncoderSelection } from "./types.js";
   import DumpMode from "./modes/dump-mode.svelte";
   import { getScreenMode, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
-  import { registerScreenControl, resetScreenRecording, screenRecording } from "$lib/stores/screen-control.svelte";
+  import { registerScreenControl, resetScreenRecording, screenRecording, toggleScreenRecording } from "$lib/stores/screen-control.svelte";
   import { relativePoint, videoPoint } from "./coords";
 
   interface ScreenProps {
@@ -129,6 +130,10 @@
   let ctrlPressed = $state(false);
   let tapFlash = $state(false);
   let tapFlashTimer: ReturnType<typeof setTimeout> | undefined;
+  let menuOpen = $state(false);
+  // A left click that dismisses the open menu must not become a device tap,
+  // including its pointerup; the flag swallows the rest of that gesture.
+  let dismissPointer = false;
 
   // Ring cursor state, in viewport coordinates. The ring replaces the hidden
   // system cursor so it can be drawn inside the phone screen and clamped to its
@@ -418,30 +423,12 @@
   }
 
   async function copyScreenshot() {
-    try {
-      const blob = await snapshot();
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    } catch (e) {
-      console.error("Failed to copy screenshot:", e);
+    const status = await copyScreenshotToClipboard(snapshot);
+    if (status === "success") {
+      setInstallNotice("success", $t("screen.toolbar.copied"), true);
+    } else {
+      setInstallNotice("error", $t("screen.toolbar.copyFailed"), true);
     }
-  }
-
-  // The toolbar button keeps its own copied/error feedback, but the context
-  // menu must toggle the same shared recording flag so the header button and
-  // the menu stay in sync.
-  async function toggleRecording() {
-    if (screenRecording[deviceId]) {
-      try {
-        await screenHandler.stopRecord?.();
-      } finally {
-        // stopRecord throws when the device went offline mid-recording; the
-        // flag must still clear or recording could never be started again.
-        screenRecording[deviceId] = false;
-      }
-      return;
-    }
-    await screenHandler.startRecord?.();
-    screenRecording[deviceId] = true;
   }
 
   async function dumpHierarchy() {
@@ -618,6 +605,26 @@
     // would also suppress the compatibility contextmenu event the menu needs,
     // so let it bubble untouched instead of injecting it into the device.
     if (e.button === 2) {
+      return;
+    }
+
+    if (e.type === "pointerdown") {
+      // A lost pointerup can leave the flag set; every new gesture starts clean.
+      dismissPointer = false;
+      if (menuOpen && e.button === 0) {
+        // Close the menu on a plain click on the screen, but keep that click
+        // out of the device: bits-ui closes the layer from the same pointerdown
+        // as long as we do not stop its propagation.
+        dismissPointer = true;
+        menuOpen = false;
+        return;
+      }
+    } else if (dismissPointer) {
+      // Swallow the rest of the dismissing gesture so no Up/Hover reaches the
+      // device without the matching Down.
+      if (e.type === "pointerup" || e.type === "pointercancel" || e.type === "pointerleave") {
+        dismissPointer = false;
+      }
       return;
     }
 
@@ -890,6 +897,7 @@
     clearCtrl();
     cursorVisible = false;
     cursorDragging = false;
+    dismissPointer = false;
   }
 
   function handleKeyevent(e: KeyboardEvent) {
@@ -974,7 +982,7 @@
        width instead of shrinking to the height-constrained video, which leaves a
        wide empty strip around a portrait screen. Pinning the wrapper to the
        video aspect ratio makes it hug the canvas. -->
-  <ContextMenu.Root>
+  <ContextMenu.Root bind:open={menuOpen}>
     <ContextMenu.Trigger>
       {#snippet child({ props })}
         <div
@@ -1065,7 +1073,7 @@
       {controlsEnabled}
       {supportedKeys}
       recording={!!screenRecording[deviceId]}
-      canCopyScreenshot={!!screenHandler.snapshot}
+      canCopyScreenshot={!!screenHandler.snapshot || !!canvasEl}
       canRecord={!!screenHandler.startRecord && !!screenHandler.stopRecord}
       canFreeze={!!screenHandler.snapshot}
       frozen={!!deviceStore.dumpImage}
@@ -1074,7 +1082,7 @@
       canRotate={!!screenHandler.rotateDevice}
       onKey={inputKeyEvent}
       onCopyScreenshot={copyScreenshot}
-      onToggleRecording={toggleRecording}
+      onToggleRecording={() => toggleScreenRecording(deviceId, screenHandler)}
       onToggleFreeze={toggleFreeze}
       onToggleDump={toggleDumpMode}
       onRotate={() => screenHandler.rotateDevice?.()} />

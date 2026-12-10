@@ -133,15 +133,29 @@ test("screen leaves no toolbar gutter", async () => {
 // and the pointer handler must not cancel the menu's own pointerdown.
 test("screen opens the quick-action menu on right click", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
-  expect(source).toContain("<ContextMenu.Root>");
+  expect(source).toContain("<ContextMenu.Root bind:open={menuOpen}>");
   expect(source).toContain("<ContextMenu.Trigger>");
   expect(source).toContain("<ScreenContextMenu");
   // The right-button pointerdown must reach the menu trigger untouched.
   const handlePointer = source.slice(source.indexOf("function handlePointer"), source.indexOf("function handleWheel"));
-  expect(handlePointer).toContain("if (e.button === 2) {\n      return;\n    }");
+  expect(handlePointer).toMatch(/if \(e\.button === 2\) \{\s*return;/);
+  // A left click on the screen dismisses the open menu without becoming a tap;
+  // the rest of that gesture is swallowed so no stray Up/Hover reaches the device.
+  expect(handlePointer).toMatch(/if \(menuOpen && e\.button === 0\)/);
+  expect(handlePointer).toContain("dismissPointer = true");
+  expect(handlePointer).toContain("if (dismissPointer)");
   // The old right-click = Back shortcut must be gone with the menu in place.
   expect(source).not.toContain("function onRightClick");
   expect(handlePointer).not.toContain("onRightClick()");
+  // Copy and recording are shared helpers, not duplicated menu-only logic.
+  expect(source).toContain("copyScreenshotToClipboard");
+  expect(source).toContain("toggleScreenRecording");
+  expect(source).toContain('$t("screen.toolbar.copyFailed")');
+  expect(source).toContain("canCopyScreenshot={!!screenHandler.snapshot || !!canvasEl}");
+  const recordButton = await Bun.file(new URL("./button-record.svelte", import.meta.url)).text();
+  expect(recordButton).toContain("toggleScreenRecording");
+  const copyButton = await Bun.file(new URL("./button-copy-screenshot.svelte", import.meta.url)).text();
+  expect(copyButton).toContain("copyScreenshotToClipboard");
 
   const menu = await Bun.file(new URL("./screen-context-menu.svelte", import.meta.url)).text();
   for (const key of ["screen.toolbar.back", "screen.toolbar.home", "screen.toolbar.recents", "screen.toolbar.power"]) {

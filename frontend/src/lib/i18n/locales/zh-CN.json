@@ -509,6 +509,7 @@
       "turnScreenOn": "打开屏幕",
       "exitInspect": "退出检查",
       "copied": "已复制",
+      "copyFailed": "复制失败",
       "encoder": "视频编码器"
     },
     "status": {

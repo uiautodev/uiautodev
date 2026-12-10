@@ -3,6 +3,8 @@
   import { Check, Images, X } from "lucide-svelte";
   import { Spinner } from "$lib/components/ui/spinner";
   import { t } from "svelte-i18n";
+  import type { CopyStatus } from "$lib/utils/clipboard";
+  import { copyScreenshotToClipboard } from "./copy-screenshot.js";
 
   type Props = {
     snapshot: () => Promise<Blob>;
@@ -12,25 +14,13 @@
   let { snapshot, inline = false, ...restProps }: Props = $props();
 
   let copying = $state(false);
-  let copied = $state(false);
-  let error = $state(false);
+  let status = $state<CopyStatus | "">("");
 
   async function copyScreenshot() {
     copying = true;
-    try {
-      const blob = await snapshot();
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      copied = true;
-    } catch (e) {
-      error = true;
-      console.error("Failed to copy screenshot:", e);
-    } finally {
-      copying = false;
-    }
-    setTimeout(() => {
-      copied = false;
-      error = false;
-    }, 2000);
+    status = await copyScreenshotToClipboard(snapshot);
+    copying = false;
+    setTimeout(() => (status = ""), 2000);
   }
 </script>
 
@@ -44,9 +34,9 @@
   class={inline ? "h-7 px-2 rounded cursor-pointer" : "cursor-pointer"}>
   {#if copying}
     <Spinner />
-  {:else if error}
+  {:else if status === "failure"}
     <X class="text-red-500" />
-  {:else if copied}
+  {:else if status === "success"}
     <Check />
   {:else}
     <Images />

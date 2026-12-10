@@ -18,7 +18,6 @@
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
 
   interface Props {
-    deviceName?: string;
     controlsEnabled?: boolean;
     supportedKeys?: AndroidKeyCode[];
     recording?: boolean;
@@ -38,7 +37,6 @@
   }
 
   let {
-    deviceName = "",
     controlsEnabled = true,
     supportedKeys = [],
     recording = false,
@@ -68,8 +66,6 @@
 </script>
 
 <ContextMenu.Content class="w-52">
-  <ContextMenu.Label class="truncate">{deviceName || $t("screen.contextMenu.title")}</ContextMenu.Label>
-  <ContextMenu.Separator />
   {#each keyItems as { keyCode, label, icon: Icon } (keyCode)}
     <ContextMenu.Item disabled={!controlsEnabled || !supportedKeys.includes(keyCode)} onSelect={() => onKey?.(keyCode)}>
       <Icon />

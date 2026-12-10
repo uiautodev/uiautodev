@@ -167,4 +167,7 @@ test("screen opens the quick-action menu on right click", async () => {
   expect(menu).toContain('$t("screen.toolbar.freeze")');
   expect(menu).toContain('$t("screen.toolbar.dump")');
   expect(menu).toContain("supportedKeys.includes(keyCode)");
+  // The menu starts directly with the actions; there is no heading/label.
+  expect(menu).not.toContain("ContextMenu.Label");
+  expect(menu).not.toContain("screen.contextMenu");
 });

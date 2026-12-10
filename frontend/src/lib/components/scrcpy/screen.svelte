@@ -1069,7 +1069,6 @@
       {/snippet}
     </ContextMenu.Trigger>
     <ScreenContextMenu
-      {deviceName}
       {controlsEnabled}
       {supportedKeys}
       recording={!!screenRecording[deviceId]}

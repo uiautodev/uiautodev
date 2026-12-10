@@ -2,6 +2,7 @@
   import { t } from "svelte-i18n";
   import type { OpenAPIDocument, OpenAPIEndpoint } from "$lib/api/openapi";
   import { otherResponses, primaryResponse, responseContents } from "$lib/api/openapi";
+  import { methodBadgeClass } from "./method";
   import ParametersTable from "./ParametersTable.svelte";
   import SchemaExample from "./SchemaExample.svelte";
   import SchemaTable from "./SchemaTable.svelte";
@@ -20,29 +21,12 @@
   const primary = $derived(primaryResponse(endpoint.responses));
   const primaryMedia = $derived(responseContents(primary[1]));
   const other = $derived(otherResponses(endpoint.responses));
-
-  function methodClass(method: string): string {
-    switch (method.toLowerCase()) {
-      case "get":
-        return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
-      case "post":
-        return "bg-blue-500/10 text-blue-700 dark:text-blue-300";
-      case "put":
-        return "bg-amber-500/10 text-amber-700 dark:text-amber-300";
-      case "patch":
-        return "bg-orange-500/10 text-orange-700 dark:text-orange-300";
-      case "delete":
-        return "bg-red-500/10 text-red-700 dark:text-red-300";
-      default:
-        return "bg-muted text-muted-foreground";
-    }
-  }
 </script>
 
 <article class="rounded-lg border border-border bg-card p-4">
   <div class="flex flex-wrap items-center gap-2">
     <span
-      class="rounded px-1.5 py-0.5 font-mono text-xs font-semibold {methodClass(endpoint.method)}"
+      class="rounded px-1.5 py-0.5 font-mono text-xs font-semibold {methodBadgeClass(endpoint.method)}"
       >{endpoint.method.toUpperCase()}</span
     >
     <code class="break-all font-mono text-sm">{endpoint.path}</code>

@@ -572,7 +572,10 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
 	e.GET("/api/v1/config", configHandler(config))
-	e.GET("/api/v1/openapi.json", apidoc.Handler)
+	e.GET("/openapi.json", apidoc.Handler)
+	e.GET("/api/v1/openapi.json", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/openapi.json")
+	})
 	e.GET("/api/v1/me", meHandler)
 	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))

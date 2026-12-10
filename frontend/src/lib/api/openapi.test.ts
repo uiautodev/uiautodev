@@ -3,7 +3,9 @@
 import { expect, test } from "bun:test";
 import {
   buildExample,
+  buildTree,
   decodeRef,
+  findTreeNode,
   primaryResponse,
   resolveSchema,
   responseContents,
@@ -99,6 +101,53 @@ test("primaryResponse prefers the lowest 2xx status", () => {
   });
   expect(code).toBe("200");
 });
+
+test("buildTree adds endpoint leaves under their directory", () => {
+  const tree = buildTree([
+    { method: "get", path: "/api/v1/access/config" },
+    { method: "put", path: "/api/v1/access/config" },
+    { method: "get", path: "/api/v1/access/users" },
+  ]);
+  const access = findTreeNode(tree, "/api/v1/access");
+  expect(access?.leaves.map((leaf) => `${leaf.method} ${leaf.name}`)).toEqual([
+    "get config",
+    "put config",
+    "get users",
+  ]);
+  expect(access?.endpoints).toHaveLength(3);
+  expect(findTreeNode(tree, "/api/v1")?.endpoints).toHaveLength(3);
+});
+
+test("buildTree keeps a directory that is also an endpoint and adds one leaf", () => {
+  const tree = buildTree([
+    { method: "get", path: "/api/v1/devices" },
+    { method: "get", path: "/api/v1/devices/:device_id" },
+  ]);
+  const v1 = findTreeNode(tree, "/api/v1");
+  expect(v1?.children.map((child) => child.path)).toEqual(["/api/v1/devices"]);
+  expect(v1?.leaves.map((leaf) => `${leaf.method} ${leaf.path}`)).toEqual([
+    "get /api/v1/devices",
+  ]);
+
+  const devices = findTreeNode(tree, "/api/v1/devices");
+  expect(devices?.endpoints).toHaveLength(2);
+  expect(devices?.leaves.map((leaf) => leaf.name)).toEqual([":device_id"]);
+
+  const leafTotal = countLeaves(tree);
+  expect(leafTotal).toBe(2);
+});
+
+test("buildTree keeps root-level endpoint leaves", () => {
+  const tree = buildTree([{ method: "get", path: "/openapi.json" }]);
+  expect(tree.leaves.map((leaf) => `${leaf.method} ${leaf.name}`)).toEqual(["get openapi.json"]);
+  expect(tree.children).toHaveLength(0);
+});
+
+function countLeaves(node: ReturnType<typeof buildTree>): number {
+  return (
+    node.leaves.length + node.children.reduce((total, child) => total + countLeaves(child), 0)
+  );
+}
 
 test("responseContents returns every media type of a response", () => {
   const contents = responseContents({

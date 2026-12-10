@@ -6,8 +6,9 @@ This reference is generated from the Echo route registrations in
 `webserver`, `webserver/cluster` and `webserver/device` plus the handler doc
 comments. The machine-readable OpenAPI 3.1 document is
 `webserver/apidoc/openapi.gen.json` and is served at
-`GET /api/v1/openapi.json`. Only `/api/` and `/stream/` endpoints are listed;
-the proxy, MCP and plugin asset routes are internal transports.
+`GET /openapi.json`. Only the `/api/`, `/stream/` and `/openapi.json`
+endpoints are listed; the proxy, MCP and plugin asset routes are internal
+transports.
 
 Most JSON endpoints wrap their payload in `{code, message, data}`; `code` is
 `0` on success and the HTTP status otherwise. `POST /api/v1/jev/decisions`
@@ -74,7 +75,6 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/openai/config` | Returns the OpenAI provider settings with the API key masked. |
 | PUT | `/api/v1/openai/config` | Saves the OpenAI provider settings. |
 | POST | `/api/v1/openai/models` | Lists the models exposed by the OpenAI-compatible provider. |
-| GET | `/api/v1/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
 | GET | `/api/v1/plugins` | Lists installed plugins. |
 | POST | `/api/v1/plugins` | Installs a plugin from an uploaded zip archive. |
 | DELETE | `/api/v1/plugins/:id` | Removes an installed plugin. |
@@ -96,6 +96,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/update` | Starts downloading and installing the latest update. |
 | GET | `/api/v1/update/status` | Returns the progress of an update in flight. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
+| GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
 | GET | `/stream/devices` | Streams device list changes over a WebSocket. |
 | GET | `/stream/devices/:device_id/screen/frames` | Streams encoded screen frames over a WebSocket. |
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
@@ -636,15 +637,6 @@ Lists the models exposed by the OpenAI-compatible provider.
 - Response: APIResponse{data: []string}
 - Notes: Empty base_url/api_key fall back to the persisted config; a masked api_key sent by the UI resolves to the stored key.
 
-### `docs`
-
-#### `GET /api/v1/openapi.json`
-
-Serves the generated OpenAPI 3.1 document as application/json.
-
-- Request: none
-- Response: OpenAPI 3.1 JSON document
-
 ### `plugins`
 
 #### `GET /api/v1/plugins`
@@ -828,6 +820,15 @@ Checks cached upstream version information.
 
 - Request: none
 - Response: APIResponse{data: VersionCheckResult}
+
+### `docs`
+
+#### `GET /openapi.json`
+
+Serves the generated OpenAPI 3.1 document as application/json.
+
+- Request: none
+- Response: OpenAPI 3.1 JSON document
 
 ### `stream`
 

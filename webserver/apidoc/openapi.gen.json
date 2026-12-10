@@ -6204,28 +6204,6 @@
         ]
       }
     },
-    "/api/v1/openapi.json": {
-      "get": {
-        "operationId": "getApiV1OpenapiJson",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "description": "OpenAPI 3.1 JSON document",
-                "schema": {
-                  "description": "OpenAPI 3.1 JSON document"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Serves the generated OpenAPI 3.1 document as application/json.",
-        "tags": [
-          "docs"
-        ]
-      }
-    },
     "/api/v1/plugins": {
       "get": {
         "operationId": "getApiV1Plugins",
@@ -8072,6 +8050,28 @@
         "summary": "Checks cached upstream version information.",
         "tags": [
           "version"
+        ]
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenapiJson",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "description": "OpenAPI 3.1 JSON document",
+                "schema": {
+                  "description": "OpenAPI 3.1 JSON document"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Serves the generated OpenAPI 3.1 document as application/json.",
+        "tags": [
+          "docs"
         ]
       }
     },

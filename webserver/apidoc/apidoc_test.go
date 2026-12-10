@@ -14,6 +14,8 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/apidoc"
 )
 
+const legacyOpenAPIPath = "/api/v1/openapi.json"
+
 type openAPIDocument struct {
 	OpenAPI    string                    `json:"openapi"`
 	Paths      map[string]map[string]any `json:"paths"`
@@ -60,7 +62,12 @@ func TestGeneratedSpecCoversEchoRoutes(t *testing.T) {
 
 	live := map[string]bool{}
 	for _, route := range e.Routes() {
-		if !strings.HasPrefix(route.Path, "/api/") && !strings.HasPrefix(route.Path, "/stream/") {
+		if !strings.HasPrefix(route.Path, "/api/") &&
+			!strings.HasPrefix(route.Path, "/stream/") &&
+			route.Path != "/openapi.json" {
+			continue
+		}
+		if route.Method+" "+route.Path == "GET "+legacyOpenAPIPath {
 			continue
 		}
 		key := route.Method + " " + route.Path
@@ -80,7 +87,7 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	e := webserver.CreateEchoServerWithConfig(webserver.ServerConfig{})
 	defer webserver.CloseCluster()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil)
+	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -90,6 +97,15 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("unexpected content type %q", contentType)
 	}
+	legacyReq := httptest.NewRequest(http.MethodGet, legacyOpenAPIPath, nil)
+	legacyRec := httptest.NewRecorder()
+	e.ServeHTTP(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusMovedPermanently {
+		t.Fatalf("legacy path returned %d, want %d", legacyRec.Code, http.StatusMovedPermanently)
+	}
+	if location := legacyRec.Header().Get("Location"); location != "/openapi.json" {
+		t.Fatalf("legacy path redirects to %q, want /openapi.json", location)
+	}
 	var document openAPIDocument
 	if err := json.Unmarshal(rec.Body.Bytes(), &document); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -97,7 +113,10 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 	if document.OpenAPI != "3.1.0" {
 		t.Fatalf("unexpected OpenAPI version %q", document.OpenAPI)
 	}
-	operation, ok := document.Paths["/api/v1/openapi.json"]["get"]
+	if _, ok := document.Paths[legacyOpenAPIPath]; ok {
+		t.Fatalf("legacy alias %s must stay out of the generated document", legacyOpenAPIPath)
+	}
+	operation, ok := document.Paths["/openapi.json"]["get"]
 	if !ok {
 		t.Fatal("OpenAPI document does not list itself")
 	}

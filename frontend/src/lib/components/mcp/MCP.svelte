@@ -278,34 +278,32 @@
     </Collapsible.Trigger>
 
     <Collapsible.Content>
-      <div class="mt-2 rounded-lg border border-border bg-background p-4">
-        {#if toolsError}
-          <p class="text-sm text-destructive">{$t("mcp.toolsLoadFailed")}</p>
-        {:else if !toolsLoaded}
-          <p class="text-sm text-muted-foreground">{$t("mcp.toolsLoading")}</p>
-        {:else if tools.length === 0}
-          <p class="text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
-        {:else}
-          <div class="overflow-x-auto rounded-md border border-border">
-            <table class="w-full text-sm">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th class="w-40 px-3 py-2 text-start font-medium">{$t("mcp.toolName")}</th>
-                  <th class="px-3 py-2 text-start font-medium">{$t("mcp.toolDescription")}</th>
+      {#if toolsError}
+        <p class="mt-2 px-2 text-sm text-destructive">{$t("mcp.toolsLoadFailed")}</p>
+      {:else if !toolsLoaded}
+        <p class="mt-2 px-2 text-sm text-muted-foreground">{$t("mcp.toolsLoading")}</p>
+      {:else if tools.length === 0}
+        <p class="mt-2 px-2 text-sm text-muted-foreground">{$t("mcp.noTools")}</p>
+      {:else}
+        <div class="mt-2 overflow-x-auto rounded-md border border-border">
+          <table class="w-full text-sm">
+            <thead class="bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th class="w-40 px-3 py-2 text-start font-medium">{$t("mcp.toolName")}</th>
+                <th class="px-3 py-2 text-start font-medium">{$t("mcp.toolDescription")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each tools as tool}
+                <tr class="border-t border-border align-top">
+                  <td class="break-words px-3 py-2 font-mono text-xs font-medium text-foreground">{tool.name}</td>
+                  <td class="break-words px-3 py-2 text-xs text-muted-foreground">{tool.description}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {#each tools as tool}
-                  <tr class="border-t border-border align-top">
-                    <td class="break-words px-3 py-2 font-mono text-xs font-medium text-foreground">{tool.name}</td>
-                    <td class="break-words px-3 py-2 text-xs text-muted-foreground">{tool.description}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/if}
-      </div>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
     </Collapsible.Content>
   </Collapsible.Root>
 </div>

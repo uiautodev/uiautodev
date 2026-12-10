@@ -9,6 +9,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 func TestDeviceUITreeHandlerBackend(t *testing.T) {
@@ -32,6 +34,42 @@ func TestDeviceUITreeHandlerBackend(t *testing.T) {
 
 	// Unknown backend is rejected.
 	assert.Equal(t, http.StatusBadRequest, get("?backend=bogus"))
+}
+
+func TestDeviceUITreeHandlerFormat(t *testing.T) {
+	e := echo.New()
+	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
+
+	get := func(query string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-demo/uitree"+query, nil))
+		return rec
+	}
+
+	// The default (and explicit json) response keeps the JSON envelope.
+	for _, query := range []string{"", "?format=json"} {
+		rec := get(query)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Header().Get(echo.HeaderContentType), echo.MIMEApplicationJSON)
+
+		var resp struct {
+			Code int         `json:"code"`
+			Data device.Node `json:"data"`
+		}
+		assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.Equal(t, 0, resp.Code)
+		assert.NotEmpty(t, resp.Data.ID)
+	}
+
+	// xml returns the raw dump without the API envelope.
+	rec := get("?format=xml")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/xml; charset=utf-8", rec.Header().Get(echo.HeaderContentType))
+	assert.Contains(t, rec.Body.String(), "<hierarchy")
+	assert.NotContains(t, rec.Body.String(), `"code"`)
+
+	// Unknown formats are rejected.
+	assert.Equal(t, http.StatusBadRequest, get("?format=bogus").Code)
 }
 
 func TestUIXMLHandler(t *testing.T) {

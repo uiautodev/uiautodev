@@ -249,8 +249,8 @@ export function otherResponses(
   return Object.entries(responses ?? {}).filter(([code]) => code !== primary);
 }
 
-export function responseContent(
+export function responseContents(
   response: OpenAPIResponse | undefined,
-): [string, OpenAPIMediaType] | undefined {
-  return Object.entries(response?.content ?? {})[0];
+): [string, OpenAPIMediaType][] {
+  return Object.entries(response?.content ?? {});
 }

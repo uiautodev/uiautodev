@@ -485,6 +485,9 @@
     }
   },
   "screen": {
+    "contextMenu": {
+      "title": "Device actions"
+    },
     "toolbar": {
       "back": "Back",
       "home": "Home",

@@ -485,6 +485,9 @@
     }
   },
   "screen": {
+    "contextMenu": {
+      "title": "设备操作"
+    },
     "toolbar": {
       "back": "返回",
       "home": "主页",

@@ -19,7 +19,10 @@ test("available tools are collapsed by default behind a trigger", async () => {
 test("tools render in a scrollable table with a name and description column", async () => {
   const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
 
-  expect(source).toContain('class="overflow-x-auto rounded-md border border-border"');
+  expect(source).toContain('class="mt-2 overflow-x-auto rounded-md border border-border"');
+  // The owner asked to drop the outer bordered card so the table spans the
+  // section width instead of sitting inside a second, redundant border.
+  expect(source).not.toContain("rounded-lg border border-border bg-background p-4");
   expect(source).toContain('<table class="w-full text-sm">');
   expect(source).toContain('{$t("mcp.toolName")}');
   expect(source).toContain('{$t("mcp.toolDescription")}');

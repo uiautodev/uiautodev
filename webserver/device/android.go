@@ -281,62 +281,28 @@ func (d *AndroidDevice) GetUITree() (*Node, error) {
 
 // GetUITreeWithBackend dumps the UI hierarchy using the requested backend.
 //
-// With no backend the multi-window `uiautomator dump --windows` dump is tried
-// first so windows behind the focused one (status bars, docks, split-screen
-// apps) are included, then yadb's fast single-window layout dump, then a plain
-// uiautomator dump. The explicit yadb backend keeps the fast path only. Every
-// path falls back to uiautomator2 as a last resort.
+// With no backend the persistent accessibility helper is tried first because
+// it returns every window without paying JVM startup; then yadb's fast
+// single-window layout dump, then a plain uiautomator dump. The explicit yadb
+// backend keeps the fast path only. Every path falls back to uiautomator2 as a
+// last resort.
 func (d *AndroidDevice) GetUITreeWithBackend(backend UITreeBackend) (*Node, error) {
-	var xmlContent []byte
-	var err error
-
-	switch backend {
-	case UITreeBackendUiautomator:
-		// `uiautomator dump --windows` on Android 12+, plain dump below it.
-		xmlContent, err = d.getPageXMLByCmd()
-		if err != nil {
-			slog.Warn("uiautomator dump failed, falling back to uiautomator2", "error", err)
-		}
-	case UITreeBackendYadb:
-		// Explicit yadb: the fast single-window layout dump.
-		xmlContent, err = d.getPageXMLByYadb()
-		if err != nil {
-			slog.Warn("yadb layout dump failed, falling back to uiautomator dump", "error", err)
-		}
-		if len(xmlContent) == 0 {
-			xmlContent, err = d.getPageXMLByCmd()
-			if err != nil {
-				slog.Warn("uiautomator dump failed, falling back to uiautomator2", "error", err)
-			}
-		}
-	default:
-		// No preference: start with the multi-window dump so the default
-		// /uitree sees every window on the main display.
-		xmlContent, err = d.getPageXMLByWindows()
-		if err != nil {
-			slog.Warn("uiautomator --windows dump failed, falling back to yadb", "error", err)
-		}
-		if len(xmlContent) == 0 {
-			xmlContent, err = d.getPageXMLByYadb()
-			if err != nil {
-				slog.Warn("yadb layout dump failed, falling back to uiautomator dump", "error", err)
-			}
-		}
-		if len(xmlContent) == 0 {
-			xmlContent, err = d.getPageXMLByPlainCmd()
-			if err != nil {
-				slog.Warn("uiautomator dump failed, falling back to uiautomator2", "error", err)
-			}
-		}
-	}
-	// Finally fallback to uiautomator2
-	if len(xmlContent) == 0 {
-		xmlContent, err = d.getPageXMLByU2()
-		if err != nil {
-			return nil, err
-		}
+	xmlContent, err := d.dumpPageXMLByBackend(backend)
+	if err != nil {
+		return nil, err
 	}
 	return d.buildUITree(xmlContent)
+}
+
+// dumpPageXMLByBackend binds the Android backend chain to this device.
+func (d *AndroidDevice) dumpPageXMLByBackend(backend UITreeBackend) ([]byte, error) {
+	return dumpPageXMLByBackend(
+		backend,
+		d.getPageXMLByA11y,
+		d.getPageXMLByYadb,
+		d.getPageXMLByCmd,
+		d.getPageXMLByU2,
+	)
 }
 
 // buildUITree parses raw uiautomator XML and fills in the screen size when the

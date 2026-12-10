@@ -1,6 +1,7 @@
 package apidocgen
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -54,6 +55,47 @@ func envelope(data *schemaExpr) *schemaExpr {
 		fields = append(fields, schemaField{name: "data", typ: data, required: true})
 	}
 	return &schemaExpr{kind: exprObject, fields: fields}
+}
+
+// parseResponseAlt parses a ResponseAlt: comment line:
+//
+//	application/xml string
+func parseResponseAlt(raw string) (ResponseAlternate, error) {
+	media, schema, ok := strings.Cut(strings.TrimSpace(raw), " ")
+	media = strings.TrimSpace(media)
+	schema = strings.TrimSpace(schema)
+	if !ok || !strings.Contains(media, "/") || schema == "" {
+		return ResponseAlternate{}, fmt.Errorf("invalid `ResponseAlt:` comment %q, want `<media type> <schema>`", raw)
+	}
+	return ResponseAlternate{ContentType: media, Schema: parseValue(schema), SchemaRaw: schema}, nil
+}
+
+// parseResponseAlts parses every ResponseAlt: line and rejects a media type
+// that collides with the primary response or another alternate, which would
+// otherwise silently overwrite the primary schema in the OpenAPI output.
+func parseResponseAlts(raws []string, primaryContentType string) ([]ResponseAlternate, error) {
+	seen := map[string]bool{primaryContentType: true}
+	var alternates []ResponseAlternate
+	for _, raw := range raws {
+		alternate, err := parseResponseAlt(raw)
+		if err != nil {
+			return nil, err
+		}
+		if seen[alternate.ContentType] {
+			return nil, fmt.Errorf("duplicate response media type %q", alternate.ContentType)
+		}
+		seen[alternate.ContentType] = true
+		alternates = append(alternates, alternate)
+	}
+	return alternates, nil
+}
+
+// responseContentType is the media type of the primary response.
+func responseContentType(kind string) string {
+	if kind == "stream" {
+		return "application/octet-stream"
+	}
+	return "application/json"
 }
 
 // parseRequest parses the Request: comment. A JSON body is returned as an

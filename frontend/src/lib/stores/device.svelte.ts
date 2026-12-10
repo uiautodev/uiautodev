@@ -4,8 +4,9 @@ import { getDeviceInfo, getUiTree, queryXPath, getScreenshot, type DumpBackend }
 import { useLocalStorage } from "$lib/utils/localstorage.svelte";
 
 // Android UI hierarchy dump method, persisted across sessions. Defaults to the
-// uiautomator dump so all windows on the main display are visible.
-export const dumpBackendStore = useLocalStorage<DumpBackend>("device-dump-backend", "uiautomator");
+// accessibility dump, which returns every window quickly and falls back to the
+// other backends when the helper cannot start.
+export const dumpBackendStore = useLocalStorage<DumpBackend>("device-dump-backend", "a11y");
 
 export const deviceStore = $state({
   node: null as UINode | null,

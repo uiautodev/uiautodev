@@ -149,18 +149,20 @@ func buildResponses(route Route, registry *typeRegistry) map[string]any {
 	if status == 0 {
 		status = 200
 	}
-	contentType := "application/json"
-	switch route.ResponseKind {
-	case "stream":
-		contentType = "application/octet-stream"
-	}
+	contentType := responseContentType(route.ResponseKind)
 	media := map[string]any{"schema": registry.schemaFor(route.Response, route.Pkg)}
 	if route.ResponseKind == "raw" && route.Response != nil && route.Response.description != "" {
 		media["description"] = route.Response.description
 	}
+	content := map[string]any{contentType: media}
+	for _, alternate := range route.Alternates {
+		content[alternate.ContentType] = map[string]any{
+			"schema": registry.schemaFor(alternate.Schema, route.Pkg),
+		}
+	}
 	responses[fmt.Sprintf("%d", status)] = map[string]any{
 		"description": statusDescription(status),
-		"content":     map[string]any{contentType: media},
+		"content":     content,
 	}
 	for _, code := range route.ErrorStatus {
 		if code == status || responses[fmt.Sprintf("%d", code)] != nil {
@@ -367,6 +369,9 @@ func renderMarkdown(routes []Route, registry *typeRegistry) []byte {
 			b.WriteString("- Request: " + route.RequestRaw + "\n")
 		}
 		b.WriteString("- Response: " + route.ResponseRaw + "\n")
+		for _, alternate := range route.Alternates {
+			b.WriteString("- Response (" + alternate.ContentType + "): " + alternate.SchemaRaw + "\n")
+		}
 		if route.Notes != "" {
 			b.WriteString("- Notes: " + route.Notes + "\n")
 		}

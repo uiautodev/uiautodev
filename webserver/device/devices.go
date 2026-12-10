@@ -176,6 +176,10 @@ const clipboardTimeoutMs = 30000
 type UITreeBackend string
 
 const (
+	// UITreeBackendA11y uses the persistent accessibility helper, which dumps
+	// every window on the main display quickly. It falls back to yadb and
+	// uiautomator when the helper cannot start or stops answering.
+	UITreeBackendA11y UITreeBackend = "a11y"
 	// UITreeBackendYadb uses yadb's fast layout dump (focused window only).
 	UITreeBackendYadb UITreeBackend = "yadb"
 	// UITreeBackendUiautomator uses `uiautomator dump` over adb, with

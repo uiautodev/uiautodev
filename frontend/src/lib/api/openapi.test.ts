@@ -8,6 +8,7 @@ import {
   findTreeNode,
   primaryResponse,
   resolveSchema,
+  responseContents,
   schemaTypeLabel,
 } from "./openapi";
 
@@ -147,3 +148,20 @@ function countLeaves(node: ReturnType<typeof buildTree>): number {
     node.leaves.length + node.children.reduce((total, child) => total + countLeaves(child), 0)
   );
 }
+
+test("responseContents returns every media type of a response", () => {
+  const contents = responseContents({
+    description: "ok",
+    content: {
+      "application/geo+json": { schema: { type: "object" } },
+      "application/json": { schema: { type: "object" } },
+      "application/xml": { schema: { type: "string" } },
+    },
+  });
+  expect(contents.map(([contentType]) => contentType)).toEqual([
+    "application/geo+json",
+    "application/json",
+    "application/xml",
+  ]);
+  expect(contents[2][1].schema).toEqual({ type: "string" });
+});

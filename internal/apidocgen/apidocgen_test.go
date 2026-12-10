@@ -134,7 +134,7 @@ func TestParseValueGoSlices(t *testing.T) {
 // multi-line Request: is appended to the request instead of silently
 // disappearing, while a blank line after Response: starts the notes.
 func TestParseDocKeepsContinuationLines(t *testing.T) {
-	summary, request, response, notes, params, _, err := parseDoc([]string{
+	summary, request, response, notes, params, alternates, _, err := parseDoc([]string{
 		"Creates a session.",
 		"",
 		"Request: JSON {",
@@ -143,6 +143,7 @@ func TestParseDocKeepsContinuationLines(t *testing.T) {
 		"Params: query device_id: string",
 		"  and a second parameter line",
 		"Response: APIResponse<Occupancy>",
+		"ResponseAlt: application/xml string",
 		"",
 		"An empty mode defaults to control.",
 	})
@@ -160,6 +161,9 @@ func TestParseDocKeepsContinuationLines(t *testing.T) {
 	}
 	if !strings.Contains(params, "second parameter") {
 		t.Errorf("multi-line params were truncated: %q", params)
+	}
+	if len(alternates) != 1 || alternates[0] != "application/xml string" {
+		t.Errorf("alternates = %q", alternates)
 	}
 	if notes != "An empty mode defaults to control." {
 		t.Errorf("notes = %q", notes)
@@ -205,5 +209,73 @@ func listHandler(c any) {}
 	}
 	if !strings.Contains(err.Error(), "MissingDevice") {
 		t.Fatalf("expected MissingDevice in error, got %v", err)
+	}
+}
+
+// TestBuildResponsesDeclaresAlternateMediaTypes keeps ResponseAlt: from being
+// documentation-only: a 200 that can also return XML must list both media
+// types so generated clients do not always parse the body as JSON.
+func TestBuildResponsesDeclaresAlternateMediaTypes(t *testing.T) {
+	alternate, err := parseResponseAlt("application/xml string")
+	if err != nil {
+		t.Fatalf("parseResponseAlt: %v", err)
+	}
+	response, kind := parseResponse("APIResponse<string>")
+	route := Route{
+		Response:     response,
+		ResponseKind: kind,
+		Alternates:   []ResponseAlternate{alternate},
+	}
+
+	entry, ok := buildResponses(route, newTypeRegistry(map[string]*packageInfo{}))["200"].(map[string]any)
+	if !ok {
+		t.Fatal("missing 200 response")
+	}
+	content, ok := entry["content"].(map[string]any)
+	if !ok {
+		t.Fatal("missing response content")
+	}
+	for _, contentType := range []string{"application/json", "application/xml"} {
+		if _, ok := content[contentType].(map[string]any); !ok {
+			t.Errorf("200 response does not declare %s: %+v", contentType, content)
+		}
+	}
+	media := content["application/xml"].(map[string]any)
+	schema, ok := media["schema"].(map[string]any)
+	if !ok || schema["type"] != "string" {
+		t.Errorf("application/xml schema = %+v, want string", media)
+	}
+}
+
+// TestParseResponseAltRejectsMissingMediaType guards the comment grammar so a
+// typo cannot silently drop the alternate representation.
+func TestParseResponseAltRejectsMissingMediaType(t *testing.T) {
+	for _, raw := range []string{"", "string", "application/xml"} {
+		if _, err := parseResponseAlt(raw); err == nil {
+			t.Errorf("parseResponseAlt(%q) succeeded, want an error", raw)
+		}
+	}
+}
+
+// TestParseResponseAltsRejectsDuplicateMediaTypes keeps an alternate from
+// overwriting the primary schema or a previously declared alternate.
+func TestParseResponseAltsRejectsDuplicateMediaTypes(t *testing.T) {
+	for _, tt := range []struct {
+		raws     []string
+		primary  string
+		conflict string
+	}{
+		{raws: []string{"application/json string"}, primary: "application/json", conflict: "application/json"},
+		{raws: []string{"application/xml string", "application/xml string"}, primary: "application/json", conflict: "application/xml"},
+	} {
+		_, err := parseResponseAlts(tt.raws, tt.primary)
+		if err == nil {
+			t.Errorf("parseResponseAlts(%q, %q) succeeded, want an error", tt.raws, tt.primary)
+			continue
+		}
+		if !strings.Contains(err.Error(), "duplicate response media type") ||
+			!strings.Contains(err.Error(), tt.conflict) {
+			t.Errorf("parseResponseAlts(%q, %q) error = %v", tt.raws, tt.primary, err)
+		}
 	}
 }

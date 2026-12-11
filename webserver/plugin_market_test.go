@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -469,10 +470,20 @@ func buildZipBytes(t *testing.T, files map[string]string) []byte {
 // fakeRegistry is a minimal in-process stand-in for the plugin registry.
 type fakeRegistry struct {
 	*httptest.Server
-	summaries []PluginSummary
-	versions  map[string]PluginVersion
-	zips      map[string][]byte
-	listCalls int
+	summaries    []PluginSummary
+	versions     map[string]PluginVersion
+	zips         map[string][]byte
+	listCalls    int
+	pricePoints  int
+	token        string // required bearer credential; empty disables auth
+	strictAuth   bool   // reject invalid bearers on public read endpoints
+	balance      int
+	owned        bool
+	purchases    int
+	downloads    int
+	meCalls      int
+	lastAuth     string
+	downloadAuth string
 }
 
 func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[string]PluginVersion, zips map[string][]byte) *fakeRegistry {
@@ -482,28 +493,79 @@ func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[strin
 
 	mux.HandleFunc("/api/v1/market/plugins", func(w http.ResponseWriter, r *http.Request) {
 		fr.listCalls++
-		writeMarketEnvelope(w, map[string]any{
+		fr.lastAuth = r.Header.Get("Authorization")
+		if fr.strictAuth && fr.lastAuth != "" && !fr.authOK(r) {
+			writeMarketError(w, http.StatusUnauthorized, "invalid credential")
+			return
+		}
+		items := make([]map[string]any, 0, len(fr.summaries))
+		for _, summary := range fr.summaries {
+			payload, _ := json.Marshal(summary)
+			var item map[string]any
+			_ = json.Unmarshal(payload, &item)
+			item["price_points"] = fr.pricePoints
+			if fr.authOK(r) {
+				item["owned"] = fr.owned
+			}
+			items = append(items, item)
+		}
+		data := map[string]any{
 			"total":     len(fr.summaries),
 			"page":      1,
 			"page_size": 20,
-			"items":     fr.summaries,
-		})
+			"items":     items,
+		}
+		if fr.authOK(r) {
+			data["balance"] = fr.balance
+		}
+		writeMarketEnvelope(w, data)
 	})
 
 	mux.HandleFunc("/api/v1/market/plugins/", func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/api/v1/market/plugins/")
 		parts := strings.Split(rest, "/")
+		fr.lastAuth = r.Header.Get("Authorization")
+		if fr.strictAuth && fr.lastAuth != "" && !fr.authOK(r) {
+			writeMarketError(w, http.StatusUnauthorized, "invalid credential")
+			return
+		}
+
+		if len(parts) == 2 && parts[1] == "purchases" {
+			fr.handlePurchase(w, r, parts[0])
+			return
+		}
+		if len(parts) == 4 && parts[1] == "versions" && parts[3] == "download" {
+			fr.handleDownload(w, r, parts[0])
+			return
+		}
 		if len(parts) != 3 || parts[1] != "versions" {
 			http.NotFound(w, r)
 			return
 		}
 		pv, ok := fr.versions[parts[0]]
 		if !ok {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 404, "message": "plugin not found"})
+			writeMarketError(w, http.StatusNotFound, "plugin not found")
 			return
 		}
+		pv.PricePoints = fr.pricePoints
+		pv.Owned = fr.authOK(r) && fr.owned
+		if fr.authOK(r) {
+			balance := fr.balance
+			pv.Balance = &balance
+		}
 		writeMarketEnvelope(w, pv)
+	})
+
+	mux.HandleFunc("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		fr.meCalls++
+		fr.lastAuth = r.Header.Get("Authorization")
+		if !fr.authOK(r) {
+			writeMarketError(w, http.StatusUnauthorized, "not authenticated")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": 42, "login": "octocat", "name": "Octo Cat", "points": fr.balance,
+		})
 	})
 
 	mux.HandleFunc("/zips/", func(w http.ResponseWriter, r *http.Request) {
@@ -520,6 +582,84 @@ func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[strin
 	fr.Server = httptest.NewServer(mux)
 	t.Cleanup(fr.Close)
 	return fr
+}
+
+func (fr *fakeRegistry) authOK(r *http.Request) bool {
+	if fr.token == "" {
+		return false
+	}
+	return r.Header.Get("Authorization") == "Bearer "+fr.token
+}
+
+func (fr *fakeRegistry) handlePurchase(w http.ResponseWriter, r *http.Request, pluginID string) {
+	if fr.token != "" && !fr.authOK(r) {
+		writeMarketError(w, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	fr.purchases++
+	if fr.owned || fr.pricePoints == 0 {
+		data := map[string]any{
+			"plugin_id": pluginID, "owned": true,
+			"price_points": fr.pricePoints, "balance": fr.balance,
+		}
+		writeMarketEnvelope(w, data)
+		return
+	}
+	if fr.balance < fr.pricePoints {
+		writeMarketErrorData(w, http.StatusPaymentRequired, "insufficient points", map[string]any{
+			"balance": fr.balance, "price_points": fr.pricePoints,
+		})
+		return
+	}
+	fr.balance -= fr.pricePoints
+	fr.owned = true
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"code": 0, "message": "ok", "data": map[string]any{
+			"plugin_id": pluginID, "owned": true,
+			"price_points": fr.pricePoints, "balance": fr.balance,
+		},
+	})
+}
+
+func (fr *fakeRegistry) handleDownload(w http.ResponseWriter, r *http.Request, pluginID string) {
+	fr.downloads++
+	fr.downloadAuth = r.Header.Get("Authorization")
+	// Free plugins are downloadable anonymously; paid downloads need the
+	// credential that proved ownership.
+	if fr.pricePoints > 0 && fr.token != "" && !fr.authOK(r) {
+		writeMarketError(w, http.StatusUnauthorized, "login required")
+		return
+	}
+	if fr.pricePoints > 0 && !fr.owned {
+		writeMarketErrorData(w, http.StatusPaymentRequired, "purchase required", map[string]any{
+			"balance": fr.balance, "price_points": fr.pricePoints,
+		})
+		return
+	}
+	data, ok := fr.zips[pluginID]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("X-Points-Balance", strconv.Itoa(fr.balance))
+	_, _ = w.Write(data)
+}
+
+func writeMarketError(w http.ResponseWriter, status int, message string) {
+	writeMarketErrorData(w, status, message, nil)
+}
+
+func writeMarketErrorData(w http.ResponseWriter, status int, message string, data map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	payload := map[string]any{"code": status, "message": message}
+	if data != nil {
+		payload["data"] = data
+	}
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 func writeMarketEnvelope(w http.ResponseWriter, data any) {

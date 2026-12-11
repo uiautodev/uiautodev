@@ -11,6 +11,8 @@ import type {
   JevConfig,
   MarketList,
   MarketSource,
+  MarketAccount,
+  MarketLoginStatus,
   DeviceMeta,
   DeviceEncoderList,
   DeviceAppList,
@@ -415,6 +417,56 @@ export async function getMarketSource(token: string): Promise<MarketSource> {
   const res = await api.get<MarketSource>("/api/v1/market/source", {
     headers: { Authorization: `Bearer ${token}` },
   });
+  return res.data;
+}
+
+// --- Plugin market account ---
+
+/** Start a device login. The caller opens `verification_uri_complete`. */
+export async function startMarketLogin(token: string): Promise<MarketLoginStatus> {
+  const res = await api.post<MarketLoginStatus>(
+    "/api/v1/account/login",
+    {},
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  return res.data;
+}
+
+/** Poll the in-flight device login. */
+export async function getMarketLoginStatus(token: string): Promise<MarketLoginStatus> {
+  const res = await api.get<MarketLoginStatus>("/api/v1/account/login", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+/** Abandon the in-flight device login. */
+export async function cancelMarketLogin(token: string): Promise<MarketLoginStatus> {
+  const res = await api.delete<MarketLoginStatus>("/api/v1/account/login", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+/** Read the signed-in market account. `refresh` re-reads profile and points. */
+export async function getMarketAccount(
+  token: string,
+  refresh = false
+): Promise<MarketAccount> {
+  const res = await api.get<MarketAccount>("/api/v1/account", {
+    params: refresh ? { refresh: 1 } : {},
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+/** Sign out of the market (revokes this device's credential). */
+export async function logoutMarketAccount(token: string): Promise<MarketAccount> {
+  const res = await api.post<MarketAccount>(
+    "/api/v1/account/logout",
+    {},
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
   return res.data;
 }
 

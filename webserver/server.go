@@ -657,6 +657,13 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/market/source", marketSourceGetHandler(), managementAuthMiddleware(config))
 	e.PUT("/api/v1/market/source", marketSourcePutHandler(), managementAuthMiddleware(config))
 
+	// Plugin market account (device login flow against the registry)
+	e.POST("/api/v1/account/login", accountLoginStartHandler(config.Audience), managementAuthMiddleware(config))
+	e.GET("/api/v1/account/login", accountLoginStatusHandler(), managementAuthMiddleware(config))
+	e.DELETE("/api/v1/account/login", accountLoginCancelHandler(), managementAuthMiddleware(config))
+	e.GET("/api/v1/account", accountGetHandler(), managementAuthMiddleware(config))
+	e.POST("/api/v1/account/logout", accountLogoutHandler(), managementAuthMiddleware(config))
+
 	// OpenAI provider config routes (guarded by the same management auth)
 	e.GET("/api/v1/openai/config", openaiConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/openai/config", openaiConfigPutHandler, managementAuthMiddleware(config))

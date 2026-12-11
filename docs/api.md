@@ -23,6 +23,11 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | --- | --- | --- |
 | GET | `/api/v1/access/config` | Returns the stored access configuration (authentication and presence). |
 | PUT | `/api/v1/access/config` | Saves the access configuration used by the standalone server. |
+| GET | `/api/v1/account` | Returns the signed-in market account. `refresh=1` re-reads it from the registry (profile + points) and clears it when the token was revoked. |
+| DELETE | `/api/v1/account/login` | Abandons the in-flight device login. |
+| GET | `/api/v1/account/login` | Polls the in-flight device login. |
+| POST | `/api/v1/account/login` | Starts a device login and returns the code the frontend must open. |
+| POST | `/api/v1/account/logout` | Signs the app out: revokes the credential on the registry, then clears it locally. Website logout does not affect this token, and this does not affect the website session. |
 | GET | `/api/v1/cluster/connect` | Upgrades a slave's outbound WebSocket and starts its yamux session. |
 | GET | `/api/v1/cluster/devices` | Returns the aggregated device inventory of this cluster node. |
 | GET | `/api/v1/cluster/info` | Returns this node's cluster identity. |
@@ -120,6 +125,46 @@ Saves the access configuration used by the standalone server.
 
 - Request: JSON AccessConfig
 - Response: APIResponse{data: {config: AccessConfig, config_file: string}}
+
+### `account`
+
+#### `GET /api/v1/account`
+
+Returns the signed-in market account. `refresh=1` re-reads it from the registry (profile + points) and clears it when the token was revoked.
+
+Parameters:
+- `refresh` (query): string
+
+- Request: query refresh: string "Set to 1 to refresh from the registry."
+- Response: APIResponse<MarketAccountInfo>
+
+#### `DELETE /api/v1/account/login`
+
+Abandons the in-flight device login.
+
+- Request: none
+- Response: APIResponse<MarketLoginStatus>
+
+#### `GET /api/v1/account/login`
+
+Polls the in-flight device login.
+
+- Request: none
+- Response: APIResponse<MarketLoginStatus>
+
+#### `POST /api/v1/account/login`
+
+Starts a device login and returns the code the frontend must open.
+
+- Request: none
+- Response: APIResponse<MarketLoginStatus>
+
+#### `POST /api/v1/account/logout`
+
+Signs the app out: revokes the credential on the registry, then clears it locally. Website logout does not affect this token, and this does not affect the website session.
+
+- Request: none
+- Response: APIResponse<MarketAccountInfo>
 
 ### `cluster`
 
@@ -568,7 +613,7 @@ Parameters:
 - `page_size` (query): integer — Items per page.
 
 - Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
-- Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, items: []MarketItem}>
+- Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 
 #### `POST /api/v1/market/plugins/:id/install`
 
@@ -1181,6 +1226,20 @@ KeyName is a logical key that can be pressed on a device.
 }
 ```
 
+### `MarketAccountInfo`
+
+MarketAccountInfo is the account state returned to the frontend (the token itself is never included).
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `avatar_url` | string | no |  |
+| `logged_in` | boolean | yes |  |
+| `login` | string | no |  |
+| `name` | string | no |  |
+| `points` | integer | yes |  |
+| `updated_at` | string | no |  |
+| `user_id` | integer | no |  |
+
 ### `MarketItem`
 
 MarketItem is a PluginSummary enriched with local installation state.
@@ -1200,11 +1259,46 @@ MarketItem is a PluginSummary enriched with local installation state.
 | `license` | string | no |  |
 | `name` | string | yes |  |
 | `official` | boolean | yes |  |
+| `owned` | boolean | yes |  |
 | `platforms` | []string | yes |  |
+| `price_points` | integer | yes |  |
 | `repository` | string | no |  |
 | `tags` | []string | yes |  |
 | `update_available` | boolean | yes |  |
 | `updated_at` | string | yes |  |
+
+### `MarketLoginPhase`
+
+MarketLoginPhase is the lifecycle state of a device login session.
+
+```json
+{
+  "description": "MarketLoginPhase is the lifecycle state of a device login session.",
+  "enum": [
+    "idle",
+    "pending",
+    "approved",
+    "expired",
+    "error"
+  ],
+  "type": "string"
+}
+```
+
+### `MarketLoginStatus`
+
+MarketLoginStatus is the polling response for an in-flight device login.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `account` | [MarketAccountInfo](#marketaccountinfo) | no |  |
+| `error` | string | no |  |
+| `expires_at` | string | no |  |
+| `interval` | integer | no |  |
+| `status` | [MarketLoginPhase](#marketloginphase) | yes |  |
+| `user_code` | string | no |  |
+| `verification_uri` | string | no |  |
+| `verification_uri_complete` | string | no |  |
 
 ### `MarketSourceInfo`
 

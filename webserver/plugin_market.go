@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,9 +45,12 @@ type PluginSummary struct {
 	Platforms     []string `json:"platforms"`
 	LatestVersion string   `json:"latest_version"`
 	Downloads     int      `json:"downloads"`
+	PricePoints   int      `json:"price_points"`
 	UpdatedAt     string   `json:"updated_at"`
 	Official      bool     `json:"official"`
 	KeyID         string   `json:"key_id,omitempty"`
+	// Owned is only present when the request carried a market credential.
+	Owned bool `json:"owned,omitempty"`
 }
 
 // PluginVersion mirrors the Registry plugin version payload.
@@ -54,6 +58,7 @@ type PluginVersion struct {
 	Version       string `json:"version"`
 	Sha256        string `json:"sha256"`
 	Size          int64  `json:"size"`
+	PricePoints   int    `json:"price_points"`
 	MinAppVersion string `json:"min_app_version,omitempty"`
 	Changelog     string `json:"changelog,omitempty"`
 	PublishedAt   string `json:"published_at"`
@@ -61,6 +66,10 @@ type PluginVersion struct {
 	Official      bool   `json:"official"`
 	KeyID         string `json:"key_id,omitempty"`
 	SignedAt      string `json:"signed_at,omitempty"`
+	// Owned and Balance are only present when the request carried a market
+	// account credential.
+	Owned   bool `json:"owned"`
+	Balance *int `json:"balance,omitempty"`
 }
 
 // MarketItem is a PluginSummary enriched with local installation state.
@@ -69,6 +78,7 @@ type MarketItem struct {
 	Installed        bool   `json:"installed"`
 	InstalledVersion string `json:"installed_version,omitempty"`
 	UpdateAvailable  bool   `json:"update_available"`
+	Owned            bool   `json:"owned"`
 }
 
 // MarketSourceInfo describes the effective plugin market source.
@@ -83,7 +93,32 @@ type marketListResponse struct {
 	Total    int             `json:"total"`
 	Page     int             `json:"page"`
 	PageSize int             `json:"page_size"`
+	Balance  *int            `json:"balance,omitempty"`
 	Items    []PluginSummary `json:"items"`
+}
+
+// marketPurchaseResponse is the Registry plugin purchase payload.
+type marketPurchaseResponse struct {
+	PluginID    string `json:"plugin_id"`
+	Owned       bool   `json:"owned"`
+	PricePoints int    `json:"price_points"`
+	Balance     int    `json:"balance"`
+}
+
+// marketAPIError carries the upstream status code and envelope so handlers can
+// map authentication and payment failures to the right local response.
+type marketAPIError struct {
+	StatusCode int
+	Code       int
+	Message    string
+	Data       json.RawMessage
+}
+
+func (e *marketAPIError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("market error %d: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("market request failed (HTTP %d)", e.StatusCode)
 }
 
 // marketEnvelope is the shared Registry response envelope.
@@ -96,12 +131,14 @@ type marketEnvelope struct {
 // marketClient is a minimal Registry API client.
 type marketClient struct {
 	baseURL string
+	token   string
 	http    *http.Client
 }
 
-func newMarketClient(baseURL string) *marketClient {
+func newMarketClient(baseURL, token string) *marketClient {
 	return &marketClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
+		token:   token,
 		http:    &http.Client{Timeout: marketHTTPTimeout},
 	}
 }
@@ -110,14 +147,44 @@ func (c *marketClient) endpoint(path string) string {
 	return c.baseURL + "/api/v1/market" + path
 }
 
-// getJSON performs a GET request and decodes the envelope data into out.
-func (c *marketClient) getJSON(ctx context.Context, rawURL string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+// applyAuth attaches the market account credential when one is signed in.
+func (c *marketClient) applyAuth(req *http.Request) {
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+}
+
+// marketErrorFrom builds a typed error from an upstream response.
+func marketErrorFrom(status int, body []byte) *marketAPIError {
+	apiErr := &marketAPIError{StatusCode: status}
+	var env marketEnvelope
+	if err := json.Unmarshal(body, &env); err == nil {
+		apiErr.Code = env.Code
+		apiErr.Message = env.Message
+		apiErr.Data = env.Data
+	}
+	if apiErr.Code == 0 {
+		apiErr.Code = status
+	}
+	if apiErr.Message == "" {
+		apiErr.Message = strings.TrimSpace(string(body))
+	}
+	return apiErr
+}
+
+// doJSON performs a request and decodes the envelope data into out.
+func (c *marketClient) doJSON(ctx context.Context, method, rawURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
+	// A download URL may point at a CDN. Never forward the account credential
+	// to another origin: a malicious or misconfigured index could exfiltrate it.
+	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -129,8 +196,8 @@ func (c *marketClient) getJSON(ctx context.Context, rawURL string, out any) erro
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("market request failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return marketErrorFrom(resp.StatusCode, body)
 	}
 
 	var env marketEnvelope
@@ -138,7 +205,7 @@ func (c *marketClient) getJSON(ctx context.Context, rawURL string, out any) erro
 		return fmt.Errorf("invalid market response: %w", err)
 	}
 	if env.Code != 0 {
-		return fmt.Errorf("market error %d: %s", env.Code, env.Message)
+		return marketErrorFrom(resp.StatusCode, body)
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -146,6 +213,21 @@ func (c *marketClient) getJSON(ctx context.Context, rawURL string, out any) erro
 		}
 	}
 	return nil
+}
+
+// getJSON performs a GET request and decodes the envelope data into out.
+func (c *marketClient) getJSON(ctx context.Context, rawURL string, out any) error {
+	return c.doJSON(ctx, http.MethodGet, rawURL, out)
+}
+
+// purchase buys a paid plugin (one-off; grants every future version).
+func (c *marketClient) purchase(ctx context.Context, id string) (*marketPurchaseResponse, error) {
+	var out marketPurchaseResponse
+	target := c.endpoint("/plugins/" + url.PathEscape(id) + "/purchases")
+	if err := c.doJSON(ctx, http.MethodPost, target, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // listPlugins fetches the plugin list from the Registry.
@@ -183,6 +265,11 @@ func (c *marketClient) downloadToTemp(ctx context.Context, rawURL string, maxSiz
 		return "", 0, "", err
 	}
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
+	// A download URL may point at a CDN. Never forward the account credential
+	// to another origin: a malicious or misconfigured index could exfiltrate it.
+	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -190,7 +277,8 @@ func (c *marketClient) downloadToTemp(ctx context.Context, rawURL string, maxSiz
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, "", fmt.Errorf("download failed (HTTP %d)", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return "", 0, "", marketErrorFrom(resp.StatusCode, body)
 	}
 
 	tmp, err := os.CreateTemp("", "uiautodev-market-*.zip")
@@ -301,7 +389,7 @@ func marketSourceError(c echo.Context, err error) error {
 //
 // Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
 // Params: query q: string "Search text.", query tag: string "Filter by tag.", query platform: string "Filter by platform.", query author: string "Filter by author.", query sort: string "Sort order.", query page: integer "Page number (default 1).", query page_size: integer "Items per page."
-// Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, items: []MarketItem}>
+// Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -317,25 +405,108 @@ func marketListHandler() echo.HandlerFunc {
 		}
 
 		list := &marketListResponse{}
-		client := newMarketClient(source)
-		if err := client.listPlugins(c.Request().Context(), query, list); err != nil {
+		client := newMarketClient(source, marketTokenFor(source))
+		err = client.listPlugins(c.Request().Context(), query, list)
+		if clearRejectedCredential(client, err) {
+			err = client.listPlugins(c.Request().Context(), query, list)
+		}
+		if err != nil {
 			return c.JSONPretty(http.StatusBadGateway, APIResponse{
 				Code:    502,
 				Message: "market request failed: " + err.Error(),
 			}, "  ")
 		}
 
-		return c.JSONPretty(http.StatusOK, APIResponse{
-			Code:    0,
-			Message: "ok",
-			Data: map[string]any{
-				"source":    source,
-				"total":     list.Total,
-				"page":      list.Page,
-				"page_size": list.PageSize,
-				"items":     mergeMarketItems(list.Items),
-			},
-		}, "  ")
+		if list.Balance != nil {
+			if err := updateMarketPoints(*list.Balance); err != nil {
+				slog.Warn("failed to cache market points", "error", err)
+			}
+		}
+
+		data := map[string]any{
+			"source":    source,
+			"total":     list.Total,
+			"page":      list.Page,
+			"page_size": list.PageSize,
+			"items":     mergeMarketItems(list.Items),
+		}
+		if list.Balance != nil {
+			data["balance"] = *list.Balance
+		}
+		return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: data}, "  ")
+	}
+}
+
+// marketTokenFor returns the stored credential when it was issued by *source*.
+// A token from another market is never sent: users may point the app at a
+// mirror after signing in to the official registry.
+func marketTokenFor(source string) string {
+	account, err := getMarketAccount()
+	if err != nil || !accountMatchesSource(account, source) {
+		return ""
+	}
+	return account.Token
+}
+
+// clearRejectedCredential forgets a stored credential that the registry
+// rejected. It reports whether the caller should retry anonymously; that keeps
+// free plugins installable after the token was revoked on the website.
+func clearRejectedCredential(client *marketClient, err error) bool {
+	var apiErr *marketAPIError
+	if client.token == "" || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	if clearErr := clearMarketAccount(); clearErr != nil {
+		slog.Warn("failed to clear revoked market account", "error", clearErr)
+	}
+	client.token = ""
+	return true
+}
+
+// sameOrigin reports whether two absolute URLs share scheme and host.
+func sameOrigin(a, b string) bool {
+	ua, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+// refreshMarketAccount refreshes the cached profile and points after a market
+// operation. It is best effort: the install already succeeded.
+func refreshMarketAccount(ctx context.Context, source string) {
+	token := marketTokenFor(source)
+	if token == "" {
+		return
+	}
+	user, status, err := fetchRegistryAccount(ctx, source, token)
+	if status == http.StatusUnauthorized {
+		if clearErr := clearMarketAccount(); clearErr != nil {
+			slog.Warn("failed to clear revoked market account", "error", clearErr)
+		}
+		return
+	}
+	if err != nil || user == nil {
+		slog.Warn("failed to refresh market account", "error", err)
+		return
+	}
+	account, err := getMarketAccount()
+	if err != nil || account == nil {
+		return
+	}
+	account.UserID = user.ID
+	account.Login = user.Login
+	account.Name = user.Name
+	account.AvatarURL = user.AvatarURL
+	account.Points = user.Points
+	now := time.Now()
+	account.UpdatedAt = &now
+	if err := setMarketAccount(*account); err != nil {
+		slog.Warn("failed to save refreshed market account", "error", err)
 	}
 }
 
@@ -345,7 +516,7 @@ func mergeMarketItems(summaries []PluginSummary) []MarketItem {
 	records, _ := getPluginRecords()
 	items := make([]MarketItem, 0, len(summaries))
 	for _, s := range summaries {
-		item := MarketItem{PluginSummary: s}
+		item := MarketItem{PluginSummary: s, Owned: s.Owned}
 		if p, ok := pm.GetPlugin(s.ID); ok {
 			item.Installed = true
 			ver := ""
@@ -407,13 +578,18 @@ func marketInstallHandler() echo.HandlerFunc {
 		}
 
 		ctx := c.Request().Context()
-		client := newMarketClient(source)
+		client := newMarketClient(source, marketTokenFor(source))
 		pv, err := client.getVersion(ctx, id, req.Version)
+		if clearRejectedCredential(client, err) {
+			pv, err = client.getVersion(ctx, id, req.Version)
+		}
 		if err != nil {
-			return c.JSONPretty(http.StatusBadGateway, APIResponse{
-				Code:    502,
-				Message: "failed to resolve version: " + err.Error(),
-			}, "  ")
+			return marketUpstreamError(c, err, "failed to resolve version")
+		}
+		if pv.Balance != nil {
+			if err := updateMarketPoints(*pv.Balance); err != nil {
+				slog.Warn("failed to cache market points", "error", err)
+			}
 		}
 		if err := checkMinAppVersion(pv.MinAppVersion); err != nil {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
@@ -436,12 +612,31 @@ func marketInstallHandler() echo.HandlerFunc {
 			}
 		}
 
+		// Paid plugins are bought once per account before downloading. The
+		// registry is authoritative: it also enforces ownership on download.
+		if pv.PricePoints > 0 && !pv.Owned {
+			if client.token == "" {
+				return marketLoginRequired(c)
+			}
+			purchased, err := client.purchase(ctx, id)
+			if err != nil {
+				clearRejectedCredential(client, err)
+				return marketUpstreamError(c, err, "failed to purchase plugin")
+			}
+			if err := updateMarketPoints(purchased.Balance); err != nil {
+				slog.Warn("failed to cache market points", "error", err)
+			}
+		}
+
 		zipPath, _, sha, err := client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
+		// Only the registry itself validates our credential; a CDN 401 must
+		// not clear the account. Retrying anonymously keeps free downloads
+		// working when the stored token was revoked.
+		if err != nil && sameOrigin(pv.DownloadURL, source) && clearRejectedCredential(client, err) {
+			zipPath, _, sha, err = client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
+		}
 		if err != nil {
-			return c.JSONPretty(http.StatusBadGateway, APIResponse{
-				Code:    502,
-				Message: "download failed: " + err.Error(),
-			}, "  ")
+			return marketUpstreamError(c, err, "download failed")
 		}
 		defer os.Remove(zipPath)
 
@@ -473,6 +668,7 @@ func marketInstallHandler() echo.HandlerFunc {
 		}
 
 		slog.Info("installed plugin from market", "id", id, "version", pv.Version, "dir", targetDir)
+		refreshMarketAccount(ctx, source)
 		c.Response().Header().Set("Location", "/api/v1/plugins/"+id)
 		return c.JSONPretty(http.StatusCreated, APIResponse{
 			Code:    0,
@@ -480,6 +676,48 @@ func marketInstallHandler() echo.HandlerFunc {
 			Data:    marketInstallData(pm, id, pv.Version),
 		}, "  ")
 	}
+}
+
+// marketLoginRequired tells the frontend to ask the user to sign in to the
+// market. 428 is deliberate: 401 would be mistaken for an expired management
+// session by the settings UI.
+func marketLoginRequired(c echo.Context) error {
+	return c.JSONPretty(http.StatusPreconditionRequired, APIResponse{
+		Code:    http.StatusPreconditionRequired,
+		Message: "market login required",
+		Data:    map[string]any{"reason": "login_required"},
+	}, "  ")
+}
+
+// marketUpstreamError maps registry failures to local responses the frontend
+// can act on (sign in, top up points) and keeps the rest as a gateway error.
+func marketUpstreamError(c echo.Context, err error, prefix string) error {
+	var apiErr *marketAPIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusUnauthorized:
+			return marketLoginRequired(c)
+		case http.StatusPaymentRequired:
+			data := map[string]any{"reason": "insufficient_points"}
+			var detail struct {
+				Balance     int `json:"balance"`
+				PricePoints int `json:"price_points"`
+			}
+			if json.Unmarshal(apiErr.Data, &detail) == nil {
+				data["balance"] = detail.Balance
+				data["required"] = detail.PricePoints
+			}
+			return c.JSONPretty(http.StatusPaymentRequired, APIResponse{
+				Code:    http.StatusPaymentRequired,
+				Message: "insufficient points",
+				Data:    data,
+			}, "  ")
+		}
+	}
+	return c.JSONPretty(http.StatusBadGateway, APIResponse{
+		Code:    502,
+		Message: prefix + ": " + err.Error(),
+	}, "  ")
 }
 
 // marketInstallData builds the install response from the local verification

@@ -42,7 +42,7 @@
   // like the old ghost button, with the active one highlighted.
   const navItem = cn(
     buttonVariants({ variant: "ghost" }),
-    "w-full justify-start data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground",
+    "flex-none w-auto shrink-0 justify-start data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground md:w-full",
   );
 
   function tabFromHash(hash: string): string | undefined {
@@ -264,10 +264,10 @@
       </div>
     {:else if status === "unlocked"}
       <div class="max-w-4xl mx-auto">
-        <Tabs.Root bind:value={tab} orientation="vertical" class="flex-row gap-6">
+        <Tabs.Root bind:value={tab} orientation="vertical" class="flex-col gap-4 md:flex-row md:gap-6">
           <Tabs.List
             aria-label={$t("config.title")}
-            class="sticky top-0 h-auto w-48 shrink-0 flex-col items-stretch gap-1 self-start rounded-none bg-transparent p-0">
+            class="sticky top-0 z-10 h-auto w-full shrink-0 flex-row items-center gap-1 self-start overflow-x-auto rounded-none bg-background/95 p-0 backdrop-blur-sm md:w-48 md:flex-col md:items-stretch">
             <Tabs.Trigger value="plugin" class={navItem}>
               <Puzzle />
               {$t("config.nav.plugin")}

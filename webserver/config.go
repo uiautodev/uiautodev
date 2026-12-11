@@ -149,6 +149,23 @@ type JevConfig struct {
 	Proxy string `json:"proxy"`
 }
 
+// MarketAccount stores the device credential issued by the plugin registry's
+// device login flow. The token is only ever sent to the registry API from the
+// Go backend; it is never exposed to the web frontend.
+type MarketAccount struct {
+	Token string `json:"token"`
+	// Source is the market source that issued the token. The credential is
+	// only sent back to this source; changing plugin_market_source must not
+	// leak it to another host.
+	Source    string     `json:"source,omitempty"`
+	UserID    int64      `json:"user_id,omitempty"`
+	Login     string     `json:"login,omitempty"`
+	Name      string     `json:"name,omitempty"`
+	AvatarURL string     `json:"avatar_url,omitempty"`
+	Points    int        `json:"points,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
 // appConfig is the application-level config persisted to disk. It holds the
 // management password, the per-plugin records (enabled state plus install
 // metadata) and the provider settings (OpenAI and Jev); further sections may be
@@ -159,6 +176,8 @@ type appConfig struct {
 	OpenAI             *OpenAIConfig           `json:"openai,omitempty"`
 	Jev                *JevConfig              `json:"jev,omitempty"`
 	PluginMarketSource string                  `json:"plugin_market_source,omitempty"`
+	// MarketAccount is the signed-in plugin market account (device credential).
+	MarketAccount *MarketAccount `json:"market_account,omitempty"`
 	// JWTSecret is the base64-encoded signing key for JWT auth. It lives here so
 	// it follows the same config dir as the rest of the app state (and honors
 	// -config-dir isolation).
@@ -337,13 +356,25 @@ func loadConfig() (appConfig, error) {
 // mutateConfig loads, mutates and persists the app config under a single lock so
 // concurrent writers cannot lose each other's updates.
 func mutateConfig(mutate func(cfg *appConfig)) error {
+	return mutateConfigIfChanged(func(cfg *appConfig) bool {
+		mutate(cfg)
+		return true
+	})
+}
+
+// mutateConfigIfChanged persists the config only when mutate reports a change.
+// Read-only updates (for example caching an unchanged points balance) must not
+// rewrite a file that also holds password hashes and API tokens.
+func mutateConfigIfChanged(mutate func(cfg *appConfig) bool) error {
 	configMu.Lock()
 	defer configMu.Unlock()
 	cfg, err := loadConfigLocked()
 	if err != nil {
 		return err
 	}
-	mutate(&cfg)
+	if !mutate(&cfg) {
+		return nil
+	}
 	return saveConfigLocked(writeConfigPathLocked(), cfg)
 }
 
@@ -478,6 +509,48 @@ func getMarketSource() (string, error) {
 func setMarketSource(url string) error {
 	return mutateConfig(func(cfg *appConfig) {
 		cfg.PluginMarketSource = url
+	})
+}
+
+// getMarketAccount returns a copy of the signed-in market account. A missing
+// account yields nil.
+func getMarketAccount() (*MarketAccount, error) {
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.MarketAccount == nil {
+		return nil, nil
+	}
+	account := *cfg.MarketAccount
+	return &account, nil
+}
+
+// setMarketAccount persists the market account, replacing any previous one.
+func setMarketAccount(account MarketAccount) error {
+	return mutateConfig(func(cfg *appConfig) {
+		cfg.MarketAccount = &account
+	})
+}
+
+// clearMarketAccount removes the stored credential.
+func clearMarketAccount() error {
+	return mutateConfig(func(cfg *appConfig) {
+		cfg.MarketAccount = nil
+	})
+}
+
+// updateMarketPoints refreshes the cached balance without touching the token.
+// It is a no-op when no account is signed in or the balance is unchanged.
+func updateMarketPoints(points int) error {
+	return mutateConfigIfChanged(func(cfg *appConfig) bool {
+		if cfg.MarketAccount == nil || cfg.MarketAccount.Points == points {
+			return false
+		}
+		now := time.Now()
+		cfg.MarketAccount.Points = points
+		cfg.MarketAccount.UpdatedAt = &now
+		return true
 	})
 }
 

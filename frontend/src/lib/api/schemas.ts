@@ -135,15 +135,20 @@ export interface PluginSummary {
     platforms: string[];
     latest_version: string;
     downloads: number;
+    /** One-off price in points. 0 means free. */
+    price_points?: number;
     updated_at: string;
     official?: boolean;
     key_id?: string;
+    /** Whether the signed-in market account owns this plugin. */
+    owned?: boolean;
 }
 
 export interface PluginVersion {
     version: string;
     sha256: string;
     size: number;
+    price_points?: number;
     min_app_version?: string;
     changelog?: string;
     published_at: string;
@@ -154,6 +159,7 @@ export interface MarketItem extends PluginSummary {
     installed: boolean;
     installed_version?: string;
     update_available: boolean;
+    owned: boolean;
 }
 
 export interface MarketList {
@@ -161,7 +167,42 @@ export interface MarketList {
     total: number;
     page: number;
     page_size: number;
+    /** Point balance of the signed-in market account, when logged in. */
+    balance?: number;
     items: MarketItem[];
+}
+
+/** Signed-in plugin market account (the credential itself stays in the backend). */
+export interface MarketAccount {
+    logged_in: boolean;
+    user_id?: number;
+    login?: string;
+    name?: string;
+    avatar_url?: string;
+    points: number;
+    updated_at?: string;
+}
+
+export const MARKET_LOGIN_PHASE_LIST = [
+    "idle",
+    "pending",
+    "approved",
+    "expired",
+    "error",
+] as const;
+
+export type MarketLoginPhase = (typeof MARKET_LOGIN_PHASE_LIST)[number];
+
+/** Device login status returned while waiting for the browser approval. */
+export interface MarketLoginStatus {
+    status: MarketLoginPhase;
+    user_code?: string;
+    verification_uri?: string;
+    verification_uri_complete?: string;
+    expires_at?: string;
+    interval?: number;
+    error?: string;
+    account?: MarketAccount;
 }
 
 export interface MarketSource {

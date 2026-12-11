@@ -183,7 +183,15 @@ export interface MarketAccount {
     updated_at?: string;
 }
 
-export type MarketLoginPhase = "idle" | "pending" | "approved" | "expired" | "error";
+export const MARKET_LOGIN_PHASE_LIST = [
+    "idle",
+    "pending",
+    "approved",
+    "expired",
+    "error",
+] as const;
+
+export type MarketLoginPhase = (typeof MARKET_LOGIN_PHASE_LIST)[number];
 
 /** Device login status returned while waiting for the browser approval. */
 export interface MarketLoginStatus {

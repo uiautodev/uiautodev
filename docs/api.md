@@ -1267,6 +1267,24 @@ MarketItem is a PluginSummary enriched with local installation state.
 | `update_available` | boolean | yes |  |
 | `updated_at` | string | yes |  |
 
+### `MarketLoginPhase`
+
+MarketLoginPhase is the lifecycle state of a device login session.
+
+```json
+{
+  "description": "MarketLoginPhase is the lifecycle state of a device login session.",
+  "enum": [
+    "idle",
+    "pending",
+    "approved",
+    "expired",
+    "error"
+  ],
+  "type": "string"
+}
+```
+
 ### `MarketLoginStatus`
 
 MarketLoginStatus is the polling response for an in-flight device login.
@@ -1277,7 +1295,7 @@ MarketLoginStatus is the polling response for an in-flight device login.
 | `error` | string | no |  |
 | `expires_at` | string | no |  |
 | `interval` | integer | no |  |
-| `status` | string | yes | idle\|pending\|approved\|expired\|error |
+| `status` | [MarketLoginPhase](#marketloginphase) | yes |  |
 | `user_code` | string | no |  |
 | `verification_uri` | string | no |  |
 | `verification_uri_complete` | string | no |  |

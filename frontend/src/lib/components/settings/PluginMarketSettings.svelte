@@ -14,6 +14,7 @@
   import { openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
   import MarketAccountPanel from "./MarketAccountPanel.svelte";
+  import { classifyMarketInstallError, planMarketInstall } from "./market-flow.js";
 
   let { token, onAuthExpired, onInstalled } = $props<{
     token: string;
@@ -107,15 +108,17 @@
   }
 
   async function handleMarketInstall(item: MarketItem) {
-    if (!account?.logged_in) {
+    // Free plugins stay anonymous: the backend only asks for a login when the
+    // plugin is paid, and its 428/402 answers drive the prompts below.
+    const plan = planMarketInstall(item, account);
+    if (plan.type === "login") {
       marketError = $t("plugin.marketLoginRequired");
       loginRequest += 1;
       return;
     }
-    const price = item.price_points ?? 0;
-    if (price > 0 && !item.owned && account.points < price) {
+    if (plan.type === "insufficient") {
       marketError = $t("plugin.marketPointsInsufficient", {
-        values: { required: price, balance: account.points },
+        values: { required: plan.required, balance: plan.balance },
       });
       showTopUp = true;
       return;
@@ -130,20 +133,17 @@
       await refreshAccount();
       await loadMarket();
     } catch (e) {
-      const status = (e as { response?: { status?: number } })?.response?.status;
-      if (status === 401) {
+      const failure = classifyMarketInstallError(e);
+      if (failure.type === "authExpired") {
         onAuthExpired();
-      } else if (status === 428) {
+      } else if (failure.type === "loginRequired") {
         marketError = $t("plugin.marketLoginRequired");
         loginRequest += 1;
-      } else if (status === 402) {
-        const data = (e as {
-          response?: { data?: { data?: { balance?: number; required?: number } } };
-        })?.response?.data?.data;
+      } else if (failure.type === "insufficient") {
         marketError =
-          data?.required !== undefined && data?.balance !== undefined
+          failure.required !== undefined && failure.balance !== undefined
             ? $t("plugin.marketPointsInsufficient", {
-                values: { required: data.required, balance: data.balance },
+                values: { required: failure.required, balance: failure.balance },
               })
             : $t("plugin.marketPointsInsufficientNoBalance");
         showTopUp = true;

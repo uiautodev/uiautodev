@@ -406,7 +406,11 @@ func marketListHandler() echo.HandlerFunc {
 
 		list := &marketListResponse{}
 		client := newMarketClient(source, marketTokenFor(source))
-		if err := client.listPlugins(c.Request().Context(), query, list); err != nil {
+		err = client.listPlugins(c.Request().Context(), query, list)
+		if clearRejectedCredential(client, err) {
+			err = client.listPlugins(c.Request().Context(), query, list)
+		}
+		if err != nil {
 			return c.JSONPretty(http.StatusBadGateway, APIResponse{
 				Code:    502,
 				Message: "market request failed: " + err.Error(),
@@ -442,6 +446,21 @@ func marketTokenFor(source string) string {
 		return ""
 	}
 	return account.Token
+}
+
+// clearRejectedCredential forgets a stored credential that the registry
+// rejected. It reports whether the caller should retry anonymously; that keeps
+// free plugins installable after the token was revoked on the website.
+func clearRejectedCredential(client *marketClient, err error) bool {
+	var apiErr *marketAPIError
+	if client.token == "" || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	if clearErr := clearMarketAccount(); clearErr != nil {
+		slog.Warn("failed to clear revoked market account", "error", clearErr)
+	}
+	client.token = ""
+	return true
 }
 
 // sameOrigin reports whether two absolute URLs share scheme and host.
@@ -561,6 +580,9 @@ func marketInstallHandler() echo.HandlerFunc {
 		ctx := c.Request().Context()
 		client := newMarketClient(source, marketTokenFor(source))
 		pv, err := client.getVersion(ctx, id, req.Version)
+		if clearRejectedCredential(client, err) {
+			pv, err = client.getVersion(ctx, id, req.Version)
+		}
 		if err != nil {
 			return marketUpstreamError(c, err, "failed to resolve version")
 		}
@@ -598,6 +620,7 @@ func marketInstallHandler() echo.HandlerFunc {
 			}
 			purchased, err := client.purchase(ctx, id)
 			if err != nil {
+				clearRejectedCredential(client, err)
 				return marketUpstreamError(c, err, "failed to purchase plugin")
 			}
 			if err := updateMarketPoints(purchased.Balance); err != nil {
@@ -606,6 +629,12 @@ func marketInstallHandler() echo.HandlerFunc {
 		}
 
 		zipPath, _, sha, err := client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
+		// Only the registry itself validates our credential; a CDN 401 must
+		// not clear the account. Retrying anonymously keeps free downloads
+		// working when the stored token was revoked.
+		if err != nil && sameOrigin(pv.DownloadURL, source) && clearRejectedCredential(client, err) {
+			zipPath, _, sha, err = client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
+		}
 		if err != nil {
 			return marketUpstreamError(c, err, "download failed")
 		}

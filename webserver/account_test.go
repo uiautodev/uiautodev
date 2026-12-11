@@ -1,6 +1,7 @@
 package webserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +25,9 @@ type fakeAccountRegistry struct {
 	meCalls  int
 	revoked  int
 	token    string
+	// pollStarted/pollRelease let a test hold one device-token poll open.
+	pollStarted chan struct{}
+	pollRelease chan struct{}
 }
 
 func newFakeAccountRegistry(t *testing.T) *fakeAccountRegistry {
@@ -43,6 +48,12 @@ func newFakeAccountRegistry(t *testing.T) *fakeAccountRegistry {
 
 	mux.HandleFunc("/api/auth/device/token", func(w http.ResponseWriter, r *http.Request) {
 		fr.polls++
+		if fr.pollStarted != nil {
+			fr.pollStarted <- struct{}{}
+		}
+		if fr.pollRelease != nil {
+			<-fr.pollRelease
+		}
 		if !fr.approved {
 			writeJSON(w, map[string]any{"status": "pending"})
 			return
@@ -115,7 +126,7 @@ func TestAccountDeviceLoginFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var started MarketLoginStatus
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &started))
-	assert.Equal(t, "pending", started.Status)
+	assert.Equal(t, MarketLoginPending, started.Status)
 	assert.Equal(t, "ABCD-1234", started.UserCode)
 	assert.Contains(t, started.VerificationURIComplete, "user_code=ABCD1234")
 	assert.NotNil(t, started.ExpiresAt)
@@ -126,7 +137,7 @@ func TestAccountDeviceLoginFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var pending MarketLoginStatus
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &pending))
-	assert.Equal(t, "pending", pending.Status)
+	assert.Equal(t, MarketLoginPending, pending.Status)
 
 	reg.approved = true
 	allowImmediatePoll()
@@ -134,7 +145,7 @@ func TestAccountDeviceLoginFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var approved MarketLoginStatus
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &approved))
-	assert.Equal(t, "approved", approved.Status)
+	assert.Equal(t, MarketLoginApproved, approved.Status)
 	require.NotNil(t, approved.Account)
 	assert.True(t, approved.Account.LoggedIn)
 	assert.Equal(t, "octocat", approved.Account.Login)
@@ -230,7 +241,7 @@ func TestAccountLoginCancel(t *testing.T) {
 
 	var status MarketLoginStatus
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &status))
-	assert.Equal(t, "idle", status.Status)
+	assert.Equal(t, MarketLoginIdle, status.Status)
 
 	// A later status call is idle rather than resurrecting the old session.
 	accountLoginMu.Lock()
@@ -238,7 +249,7 @@ func TestAccountLoginCancel(t *testing.T) {
 	accountLoginMu.Unlock()
 	rec = callMarketHandler(t, accountLoginStatusHandler(), http.MethodGet, "/api/v1/account/login", nil)
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &status))
-	assert.Equal(t, "idle", status.Status)
+	assert.Equal(t, MarketLoginIdle, status.Status)
 }
 
 func TestAccountLoginStartReportsRegistryFailure(t *testing.T) {
@@ -296,4 +307,88 @@ func TestAccountLogoutRevokesAgainstTheIssuingSource(t *testing.T) {
 	rec := callMarketHandler(t, accountLogoutHandler(), http.MethodPost, "/api/v1/account/logout", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, 1, reg.revoked, "revocation must go to the issuing source, not the current one")
+}
+
+func TestMarketLoginPhaseValid(t *testing.T) {
+	for _, phase := range []MarketLoginPhase{
+		MarketLoginIdle,
+		MarketLoginPending,
+		MarketLoginApproved,
+		MarketLoginExpired,
+		MarketLoginError,
+	} {
+		assert.True(t, phase.Valid())
+	}
+	assert.False(t, MarketLoginPhase("bogus").Valid())
+}
+
+func TestAccountLoginPollIgnoresRequestCancellation(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeAccountRegistry(t)
+	reg.approved = true
+	require.NoError(t, setMarketSource(reg.URL))
+
+	rec := callMarketHandler(t, accountLoginStartHandler(AudienceDesktop), http.MethodPost,
+		"/api/v1/account/login", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	allowImmediatePoll()
+
+	// The browser aborted the polling request. The registry request must keep
+	// its own lifetime so the login is not stuck in an error state.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/account/login", nil).WithContext(ctx)
+	rec = httptest.NewRecorder()
+	c := echo.New().NewContext(req, rec)
+	require.NoError(t, accountLoginStatusHandler()(c))
+
+	var status MarketLoginStatus
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &status))
+	assert.Equal(t, MarketLoginApproved, status.Status)
+	require.NotNil(t, status.Account)
+	assert.Equal(t, 50, status.Account.Points)
+}
+
+func TestAccountLoginCancelDoesNotWaitForInFlightPoll(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeAccountRegistry(t)
+	reg.approved = true
+	reg.pollStarted = make(chan struct{}, 1)
+	reg.pollRelease = make(chan struct{})
+	require.NoError(t, setMarketSource(reg.URL))
+
+	rec := callMarketHandler(t, accountLoginStartHandler(AudienceDesktop), http.MethodPost,
+		"/api/v1/account/login", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	allowImmediatePoll()
+
+	pollDone := make(chan error, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/account/login", nil)
+		pollDone <- accountLoginStatusHandler()(echo.New().NewContext(req, httptest.NewRecorder()))
+	}()
+	select {
+	case <-reg.pollStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("status handler never reached the registry")
+	}
+
+	cancelDone := make(chan error, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/account/login", nil)
+		cancelDone <- accountLoginCancelHandler()(echo.New().NewContext(req, httptest.NewRecorder()))
+	}()
+	select {
+	case err := <-cancelDone:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel was blocked by the in-flight poll")
+	}
+
+	close(reg.pollRelease)
+	require.NoError(t, <-pollDone)
+
+	accountLoginMu.Lock()
+	assert.Nil(t, accountLoginState)
+	accountLoginMu.Unlock()
 }

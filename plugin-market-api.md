@@ -360,10 +360,13 @@ Content-Type: application/json
 `version` 省略时安装最新版本。后端职责：
 
 1. 请求 A4 获取该版本 `download_url`、`sha256`、`price_points`、`owned` 与 `min_app_version`。
+   若存储的凭证被 Registry 以 `401` 拒绝，客户端清除本地 `market_account` 并用匿名身份重试一次，
+   免费插件因此不会被失效凭证挡住。
 2. 若 `price_points > 0` 且 `owned == false`，先调用 A5.1 购买；余额不足把 `402`
    原样（带 `balance` / `required`）返回前端。未登录返回 `428`（`reason = login_required`），
    而不是 `401`：`401` 在 App 内表示管理会话过期。
-3. 通过 `download_url` 下载 zip 到临时文件（带 `Authorization: Bearer {client_token}`）。
+3. 通过 `download_url` 下载 zip 到临时文件（仅同源时带 `Authorization: Bearer {client_token}`，
+   跨域 CDN 不转发凭证）。
 4. 校验大小（上限 100 MB）与 SHA-256。
 5. 校验 `min_app_version` 不高于当前 App 版本，否则返回 `400`（不能只靠前端拦截）。
 6. 复用 `extractPluginZip` 解压到临时目录，校验 `plugin.json` 合法（`id` 与路径 `{id}`
@@ -513,7 +516,8 @@ POST {base}/api/auth/device/token
 
 账号与签发它的市场源绑定（`config.json` 的 `market_account.source`）：当前
 `plugin_market_source` 与签发源不一致时，客户端视为未登录，且不会把 token 发给新源；
-切回原源可恢复账号。
+切回原源可恢复账号。凭证被 Registry 以 `401` 拒绝时客户端会清除本地账号，列表和免费
+插件安装退回匿名请求，避免失效凭证拖住公开功能。
 
 ### C4. 点数与充值
 

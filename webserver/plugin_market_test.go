@@ -476,6 +476,7 @@ type fakeRegistry struct {
 	listCalls    int
 	pricePoints  int
 	token        string // required bearer credential; empty disables auth
+	strictAuth   bool   // reject invalid bearers on public read endpoints
 	balance      int
 	owned        bool
 	purchases    int
@@ -493,6 +494,10 @@ func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[strin
 	mux.HandleFunc("/api/v1/market/plugins", func(w http.ResponseWriter, r *http.Request) {
 		fr.listCalls++
 		fr.lastAuth = r.Header.Get("Authorization")
+		if fr.strictAuth && fr.lastAuth != "" && !fr.authOK(r) {
+			writeMarketError(w, http.StatusUnauthorized, "invalid credential")
+			return
+		}
 		items := make([]map[string]any, 0, len(fr.summaries))
 		for _, summary := range fr.summaries {
 			payload, _ := json.Marshal(summary)
@@ -520,6 +525,10 @@ func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[strin
 		rest := strings.TrimPrefix(r.URL.Path, "/api/v1/market/plugins/")
 		parts := strings.Split(rest, "/")
 		fr.lastAuth = r.Header.Get("Authorization")
+		if fr.strictAuth && fr.lastAuth != "" && !fr.authOK(r) {
+			writeMarketError(w, http.StatusUnauthorized, "invalid credential")
+			return
+		}
 
 		if len(parts) == 2 && parts[1] == "purchases" {
 			fr.handlePurchase(w, r, parts[0])
@@ -617,7 +626,9 @@ func (fr *fakeRegistry) handlePurchase(w http.ResponseWriter, r *http.Request, p
 func (fr *fakeRegistry) handleDownload(w http.ResponseWriter, r *http.Request, pluginID string) {
 	fr.downloads++
 	fr.downloadAuth = r.Header.Get("Authorization")
-	if fr.token != "" && !fr.authOK(r) {
+	// Free plugins are downloadable anonymously; paid downloads need the
+	// credential that proved ownership.
+	if fr.pricePoints > 0 && fr.token != "" && !fr.authOK(r) {
 		writeMarketError(w, http.StatusUnauthorized, "login required")
 		return
 	}

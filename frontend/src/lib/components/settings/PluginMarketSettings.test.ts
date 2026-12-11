@@ -49,15 +49,16 @@ test("market account panel uses the device login flow", async () => {
   expect(source).toContain('$t("plugin.marketLoginWaiting")');
 });
 
-test("market settings gate installs on login and points", async () => {
+test("market settings use the tested install and login flow helpers", async () => {
   const source = await Bun.file(new URL("./PluginMarketSettings.svelte", import.meta.url)).text();
+  const panel = await Bun.file(new URL("./MarketAccountPanel.svelte", import.meta.url)).text();
 
   expect(source).toContain("MarketAccountPanel");
-  expect(source).toContain("status === 428");
-  expect(source).toContain("status === 402");
-  expect(source).toContain('$t("plugin.marketPointsInsufficient"');
+  expect(source).toContain("planMarketInstall");
+  expect(source).toContain("classifyMarketInstallError");
   expect(source).toContain('$t("plugin.marketOwned")');
   expect(source).toContain('$t("plugin.marketFree")');
+  expect(panel).toContain("marketLoginEvent");
 });
 
 test("market account i18n keys match in every locale", async () => {

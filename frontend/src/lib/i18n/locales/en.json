@@ -293,7 +293,7 @@
     "tabUpload": "Upload",
     "marketAccountLogin": "Sign in",
     "marketAccountLoggedOut": "Not signed in to the plugin market",
-    "marketAccountLoginHint": "Sign in to install plugins; paid plugins are bought with points.",
+    "marketAccountLoginHint": "Free plugins install without an account; sign in to buy paid plugins with points.",
     "marketAccountHint": "Plugin market account (separate from the website login)",
     "marketAccountRefresh": "Refresh points",
     "marketAccountLogout": "Sign out",

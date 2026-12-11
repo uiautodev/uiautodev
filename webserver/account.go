@@ -30,6 +30,27 @@ const (
 	accountHTTPTimeout         = 15 * time.Second
 )
 
+// MarketLoginPhase is the lifecycle state of a device login session.
+type MarketLoginPhase string
+
+const (
+	MarketLoginIdle     MarketLoginPhase = "idle"
+	MarketLoginPending  MarketLoginPhase = "pending"
+	MarketLoginApproved MarketLoginPhase = "approved"
+	MarketLoginExpired  MarketLoginPhase = "expired"
+	MarketLoginError    MarketLoginPhase = "error"
+)
+
+// Valid reports whether the phase is one of the supported values.
+func (p MarketLoginPhase) Valid() bool {
+	switch p {
+	case MarketLoginIdle, MarketLoginPending, MarketLoginApproved, MarketLoginExpired, MarketLoginError:
+		return true
+	default:
+		return false
+	}
+}
+
 // MarketAccountInfo is the account state returned to the frontend (the token
 // itself is never included).
 type MarketAccountInfo struct {
@@ -44,7 +65,7 @@ type MarketAccountInfo struct {
 
 // MarketLoginStatus is the polling response for an in-flight device login.
 type MarketLoginStatus struct {
-	Status                  string             `json:"status"` // idle|pending|approved|expired|error
+	Status                  MarketLoginPhase   `json:"status"`
 	UserCode                string             `json:"user_code,omitempty"`
 	VerificationURI         string             `json:"verification_uri,omitempty"`
 	VerificationURIComplete string             `json:"verification_uri_complete,omitempty"`
@@ -72,11 +93,11 @@ type registryUser struct {
 }
 
 type registryDeviceToken struct {
-	Status  string       `json:"status"`
-	Token   string       `json:"token"`
-	TokenID string       `json:"token_id"`
-	User    registryUser `json:"user"`
-	Points  int          `json:"points"`
+	Status  MarketLoginPhase `json:"status"`
+	Token   string           `json:"token"`
+	TokenID string           `json:"token_id"`
+	User    registryUser     `json:"user"`
+	Points  int              `json:"points"`
 }
 
 type accountLoginSession struct {
@@ -87,7 +108,7 @@ type accountLoginSession struct {
 	verificationURIComplete string
 	expiresAt               time.Time
 	interval                time.Duration
-	status                  string
+	status                  MarketLoginPhase
 	errMessage              string
 	lastPoll                time.Time
 }
@@ -350,7 +371,7 @@ func accountLoginStartHandler(audience Audience) echo.HandlerFunc {
 			verificationURIComplete: started.VerificationURIComplete,
 			expiresAt:               expiresAt,
 			interval:                interval,
-			status:                  "pending",
+			status:                  MarketLoginPending,
 		}
 
 		accountLoginMu.Lock()
@@ -367,65 +388,106 @@ func accountLoginStartHandler(audience Audience) echo.HandlerFunc {
 // Response: APIResponse<MarketLoginStatus>
 func accountLoginStatusHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
-		accountLoginMu.Lock()
-		defer accountLoginMu.Unlock()
+		now := time.Now()
 
+		accountLoginMu.Lock()
 		session := accountLoginState
 		if session == nil {
-			return accountJSON(c, http.StatusOK, MarketLoginStatus{Status: "idle"})
+			accountLoginMu.Unlock()
+			return accountJSON(c, http.StatusOK, MarketLoginStatus{Status: MarketLoginIdle})
+		}
+		if session.status == MarketLoginPending && now.After(session.expiresAt) {
+			session.status = MarketLoginExpired
+		}
+		pollDue := session.status == MarketLoginPending && now.Sub(session.lastPoll) >= session.interval
+		if pollDue {
+			// Reserve the slot before releasing the lock so concurrent status
+			// calls do not poll the registry twice.
+			session.lastPoll = now
+		}
+		if !pollDue {
+			status := loginStatusPayload(session, nil)
+			accountLoginMu.Unlock()
+			return accountJSON(c, http.StatusOK, status)
+		}
+		deviceCode := session.deviceCode
+		source := session.source
+		accountLoginMu.Unlock()
+
+		if source == "" {
+			return finishLoginPoll(c, session, nil, errors.New("login request has no market source"))
 		}
 
-		now := time.Now()
-		if session.status == "pending" && now.After(session.expiresAt) {
-			session.status = "expired"
+		// The poll must outlive the browser request: the frontend cancels it
+		// when the panel closes, reloads or the user navigates away, and that
+		// must not leave the session stuck in an error state.
+		ctx, cancel := context.WithTimeout(context.Background(), accountHTTPTimeout)
+		defer cancel()
+		result, pollErr := pollDeviceLogin(ctx, source, deviceCode)
+		return finishLoginPoll(c, session, result, pollErr)
+	}
+}
+
+// finishLoginPoll applies a completed registry poll to the session that started
+// it. A session cancelled or replaced while the request was in flight is left
+// alone so cancel and re-login never race with a stale result.
+func finishLoginPoll(c echo.Context, session *accountLoginSession, result *registryDeviceToken, pollErr error) error {
+	accountLoginMu.Lock()
+	current := accountLoginState
+	if current != session {
+		if current == nil {
+			accountLoginMu.Unlock()
+			return accountJSON(c, http.StatusOK, MarketLoginStatus{Status: MarketLoginIdle})
 		}
-		if session.status == "pending" && now.Sub(session.lastPoll) >= session.interval {
-			session.lastPoll = now
-			if session.source == "" {
-				session.status = "error"
-				session.errMessage = "login request has no market source"
-			} else {
-				result, pollErr := pollDeviceLogin(c.Request().Context(), session.source, session.deviceCode)
-				switch {
-				case pollErr != nil:
-					session.status = "error"
-					session.errMessage = pollErr.Error()
-				case result.Status == "approved":
-					account := MarketAccount{
-						Token:     result.Token,
-						Source:    session.source,
-						UserID:    result.User.ID,
-						Login:     result.User.Login,
-						Name:      result.User.Name,
-						AvatarURL: result.User.AvatarURL,
-						Points:    result.Points,
-					}
-					now := time.Now()
-					account.UpdatedAt = &now
-					if err := setMarketAccount(account); err != nil {
-						session.status = "error"
-						session.errMessage = "failed to save account: " + err.Error()
-					} else {
-						session.status = "approved"
-						info := MarketAccountInfo{
-							LoggedIn:  true,
-							UserID:    account.UserID,
-							Login:     account.Login,
-							Name:      account.Name,
-							AvatarURL: account.AvatarURL,
-							Points:    account.Points,
-							UpdatedAt: account.UpdatedAt,
-						}
-						return accountJSON(c, http.StatusOK, loginStatusPayload(session, &info))
-					}
-				case result.Status == "expired":
-					session.status = "expired"
-				}
+		status := loginStatusPayload(current, nil)
+		accountLoginMu.Unlock()
+		return accountJSON(c, http.StatusOK, status)
+	}
+	if session.status != MarketLoginPending {
+		status := loginStatusPayload(session, nil)
+		accountLoginMu.Unlock()
+		return accountJSON(c, http.StatusOK, status)
+	}
+
+	var info *MarketAccountInfo
+	switch {
+	case pollErr != nil:
+		session.status = MarketLoginError
+		session.errMessage = pollErr.Error()
+	case result != nil && result.Status == MarketLoginApproved:
+		account := MarketAccount{
+			Token:     result.Token,
+			Source:    session.source,
+			UserID:    result.User.ID,
+			Login:     result.User.Login,
+			Name:      result.User.Name,
+			AvatarURL: result.User.AvatarURL,
+			Points:    result.Points,
+		}
+		now := time.Now()
+		account.UpdatedAt = &now
+		if err := setMarketAccount(account); err != nil {
+			session.status = MarketLoginError
+			session.errMessage = "failed to save account: " + err.Error()
+		} else {
+			session.status = MarketLoginApproved
+			info = &MarketAccountInfo{
+				LoggedIn:  true,
+				UserID:    account.UserID,
+				Login:     account.Login,
+				Name:      account.Name,
+				AvatarURL: account.AvatarURL,
+				Points:    account.Points,
+				UpdatedAt: account.UpdatedAt,
 			}
 		}
-
-		return accountJSON(c, http.StatusOK, loginStatusPayload(session, nil))
+	case result != nil && result.Status == MarketLoginExpired:
+		session.status = MarketLoginExpired
 	}
+
+	status := loginStatusPayload(session, info)
+	accountLoginMu.Unlock()
+	return accountJSON(c, http.StatusOK, status)
 }
 
 // loginStatusPayload renders the current session state for the frontend.
@@ -452,7 +514,7 @@ func accountLoginCancelHandler() echo.HandlerFunc {
 		accountLoginMu.Lock()
 		accountLoginState = nil
 		accountLoginMu.Unlock()
-		return accountJSON(c, http.StatusOK, MarketLoginStatus{Status: "idle"})
+		return accountJSON(c, http.StatusOK, MarketLoginStatus{Status: MarketLoginIdle})
 	}
 }
 

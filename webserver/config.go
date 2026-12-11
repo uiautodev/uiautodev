@@ -356,13 +356,25 @@ func loadConfig() (appConfig, error) {
 // mutateConfig loads, mutates and persists the app config under a single lock so
 // concurrent writers cannot lose each other's updates.
 func mutateConfig(mutate func(cfg *appConfig)) error {
+	return mutateConfigIfChanged(func(cfg *appConfig) bool {
+		mutate(cfg)
+		return true
+	})
+}
+
+// mutateConfigIfChanged persists the config only when mutate reports a change.
+// Read-only updates (for example caching an unchanged points balance) must not
+// rewrite a file that also holds password hashes and API tokens.
+func mutateConfigIfChanged(mutate func(cfg *appConfig) bool) error {
 	configMu.Lock()
 	defer configMu.Unlock()
 	cfg, err := loadConfigLocked()
 	if err != nil {
 		return err
 	}
-	mutate(&cfg)
+	if !mutate(&cfg) {
+		return nil
+	}
 	return saveConfigLocked(writeConfigPathLocked(), cfg)
 }
 
@@ -529,15 +541,16 @@ func clearMarketAccount() error {
 }
 
 // updateMarketPoints refreshes the cached balance without touching the token.
-// It is a no-op when no account is signed in.
+// It is a no-op when no account is signed in or the balance is unchanged.
 func updateMarketPoints(points int) error {
-	return mutateConfig(func(cfg *appConfig) {
-		if cfg.MarketAccount == nil {
-			return
+	return mutateConfigIfChanged(func(cfg *appConfig) bool {
+		if cfg.MarketAccount == nil || cfg.MarketAccount.Points == points {
+			return false
 		}
 		now := time.Now()
 		cfg.MarketAccount.Points = points
 		cfg.MarketAccount.UpdatedAt = &now
+		return true
 	})
 }
 

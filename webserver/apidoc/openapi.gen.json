@@ -552,6 +552,17 @@
         ],
         "type": "object"
       },
+      "MarketLoginPhase": {
+        "description": "MarketLoginPhase is the lifecycle state of a device login session.",
+        "enum": [
+          "idle",
+          "pending",
+          "approved",
+          "expired",
+          "error"
+        ],
+        "type": "string"
+      },
       "MarketLoginStatus": {
         "description": "MarketLoginStatus is the polling response for an in-flight device login.",
         "properties": {
@@ -569,8 +580,7 @@
             "type": "integer"
           },
           "status": {
-            "description": "idle|pending|approved|expired|error",
-            "type": "string"
+            "$ref": "#/components/schemas/MarketLoginPhase"
           },
           "user_code": {
             "type": "string"

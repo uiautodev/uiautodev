@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -192,6 +194,12 @@ func TestMarketInstallMapsRevokedCredentialToLoginRequired(t *testing.T) {
 	require.Equal(t, http.StatusPreconditionRequired, rec.Code)
 	assert.Contains(t, rec.Body.String(), "login_required")
 	assert.Equal(t, 0, reg.downloads)
+
+	// The registry rejected the credential: drop it so the UI stops claiming
+	// a login and free features fall back to anonymous requests.
+	account, err := getMarketAccount()
+	require.NoError(t, err)
+	assert.Nil(t, account)
 }
 
 func TestMarketOmitsCredentialForAnotherSource(t *testing.T) {
@@ -256,4 +264,81 @@ func TestMarketDownloadDoesNotForwardCredentialToAnotherOrigin(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	assert.Equal(t, "", cdnAuth, "a CDN must never receive the market credential")
 	assert.FileExists(t, pluginDir+"/"+id+"/plugin.json")
+}
+
+func TestMarketListFallsBackToAnonymousWhenCredentialRevoked(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeRegistry(t,
+		[]PluginSummary{{ID: "com.example.free", Name: "Free", LatestVersion: "1.0.0"}},
+		nil, nil,
+	)
+	reg.token = testMarketToken
+	reg.strictAuth = true
+	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, "uat_revoked-token", reg.URL, 100)
+
+	rec := callMarketHandler(t, marketListHandler(), http.MethodGet, "/api/v1/market/plugins", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 2, reg.listCalls, "the anonymous retry must run once")
+	assert.Equal(t, "", reg.lastAuth)
+
+	account, err := getMarketAccount()
+	require.NoError(t, err)
+	assert.Nil(t, account)
+}
+
+func TestMarketFreeInstallFallsBackToAnonymousWhenCredentialRevoked(t *testing.T) {
+	_, pluginDir := setupMarketTest(t)
+
+	id := "com.example.free"
+	zipBytes := buildZipBytes(t, map[string]string{
+		"plugin.json": `{"id":"` + id + `","name":"Free","version":"1.0.0"}`,
+		"index.html":  "<html></html>",
+	})
+	sum := sha256.Sum256(zipBytes)
+	reg := newFakeRegistry(t, nil, map[string]PluginVersion{id: {
+		Version:     "1.0.0",
+		Sha256:      hex.EncodeToString(sum[:]),
+		DownloadURL: "/api/v1/market/plugins/" + id + "/versions/1.0.0/download",
+	}}, map[string][]byte{id: zipBytes})
+	reg.token = testMarketToken
+	reg.strictAuth = true
+	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, "uat_revoked-token", reg.URL, 100)
+
+	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
+		"/api/v1/market/plugins/"+id+"/install", nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.FileExists(t, pluginDir+"/"+id+"/plugin.json")
+	assert.Equal(t, "", reg.downloadAuth, "the retry must be anonymous")
+
+	account, err := getMarketAccount()
+	require.NoError(t, err)
+	assert.Nil(t, account)
+}
+
+func TestUpdateMarketPointsSkipsUnchangedConfig(t *testing.T) {
+	configDir, _ := setupMarketTest(t)
+	setTestMarketAccount(t, testMarketToken, "https://market.example.com", 100)
+
+	path := filepath.Join(configDir, configFileName)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	// The extra newline is valid JSON whitespace but is dropped by a rewrite.
+	padded := append(append([]byte{}, data...), '\n')
+	require.NoError(t, os.WriteFile(path, padded, 0600))
+
+	require.NoError(t, updateMarketPoints(100))
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, padded, after, "an unchanged balance must not rewrite config.json")
+
+	require.NoError(t, updateMarketPoints(60))
+	after, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotEqual(t, padded, after)
+	account, err := getMarketAccount()
+	require.NoError(t, err)
+	require.NotNil(t, account)
+	assert.Equal(t, 60, account.Points)
 }

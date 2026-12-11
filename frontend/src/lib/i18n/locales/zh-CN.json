@@ -293,7 +293,7 @@
     "tabUpload": "手动安装",
     "marketAccountLogin": "登录",
     "marketAccountLoggedOut": "未登录插件市场",
-    "marketAccountLoginHint": "登录后可安装插件；付费插件按点数购买。",
+    "marketAccountLoginHint": "免费插件可直接安装；登录后可安装付费插件并按点数购买。",
     "marketAccountHint": "插件市场账号（与网站登录独立）",
     "marketAccountRefresh": "刷新点数",
     "marketAccountLogout": "退出登录",

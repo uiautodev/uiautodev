@@ -13,6 +13,7 @@
   import { isWailsEnv, openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
   import { LogIn, LogOut, RefreshCw, UserRound, Wallet } from "lucide-svelte";
+  import { marketLoginEvent } from "./market-flow.js";
 
   let {
     token,
@@ -124,25 +125,27 @@
       const status = await getMarketLoginStatus(token);
       if (generation !== pollGeneration) return;
       login = status;
-      if (status.status === "approved") {
+      const event = marketLoginEvent(status);
+      if (event.type === "approved") {
         stopPolling();
         login = null;
-        account = status.account ?? (await getMarketAccount(token));
+        account = event.account ?? (await getMarketAccount(token));
         message = "";
         await onChanged?.();
         return;
       }
-      if (status.status === "pending") {
+      if (event.type === "poll") {
         await schedulePoll();
         return;
       }
       stopPolling();
-      if (status.status === "expired") {
-        login = null;
+      login = null;
+      if (event.type === "expired") {
         message = $t("plugin.marketLoginExpired");
-      } else if (status.status === "error") {
-        login = null;
-        message = status.error || $t("plugin.marketLoginFailed");
+      } else if (event.type === "error") {
+        message = event.message || $t("plugin.marketLoginFailed");
+      } else {
+        message = "";
       }
     } catch (e) {
       if (generation !== pollGeneration) return;

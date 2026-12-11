@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,10 +14,11 @@ import (
 
 const testMarketToken = "uat_test-token" // pragma: allowlist secret
 
-func setTestMarketAccount(t *testing.T, token string, points int) {
+func setTestMarketAccount(t *testing.T, token, source string, points int) {
 	t.Helper()
 	require.NoError(t, setMarketAccount(MarketAccount{
 		Token:  token,
+		Source: source,
 		UserID: 42,
 		Login:  "octocat",
 		Points: points,
@@ -28,8 +30,6 @@ func setTestMarketAccount(t *testing.T, token string, points int) {
 
 func TestMarketListReportsPriceBalanceAndAuth(t *testing.T) {
 	_, _ = setupMarketTest(t)
-	setTestMarketAccount(t, testMarketToken, 100)
-
 	reg := newFakeRegistry(t,
 		[]PluginSummary{{ID: "com.example.paid", Name: "Paid", LatestVersion: "1.0.0"}},
 		nil, nil,
@@ -38,6 +38,7 @@ func TestMarketListReportsPriceBalanceAndAuth(t *testing.T) {
 	reg.pricePoints = 40
 	reg.balance = 100
 	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, testMarketToken, reg.URL, 100)
 
 	rec := callMarketHandler(t, marketListHandler(), http.MethodGet, "/api/v1/market/plugins", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -92,7 +93,6 @@ func TestMarketInstallRequiresLoginForPaidPlugin(t *testing.T) {
 
 func TestMarketInstallRejectsInsufficientPoints(t *testing.T) {
 	_, _ = setupMarketTest(t)
-	setTestMarketAccount(t, testMarketToken, 10)
 
 	id := "com.example.paid"
 	zipBytes := buildZipBytes(t, map[string]string{
@@ -108,6 +108,7 @@ func TestMarketInstallRejectsInsufficientPoints(t *testing.T) {
 	reg.pricePoints = 40
 	reg.balance = 10
 	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, testMarketToken, reg.URL, 10)
 
 	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
 		"/api/v1/market/plugins/"+id+"/install", nil)
@@ -127,7 +128,6 @@ func TestMarketInstallRejectsInsufficientPoints(t *testing.T) {
 
 func TestMarketInstallPurchasesThenDownloads(t *testing.T) {
 	_, pluginDir := setupMarketTest(t)
-	setTestMarketAccount(t, testMarketToken, 100)
 
 	id := "com.example.paid"
 	zipBytes := buildZipBytes(t, map[string]string{
@@ -144,6 +144,7 @@ func TestMarketInstallPurchasesThenDownloads(t *testing.T) {
 	reg.pricePoints = 40
 	reg.balance = 100
 	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, testMarketToken, reg.URL, 100)
 
 	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
 		"/api/v1/market/plugins/"+id+"/install", nil)
@@ -152,6 +153,7 @@ func TestMarketInstallPurchasesThenDownloads(t *testing.T) {
 	assert.Equal(t, 1, reg.downloads)
 	assert.FileExists(t, pluginDir+"/"+id+"/plugin.json")
 	assert.Equal(t, "Bearer "+testMarketToken, reg.lastAuth)
+	assert.Equal(t, "Bearer "+testMarketToken, reg.downloadAuth)
 
 	// Purchase deducted points and the refreshed balance was cached.
 	account, err := getMarketAccount()
@@ -168,7 +170,6 @@ func TestMarketInstallPurchasesThenDownloads(t *testing.T) {
 
 func TestMarketInstallMapsRevokedCredentialToLoginRequired(t *testing.T) {
 	_, _ = setupMarketTest(t)
-	setTestMarketAccount(t, "uat_revoked-token", 100)
 
 	id := "com.example.paid"
 	zipBytes := buildZipBytes(t, map[string]string{
@@ -184,10 +185,75 @@ func TestMarketInstallMapsRevokedCredentialToLoginRequired(t *testing.T) {
 	reg.pricePoints = 40
 	reg.balance = 100
 	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, "uat_revoked-token", reg.URL, 100)
 
 	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
 		"/api/v1/market/plugins/"+id+"/install", nil)
 	require.Equal(t, http.StatusPreconditionRequired, rec.Code)
 	assert.Contains(t, rec.Body.String(), "login_required")
 	assert.Equal(t, 0, reg.downloads)
+}
+
+func TestMarketOmitsCredentialForAnotherSource(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeRegistry(t,
+		[]PluginSummary{{ID: "com.example.paid", Name: "Paid", LatestVersion: "1.0.0"}},
+		nil, nil,
+	)
+	reg.token = testMarketToken
+	reg.pricePoints = 40
+	reg.balance = 100
+	require.NoError(t, setMarketSource(reg.URL))
+	// The credential was issued by another market; it must not be sent here.
+	setTestMarketAccount(t, testMarketToken, "https://other.example.com", 100)
+
+	rec := callMarketHandler(t, marketListHandler(), http.MethodGet, "/api/v1/market/plugins", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "", reg.lastAuth)
+
+	var data struct {
+		Balance *int `json:"balance"`
+		Items   []struct {
+			Owned bool `json:"owned"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &data))
+	assert.Nil(t, data.Balance)
+	require.Len(t, data.Items, 1)
+	assert.False(t, data.Items[0].Owned)
+}
+
+func TestMarketDownloadDoesNotForwardCredentialToAnotherOrigin(t *testing.T) {
+	_, pluginDir := setupMarketTest(t)
+
+	id := "com.example.cdn"
+	zipBytes := buildZipBytes(t, map[string]string{
+		"plugin.json": `{"id":"` + id + `","name":"CDN","version":"1.0.0"}`,
+		"index.html":  "<html></html>",
+	})
+	sum := sha256.Sum256(zipBytes)
+
+	var cdnAuth string
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cdnAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write(zipBytes)
+	}))
+	defer cdn.Close()
+
+	reg := newFakeRegistry(t, nil, map[string]PluginVersion{id: {
+		Version:     "1.0.0",
+		Sha256:      hex.EncodeToString(sum[:]),
+		DownloadURL: cdn.URL + "/file.zip",
+	}}, nil)
+	reg.token = testMarketToken
+	reg.balance = 100
+	require.NoError(t, setMarketSource(reg.URL))
+	setTestMarketAccount(t, testMarketToken, reg.URL, 100)
+
+	rec := callMarketHandler(t, marketInstallHandler(), http.MethodPost,
+		"/api/v1/market/plugins/"+id+"/install", nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.Equal(t, "", cdnAuth, "a CDN must never receive the market credential")
+	assert.FileExists(t, pluginDir+"/"+id+"/plugin.json")
 }

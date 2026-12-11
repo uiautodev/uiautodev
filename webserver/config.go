@@ -153,7 +153,11 @@ type JevConfig struct {
 // device login flow. The token is only ever sent to the registry API from the
 // Go backend; it is never exposed to the web frontend.
 type MarketAccount struct {
-	Token     string     `json:"token"`
+	Token string `json:"token"`
+	// Source is the market source that issued the token. The credential is
+	// only sent back to this source; changing plugin_market_source must not
+	// leak it to another host.
+	Source    string     `json:"source,omitempty"`
 	UserID    int64      `json:"user_id,omitempty"`
 	Login     string     `json:"login,omitempty"`
 	Name      string     `json:"name,omitempty"`

@@ -81,6 +81,7 @@ type registryDeviceToken struct {
 
 type accountLoginSession struct {
 	deviceCode              string
+	source                  string
 	userCode                string
 	verificationURI         string
 	verificationURIComplete string
@@ -254,13 +255,41 @@ func registryErrorMessage(raw []byte) string {
 	return text
 }
 
+// normalizeMarketSource trims trailing slashes for source comparisons.
+func normalizeMarketSource(source string) string {
+	return strings.TrimRight(strings.TrimSpace(source), "/")
+}
+
+// accountMatchesSource reports whether the stored credential was issued by
+// *source*. Accounts saved before the binding existed are treated as belonging
+// to the default market, never to a custom mirror.
+func accountMatchesSource(account *MarketAccount, source string) bool {
+	if account == nil || account.Token == "" {
+		return false
+	}
+	bound := normalizeMarketSource(account.Source)
+	if bound == "" {
+		bound = defaultPluginMarketURL
+	}
+	return bound == normalizeMarketSource(source)
+}
+
 // accountInfoFromConfig converts the stored account to the frontend payload.
+// An account bound to a different market source is reported as signed out so
+// the UI never claims to be logged in to the market currently in use.
 func accountInfoFromConfig() (MarketAccountInfo, error) {
 	account, err := getMarketAccount()
 	if err != nil {
 		return MarketAccountInfo{}, err
 	}
 	if account == nil || account.Token == "" {
+		return MarketAccountInfo{LoggedIn: false}, nil
+	}
+	source, err := resolveMarketSource()
+	if err != nil {
+		return MarketAccountInfo{}, err
+	}
+	if !accountMatchesSource(account, source) {
 		return MarketAccountInfo{LoggedIn: false}, nil
 	}
 	return MarketAccountInfo{
@@ -315,6 +344,7 @@ func accountLoginStartHandler(audience Audience) echo.HandlerFunc {
 		expiresAt := time.Now().Add(time.Duration(started.ExpiresIn) * time.Second)
 		session := &accountLoginSession{
 			deviceCode:              started.DeviceCode,
+			source:                  baseURL,
 			userCode:                started.UserCode,
 			verificationURI:         started.VerificationURI,
 			verificationURIComplete: started.VerificationURIComplete,
@@ -351,12 +381,11 @@ func accountLoginStatusHandler() echo.HandlerFunc {
 		}
 		if session.status == "pending" && now.Sub(session.lastPoll) >= session.interval {
 			session.lastPoll = now
-			baseURL, err := resolveMarketSource()
-			if err != nil {
+			if session.source == "" {
 				session.status = "error"
-				session.errMessage = err.Error()
+				session.errMessage = "login request has no market source"
 			} else {
-				result, pollErr := pollDeviceLogin(c.Request().Context(), baseURL, session.deviceCode)
+				result, pollErr := pollDeviceLogin(c.Request().Context(), session.source, session.deviceCode)
 				switch {
 				case pollErr != nil:
 					session.status = "error"
@@ -364,6 +393,7 @@ func accountLoginStatusHandler() echo.HandlerFunc {
 				case result.Status == "approved":
 					account := MarketAccount{
 						Token:     result.Token,
+						Source:    session.source,
 						UserID:    result.User.ID,
 						Login:     result.User.Login,
 						Name:      result.User.Name,
@@ -449,6 +479,9 @@ func accountGetHandler() echo.HandlerFunc {
 		if err != nil {
 			return accountError(c, http.StatusInternalServerError, err.Error())
 		}
+		if !accountMatchesSource(account, baseURL) {
+			return accountJSON(c, http.StatusOK, MarketAccountInfo{LoggedIn: false})
+		}
 		user, status, err := fetchRegistryAccount(c.Request().Context(), baseURL, account.Token)
 		if status == http.StatusUnauthorized {
 			// The credential was revoked on the website: sign out locally.
@@ -494,11 +527,15 @@ func accountLogoutHandler() echo.HandlerFunc {
 			return accountError(c, http.StatusInternalServerError, err.Error())
 		}
 		if account != nil && account.Token != "" {
-			if baseURL, err := resolveMarketSource(); err == nil {
-				// Best effort: a network failure must not trap the user in a
-				// signed-in state locally.
-				_ = revokeRegistryToken(c.Request().Context(), baseURL, account.Token)
+			// Revoke against the issuer, not the currently configured source:
+			// the two can differ after the user edits plugin_market_source.
+			revokeBase := normalizeMarketSource(account.Source)
+			if revokeBase == "" {
+				revokeBase = defaultPluginMarketURL
 			}
+			// Best effort: a network failure must not trap the user in a
+			// signed-in state locally.
+			_ = revokeRegistryToken(c.Request().Context(), revokeBase, account.Token)
 		}
 		if err := clearMarketAccount(); err != nil {
 			return accountError(c, http.StatusInternalServerError, err.Error())

@@ -470,17 +470,19 @@ func buildZipBytes(t *testing.T, files map[string]string) []byte {
 // fakeRegistry is a minimal in-process stand-in for the plugin registry.
 type fakeRegistry struct {
 	*httptest.Server
-	summaries   []PluginSummary
-	versions    map[string]PluginVersion
-	zips        map[string][]byte
-	listCalls   int
-	pricePoints int
-	token       string // required bearer credential; empty disables auth
-	balance     int
-	owned       bool
-	purchases   int
-	downloads   int
-	lastAuth    string
+	summaries    []PluginSummary
+	versions     map[string]PluginVersion
+	zips         map[string][]byte
+	listCalls    int
+	pricePoints  int
+	token        string // required bearer credential; empty disables auth
+	balance      int
+	owned        bool
+	purchases    int
+	downloads    int
+	meCalls      int
+	lastAuth     string
+	downloadAuth string
 }
 
 func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[string]PluginVersion, zips map[string][]byte) *fakeRegistry {
@@ -546,6 +548,7 @@ func newFakeRegistry(t *testing.T, summaries []PluginSummary, versions map[strin
 	})
 
 	mux.HandleFunc("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		fr.meCalls++
 		fr.lastAuth = r.Header.Get("Authorization")
 		if !fr.authOK(r) {
 			writeMarketError(w, http.StatusUnauthorized, "not authenticated")
@@ -613,6 +616,7 @@ func (fr *fakeRegistry) handlePurchase(w http.ResponseWriter, r *http.Request, p
 
 func (fr *fakeRegistry) handleDownload(w http.ResponseWriter, r *http.Request, pluginID string) {
 	fr.downloads++
+	fr.downloadAuth = r.Header.Get("Authorization")
 	if fr.token != "" && !fr.authOK(r) {
 		writeMarketError(w, http.StatusUnauthorized, "login required")
 		return

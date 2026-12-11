@@ -20,6 +20,7 @@ type fakeAccountRegistry struct {
 	approved bool
 	points   int
 	polls    int
+	meCalls  int
 	revoked  int
 	token    string
 }
@@ -59,6 +60,7 @@ func newFakeAccountRegistry(t *testing.T) *fakeAccountRegistry {
 	})
 
 	mux.HandleFunc("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		fr.meCalls++
 		if r.Header.Get("Authorization") != "Bearer "+fr.token {
 			w.WriteHeader(http.StatusUnauthorized)
 			writeJSON(w, map[string]any{"detail": "not authenticated"})
@@ -171,6 +173,7 @@ func TestAccountRefreshClearsRevokedCredential(t *testing.T) {
 	require.NoError(t, setMarketSource(reg.URL))
 	require.NoError(t, setMarketAccount(MarketAccount{
 		Token:  "uat_revoked-token",
+		Source: reg.URL,
 		UserID: 42,
 		Login:  "octocat",
 		Points: 10,
@@ -194,6 +197,7 @@ func TestAccountLogoutRevokesAndClears(t *testing.T) {
 	require.NoError(t, setMarketSource(reg.URL))
 	require.NoError(t, setMarketAccount(MarketAccount{
 		Token:  issuedAccountToken,
+		Source: reg.URL,
 		UserID: 42,
 		Login:  "octocat",
 		Points: 50,
@@ -246,4 +250,50 @@ func TestAccountLoginStartReportsRegistryFailure(t *testing.T) {
 		"/api/v1/account/login", nil)
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.True(t, strings.Contains(rec.Body.String(), "device login start failed"))
+}
+
+func TestAccountBoundToAnotherSourceIsSignedOut(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeAccountRegistry(t)
+	require.NoError(t, setMarketSource(reg.URL))
+	require.NoError(t, setMarketAccount(MarketAccount{
+		Token:  issuedAccountToken,
+		Source: "https://other.example.com",
+		UserID: 42,
+		Login:  "octocat",
+		Points: 50,
+	}))
+	t.Cleanup(func() { _ = clearMarketAccount() })
+
+	// The credential belongs to a different market: report signed out and do
+	// not send it to the currently configured source.
+	rec := callMarketHandler(t, accountGetHandler(), http.MethodGet, "/api/v1/account?refresh=1", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var info MarketAccountInfo
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
+	assert.False(t, info.LoggedIn)
+	assert.Equal(t, 0, reg.meCalls)
+
+	// The credential is kept: switching back to the original source restores it.
+	account, err := getMarketAccount()
+	require.NoError(t, err)
+	require.NotNil(t, account)
+	assert.Equal(t, issuedAccountToken, account.Token)
+}
+
+func TestAccountLogoutRevokesAgainstTheIssuingSource(t *testing.T) {
+	_, _ = setupMarketTest(t)
+	reg := newFakeAccountRegistry(t)
+	require.NoError(t, setMarketSource("https://other.example.com"))
+	require.NoError(t, setMarketAccount(MarketAccount{
+		Token:  issuedAccountToken,
+		Source: reg.URL,
+		UserID: 42,
+		Login:  "octocat",
+	}))
+	t.Cleanup(func() { _ = clearMarketAccount() })
+
+	rec := callMarketHandler(t, accountLogoutHandler(), http.MethodPost, "/api/v1/account/logout", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 1, reg.revoked, "revocation must go to the issuing source, not the current one")
 }

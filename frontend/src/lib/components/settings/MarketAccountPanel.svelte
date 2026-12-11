@@ -10,7 +10,7 @@
     startMarketLogin,
   } from "$lib/api/api.js";
   import type { MarketAccount, MarketLoginStatus } from "$lib/api/schemas.js";
-  import { openExternalURL } from "$lib/compat";
+  import { isWailsEnv, openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
   import { LogIn, LogOut, RefreshCw, UserRound, Wallet } from "lucide-svelte";
 
@@ -37,6 +37,9 @@
   let message = $state("");
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollGeneration = 0;
+  // Pre-opened during the click so browsers keep the user gesture even though
+  // the verification URL only arrives after an async request.
+  let loginWindow: Window | null = null;
 
   function isUnauthorized(e: unknown): boolean {
     return (e as { response?: { status?: number } })?.response?.status === 401;
@@ -58,6 +61,42 @@
       clearTimeout(pollTimer);
       pollTimer = null;
     }
+  }
+
+  function openLoginWindow() {
+    if (isWailsEnv() || typeof window === "undefined") return;
+    try {
+      const win = window.open("", "_blank");
+      if (win) {
+        win.opener = null;
+        loginWindow = win;
+      }
+    } catch {
+      // Popup blocked: the pending card still offers an explicit button.
+    }
+  }
+
+  function navigateLoginWindow(target: string) {
+    if (loginWindow) {
+      try {
+        loginWindow.location.href = target;
+        loginWindow = null;
+        return;
+      } catch {
+        loginWindow = null;
+      }
+    }
+    void openExternalURL(target);
+  }
+
+  function closeLoginWindow() {
+    if (!loginWindow) return;
+    try {
+      loginWindow.close();
+    } catch {
+      /* already closed */
+    }
+    loginWindow = null;
   }
 
   async function refresh(force = false) {
@@ -119,12 +158,17 @@
     stopPolling();
     busy = true;
     message = "";
+    // Must happen synchronously before the first await to count as a gesture.
+    openLoginWindow();
     try {
       const started = await startMarketLogin(token);
       login = started;
-      await openExternalURL(started.verification_uri_complete || started.verification_uri || "");
+      navigateLoginWindow(
+        started.verification_uri_complete || started.verification_uri || ""
+      );
       await schedulePoll();
     } catch (e) {
+      closeLoginWindow();
       login = null;
       message = errorText(e, "plugin.marketLoginStartFailed");
     } finally {
@@ -134,6 +178,7 @@
 
   async function cancelLogin() {
     stopPolling();
+    closeLoginWindow();
     login = null;
     if (!token) return;
     try {
@@ -175,7 +220,10 @@
     return () => stopPolling();
   });
 
-  onDestroy(() => stopPolling());
+  onDestroy(() => {
+    stopPolling();
+    closeLoginWindow();
+  });
 </script>
 
 <div class="rounded-lg border border-border bg-muted/40 p-3">

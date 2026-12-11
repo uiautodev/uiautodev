@@ -42,7 +42,10 @@ test("market account panel uses the device login flow", async () => {
   expect(source).toContain("startMarketLogin");
   expect(source).toContain("getMarketLoginStatus");
   expect(source).toContain("logoutMarketAccount");
-  expect(source).toContain("openExternalURL(started.verification_uri_complete");
+  expect(source).toContain("navigateLoginWindow(");
+  expect(source).toContain("started.verification_uri_complete");
+  expect(source).toContain("openExternalURL");
+  expect(source).toContain('window.open("", "_blank")');
   expect(source).toContain('$t("plugin.marketLoginWaiting")');
 });
 

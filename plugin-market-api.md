@@ -202,6 +202,9 @@ GET {base}/api/v1/market/plugins/{id}/versions/{version}/download
   - 未购买 → `402`，`data` 为 `{ "balance": 10, "price_points": 40 }`；
   - 已购买 → 正常返回。
 
+客户端只在下载 URL 与市场源同源时携带 Bearer 凭证：跨域下载地址（CDN）不会收到 token。
+因此付费插件必须由 Registry 自己的源提供下载，或改用带签名的临时 URL，不能依赖客户端转发凭证。
+
 响应头：
 
 | 头 | 说明 |
@@ -249,23 +252,38 @@ GET {base}/healthz
 ### A8. 发布版本（管理端）
 
 ```
-POST {base}/api/v1/market/plugins/{id}/versions
+POST {base}/api/v1/market/plugins
 Authorization: Bearer {admin_token}
 Content-Type: multipart/form-data
 ```
 
+兼容旧发布脚本的别名 `POST {base}/api/v1/market/plugins/{id}/versions`（路径 `{id}` 必须与
+`plugin.json` 的 `id` 一致）已标记为 deprecated。
+
 | 表单字段 | 类型 | 说明 |
 |---|---|---|
-| `file` | file | 插件 zip，根目录须含 `plugin.json` |
+| `file` | file | 插件 zip，根目录须含 `plugin.json`（必填） |
 | `changelog` | string? | 该版本更新日志 |
+| `min_app_version` | string? | 所需最低 App 版本 |
+| `author` | string? | 作者，缺省取 `plugin.json` 或发布者 GitHub 登录名 |
+| `tags` | string? | 逗号分隔的标签 |
+| `license` | string? | 许可证 |
+| `repository` | string? | 源码仓库 |
+| `homepage` | string? | 主页 |
+| `overwrite` | bool? | 允许覆盖同版本，默认 `false`（冲突时 `409`） |
+| `icon` | file? | 插件图标（≤1 MiB，png/jpg/svg/webp/gif） |
+| `price_points` | int? | 插件买断价（点），`0` 表示免费；省略则保持当前价格 |
 
-服务端职责：解析 `plugin.json`、校验其 `id` 与路径 `{id}` 一致、校验 `id` 合法性与
+`price_points` 是**插件级**价格：发布新版本时传入会更新整个插件的价格，省略则沿用旧值。
+首次发布不传时默认 0（免费）。改价只影响新买家，已购买的账号继续拥有该插件。
+
+服务端职责：解析 `plugin.json`、校验其 `id` 与 `plugin_id`/路径一致、校验 `id` 合法性与
 zip-slip、计算 `sha256`、写入存储。插件记录在首个版本发布时隐式创建。
 
 - 成功返回 `201 Created`，`Location: {base}/api/v1/market/plugins/{id}/versions/{version}`。
 - 已存在的 `id+version` 默认返回 `409 Conflict`，除非显式允许覆盖。
 
-响应 `data`：`{ "id": "...", "version": "...", "sha256": "..." }`
+响应 `data`：`{ "id": "...", "version": "...", "sha256": "...", "official": false }`
 
 ### A9. 下架版本（管理端）
 
@@ -492,6 +510,10 @@ POST {base}/api/auth/device/token
 | POST | `/api/v1/account/logout` | 吊销服务端 token 并清除本地账号 |
 
 `account` 结构：`{ logged_in, user_id?, login?, name?, avatar_url?, points, updated_at? }`。
+
+账号与签发它的市场源绑定（`config.json` 的 `market_account.source`）：当前
+`plugin_market_source` 与签发源不一致时，客户端视为未登录，且不会把 token 发给新源；
+切回原源可恢复账号。
 
 ### C4. 点数与充值
 

@@ -180,7 +180,11 @@ func (c *marketClient) doJSON(ctx context.Context, method, rawURL string, out an
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
-	c.applyAuth(req)
+	// A download URL may point at a CDN. Never forward the account credential
+	// to another origin: a malicious or misconfigured index could exfiltrate it.
+	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -261,7 +265,11 @@ func (c *marketClient) downloadToTemp(ctx context.Context, rawURL string, maxSiz
 		return "", 0, "", err
 	}
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
-	c.applyAuth(req)
+	// A download URL may point at a CDN. Never forward the account credential
+	// to another origin: a malicious or misconfigured index could exfiltrate it.
+	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -397,7 +405,7 @@ func marketListHandler() echo.HandlerFunc {
 		}
 
 		list := &marketListResponse{}
-		client := newMarketClient(source, marketToken())
+		client := newMarketClient(source, marketTokenFor(source))
 		if err := client.listPlugins(c.Request().Context(), query, list); err != nil {
 			return c.JSONPretty(http.StatusBadGateway, APIResponse{
 				Code:    502,
@@ -425,19 +433,34 @@ func marketListHandler() echo.HandlerFunc {
 	}
 }
 
-// marketToken returns the stored market credential, or an empty string.
-func marketToken() string {
+// marketTokenFor returns the stored credential when it was issued by *source*.
+// A token from another market is never sent: users may point the app at a
+// mirror after signing in to the official registry.
+func marketTokenFor(source string) string {
 	account, err := getMarketAccount()
-	if err != nil || account == nil {
+	if err != nil || !accountMatchesSource(account, source) {
 		return ""
 	}
 	return account.Token
 }
 
+// sameOrigin reports whether two absolute URLs share scheme and host.
+func sameOrigin(a, b string) bool {
+	ua, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 // refreshMarketAccount refreshes the cached profile and points after a market
 // operation. It is best effort: the install already succeeded.
 func refreshMarketAccount(ctx context.Context, source string) {
-	token := marketToken()
+	token := marketTokenFor(source)
 	if token == "" {
 		return
 	}
@@ -536,7 +559,7 @@ func marketInstallHandler() echo.HandlerFunc {
 		}
 
 		ctx := c.Request().Context()
-		client := newMarketClient(source, marketToken())
+		client := newMarketClient(source, marketTokenFor(source))
 		pv, err := client.getVersion(ctx, id, req.Version)
 		if err != nil {
 			return marketUpstreamError(c, err, "failed to resolve version")

@@ -119,22 +119,25 @@ func buildClusterSnapshot() cluster.Snapshot {
 		}
 		for _, serial := range serials {
 			id := serialID(deviceType, serial)
-			props, _ := localDeviceProps(id, serial)
+			dev, err := device.NewDevice(id)
+			if err != nil {
+				continue
+			}
+			info := dev.Info()
+			props := info.Props
+			if props == nil {
+				props = map[string]any{}
+			}
+			if _, ok := props["serial"]; !ok {
+				props["serial"] = serial
+			}
 			devices = append(devices, cluster.Device{
 				ID:       id,
 				Platform: deviceType.String(),
 				Props:    props,
-				Disabled: false,
+				Disabled: info.Disabled,
 			})
 		}
 	}
 	return cluster.Snapshot{Devices: devices, UpdatedAt: time.Now()}
-}
-
-// invalidateClusterSnapshotCache forces the next cluster inventory request to
-// rebuild, so freshly warmed device props reach upstream masters sooner.
-func invalidateClusterSnapshotCache() {
-	snapshotCache.mu.Lock()
-	snapshotCache.at = time.Time{}
-	snapshotCache.mu.Unlock()
 }

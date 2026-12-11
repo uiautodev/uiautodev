@@ -882,7 +882,6 @@ Parameters:
 | `occupancy` | [Occupancy](#occupancy) | no | Occupancy is the device presence snapshot for the requesting identity. It is omitted when presence management is disabled. |
 | `platform` | string | yes |  |
 | `props` | map[string]any | yes |  |
-| `props_loading` | boolean | yes | PropsLoading is true while the slow device props (model, product) are being loaded in the background. |
 | `remote` | boolean | yes |  |
 | `slave_id` | string | no |  |
 | `slave_name` | string | no |  |

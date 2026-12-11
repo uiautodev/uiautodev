@@ -18,6 +18,7 @@
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import { deviceProps, ensureDeviceProps, isDevicePropsLoading } from "$lib/stores/device-props.svelte";
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
@@ -131,6 +132,12 @@
         loading = false;
       },
     });
+  });
+
+  // The list only carries the serial, so model/product are read per device in
+  // the background and cached in the browser.
+  $effect(() => {
+    ensureDeviceProps(devices);
   });
 
   let popOpen = $state(false);
@@ -247,10 +254,10 @@
                   </span>
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  <DevicePropsValue value={device.props?.model} loading={device.props_loading} />
+                  <DevicePropsValue value={deviceProps(device).model} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  <DevicePropsValue value={device.props?.product} loading={device.props_loading} />
+                  <DevicePropsValue value={deviceProps(device).product} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 max-w-[220px]">
                   <DeviceRemark deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />

@@ -12,7 +12,12 @@
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
-  import { deviceProps, ensureDeviceProps, isDevicePropsLoading } from "$lib/stores/device-props.svelte";
+  import {
+    cancelDeviceProps,
+    deviceProps,
+    ensureDeviceProps,
+    isDevicePropsLoading,
+  } from "$lib/stores/device-props.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Eye } from "lucide-svelte";
@@ -138,6 +143,7 @@
   onDestroy(() => {
     for (const timer of timers) clearInterval(timer);
     timers = [];
+    cancelDeviceProps();
     for (const id of Array.from(new Set(deviceIds))) {
       deleteDevicePresenceKeepalive(id);
     }

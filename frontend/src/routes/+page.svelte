@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button } from "$lib/components/ui/button/index.js";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { api, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
   import { RefreshCcw, Mouse, Eye } from "lucide-svelte";
@@ -18,7 +18,12 @@
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
-  import { deviceProps, ensureDeviceProps, isDevicePropsLoading } from "$lib/stores/device-props.svelte";
+  import {
+    cancelDeviceProps,
+    deviceProps,
+    ensureDeviceProps,
+    isDevicePropsLoading,
+  } from "$lib/stores/device-props.svelte";
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
@@ -114,6 +119,11 @@
     return () => {
       if (popTimer) clearTimeout(popTimer);
     };
+  });
+
+  onDestroy(() => {
+    // Drop pending device retries so a closed tab stops reading the devices.
+    cancelDeviceProps();
   });
 
   // The backend pushes the device list over a WebSocket and only sends a

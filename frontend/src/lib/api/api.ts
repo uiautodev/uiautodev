@@ -159,8 +159,8 @@ export async function treeToXML(tree: UINode): Promise<string> {
   return res.data;
 }
 
-export async function getDeviceInfo(deviceId: string): Promise<APIDevice> {
-  const res = await api.get<APIDevice>(`/api/v1/devices/${deviceId}`);
+export async function getDeviceInfo(deviceId: string, signal?: AbortSignal): Promise<APIDevice> {
+  const res = await api.get<APIDevice>(`/api/v1/devices/${deviceId}`, { signal });
   return res.data;
 }
 

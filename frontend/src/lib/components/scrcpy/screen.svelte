@@ -39,13 +39,16 @@
   } from "lucide-svelte";
   import ButtonCopyScreenshot from "./button-copy-screenshot.svelte";
   import ButtonRecord from "./button-record.svelte";
+  import { copyScreenshotToClipboard } from "./copy-screenshot.js";
   import ButtonTooltip from "./button-tooltip.svelte";
   import CropDialog from "./crop-dialog.svelte";
   import EncoderDialog from "./encoder-dialog.svelte";
+  import ScreenContextMenu from "./screen-context-menu.svelte";
+  import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
   import type { VideoEncoderSelection } from "./types.js";
   import DumpMode from "./modes/dump-mode.svelte";
   import { getScreenMode, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
-  import { registerScreenControl, resetScreenRecording, screenRecording } from "$lib/stores/screen-control.svelte";
+  import { registerScreenControl, resetScreenRecording, screenRecording, toggleScreenRecording } from "$lib/stores/screen-control.svelte";
   import { relativePoint, videoPoint } from "./coords";
 
   interface ScreenProps {
@@ -127,6 +130,10 @@
   let ctrlPressed = $state(false);
   let tapFlash = $state(false);
   let tapFlashTimer: ReturnType<typeof setTimeout> | undefined;
+  let menuOpen = $state(false);
+  // A left click that dismisses the open menu must not become a device tap,
+  // including its pointerup; the flag swallows the rest of that gesture.
+  let dismissPointer = false;
 
   // Ring cursor state, in viewport coordinates. The ring replaces the hidden
   // system cursor so it can be drawn inside the phone screen and clamped to its
@@ -415,8 +422,13 @@
     inputKeyEvent(AndroidKeyCode.AndroidHome);
   }
 
-  function onRightClick() {
-    inputKeyEvent(AndroidKeyCode.AndroidBack);
+  async function copyScreenshot() {
+    const status = await copyScreenshotToClipboard(snapshot);
+    if (status === "success") {
+      setInstallNotice("success", $t("screen.toolbar.copied"), true);
+    } else {
+      setInstallNotice("error", $t("screen.toolbar.copyFailed"), true);
+    }
   }
 
   async function dumpHierarchy() {
@@ -589,6 +601,33 @@
   }
 
   function handlePointer(e: PointerEvent) {
+    // The right button belongs to the context menu. Cancelling its pointerdown
+    // would also suppress the compatibility contextmenu event the menu needs,
+    // so let it bubble untouched instead of injecting it into the device.
+    if (e.button === 2) {
+      return;
+    }
+
+    if (e.type === "pointerdown") {
+      // A lost pointerup can leave the flag set; every new gesture starts clean.
+      dismissPointer = false;
+      if (menuOpen && e.button === 0) {
+        // Close the menu on a plain click on the screen, but keep that click
+        // out of the device: bits-ui closes the layer from the same pointerdown
+        // as long as we do not stop its propagation.
+        dismissPointer = true;
+        menuOpen = false;
+        return;
+      }
+    } else if (dismissPointer) {
+      // Swallow the rest of the dismissing gesture so no Up/Hover reaches the
+      // device without the matching Down.
+      if (e.type === "pointerup" || e.type === "pointercancel" || e.type === "pointerleave") {
+        dismissPointer = false;
+      }
+      return;
+    }
+
     e.preventDefault();
     e.stopPropagation();
 
@@ -665,13 +704,9 @@
       return;
     }
 
-    if (button === 1 || button === 2) {
+    if (button === 1) {
       if (type === "pointerdown") {
-        if (button === 1) {
-          onMiddleClick(); // Middle button
-        } else if (button === 2) {
-          onRightClick(); // Right button
-        }
+        onMiddleClick(); // Middle button
       }
       return;
     }
@@ -862,6 +897,7 @@
     clearCtrl();
     cursorVisible = false;
     cursorDragging = false;
+    dismissPointer = false;
   }
 
   function handleKeyevent(e: KeyboardEvent) {
@@ -946,87 +982,110 @@
        width instead of shrinking to the height-constrained video, which leaves a
        wide empty strip around a portrait screen. Pinning the wrapper to the
        video aspect ratio makes it hug the canvas. -->
-  <div
-    class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-center justify-center {isPortrait
-      ? 'h-full'
-      : 'w-full'}"
-    class:file-drop-target-active={dropActive}
-    role={canInstallDropped ? "group" : undefined}
-    data-file-drop-target={canInstallDropped ? "" : undefined}
-    data-device-id={canInstallDropped ? deviceId : undefined}
-    style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}
-    ondragenter={handleDragEnter}
-    ondragover={handleDragOver}
-    ondragleave={handleDragLeave}
-    ondrop={handleDrop}>
-    {#key wsURL}
-      <canvas
-        class="max-h-full max-w-full object-contain rounded-md ring-1 ring-gray-300 ring-inset transition-opacity dark:ring-slate-700"
-        class:opacity-40={status === ConnectionStatus.Disconnected}
-        class:ring-red-500={recording}
-        class:dark:ring-red-500={recording}
-        class:cursor-none={controlsEnabled}
-        class:cursor-not-allowed={!controlsEnabled}
-        onpointerdown={handlePointer}
-        onpointerup={handlePointer}
-        onpointermove={handlePointer}
-        onpointerleave={handlePointer}
-        onpointercancel={handlePointer}
-        onlostpointercapture={handleLostPointerCapture}
-        onwheel={handleWheel}
-        width={screenWidth}
-        height={screenHeight}
-        bind:this={canvasEl}
-        oncontextmenu={(e) => e.preventDefault()}
-        onclick={() => pasteInput?.focus()}
-        {@attach canvasSize.observe}
-        {@attach screenHandler.mount}></canvas>
-      <input
-        bind:this={pasteInput}
-        class="absolute top-1/2 left-0 w-px h-px -translate-y-1/2 opacity-0 pointer-events-none"
-        tabindex="-1"
-        aria-label="Screen keyboard input"
-        onkeydown={handleKeyevent}
-        onkeyup={handleKeyevent}
-        oninput={handleInput}
-        oncompositionend={handleCompositionEnd}
-        onpaste={handlePaste} />
-    {/key}
-    {#if dropActive && browserDrop}
-      <div
-        class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary bg-background/80 p-3 text-center backdrop-blur-sm"
-        role="status"
-        aria-label={$t("screen.drop.hint", { values: { ext: packageExtension } })}>
-        <Upload class="size-8 text-primary" />
-        <span class="text-sm font-medium text-foreground">
-          {$t("screen.drop.hint", { values: { ext: packageExtension } })}
-        </span>
-      </div>
-    {/if}
-    {#if installNotice && !dropActive}
-      <div
-        class="pointer-events-none absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1.5 rounded-md border bg-background/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm {installNotice.tone ===
-        'success'
-          ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
-          : installNotice.tone === 'error'
-            ? 'border-destructive/50 text-destructive'
-            : 'border-border text-foreground'}"
-        role={installNotice.tone === "error" ? "alert" : "status"}>
-        {#if installNotice.tone === "info"}
-          <Spinner class="size-3 shrink-0" />
-        {/if}
-        <span class="truncate">{installNotice.text}</span>
-      </div>
-    {/if}
-    {#if cursorVisible}
-      <div
-        class={`pointer-events-none fixed z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${cursorRingClass}`}
-        style:left="{cursorX}px"
-        style:top="{cursorY}px"
-        aria-hidden="true">
-      </div>
-    {/if}
-  </div>
+  <ContextMenu.Root bind:open={menuOpen}>
+    <ContextMenu.Trigger>
+      {#snippet child({ props })}
+        <div
+          {...props}
+          class="relative flex max-h-full max-w-full min-h-0 min-w-0 items-center justify-center {isPortrait
+            ? 'h-full'
+            : 'w-full'}"
+          class:file-drop-target-active={dropActive}
+          role={canInstallDropped ? "group" : undefined}
+          data-file-drop-target={canInstallDropped ? "" : undefined}
+          data-device-id={canInstallDropped ? deviceId : undefined}
+          style:aspect-ratio={screenWidth && screenHeight ? `${screenWidth} / ${screenHeight}` : undefined}
+          ondragenter={handleDragEnter}
+          ondragover={handleDragOver}
+          ondragleave={handleDragLeave}
+          ondrop={handleDrop}>
+          {#key wsURL}
+            <canvas
+              class="max-h-full max-w-full object-contain rounded-md ring-1 ring-gray-300 ring-inset transition-opacity dark:ring-slate-700"
+              class:opacity-40={status === ConnectionStatus.Disconnected}
+              class:ring-red-500={recording}
+              class:dark:ring-red-500={recording}
+              class:cursor-none={controlsEnabled}
+              class:cursor-not-allowed={!controlsEnabled}
+              onpointerdown={handlePointer}
+              onpointerup={handlePointer}
+              onpointermove={handlePointer}
+              onpointerleave={handlePointer}
+              onpointercancel={handlePointer}
+              onlostpointercapture={handleLostPointerCapture}
+              onwheel={handleWheel}
+              width={screenWidth}
+              height={screenHeight}
+              bind:this={canvasEl}
+              onclick={() => pasteInput?.focus()}
+              {@attach canvasSize.observe}
+              {@attach screenHandler.mount}></canvas>
+            <input
+              bind:this={pasteInput}
+              class="absolute top-1/2 left-0 w-px h-px -translate-y-1/2 opacity-0 pointer-events-none"
+              tabindex="-1"
+              aria-label="Screen keyboard input"
+              onkeydown={handleKeyevent}
+              onkeyup={handleKeyevent}
+              oninput={handleInput}
+              oncompositionend={handleCompositionEnd}
+              onpaste={handlePaste} />
+          {/key}
+          {#if dropActive && browserDrop}
+            <div
+              class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary bg-background/80 p-3 text-center backdrop-blur-sm"
+              role="status"
+              aria-label={$t("screen.drop.hint", { values: { ext: packageExtension } })}>
+              <Upload class="size-8 text-primary" />
+              <span class="text-sm font-medium text-foreground">
+                {$t("screen.drop.hint", { values: { ext: packageExtension } })}
+              </span>
+            </div>
+          {/if}
+          {#if installNotice && !dropActive}
+            <div
+              class="pointer-events-none absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1.5 rounded-md border bg-background/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm {installNotice.tone ===
+              'success'
+                ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
+                : installNotice.tone === 'error'
+                  ? 'border-destructive/50 text-destructive'
+                  : 'border-border text-foreground'}"
+              role={installNotice.tone === "error" ? "alert" : "status"}>
+              {#if installNotice.tone === "info"}
+                <Spinner class="size-3 shrink-0" />
+              {/if}
+              <span class="truncate">{installNotice.text}</span>
+            </div>
+          {/if}
+          {#if cursorVisible}
+            <div
+              class={`pointer-events-none fixed z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${cursorRingClass}`}
+              style:left="{cursorX}px"
+              style:top="{cursorY}px"
+              aria-hidden="true">
+            </div>
+          {/if}
+        </div>
+      {/snippet}
+    </ContextMenu.Trigger>
+    <ScreenContextMenu
+      {controlsEnabled}
+      {supportedKeys}
+      recording={!!screenRecording[deviceId]}
+      canCopyScreenshot={!!screenHandler.snapshot || !!canvasEl}
+      canRecord={!!screenHandler.startRecord && !!screenHandler.stopRecord}
+      canFreeze={!!screenHandler.snapshot}
+      frozen={!!deviceStore.dumpImage}
+      dumping={deviceStore.dumping}
+      inspecting={!!deviceStore.node}
+      canRotate={!!screenHandler.rotateDevice}
+      onKey={inputKeyEvent}
+      onCopyScreenshot={copyScreenshot}
+      onToggleRecording={() => toggleScreenRecording(deviceId, screenHandler)}
+      onToggleFreeze={toggleFreeze}
+      onToggleDump={toggleDumpMode}
+      onRotate={() => screenHandler.rotateDevice?.()} />
+  </ContextMenu.Root>
   {#if status === ConnectionStatus.Disconnected && !errorMessage}
     <div
       class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2"

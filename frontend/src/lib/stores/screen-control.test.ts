@@ -112,10 +112,16 @@ test("the screen registers its snapshot and can stay out of the registry", async
   expect(source).toContain("resetScreenRecording");
 });
 
-test("the record button clears its flag even when stopRecord throws", async () => {
-  const source = await Bun.file(new URL("../components/scrcpy/button-record.svelte", import.meta.url)).text();
-  const handleStop = source.match(/async function handleStop\(\)[\s\S]*?\n  \}/)?.[0] ?? "";
-  expect(handleStop).toContain("try");
-  expect(handleStop).toContain("finally");
-  expect(handleStop).toContain("screenRecording[deviceId] = false");
+test("the record button delegates to the shared toggle helper", async () => {
+  const button = await Bun.file(new URL("../components/scrcpy/button-record.svelte", import.meta.url)).text();
+  expect(button).toContain("toggleScreenRecording");
+
+  const store = await Bun.file(new URL("./screen-control.svelte.ts", import.meta.url)).text();
+  const toggle = store.match(/export async function toggleScreenRecording[\s\S]*?\n\}/)?.[0] ?? "";
+  expect(toggle).toContain("try");
+  expect(toggle).toContain("finally");
+  expect(toggle).toContain("screenRecording[deviceId] = false");
+  // startRecord throws synchronously while the device is offline; it must not
+  // become an unhandled rejection from the menu item or the header button.
+  expect(toggle).toContain("catch");
 });

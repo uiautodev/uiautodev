@@ -9,7 +9,9 @@ import { expect, test } from "bun:test";
 // binding on the wrapper element.
 test("canvas wrapper keeps the portrait video aspect ratio", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
-  const wrapperTag = source.match(/<div\s+class="relative flex max-h-full[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  // The wrapper now renders through the context-menu trigger's child snippet,
+  // so match the spread element that carries the canvas layout classes.
+  const wrapperTag = source.match(/\{\.\.\.props\}\s*class="relative flex max-h-full[^"]*"[\s\S]*?>/)?.[0] ?? "";
   expect(wrapperTag).toContain("style:aspect-ratio");
   expect(wrapperTag).toContain("isPortrait");
   expect(wrapperTag).toContain("screenWidth");
@@ -123,4 +125,49 @@ test("screen leaves no toolbar gutter", async () => {
   const dumpMode = await Bun.file(new URL("./modes/dump-mode.svelte", import.meta.url)).text();
   expect(dumpMode).not.toContain("mr-[40px]");
   expect(dumpMode).not.toContain("showRightBar");
+});
+
+// The canvas sits inside a shadcn context-menu trigger so a right click opens
+// the quick-action menu instead of being injected into the device. The canvas
+// must keep the native menu suppressed (bits-ui calls preventDefault itself)
+// and the pointer handler must not cancel the menu's own pointerdown.
+test("screen opens the quick-action menu on right click", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("<ContextMenu.Root bind:open={menuOpen}>");
+  expect(source).toContain("<ContextMenu.Trigger>");
+  expect(source).toContain("<ScreenContextMenu");
+  // The right-button pointerdown must reach the menu trigger untouched.
+  const handlePointer = source.slice(source.indexOf("function handlePointer"), source.indexOf("function handleWheel"));
+  expect(handlePointer).toMatch(/if \(e\.button === 2\) \{\s*return;/);
+  // A left click on the screen dismisses the open menu without becoming a tap;
+  // the rest of that gesture is swallowed so no stray Up/Hover reaches the device.
+  expect(handlePointer).toMatch(/if \(menuOpen && e\.button === 0\)/);
+  expect(handlePointer).toContain("dismissPointer = true");
+  expect(handlePointer).toContain("if (dismissPointer)");
+  // The old right-click = Back shortcut must be gone with the menu in place.
+  expect(source).not.toContain("function onRightClick");
+  expect(handlePointer).not.toContain("onRightClick()");
+  // Copy and recording are shared helpers, not duplicated menu-only logic.
+  expect(source).toContain("copyScreenshotToClipboard");
+  expect(source).toContain("toggleScreenRecording");
+  expect(source).toContain('$t("screen.toolbar.copyFailed")');
+  expect(source).toContain("canCopyScreenshot={!!screenHandler.snapshot || !!canvasEl}");
+  const recordButton = await Bun.file(new URL("./button-record.svelte", import.meta.url)).text();
+  expect(recordButton).toContain("toggleScreenRecording");
+  const copyButton = await Bun.file(new URL("./button-copy-screenshot.svelte", import.meta.url)).text();
+  expect(copyButton).toContain("copyScreenshotToClipboard");
+
+  const menu = await Bun.file(new URL("./screen-context-menu.svelte", import.meta.url)).text();
+  for (const key of ["screen.toolbar.back", "screen.toolbar.home", "screen.toolbar.recents", "screen.toolbar.power"]) {
+    expect(menu).toContain(`$t("${key}")`);
+  }
+  expect(menu).toContain('$t("screen.toolbar.copyScreenshot")');
+  expect(menu).toContain('$t("screen.toolbar.startRecording")');
+  expect(menu).toContain('$t("screen.toolbar.stopRecording")');
+  expect(menu).toContain('$t("screen.toolbar.freeze")');
+  expect(menu).toContain('$t("screen.toolbar.dump")');
+  expect(menu).toContain("supportedKeys.includes(keyCode)");
+  // The menu starts directly with the actions; there is no heading/label.
+  expect(menu).not.toContain("ContextMenu.Label");
+  expect(menu).not.toContain("screen.contextMenu");
 });

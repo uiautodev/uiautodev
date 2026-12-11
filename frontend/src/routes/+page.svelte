@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button } from "$lib/components/ui/button/index.js";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { api, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
   import { RefreshCcw, Mouse, Eye } from "lucide-svelte";
@@ -15,8 +15,15 @@
   import AppHeader from "$lib/components/AppHeader.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import {
+    cancelDeviceProps,
+    deviceProps,
+    ensureDeviceProps,
+    isDevicePropsLoading,
+  } from "$lib/stores/device-props.svelte";
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
@@ -114,6 +121,11 @@
     };
   });
 
+  onDestroy(() => {
+    // Drop pending device retries so a closed tab stops reading the devices.
+    cancelDeviceProps();
+  });
+
   // The backend pushes the device list over a WebSocket and only sends a
   // message when it changed, so the page does not poll the HTTP endpoint.
   $effect(() => {
@@ -130,6 +142,12 @@
         loading = false;
       },
     });
+  });
+
+  // The list only carries the serial, so model/product are read per device in
+  // the background and cached in the browser.
+  $effect(() => {
+    ensureDeviceProps(devices);
   });
 
   let popOpen = $state(false);
@@ -246,10 +264,10 @@
                   </span>
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  {device.props?.model || "N/A"}
+                  <DevicePropsValue value={deviceProps(device).model} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  {device.props?.product || "N/A"}
+                  <DevicePropsValue value={deviceProps(device).product} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 max-w-[220px]">
                   <DeviceRemark deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />

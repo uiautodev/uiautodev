@@ -9,8 +9,15 @@
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenControls from "$lib/components/device/cards/ScreenControls.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import {
+    cancelDeviceProps,
+    deviceProps,
+    ensureDeviceProps,
+    isDevicePropsLoading,
+  } from "$lib/stores/device-props.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Eye } from "lucide-svelte";
@@ -112,6 +119,12 @@
     for (const id of removed) delete observedIds[id];
   });
 
+  // The list only carries the serial, so model/product are read per device in
+  // the background and cached in the browser.
+  $effect(() => {
+    ensureDeviceProps(devices);
+  });
+
   onMount(async () => {
     await identityStore.ensure();
     await refreshDevices();
@@ -130,6 +143,7 @@
   onDestroy(() => {
     for (const timer of timers) clearInterval(timer);
     timers = [];
+    cancelDeviceProps();
     for (const id of Array.from(new Set(deviceIds))) {
       deleteDevicePresenceKeepalive(id);
     }
@@ -194,7 +208,9 @@
                   class="w-4 h-4 accent-primary rounded border-input focus:ring-2 focus:ring-ring cursor-pointer mt-0.5" />
                 <div class="flex-1">
                   <div class="text-sm font-medium text-foreground">
-                    {device.props.model}
+                    <DevicePropsValue
+                      value={deviceProps(device).model}
+                      loading={isDevicePropsLoading(device)} />
                   </div>
                   <div class="text-xs text-muted-foreground mt-0.5">
                     {device.id}

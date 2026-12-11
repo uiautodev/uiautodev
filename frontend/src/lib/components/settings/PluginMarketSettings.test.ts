@@ -35,3 +35,58 @@ test("market source i18n keys match in every locale", async () => {
     expect(plugin.marketSourceSave).toBeUndefined();
   }
 });
+
+test("market account panel uses the device login flow", async () => {
+  const source = await Bun.file(new URL("./MarketAccountPanel.svelte", import.meta.url)).text();
+
+  expect(source).toContain("startMarketLogin");
+  expect(source).toContain("getMarketLoginStatus");
+  expect(source).toContain("logoutMarketAccount");
+  expect(source).toContain("openExternalURL(started.verification_uri_complete");
+  expect(source).toContain('$t("plugin.marketLoginWaiting")');
+});
+
+test("market settings gate installs on login and points", async () => {
+  const source = await Bun.file(new URL("./PluginMarketSettings.svelte", import.meta.url)).text();
+
+  expect(source).toContain("MarketAccountPanel");
+  expect(source).toContain("status === 428");
+  expect(source).toContain("status === 402");
+  expect(source).toContain('$t("plugin.marketPointsInsufficient"');
+  expect(source).toContain('$t("plugin.marketOwned")');
+  expect(source).toContain('$t("plugin.marketFree")');
+});
+
+test("market account i18n keys match in every locale", async () => {
+  const keys = [
+    "marketAccountLogin",
+    "marketAccountLoggedOut",
+    "marketAccountLoginHint",
+    "marketAccountLogout",
+    "marketAccountRefresh",
+    "marketAccountLoadFailed",
+    "marketPoints",
+    "marketTopUp",
+    "marketLoginWaiting",
+    "marketLoginWaitingHint",
+    "marketCopyCode",
+    "marketOpenBrowser",
+    "marketCancel",
+    "marketLoginExpired",
+    "marketLoginFailed",
+    "marketLoginRequired",
+    "marketPointsInsufficient",
+    "marketPointsInsufficientNoBalance",
+    "marketFree",
+    "marketOwned",
+    "marketPrice",
+    "marketPriceHint",
+  ];
+  for (const locale of ["zh-CN", "en"]) {
+    const messages = await Bun.file(new URL(`../../i18n/locales/${locale}.json`, import.meta.url)).json();
+    for (const key of keys) {
+      expect(typeof messages.plugin[key]).toBe("string");
+      expect(messages.plugin[key].length).toBeGreaterThan(0);
+    }
+  }
+});

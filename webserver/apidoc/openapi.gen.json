@@ -432,6 +432,38 @@
         ],
         "type": "string"
       },
+      "MarketAccountInfo": {
+        "description": "MarketAccountInfo is the account state returned to the frontend (the token itself is never included).",
+        "properties": {
+          "avatar_url": {
+            "type": "string"
+          },
+          "logged_in": {
+            "type": "boolean"
+          },
+          "login": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "points": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "logged_in",
+          "points"
+        ],
+        "type": "object"
+      },
       "MarketItem": {
         "description": "MarketItem is a PluginSummary enriched with local installation state.",
         "properties": {
@@ -474,11 +506,17 @@
           "official": {
             "type": "boolean"
           },
+          "owned": {
+            "type": "boolean"
+          },
           "platforms": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "price_points": {
+            "type": "integer"
           },
           "repository": {
             "type": "string"
@@ -505,10 +543,47 @@
           "platforms",
           "latest_version",
           "downloads",
+          "price_points",
           "updated_at",
           "official",
           "installed",
-          "update_available"
+          "update_available",
+          "owned"
+        ],
+        "type": "object"
+      },
+      "MarketLoginStatus": {
+        "description": "MarketLoginStatus is the polling response for an in-flight device login.",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/MarketAccountInfo"
+          },
+          "error": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interval": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "idle|pending|approved|expired|error",
+            "type": "string"
+          },
+          "user_code": {
+            "type": "string"
+          },
+          "verification_uri": {
+            "type": "string"
+          },
+          "verification_uri_complete": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -1649,6 +1724,307 @@
         "summary": "Saves the access configuration used by the standalone server.",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/account": {
+      "get": {
+        "operationId": "getApiV1Account",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketAccountInfo"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the signed-in market account. `refresh=1` re-reads it from the registry (profile + points) and clears it when the token was revoked.",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/account/login": {
+      "delete": {
+        "operationId": "deleteApiV1AccountLogin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketLoginStatus"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Abandons the in-flight device login.",
+        "tags": [
+          "account"
+        ]
+      },
+      "get": {
+        "operationId": "getApiV1AccountLogin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketLoginStatus"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Polls the in-flight device login.",
+        "tags": [
+          "account"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1AccountLogin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketLoginStatus"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "summary": "Starts a device login and returns the code the frontend must open.",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/account/logout": {
+      "post": {
+        "operationId": "postApiV1AccountLogout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketAccountInfo"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Signs the app out: revokes the credential on the registry, then clears it locally. Website logout does not affect this token, and this does not affect the website session.",
+        "tags": [
+          "account"
         ]
       }
     },
@@ -5438,6 +5814,9 @@
                     },
                     "data": {
                       "properties": {
+                        "balance": {
+                          "type": "integer"
+                        },
                         "items": {
                           "items": {
                             "$ref": "#/components/schemas/MarketItem"
@@ -5462,6 +5841,7 @@
                         "total",
                         "page",
                         "page_size",
+                        "balance",
                         "items"
                       ],
                       "type": "object"
@@ -5601,28 +5981,6 @@
               }
             },
             "description": "Bad Request"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Gateway"
           }
         },
         "summary": "Installs a plugin from the configured market.",
@@ -8324,6 +8682,9 @@
   "tags": [
     {
       "name": "access"
+    },
+    {
+      "name": "account"
     },
     {
       "name": "cluster"

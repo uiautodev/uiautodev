@@ -3,11 +3,17 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as InputGroup from "$lib/components/ui/input-group/index.js";
-  import { ExternalLink, Search, Store } from "lucide-svelte";
-  import { listMarketPlugins, installMarketPlugin, getMarketSource } from "$lib/api/api.js";
-  import type { MarketItem, MarketSource } from "$lib/api/schemas.js";
+  import { Coins, ExternalLink, Search, Store, Wallet } from "lucide-svelte";
+  import {
+    listMarketPlugins,
+    installMarketPlugin,
+    getMarketSource,
+    getMarketAccount,
+  } from "$lib/api/api.js";
+  import type { MarketAccount, MarketItem, MarketSource } from "$lib/api/schemas.js";
   import { openExternalURL } from "$lib/compat";
   import { t } from "svelte-i18n";
+  import MarketAccountPanel from "./MarketAccountPanel.svelte";
 
   let { token, onAuthExpired, onInstalled } = $props<{
     token: string;
@@ -16,6 +22,9 @@
   }>();
 
   let marketSource = $state<MarketSource | null>(null);
+  let account = $state<MarketAccount | null>(null);
+  let loginRequest = $state(0);
+  let showTopUp = $state(false);
 
   let marketItems = $state<MarketItem[]>([]);
   let marketLoading = $state(false);
@@ -59,10 +68,16 @@
     await openExternalURL(marketSource.default_url);
   }
 
+  async function openTopUp() {
+    const source = (marketSource?.url || marketSource?.default_url)?.replace(/\/+$/, "");
+    if (source) await openExternalURL(`${source}/points`);
+  }
+
   async function loadMarket() {
     if (!token) return;
     marketLoading = true;
     marketError = "";
+    showTopUp = false;
     try {
       const res = await listMarketPlugins(token, {
         q: marketQuery || undefined,
@@ -71,6 +86,9 @@
       });
       marketItems = res.items ?? [];
       marketTotal = res.total ?? 0;
+      if (account?.logged_in && res.balance !== undefined) {
+        account = { ...account, points: res.balance };
+      }
     } catch (e) {
       marketError = marketErrorText(e, "plugin.marketLoadFailed");
       if (isUnauthorized(e)) onAuthExpired();
@@ -79,16 +97,59 @@
     }
   }
 
+  async function refreshAccount() {
+    if (!token) return;
+    try {
+      account = await getMarketAccount(token);
+    } catch (e) {
+      if (isUnauthorized(e)) onAuthExpired();
+    }
+  }
+
   async function handleMarketInstall(item: MarketItem) {
+    if (!account?.logged_in) {
+      marketError = $t("plugin.marketLoginRequired");
+      loginRequest += 1;
+      return;
+    }
+    const price = item.price_points ?? 0;
+    if (price > 0 && !item.owned && account.points < price) {
+      marketError = $t("plugin.marketPointsInsufficient", {
+        values: { required: price, balance: account.points },
+      });
+      showTopUp = true;
+      return;
+    }
+
     installingId = item.id;
     marketError = "";
+    showTopUp = false;
     try {
       await installMarketPlugin(token, item.id);
       await onInstalled?.();
+      await refreshAccount();
       await loadMarket();
     } catch (e) {
-      marketError = marketErrorText(e, "plugin.marketInstallFailed");
-      if (isUnauthorized(e)) onAuthExpired();
+      const status = (e as { response?: { status?: number } })?.response?.status;
+      if (status === 401) {
+        onAuthExpired();
+      } else if (status === 428) {
+        marketError = $t("plugin.marketLoginRequired");
+        loginRequest += 1;
+      } else if (status === 402) {
+        const data = (e as {
+          response?: { data?: { data?: { balance?: number; required?: number } } };
+        })?.response?.data?.data;
+        marketError =
+          data?.required !== undefined && data?.balance !== undefined
+            ? $t("plugin.marketPointsInsufficient", {
+                values: { required: data.required, balance: data.balance },
+              })
+            : $t("plugin.marketPointsInsufficientNoBalance");
+        showTopUp = true;
+      } else {
+        marketError = marketErrorText(e, "plugin.marketInstallFailed");
+      }
     } finally {
       installingId = "";
     }
@@ -106,8 +167,13 @@
     await loadMarket();
   }
 
+  async function handleAccountChanged() {
+    await loadMarket();
+  }
+
   onMount(() => {
     loadMarketSource();
+    refreshAccount();
     loadMarket();
   });
 </script>
@@ -129,6 +195,14 @@
     <Card.Description>{$t("plugin.marketDesc")}</Card.Description>
   </Card.Header>
   <Card.Content class="space-y-4">
+    <MarketAccountPanel
+      {token}
+      sourceUrl={marketSource?.url}
+      bind:account
+      {loginRequest}
+      {onAuthExpired}
+      onChanged={handleAccountChanged} />
+
     <InputGroup.Root>
       <InputGroup.Input
         type="search"
@@ -164,6 +238,22 @@
                 {/if}
                 {#if item.author}
                   <span class="text-xs text-muted-foreground">{item.author}</span>
+                {/if}
+                {#if (item.price_points ?? 0) > 0}
+                  <span
+                    class="flex items-center gap-0.5 rounded bg-muted px-1.5 py-px text-xs font-medium text-foreground"
+                    title={$t("plugin.marketPriceHint")}>
+                    <Coins class="size-3" />
+                    {#if item.owned}
+                      {$t("plugin.marketOwned")}
+                    {:else}
+                      {$t("plugin.marketPrice", { values: { points: item.price_points } })}
+                    {/if}
+                  </span>
+                {:else}
+                  <span class="rounded bg-muted px-1.5 py-px text-xs font-medium text-muted-foreground">
+                    {$t("plugin.marketFree")}
+                  </span>
                 {/if}
                 {#if item.update_available}
                   <span class="rounded bg-amber-500/15 text-amber-600 px-1.5 py-px text-xs font-medium">
@@ -220,7 +310,15 @@
       {/if}
     {/if}
     {#if marketError}
-      <p class="text-sm text-destructive">{marketError}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="text-sm text-destructive">{marketError}</p>
+        {#if showTopUp}
+          <Button size="sm" variant="outline" onclick={openTopUp}>
+            <Wallet />
+            {$t("plugin.marketTopUp")}
+          </Button>
+        {/if}
+      </div>
     {/if}
   </Card.Content>
 </Card.Root>

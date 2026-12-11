@@ -93,9 +93,13 @@ GET {base}/api/v1/market/plugins
 | `platforms` | string[] | 支持平台，空表示全平台 |
 | `latest_version` | string | 最新版本号 |
 | `downloads` | int | 累计下载次数 |
+| `price_points` | int | 一次性买断价（点），0 表示免费 |
 | `updated_at` | string | 最近更新时间 |
 | `official` | bool | 最新版本是否带官方签名（Registry 标注，非本地验签结果） |
 | `key_id` | string? | 官方签名使用的公钥 ID |
+| `owned` | bool? | 仅当请求携带客户端 token 时返回：当前账号是否已购买 |
+
+价格按插件维度设置，购买一次后该插件的后续版本都可免费安装；改价只影响新买家。
 
 `official` 只是 Registry 的展示元数据，App 的市场列表不会据此显示「官方」徽标，而是显示中性的
 「市场标注」；安装后由本地验签决定是否显示官方。
@@ -123,6 +127,7 @@ GET {base}/api/v1/market/plugins/{id}
 | `version` | string | 版本号 |
 | `sha256` | string | zip 的 SHA-256（十六进制小写） |
 | `size` | int | zip 字节数 |
+| `price_points` | int | 插件买断价（点），与 `PluginSummary` 一致；0 免费 |
 | `min_app_version` | string? | 所需最低 App 版本 |
 | `changelog` | string? | 更新日志 |
 | `published_at` | string | 发布时间 |
@@ -130,6 +135,8 @@ GET {base}/api/v1/market/plugins/{id}
 | `official` | bool | 该版本是否带官方签名 |
 | `key_id` | string? | 官方签名使用的公钥 ID |
 | `signed_at` | string? | 官方签名时间 |
+| `owned` | bool? | 仅当请求携带客户端 token 时返回：当前账号是否已购买 |
+| `balance` | int? | 仅当请求携带客户端 token 时返回：当前点数余额 |
 
 `versions` 按版本号从新到旧排列。
 
@@ -189,6 +196,11 @@ GET {base}/api/v1/market/plugins/{id}/versions/{version}/download
 
 - `{version}` 为 semver 或字面量 `latest`（返回最新版本）。
 - 成功返回 `200`，`Content-Type: application/zip`，响应体为 zip 字节流。
+- 免费插件保持匿名可下载；`price_points > 0` 的插件必须带
+  `Authorization: Bearer {client_token}`：
+  - 未带 token → `401`；
+  - 未购买 → `402`，`data` 为 `{ "balance": 10, "price_points": 40 }`；
+  - 已购买 → 正常返回。
 
 响应头：
 
@@ -196,7 +208,23 @@ GET {base}/api/v1/market/plugins/{id}/versions/{version}/download
 |---|---|
 | `Content-Length` | zip 字节数，用于校验 |
 | `X-Checksum-Sha256` | zip 的 SHA-256，客户端须与详情中的 `sha256` 比对 |
+| `X-Points-Balance` | 当前账号剩余点数（仅在带 token 时返回） |
 | `Content-Disposition` | 建议为 `attachment; filename="{id}-{version}.zip"` |
+
+### A5.1. 购买插件（买断）
+
+```
+POST {base}/api/v1/market/plugins/{id}/purchases
+Authorization: Bearer {client_token}
+```
+
+- 免费或已购买：`200`，`data` 为 `{ "plugin_id": "...", "owned": true, "price_points": 0, "balance": N }`。
+- 首次购买成功：`201`，扣点并写入 entitlement，`data` 同上（含 `entitlement`）。
+- 余额不足：`402`，`data` 为 `{ "balance": 10, "price_points": 40 }`。
+- 未携带有效 token：`401`。
+- 购买记录按 `(user, plugin)` 维度永久有效，之后该插件所有版本都不再扣点。
+
+客户端安装付费插件时先调用该接口（见 B2），下载接口仍会独立校验所有权。
 
 ### A6. 标签列表（用于前端筛选）
 
@@ -283,17 +311,19 @@ GET /api/v1/market/plugins?q=&tag=&platform=&page=&page_size=
   "total": 42,
   "page": 1,
   "page_size": 20,
+  "balance": 100,
   "items": [ MarketItem ]
 }
 ```
 
-`MarketItem` = `PluginSummary` 全部字段，外加：
+`balance` 仅在已登录市场账号时返回。`MarketItem` = `PluginSummary` 全部字段，外加：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `installed` | bool | 是否已安装 |
 | `installed_version` | string? | 已安装版本，未安装时为空 |
 | `update_available` | bool | 是否有可用更新 |
+| `owned` | bool | 当前账号是否已购买（未登录时恒为 false） |
 
 ### B2. 一键安装
 
@@ -311,18 +341,21 @@ Content-Type: application/json
 
 `version` 省略时安装最新版本。后端职责：
 
-1. 请求 A4 获取该版本 `download_url`、`sha256` 与 `min_app_version`。
-2. 通过 `download_url` 下载 zip 到临时文件。
-3. 校验大小（上限 100 MB）与 SHA-256。
-4. 校验 `min_app_version` 不高于当前 App 版本，否则返回 `400`（不能只靠前端拦截）。
-5. 复用 `extractPluginZip` 解压到临时目录，校验 `plugin.json` 合法（`id` 与路径 `{id}`
+1. 请求 A4 获取该版本 `download_url`、`sha256`、`price_points`、`owned` 与 `min_app_version`。
+2. 若 `price_points > 0` 且 `owned == false`，先调用 A5.1 购买；余额不足把 `402`
+   原样（带 `balance` / `required`）返回前端。未登录返回 `428`（`reason = login_required`），
+   而不是 `401`：`401` 在 App 内表示管理会话过期。
+3. 通过 `download_url` 下载 zip 到临时文件（带 `Authorization: Bearer {client_token}`）。
+4. 校验大小（上限 100 MB）与 SHA-256。
+5. 校验 `min_app_version` 不高于当前 App 版本，否则返回 `400`（不能只靠前端拦截）。
+6. 复用 `extractPluginZip` 解压到临时目录，校验 `plugin.json` 合法（`id` 与路径 `{id}`
    一致、字符集符合 `[a-z0-9._-]`）后，再原子替换到 `<config-dir>/plugins/{id}`；
    解压或校验任一步失败都必须保留原有已安装版本，不得先删旧目录。
-6. 若包内存在 `signature.json`，用客户端内置公钥验签，并校验签名里的 `plugin_id` /
+7. 若包内存在 `signature.json`，用客户端内置公钥验签，并校验签名里的 `plugin_id` /
    `plugin_version` 与安装 ID、`plugin.json` 一致；签名无效或身份不一致则拒绝安装，无签名或
    未知 `key_id` 允许安装但不显示官方。
-7. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
-8. `LoadAll` 重新加载插件。
+8. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
+9. `LoadAll` 重新加载插件。
 
 - 成功返回 `201 Created`，`Location: /api/v1/plugins/{id}`（指向已安装的插件资源）。
 - 目标版本已安装且无需变更时返回 `200`。
@@ -375,14 +408,126 @@ App 设置界面不暴露这个入口：自定义源在 `config.json` 的 `plugi
 
 ---
 
+## C. App 账号与点数
+
+客户端（desktop/server）需要自己的长期凭证才能购买和下载付费插件。浏览器 session
+cookie 属于 `get.uiauto.dev` 域且是 HttpOnly，App 后端读不到，因此用设备授权流程发放
+独立的客户端 token。
+
+### C1. 设备登录（Registry 侧，裸 JSON 响应，不使用市场信封）
+
+```
+POST {base}/api/auth/device/code
+```
+
+请求：`{ "client_name": "UIAutoDev Desktop (macOS)", "audience": "desktop" }`
+
+响应：
+
+```json
+{
+  "device_code": "…",
+  "user_code": "ABCD-1234",
+  "client_name": "UIAutoDev Desktop (macOS)",
+  "audience": "desktop",
+  "verification_uri": "https://get.uiauto.dev/device",
+  "verification_uri_complete": "https://get.uiauto.dev/device?user_code=ABCD1234",
+  "expires_in": 600,
+  "interval": 2
+}
+```
+
+```
+GET {base}/api/auth/device/info?user_code=ABCD-1234
+```
+
+返回 `{ user_code, client_name, audience, status, expires_at }`；未知或过期返回 `404`。
+`status` 为 `pending` / `approved`。
+
+```
+POST {base}/api/auth/device/approve      # 仅网页 session（cookie）
+{ "user_code": "ABCD-1234" }
+```
+
+- `200` `{ "ok": true, "status": "approved" }`；`404` 未知/过期；`409` 已被其他账号授权。
+
+```
+POST {base}/api/auth/device/token
+{ "device_code": "…" }
+```
+
+- 未授权：`{ "status": "pending" }`
+- 已授权：一次性返回
+  `{ "status": "approved", "token": "uat_…", "token_id": "…", "user": {…}, "points": 100 }`
+- 过期/已消费：`{ "status": "expired" }`
+
+`user_code` 不区分大小写和分隔符；有效期 10 分钟，授权成功后 device code 立即失效。
+
+### C2. 客户端凭证管理（Registry 侧）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/api/auth/client-tokens` | 仅 session | 列出已授权设备 |
+| DELETE | `/api/auth/client-tokens/{id}` | 仅 session | 吊销某个设备 |
+| DELETE | `/api/auth/client-tokens/current` | Bearer | 客户端自己退出 |
+
+- `GET` 返回 `{ "items": [ { "id", "name", "audience", "prefix", "created_at", "last_used_at" } ] }`。
+- 服务端只保存 token 的 SHA-256；明文只在发放时返回一次。
+- **网页退出（`POST /api/auth/logout`，吊销 session）不影响客户端 token，客户端退出也不影响
+  网页 session**；两套凭证互相独立。
+- 需要账号的接口（`/api/auth/me`、购买、下载、点数）同时接受 cookie 与
+  `Authorization: Bearer uat_…`；管理端点（发布插件）只接受网页 session。
+
+### C3. App 自身账号接口（客户端后端）
+
+全部走客户端管理鉴权（与市场接口一致）。token 只写入客户端 `config.json` 的
+`market_account`，任何响应都不包含明文 token。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/account/login` | 向 Registry 申请设备码，返回 `user_code` / `verification_uri_complete` / `expires_at` / `interval` |
+| GET | `/api/v1/account/login` | 轮询状态：`idle` / `pending` / `approved` / `expired` / `error`；`approved` 时落盘 token |
+| DELETE | `/api/v1/account/login` | 取消登录 |
+| GET | `/api/v1/account` | 当前账号与缓存的点数；`?refresh=1` 回源 Registry（被吊销时自动清空） |
+| POST | `/api/v1/account/logout` | 吊销服务端 token 并清除本地账号 |
+
+`account` 结构：`{ logged_in, user_id?, login?, name?, avatar_url?, points, updated_at? }`。
+
+### C4. 点数与充值
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/api/points/packages` | 公开 | 点数套餐 `{ packages: [{ id, points, price, label, paypal_price }] }` |
+| GET | `/api/points/balance` | cookie/Bearer | `{ balance }` |
+| GET | `/api/points/ledger` | cookie/Bearer | 收支流水 |
+| GET | `/api/points/orders` | 仅 session | 最近的充值订单 |
+| POST | `/api/points/orders` | 仅 session | 创建充值订单，返回 EasyPay `pay_data` |
+| GET | `/api/points/orders/{trade_no}` | 仅 session | 轮询订单，未收到回调时回查 EasyPay |
+
+充值入口固定在网站 `/points` 页面；客户端只显示余额并提供「去充值」外链。
+支付回调按 `trade_no` 幂等加点，重复通知不会重复入账。
+
+### C5. 计费语义
+
+- 价格按插件维度（`price_points`），购买一次后该插件所有版本永久可装，重装不重复扣费。
+- 免费插件保持匿名下载，旧版本客户端不受影响。
+- 扣费以 Registry 为唯一权威；客户端 UI 的价格/余额提示只是体验优化。
+- 客户端错误映射：未登录 → `428`（`reason = login_required`，避免与 `401` 管理会话过期混淆）；
+  余额不足 → `402`（`data = { balance, required }`）。
+
+---
+
 ## 安全要求
 
-- Registry 读接口公开，发布接口使用单一 admin token。
+- Registry 读接口公开；发布接口只接受网页 session 且要求管理员账号；客户端凭证不能发布插件。
 - App 侧配置的市场源必须 HTTPS（回环除外）；下载包强制校验 `sha256` 与大小上限。
+- 客户端 token 只存哈希、可单独吊销，与网页 session 互不影响。
+- 扣点以 Registry 为唯一权威：购买与下载都由服务端校验所有权，客户端只做提示。
 - Registry 是信任根，索引/包被篡改等同于任意代码执行；官方身份由包内 `signature.json`
   决定，客户端必须本地验签，不能只相信 Registry 返回的 `official` 字段。
 - 官方签名私钥只保存在 Registry 服务器；发布 CI 不持有私钥。
 - `min_app_version` 高于当前 App 版本时，App 后端拒绝安装并返回 `400`；前端不额外拦截。
+- 设备授权码 10 分钟过期且一次性消费；user_code 使用无歧义字符集，授权需登录网页账号。
 
 ## 版本与更新语义
 

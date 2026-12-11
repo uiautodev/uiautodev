@@ -13,10 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.5.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.0
-	// Pinned to upstream commit 1d320b4: v0.4.7 does not include the Push
-	// streaming, Pull sync-connection close or framed TrackDevices fixes yet.
-	// Switch back to a tagged release once v0.4.8 exists.
-	github.com/codeskyblue/go-adbkit v0.4.8-0.20261211002014-1d320b4a9bb6
+	github.com/codeskyblue/go-adbkit v0.4.8
 	github.com/codeskyblue/jsonc v0.1.1
 	github.com/danielpaulus/go-ios v1.0.202
 	github.com/golang-jwt/jwt/v5 v5.3.1

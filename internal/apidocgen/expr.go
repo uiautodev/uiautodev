@@ -1,6 +1,7 @@
 package apidocgen
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -24,6 +25,10 @@ func parseResponse(raw string) (*schemaExpr, string) {
 		for _, field := range object.fields {
 			if field.name == "data" {
 				data = field.typ
+				if field.hasExample {
+					data.example = field.example
+					data.hasExample = true
+				}
 			}
 		}
 		if data != nil && data.kind == exprNone {
@@ -49,7 +54,7 @@ func parseResponse(raw string) (*schemaExpr, string) {
 func envelope(data *schemaExpr) *schemaExpr {
 	fields := []schemaField{
 		{name: "code", typ: primitiveExpr("integer"), required: true},
-		{name: "message", typ: primitiveExpr("string"), required: true},
+		{name: "message", typ: primitiveExpr("string"), required: true, example: "ok", hasExample: true},
 	}
 	if data != nil && data.kind != exprNone {
 		fields = append(fields, schemaField{name: "data", typ: data, required: true})
@@ -135,6 +140,12 @@ func parseValue(raw string) *schemaExpr {
 	if s == "" {
 		return &schemaExpr{kind: exprAny}
 	}
+	// `Type = <JSON value>` attaches the example shown in the docs page.
+	if schemaRaw, exampleRaw, ok := splitFirstTopLevel(s, "="); ok {
+		expr := parseValue(schemaRaw)
+		expr.example, expr.hasExample = parseExampleLiteral(exampleRaw)
+		return expr
+	}
 	if parts := splitTopLevel(s, " or "); len(parts) > 1 {
 		out := &schemaExpr{kind: exprOneOf}
 		for _, part := range parts {
@@ -198,7 +209,16 @@ func parseObject(raw string) *schemaExpr {
 		name := cleanFieldName(key)
 		optional := strings.HasSuffix(name, "?")
 		name = strings.TrimSuffix(name, "?")
-		typ := parseValue(value)
+		valueRaw, exampleRaw, withExample := splitFirstTopLevel(value, "=")
+		if !withExample {
+			valueRaw = value
+		}
+		var example any
+		hasExample := false
+		if withExample {
+			example, hasExample = parseExampleLiteral(exampleRaw)
+		}
+		typ := parseValue(valueRaw)
 		if strings.HasPrefix(name, "<") && strings.HasSuffix(name, ">") {
 			// {<device_id>: Occupancy}
 			if len(fields) == 0 && len(parts) == 1 {
@@ -207,9 +227,23 @@ func parseObject(raw string) *schemaExpr {
 			fields = append(fields, schemaField{name: "additionalProperties", typ: typ, required: false})
 			continue
 		}
-		fields = append(fields, schemaField{name: name, typ: typ, required: !optional})
+		fields = append(fields, schemaField{name: name, typ: typ, required: !optional, example: example, hasExample: hasExample})
 	}
 	return &schemaExpr{kind: exprObject, fields: fields}
+}
+
+// parseExampleLiteral reads the value after `field: Type =` in an inline object
+// comment. JSON literals keep their type; a bare word is used as a string.
+func parseExampleLiteral(raw string) (any, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, false
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
+		return decoded, true
+	}
+	return strings.Trim(raw, "`'\""), true
 }
 
 func cleanFieldName(name string) string {

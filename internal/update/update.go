@@ -58,16 +58,16 @@ type Asset struct {
 
 // Info is the result of an update check.
 type Info struct {
-	Current     string `json:"current"`
-	Latest      string `json:"latest"`
+	Current     string `json:"current" example:"1.2.3"`
+	Latest      string `json:"latest" example:"1.2.4"`
 	Available   bool   `json:"available"`
 	Dev         bool   `json:"dev"`
-	ReleaseURL  string `json:"release_url,omitempty"`
-	Notes       string `json:"notes,omitempty"`
-	PublishedAt string `json:"published_at,omitempty"`
-	Asset       string `json:"asset,omitempty"`
+	ReleaseURL  string `json:"release_url,omitempty" example:"https://github.com/uiautodev/uiautodev/releases/tag/v1.2.4"`
+	Notes       string `json:"notes,omitempty" example:"Fixes device reconnect issues."`
+	PublishedAt string `json:"published_at,omitempty" example:"2026-01-15T08:00:00Z"`
+	Asset       string `json:"asset,omitempty" example:"uiautodev_1.2.4_darwin_arm64.tar.gz"`
 	AssetSize   int64  `json:"asset_size,omitempty"`
-	DownloadURL string `json:"download_url,omitempty"`
+	DownloadURL string `json:"download_url,omitempty" example:"https://example.com/releases/uiautodev_1.2.4_darwin_arm64.tar.gz"`
 	SHA256      string `json:"-"`
 	Desktop     bool   `json:"desktop"`
 }
@@ -77,7 +77,7 @@ type Info struct {
 type Progress struct {
 	Active  bool    `json:"active"`
 	Percent float64 `json:"percent"`
-	Error   string  `json:"error,omitempty"`
+	Error   string  `json:"error,omitempty" example:"download failed: connection reset"`
 }
 
 // Result reports an installed update.

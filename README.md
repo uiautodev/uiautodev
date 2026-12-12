@@ -193,7 +193,7 @@ MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，�
 go generate ./webserver
 ```
 
-生成器会解析 `webserver`、`webserver/cluster`、`webserver/device` 中直接注册在 `e` 或 `e.Group(...)` 上的 Echo 路由（路径需为字面量或同包常量），并从 Go 结构体生成 schema，更新 `webserver/apidoc/openapi.gen.json` 和 `docs/api.md`；`go test ./webserver/apidoc` 会校验提交结果是否已过期。
+生成器会解析 `webserver`、`webserver/cluster`、`webserver/device` 中直接注册在 `e` 或 `e.Group(...)` 上的 Echo 路由（路径需为字面量或同包常量），并从 Go 结构体生成 schema，更新 `webserver/apidoc/openapi.gen.json` 和 `docs/api.md`；给字段加上 `example:"..."` struct tag 可以指定文档页示例 JSON 的取值（JSON 字面量保留类型，其余按字符串处理），handler 注释里的内联 schema 也可以在 `=` 后写示例值，例如 `Response: APIResponse<{locale: string = "zh-CN"}>`；`go test ./webserver/apidoc` 会校验提交结果是否已过期。
 
 ## 打赏支持
 

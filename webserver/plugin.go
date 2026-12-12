@@ -120,16 +120,16 @@ func (m DisplayMode) Valid() bool {
 //
 //go:generate go run ../cmd/generate-plugin-schema plugin.go
 type PluginManifest struct {
-	ID           string      `json:"id,omitempty"`            // 插件唯一ID，zip安装时用作目录名，默认使用name
-	Name         string      `json:"name,omitempty"`          // 插件名称，默认使用目录名
-	Description  string      `json:"description,omitempty"`   // 插件描述
-	Version      string      `json:"version,omitempty"`       // 版本号
-	Homepage     string      `json:"homepage,omitempty"`      // 插件主页链接
-	Main         string      `json:"main,omitempty"`          // 入口文件，默认 index.html
-	Height       int         `json:"height,omitempty"`        // 插件卡片固定高度(px)，默认 300，上限为窗口与显示器较小高度的一半；插件可通过 $u.setHeight 在运行时覆盖
-	Platforms    []string    `json:"platforms,omitempty"`     // 支持的平台，空数组或不填表示全平台
-	Display      DisplayMode `json:"display,omitempty"`       // 显示模式: "card"(默认,网格卡片) 或 "tab"(独立标签页)
-	AllowedHosts []string    `json:"allowed_hosts,omitempty"` // 允许代理的目标host，支持通配符 *
+	ID           string      `json:"id,omitempty" example:"device-doctor"`                                            // 插件唯一ID，zip安装时用作目录名，默认使用name
+	Name         string      `json:"name,omitempty" example:"Device Doctor"`                                          // 插件名称，默认使用目录名
+	Description  string      `json:"description,omitempty" example:"Checks device health and reports common issues."` // 插件描述
+	Version      string      `json:"version,omitempty" example:"1.0.0"`                                               // 版本号
+	Homepage     string      `json:"homepage,omitempty" example:"https://github.com/uiautodev/device-doctor"`         // 插件主页链接
+	Main         string      `json:"main,omitempty" example:"index.html"`                                             // 入口文件，默认 index.html
+	Height       int         `json:"height,omitempty"`                                                                // 插件卡片固定高度(px)，默认 300，上限为窗口与显示器较小高度的一半；插件可通过 $u.setHeight 在运行时覆盖
+	Platforms    []string    `json:"platforms,omitempty" example:"[\"android\",\"ios\"]"`                             // 支持的平台，空数组或不填表示全平台
+	Display      DisplayMode `json:"display,omitempty"`                                                               // 显示模式: "card"(默认,网格卡片) 或 "tab"(独立标签页)
+	AllowedHosts []string    `json:"allowed_hosts,omitempty" example:"[\"api.example.com\"]"`                         // 允许代理的目标host，支持通配符 *
 }
 
 // pluginOfficialKeys is the set of signing keys trusted for installed plugins.
@@ -138,15 +138,15 @@ var pluginOfficialKeys = pluginsign.OfficialKeys()
 
 // PluginInfo represents the plugin information returned to the client
 type PluginInfo struct {
-	ID        string         `json:"id"`  // Unique identifier for the plugin (dir basename)
-	Dir       string         `json:"-"`   // Plugin directory (internal only)
-	Src       string         `json:"src"` // https or /plugins/{id}/...
+	ID        string         `json:"id" example:"device-doctor"`                      // Unique identifier for the plugin (dir basename)
+	Dir       string         `json:"-"`                                               // Plugin directory (internal only)
+	Src       string         `json:"src" example:"/plugins/device-doctor/index.html"` // https or /plugins/{id}/...
 	Manifest  PluginManifest `json:"manifest"`
-	Enabled   bool           `json:"enabled"`          // Whether the plugin is enabled
-	Builtin   bool           `json:"builtin"`          // Whether the plugin ships with the app (cannot be uninstalled)
-	Signature string         `json:"signature"`        // valid | invalid | unsigned | unknown_key
-	KeyID     string         `json:"key_id,omitempty"` // Signature key id when present
-	Source    string         `json:"source"`           // builtin | market | user
+	Enabled   bool           `json:"enabled"`                                 // Whether the plugin is enabled
+	Builtin   bool           `json:"builtin"`                                 // Whether the plugin ships with the app (cannot be uninstalled)
+	Signature string         `json:"signature" example:"valid"`               // valid | invalid | unsigned | unknown_key
+	KeyID     string         `json:"key_id,omitempty" example:"market-key-1"` // Signature key id when present
+	Source    string         `json:"source" example:"market"`                 // builtin | market | user
 }
 
 // PluginManager manages plugin loading, registration, and file serving (singleton)
@@ -662,7 +662,7 @@ type pluginUpdateRequest struct {
 // Updates an installed plugin's enabled state and/or display mode.
 //
 // Request: JSON {enabled?: boolean, display?: "card"|"tab"}
-// Response: APIResponse<{id: string, enabled: boolean, display: string}>
+// Response: APIResponse<{id: string = "device-doctor", enabled: boolean, display: string = "card"}>
 func pluginUpdateHandler(c echo.Context) error {
 	pluginID := c.Param("id")
 	var req pluginUpdateRequest

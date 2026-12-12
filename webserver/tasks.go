@@ -76,18 +76,18 @@ type TaskProgress struct {
 
 // TaskInput holds the type-specific input that describes a task.
 type TaskInput struct {
-	FileName string `json:"file_name,omitempty"`
+	FileName string `json:"file_name,omitempty" example:"app-release.apk"`
 }
 
 // Task is one asynchronous operation tracked by the server.
 type Task struct {
-	ID         string       `json:"id"`
+	ID         string       `json:"id" example:"tsk_1a2b3c4d5e6f7081"`
 	Type       TaskType     `json:"type"`
-	DeviceID   string       `json:"device_id"`
+	DeviceID   string       `json:"device_id" example:"emulator-5554"`
 	Status     TaskStatus   `json:"status"`
 	Progress   TaskProgress `json:"progress"`
 	Input      TaskInput    `json:"input"`
-	Error      string       `json:"error,omitempty"`
+	Error      string       `json:"error,omitempty" example:"install failed: INSTALL_FAILED_VERSION_DOWNGRADE"`
 	CreatedAt  time.Time    `json:"created_at"`
 	StartedAt  *time.Time   `json:"started_at,omitempty"`
 	FinishedAt *time.Time   `json:"finished_at,omitempty"`

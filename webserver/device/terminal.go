@@ -32,7 +32,7 @@ type TerminalMessage struct {
 	Rows    uint16              `json:"rows,omitempty"`
 	Cols    uint16              `json:"cols,omitempty"`
 	Code    *int                `json:"code,omitempty"`
-	Message string              `json:"message,omitempty"`
+	Message string              `json:"message,omitempty" example:"shell exited"`
 }
 
 // TerminalSession is an interactive shell bridged to a websocket. Read returns

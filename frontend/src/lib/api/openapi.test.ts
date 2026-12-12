@@ -78,7 +78,18 @@ test("buildExample stops at recursive refs", () => {
     },
   };
   const example = buildExample(recursive, { $ref: "#/components/schemas/Node" });
-  expect(example).toEqual({ children: [null] });
+  expect(example).toEqual({ children: [] });
+});
+
+test("buildExample prefers schema examples over placeholder values", () => {
+  const example = buildExample(document, {
+    type: "object",
+    properties: {
+      id: { type: "string", example: "n-1" },
+      props: { type: "object", example: { text: "Sign in" } },
+    },
+  });
+  expect(example).toEqual({ id: "n-1", props: { text: "Sign in" } });
 });
 
 test("schemaTypeLabel renders arrays, maps and oneOf", () => {

@@ -38,19 +38,19 @@ type APIResponse struct {
 }
 
 type APIDevice struct {
-	Platform    string         `json:"platform"`
-	ID          string         `json:"id"`
-	Props       map[string]any `json:"props"`
+	Platform    string         `json:"platform" example:"android"`
+	ID          string         `json:"id" example:"emulator-5554"`
+	Props       map[string]any `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
 	Disabled    bool           `json:"disabled"`
 	Meta        *DeviceMeta    `json:"meta,omitempty"`
-	SlaveID     string         `json:"slave_id,omitempty"`
-	SlaveName   string         `json:"slave_name,omitempty"`
+	SlaveID     string         `json:"slave_id,omitempty" example:"slave-1"`
+	SlaveName   string         `json:"slave_name,omitempty" example:"Office Mac mini"`
 	Remote      bool           `json:"remote"`
 	SlaveOnline bool           `json:"slave_online"`
 	// Chain lists the cluster node IDs the device came through (see
 	// cluster.Device.Chain); it is used to display nested aggregation and to
 	// stop cycles.
-	Chain []string `json:"chain,omitempty"`
+	Chain []string `json:"chain,omitempty" example:"[\"office-master\"]"`
 	// Occupancy is the device presence snapshot for the requesting identity.
 	// It is omitted when presence management is disabled.
 	Occupancy *Occupancy `json:"occupancy,omitempty"`
@@ -383,9 +383,9 @@ func (a Audience) Valid() bool {
 // update global.d.ts if adding new fields here
 type ServerConfig struct {
 	DisableDeviceListing bool                `json:"disable_device_listing"`
-	Version              string              `json:"version"`
-	BuildTime            string              `json:"build_time"`
-	GitCommit            string              `json:"git_commit"`
+	Version              string              `json:"version" example:"1.2.3"`
+	BuildTime            string              `json:"build_time" example:"2026-01-15T08:00:00Z"`
+	GitCommit            string              `json:"git_commit" example:"0123456789abcdef0123456789abcdef01234567"`
 	ProxyLogPath         string              `json:"-"`        // Path to proxy log file, empty to disable
 	AuthUsers            []string            `json:"-"`        // List of user:pass strings for auth
 	JWTSecretBytes       []byte              `json:"-"`        // Derived secret, populated during server creation
@@ -812,7 +812,7 @@ func ClusterNodeID() string {
 // Returns this node's cluster identity.
 //
 // Request: none
-// Response: APIResponse<{node_id: string, is_master: boolean, version: string}>
+// Response: APIResponse<{node_id: string = "office-master", is_master: boolean, version: string = "1.2.3"}>
 func clusterInfoHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		nodeID := ""

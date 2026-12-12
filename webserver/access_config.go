@@ -129,11 +129,11 @@ func (t IdleTimeout) Duration() time.Duration {
 // AuthAccessConfig configures where identities come from.
 type AuthAccessConfig struct {
 	// TrustedProxies lists IPs or CIDRs whose X-Forwarded-* headers are trusted.
-	TrustedProxies []string `json:"trusted_proxies"`
+	TrustedProxies []string `json:"trusted_proxies" example:"[\"10.0.0.0/8\",\"192.168.0.0/16\"]"`
 	// RequireIdentity rejects anonymous API requests when true.
 	RequireIdentity bool `json:"require_identity"`
 	// SignoutURL is shown in the frontend when non-empty.
-	SignoutURL string `json:"signout_url"`
+	SignoutURL string `json:"signout_url" example:"https://sso.example.com/logout"`
 }
 
 // PresenceAccessConfig configures device occupancy handling.
@@ -419,7 +419,7 @@ func setAccessConfig(cfg AccessConfig) (AccessConfig, error) {
 // Returns the stored access configuration (authentication and presence).
 //
 // Request: none
-// Response: APIResponse{data: {config: AccessConfig, config_file: string}}
+// Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
 func accessConfigGetHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
@@ -434,7 +434,7 @@ func accessConfigGetHandler(c echo.Context) error {
 // Saves the access configuration used by the standalone server.
 //
 // Request: JSON AccessConfig
-// Response: APIResponse{data: {config: AccessConfig, config_file: string}}
+// Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
 func accessConfigPutHandler(c echo.Context) error {
 	var cfg AccessConfig
 	if err := c.Bind(&cfg); err != nil {

@@ -1060,10 +1060,10 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 // Registers a push or direct cluster slave.
 //
 // Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
-// Response: APIResponse<{slave: SlaveView, token?: string}>
+// Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
-		Name          string        `json:"name"`
+		Name          string        `json:"name" example:"Office Mac mini"`
 		Mode          SlaveMode     `json:"mode,omitempty"`
 		Direct        *DirectConfig `json:"direct"`
 		IncludeNested *bool         `json:"include_nested"`
@@ -1166,13 +1166,13 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 // Response: APIResponse{data: {slave: SlaveView}}
 func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 	type directRequest struct {
-		URL         *string `json:"url"`
-		Username    *string `json:"username"`
-		Password    *string `json:"password"`
+		URL         *string `json:"url" example:"https://slave.example.com:8443"`
+		Username    *string `json:"username" example:"admin"`
+		Password    *string `json:"password" example:"secret"`
 		InsecureTLS *bool   `json:"insecure_tls"`
 	}
 	type request struct {
-		Name          *string        `json:"name"`
+		Name          *string        `json:"name" example:"Office Mac mini"`
 		Disabled      *bool          `json:"disabled"`
 		Direct        *directRequest `json:"direct"`
 		IncludeNested *bool          `json:"include_nested"`
@@ -1276,7 +1276,7 @@ func (m *Master) deleteSlaveHandler() echo.HandlerFunc {
 // Rotates a push slave token and returns the new secret once.
 //
 // Request: none
-// Response: APIResponse<{slave: SlaveView, token: string}>
+// Response: APIResponse<{slave: SlaveView, token: string = "slave-token"}>
 func (m *Master) rotateTokenHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("slave_id")

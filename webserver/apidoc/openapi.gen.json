@@ -5,6 +5,9 @@
         "properties": {
           "chain": {
             "description": "Chain lists the cluster node IDs the device came through (see cluster.Device.Chain); it is used to display nested aggregation and to stop cycles.",
+            "example": [
+              "office-master"
+            ],
             "items": {
               "type": "string"
             },
@@ -14,6 +17,7 @@
             "type": "boolean"
           },
           "id": {
+            "example": "emulator-5554",
             "type": "string"
           },
           "meta": {
@@ -24,19 +28,26 @@
             "description": "Occupancy is the device presence snapshot for the requesting identity. It is omitted when presence management is disabled."
           },
           "platform": {
+            "example": "android",
             "type": "string"
           },
           "props": {
             "additionalProperties": {},
+            "example": {
+              "model": "Pixel 7",
+              "serial": "emulator-5554"
+            },
             "type": "object"
           },
           "remote": {
             "type": "boolean"
           },
           "slave_id": {
+            "example": "slave-1",
             "type": "string"
           },
           "slave_name": {
+            "example": "Office Mac mini",
             "type": "string"
           },
           "slave_online": {
@@ -57,15 +68,18 @@
         "description": "APIToken is a named credential that authenticates API and MCP requests. The token is stored in plain text so the settings page can show it again for copying; config.json is already the trust boundary for all other secrets.",
         "properties": {
           "id": {
+            "example": "1a2b3c4d5e6f7081",
             "type": "string"
           },
           "name": {
+            "example": "CI",
             "type": "string"
           },
           "role": {
             "$ref": "#/components/schemas/TokenRole"
           },
           "token": {
+            "example": "ua-demo-token",
             "type": "string"
           }
         },
@@ -110,10 +124,15 @@
           },
           "signout_url": {
             "description": "SignoutURL is shown in the frontend when non-empty.",
+            "example": "https://sso.example.com/logout",
             "type": "string"
           },
           "trusted_proxies": {
             "description": "TrustedProxies lists IPs or CIDRs whose X-Forwarded-* headers are trusted.",
+            "example": [
+              "10.0.0.0/8",
+              "192.168.0.0/16"
+            ],
             "items": {
               "type": "string"
             },
@@ -148,6 +167,7 @@
             "$ref": "#/components/schemas/ClipboardKind"
           },
           "text": {
+            "example": "hello world",
             "type": "string"
           }
         },
@@ -160,9 +180,11 @@
         "description": "ClipboardImage is an image entry of the device clipboard. Data is standard base64 so the API stays JSON.",
         "properties": {
           "data": {
+            "example": "aGVsbG8=",
             "type": "string"
           },
           "mime": {
+            "example": "image/png",
             "type": "string"
           }
         },
@@ -184,9 +206,11 @@
         "description": "CurrentApp describes the foreground app.",
         "properties": {
           "activity": {
+            "example": ".Settings",
             "type": "string"
           },
           "app_id": {
+            "example": "com.android.settings",
             "type": "string"
           }
         },
@@ -206,12 +230,15 @@
       "DeviceConnectInfo": {
         "properties": {
           "endpoint": {
+            "example": "localhost:5037",
             "type": "string"
           },
           "transport": {
+            "example": "adb",
             "type": "string"
           },
           "type": {
+            "example": "tcp",
             "type": "string"
           }
         },
@@ -226,10 +253,12 @@
         "description": "DeviceMeta holds user-defined metadata for a device, keyed by device id in appConfig. It is an object (not a bare string) so new fields can be added later without breaking existing configs.",
         "properties": {
           "remark": {
+            "example": "Work phone",
             "type": "string"
           },
           "wda_bundle_id": {
             "description": "WDABundleID overrides the WebDriverAgent runner bundle id launched on iOS devices. Empty means the default runner bundle id.",
+            "example": "com.example.WebDriverAgentRunner",
             "type": "string"
           },
           "wda_mjpeg_port": {
@@ -249,12 +278,15 @@
             "type": "boolean"
           },
           "password": {
+            "example": "secret",
             "type": "string"
           },
           "url": {
+            "example": "https://slave.example.com:8443",
             "type": "string"
           },
           "username": {
+            "example": "admin",
             "type": "string"
           }
         },
@@ -276,12 +308,15 @@
       "EncoderInfo": {
         "properties": {
           "codec": {
+            "example": "h264",
             "type": "string"
           },
           "name": {
+            "example": "c2.android.avc.encoder",
             "type": "string"
           },
           "type": {
+            "example": "hw",
             "type": "string"
           },
           "vendor": {
@@ -311,6 +346,7 @@
         "description": "Info is the result of an update check.",
         "properties": {
           "asset": {
+            "example": "uiautodev_1.2.4_darwin_arm64.tar.gz",
             "type": "string"
           },
           "asset_size": {
@@ -320,6 +356,7 @@
             "type": "boolean"
           },
           "current": {
+            "example": "1.2.3",
             "type": "string"
           },
           "desktop": {
@@ -329,18 +366,23 @@
             "type": "boolean"
           },
           "download_url": {
+            "example": "https://example.com/releases/uiautodev_1.2.4_darwin_arm64.tar.gz",
             "type": "string"
           },
           "latest": {
+            "example": "1.2.4",
             "type": "string"
           },
           "notes": {
+            "example": "Fixes device reconnect issues.",
             "type": "string"
           },
           "published_at": {
+            "example": "2026-01-15T08:00:00Z",
             "type": "string"
           },
           "release_url": {
+            "example": "https://github.com/uiautodev/uiautodev/releases/tag/v1.2.4",
             "type": "string"
           }
         },
@@ -357,6 +399,7 @@
         "description": "InputTextRequest is the request body for the input_text action.",
         "properties": {
           "text": {
+            "example": "hello world",
             "type": "string"
           }
         },
@@ -369,17 +412,21 @@
         "description": "JevConfig holds the TypeSafe Jev (System One decision model) settings persisted to disk. Unlike OpenAI there is no versioned path convention, so the full decision endpoint is configured directly.",
         "properties": {
           "api_key": {
+            "example": "sk-example",
             "type": "string"
           },
           "endpoint_url": {
             "description": "EndpointURL is the complete decision endpoint, e.g. https://api.typesafe.ai/v1/systemone.",
+            "example": "https://api.typesafe.ai/v1/systemone",
             "type": "string"
           },
           "model": {
+            "example": "systemone",
             "type": "string"
           },
           "proxy": {
             "description": "Proxy is an optional proxy URL (http, https, socks5 or socks5h) used for provider requests. Empty means a direct connection.",
+            "example": "socks5://127.0.0.1:1080",
             "type": "string"
           }
         },
@@ -436,15 +483,18 @@
         "description": "MarketAccountInfo is the account state returned to the frontend (the token itself is never included).",
         "properties": {
           "avatar_url": {
+            "example": "https://avatars.githubusercontent.com/u/1",
             "type": "string"
           },
           "logged_in": {
             "type": "boolean"
           },
           "login": {
+            "example": "codeskyblue",
             "type": "string"
           },
           "name": {
+            "example": "codeskyblue",
             "type": "string"
           },
           "points": {
@@ -468,39 +518,49 @@
         "description": "MarketItem is a PluginSummary enriched with local installation state.",
         "properties": {
           "author": {
+            "example": "uiautodev",
             "type": "string"
           },
           "description": {
+            "example": "Checks device health and reports common issues.",
             "type": "string"
           },
           "downloads": {
             "type": "integer"
           },
           "homepage": {
+            "example": "https://github.com/uiautodev/device-doctor",
             "type": "string"
           },
           "icon_url": {
+            "example": "https://plugins.example.com/icons/device-doctor.png",
             "type": "string"
           },
           "id": {
+            "example": "device-doctor",
             "type": "string"
           },
           "installed": {
             "type": "boolean"
           },
           "installed_version": {
+            "example": "0.9.0",
             "type": "string"
           },
           "key_id": {
+            "example": "market-key-1",
             "type": "string"
           },
           "latest_version": {
+            "example": "1.0.0",
             "type": "string"
           },
           "license": {
+            "example": "MIT",
             "type": "string"
           },
           "name": {
+            "example": "Device Doctor",
             "type": "string"
           },
           "official": {
@@ -510,6 +570,10 @@
             "type": "boolean"
           },
           "platforms": {
+            "example": [
+              "android",
+              "ios"
+            ],
             "items": {
               "type": "string"
             },
@@ -519,9 +583,14 @@
             "type": "integer"
           },
           "repository": {
+            "example": "https://github.com/uiautodev/device-doctor",
             "type": "string"
           },
           "tags": {
+            "example": [
+              "device",
+              "diagnostics"
+            ],
             "items": {
               "type": "string"
             },
@@ -531,6 +600,7 @@
             "type": "boolean"
           },
           "updated_at": {
+            "example": "2026-01-15T08:00:00Z",
             "type": "string"
           }
         },
@@ -570,6 +640,7 @@
             "$ref": "#/components/schemas/MarketAccountInfo"
           },
           "error": {
+            "example": "device code expired",
             "type": "string"
           },
           "expires_at": {
@@ -583,12 +654,15 @@
             "$ref": "#/components/schemas/MarketLoginPhase"
           },
           "user_code": {
+            "example": "WDJB-MJHT",
             "type": "string"
           },
           "verification_uri": {
+            "example": "https://plugins.example.com/device",
             "type": "string"
           },
           "verification_uri_complete": {
+            "example": "https://plugins.example.com/device?user_code=WDJB-MJHT",
             "type": "string"
           }
         },
@@ -601,12 +675,14 @@
         "description": "MarketSourceInfo describes the effective plugin market source.",
         "properties": {
           "default_url": {
+            "example": "https://plugins.uiautodev.com",
             "type": "string"
           },
           "is_custom": {
             "type": "boolean"
           },
           "url": {
+            "example": "https://plugins.uiautodev.com",
             "type": "string"
           }
         },
@@ -630,21 +706,26 @@
             "$ref": "#/components/schemas/AuthSource"
           },
           "avatar_url": {
+            "example": "https://avatars.githubusercontent.com/u/1",
             "type": "string"
           },
           "email": {
+            "example": "alice@example.com",
             "type": "string"
           },
           "id": {
+            "example": "login:alice",
             "type": "string"
           },
           "name": {
+            "example": "Alice",
             "type": "string"
           },
           "presence_enabled": {
             "type": "boolean"
           },
           "signout_url": {
+            "example": "https://sso.example.com/logout",
             "type": "string"
           }
         },
@@ -675,18 +756,31 @@
             "type": "array"
           },
           "id": {
+            "example": "n-1",
             "type": "string"
           },
           "props": {
             "additionalProperties": {
               "type": "string"
             },
+            "example": {
+              "bounds": "[100,200][500,300]",
+              "class": "android.widget.TextView",
+              "text": "Sign in"
+            },
             "type": "object"
           },
           "rect": {
-            "$ref": "#/components/schemas/Rect"
+            "$ref": "#/components/schemas/Rect",
+            "example": {
+              "height": 100,
+              "width": 400,
+              "x": 100,
+              "y": 200
+            }
           },
           "tagName": {
+            "example": "android.widget.TextView",
             "type": "string"
           }
         },
@@ -709,6 +803,7 @@
             "$ref": "#/components/schemas/Occupant"
           },
           "reason": {
+            "example": "taken over by another user",
             "type": "string"
           }
         },
@@ -729,6 +824,7 @@
             "type": "boolean"
           },
           "device_id": {
+            "example": "emulator-5554",
             "type": "string"
           },
           "expires_at": {
@@ -803,12 +899,15 @@
             "type": "boolean"
           },
           "avatar_url": {
+            "example": "https://avatars.githubusercontent.com/u/1",
             "type": "string"
           },
           "email": {
+            "example": "alice@example.com",
             "type": "string"
           },
           "id": {
+            "example": "login:alice",
             "type": "string"
           },
           "last_seen": {
@@ -816,6 +915,7 @@
             "type": "string"
           },
           "name": {
+            "example": "Alice",
             "type": "string"
           },
           "sessions": {
@@ -835,16 +935,20 @@
         "description": "OpenAIConfig holds the OpenAI-compatible provider settings persisted to disk.",
         "properties": {
           "api_key": {
+            "example": "your-api-key",
             "type": "string"
           },
           "base_url": {
+            "example": "https://api.openai.com/v1",
             "type": "string"
           },
           "model": {
+            "example": "gpt-4o-mini",
             "type": "string"
           },
           "proxy": {
             "description": "Proxy is an optional proxy URL (http, https, socks5 or socks5h) used for provider requests. Empty means a direct connection.",
+            "example": "socks5://127.0.0.1:1080",
             "type": "string"
           }
         },
@@ -869,10 +973,12 @@
           },
           "id": {
             "description": "Unique identifier for the plugin (dir basename)",
+            "example": "device-doctor",
             "type": "string"
           },
           "key_id": {
             "description": "Signature key id when present",
+            "example": "market-key-1",
             "type": "string"
           },
           "manifest": {
@@ -880,14 +986,17 @@
           },
           "signature": {
             "description": "valid | invalid | unsigned | unknown_key",
+            "example": "valid",
             "type": "string"
           },
           "source": {
             "description": "builtin | market | user",
+            "example": "market",
             "type": "string"
           },
           "src": {
             "description": "https or /plugins/{id}/...",
+            "example": "/plugins/device-doctor/index.html",
             "type": "string"
           }
         },
@@ -907,6 +1016,9 @@
         "properties": {
           "allowed_hosts": {
             "description": "允许代理的目标host，支持通配符 *",
+            "example": [
+              "api.example.com"
+            ],
             "items": {
               "type": "string"
             },
@@ -914,6 +1026,7 @@
           },
           "description": {
             "description": "插件描述",
+            "example": "Checks device health and reports common issues.",
             "type": "string"
           },
           "display": {
@@ -926,22 +1039,30 @@
           },
           "homepage": {
             "description": "插件主页链接",
+            "example": "https://github.com/uiautodev/device-doctor",
             "type": "string"
           },
           "id": {
             "description": "插件唯一ID，zip安装时用作目录名，默认使用name",
+            "example": "device-doctor",
             "type": "string"
           },
           "main": {
             "description": "入口文件，默认 index.html",
+            "example": "index.html",
             "type": "string"
           },
           "name": {
             "description": "插件名称，默认使用目录名",
+            "example": "Device Doctor",
             "type": "string"
           },
           "platforms": {
             "description": "支持的平台，空数组或不填表示全平台",
+            "example": [
+              "android",
+              "ios"
+            ],
             "items": {
               "type": "string"
             },
@@ -949,6 +1070,7 @@
           },
           "version": {
             "description": "版本号",
+            "example": "1.0.0",
             "type": "string"
           }
         },
@@ -1000,6 +1122,7 @@
             "type": "boolean"
           },
           "error": {
+            "example": "download failed: connection reset",
             "type": "string"
           },
           "percent": {
@@ -1040,6 +1163,7 @@
         "description": "Screen represents a display/screen on the device",
         "properties": {
           "id": {
+            "example": 0,
             "type": "string"
           }
         },
@@ -1052,9 +1176,11 @@
         "description": "ScreenSize is the width/height response shape used by the device API.",
         "properties": {
           "height": {
+            "example": 1920,
             "type": "integer"
           },
           "width": {
+            "example": 1080,
             "type": "integer"
           }
         },
@@ -1072,15 +1198,18 @@
             "description": "App audience: desktop (wails) or server (standalone)"
           },
           "build_time": {
+            "example": "2026-01-15T08:00:00Z",
             "type": "string"
           },
           "disable_device_listing": {
             "type": "boolean"
           },
           "git_commit": {
+            "example": "0123456789abcdef0123456789abcdef01234567",
             "type": "string"
           },
           "version": {
+            "example": "1.2.3",
             "type": "string"
           }
         },
@@ -1097,6 +1226,7 @@
         "description": "ShellRequest is the request body for running a shell command on a device.",
         "properties": {
           "command": {
+            "example": "getprop ro.product.model",
             "type": "string"
           },
           "timeout": {
@@ -1106,6 +1236,19 @@
         },
         "required": [
           "command"
+        ],
+        "type": "object"
+      },
+      "ShellResult": {
+        "description": "ShellResult is the response shape for shell execution.",
+        "properties": {
+          "output": {
+            "example": "Pixel 7",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
         ],
         "type": "object"
       },
@@ -1131,6 +1274,7 @@
             "type": "boolean"
           },
           "id": {
+            "example": "slave-1",
             "type": "string"
           },
           "include_nested": {
@@ -1147,21 +1291,26 @@
             "$ref": "#/components/schemas/SlaveMode"
           },
           "name": {
+            "example": "Office Mac mini",
             "type": "string"
           },
           "node_id": {
+            "example": "office-master",
             "type": "string"
           },
           "online": {
             "type": "boolean"
           },
           "url": {
+            "example": "https://slave.example.com:8443",
             "type": "string"
           },
           "username": {
+            "example": "admin",
             "type": "string"
           },
           "version": {
+            "example": "1.2.3",
             "type": "string"
           }
         },
@@ -1202,6 +1351,7 @@
         "description": "SwipeRequest is the request body for the swipe action.",
         "properties": {
           "durationMs": {
+            "example": 300,
             "type": "integer"
           },
           "screenHeight": {
@@ -1211,15 +1361,19 @@
             "type": "number"
           },
           "x1": {
+            "example": 100,
             "type": "number"
           },
           "x2": {
+            "example": 400,
             "type": "number"
           },
           "y1": {
+            "example": 200,
             "type": "number"
           },
           "y2": {
+            "example": 600,
             "type": "number"
           }
         },
@@ -1251,9 +1405,11 @@
             "type": "number"
           },
           "x": {
+            "example": 100,
             "type": "number"
           },
           "y": {
+            "example": 200,
             "type": "number"
           }
         },
@@ -1271,9 +1427,11 @@
             "type": "string"
           },
           "device_id": {
+            "example": "emulator-5554",
             "type": "string"
           },
           "error": {
+            "example": "install failed: INSTALL_FAILED_VERSION_DOWNGRADE",
             "type": "string"
           },
           "finished_at": {
@@ -1281,6 +1439,7 @@
             "type": "string"
           },
           "id": {
+            "example": "tsk_1a2b3c4d5e6f7081",
             "type": "string"
           },
           "input": {
@@ -1315,6 +1474,7 @@
         "description": "TaskInput holds the type-specific input that describes a task.",
         "properties": {
           "file_name": {
+            "example": "app-release.apk",
             "type": "string"
           }
         },
@@ -1370,6 +1530,7 @@
             "type": "integer"
           },
           "message": {
+            "example": "shell exited",
             "type": "string"
           },
           "rows": {
@@ -1414,9 +1575,11 @@
         "description": "VersionCheckResult is the response payload for GET /api/v1/version/latest.",
         "properties": {
           "current_version": {
+            "example": "1.2.3",
             "type": "string"
           },
           "latest_version": {
+            "example": "1.2.4",
             "type": "string"
           },
           "update_available": {
@@ -1437,6 +1600,7 @@
             "$ref": "#/components/schemas/Node"
           },
           "xpath": {
+            "example": "//node[@text='Sign in']",
             "type": "string"
           }
         },
@@ -1450,6 +1614,9 @@
         "properties": {
           "chain": {
             "description": "Chain lists the node IDs a device passed through, ordered from the node the device is attached to up to the node that reported it. Masters use it to drop devices that already exist upstream when nested aggregation is enabled, so a cyclic master/slave topology cannot loop forever.",
+            "example": [
+              "office-master"
+            ],
             "items": {
               "type": "string"
             },
@@ -1459,22 +1626,30 @@
             "type": "boolean"
           },
           "id": {
+            "example": "emulator-5554",
             "type": "string"
           },
           "platform": {
+            "example": "android",
             "type": "string"
           },
           "props": {
             "additionalProperties": {},
+            "example": {
+              "model": "Pixel 7",
+              "serial": "emulator-5554"
+            },
             "type": "object"
           },
           "remote": {
             "type": "boolean"
           },
           "slave_id": {
+            "example": "slave-1",
             "type": "string"
           },
           "slave_name": {
+            "example": "Office Mac mini",
             "type": "string"
           },
           "slave_online": {
@@ -1492,6 +1667,7 @@
       "localePayload": {
         "properties": {
           "locale": {
+            "example": "zh-CN",
             "type": "string"
           }
         },
@@ -1503,6 +1679,7 @@
       "marketInstallRequest": {
         "properties": {
           "version": {
+            "example": "1.0.0",
             "type": "string"
           }
         },
@@ -1511,6 +1688,7 @@
       "marketSourceRequest": {
         "properties": {
           "url": {
+            "example": "https://plugins.uiautodev.com",
             "type": "string"
           }
         },
@@ -1523,12 +1701,15 @@
         "description": "openAIModelsRequest carries the provider endpoint to query. The UI passes the just-entered base URL and API key so model listing works before saving.",
         "properties": {
           "api_key": {
+            "example": "sk-example",
             "type": "string"
           },
           "base_url": {
+            "example": "https://api.openai.com/v1",
             "type": "string"
           },
           "proxy": {
+            "example": "socks5://127.0.0.1:1080",
             "type": "string"
           }
         },
@@ -1537,6 +1718,7 @@
       "pluginAuthLoginRequest": {
         "properties": {
           "password": {
+            "example": "correct horse battery staple",
             "type": "string"
           }
         },
@@ -1548,6 +1730,7 @@
       "pluginAuthSetupRequest": {
         "properties": {
           "password": {
+            "example": "correct horse battery staple",
             "type": "string"
           }
         },
@@ -1576,6 +1759,11 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/presencePutRequest"
             },
+            "example": {
+              "emulator-5554": {
+                "ttl": "30m"
+              }
+            },
             "type": "object"
           }
         },
@@ -1595,6 +1783,7 @@
           },
           "ttl": {
             "description": "TTL is an optional Go duration string (\"2h\", \"30m\") requesting an explicit lease on the device. Empty keeps the session's current lease.",
+            "example": "30m",
             "type": "string"
           }
         },
@@ -1627,6 +1816,7 @@
                           "$ref": "#/components/schemas/AccessConfig"
                         },
                         "config_file": {
+                          "example": "/home/user/.config/uiautodev/config.json",
                           "type": "string"
                         }
                       },
@@ -1637,6 +1827,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1684,6 +1875,7 @@
                           "$ref": "#/components/schemas/AccessConfig"
                         },
                         "config_file": {
+                          "example": "/home/user/.config/uiautodev/config.json",
                           "type": "string"
                         }
                       },
@@ -1694,6 +1886,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1717,6 +1910,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1763,6 +1957,7 @@
                       "$ref": "#/components/schemas/MarketAccountInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1786,6 +1981,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1808,6 +2004,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1844,6 +2041,7 @@
                       "$ref": "#/components/schemas/MarketLoginStatus"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1879,6 +2077,7 @@
                       "$ref": "#/components/schemas/MarketLoginStatus"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1914,6 +2113,7 @@
                       "$ref": "#/components/schemas/MarketLoginStatus"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1937,6 +2137,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1959,6 +2160,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1995,6 +2197,7 @@
                       "$ref": "#/components/schemas/MarketAccountInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2018,6 +2221,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2061,6 +2265,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2083,6 +2288,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2105,6 +2311,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2165,6 +2372,7 @@
                       "$ref": "#/components/schemas/Snapshot"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2204,9 +2412,11 @@
                           "type": "boolean"
                         },
                         "node_id": {
+                          "example": "office-master",
                           "type": "string"
                         },
                         "version": {
+                          "example": "1.2.3",
                           "type": "string"
                         }
                       },
@@ -2218,6 +2428,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2258,6 +2469,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2281,6 +2493,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2317,6 +2530,7 @@
                     "$ref": "#/components/schemas/SlaveMode"
                   },
                   "name": {
+                    "example": "Office Mac mini",
                     "type": "string"
                   }
                 },
@@ -2344,6 +2558,7 @@
                           "$ref": "#/components/schemas/SlaveView"
                         },
                         "token": {
+                          "example": "slave-token",
                           "type": "string"
                         }
                       },
@@ -2353,6 +2568,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2376,6 +2592,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2398,6 +2615,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2420,6 +2638,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2463,6 +2682,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2485,6 +2705,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2507,6 +2728,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2549,12 +2771,15 @@
                         "type": "boolean"
                       },
                       "password": {
+                        "example": "secret",
                         "type": "string"
                       },
                       "url": {
+                        "example": "https://slave.example.com:8443",
                         "type": "string"
                       },
                       "username": {
+                        "example": "admin",
                         "type": "string"
                       }
                     },
@@ -2567,6 +2792,7 @@
                     "type": "boolean"
                   },
                   "name": {
+                    "example": "Office Mac mini",
                     "type": "string"
                   }
                 },
@@ -2597,6 +2823,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2620,6 +2847,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2642,6 +2870,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2664,6 +2893,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2686,6 +2916,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2734,6 +2965,7 @@
                           "$ref": "#/components/schemas/SlaveView"
                         },
                         "token": {
+                          "example": "slave-token",
                           "type": "string"
                         }
                       },
@@ -2744,6 +2976,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2767,6 +3000,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2789,6 +3023,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2811,6 +3046,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2847,6 +3083,7 @@
                       "$ref": "#/components/schemas/ServerConfig"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2903,6 +3140,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2926,6 +3164,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2948,6 +3187,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2994,6 +3234,7 @@
                       "$ref": "#/components/schemas/APIDevice"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3017,6 +3258,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3039,6 +3281,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3082,6 +3325,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3104,6 +3348,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3126,6 +3371,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3179,6 +3425,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3201,6 +3448,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3223,6 +3471,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3276,6 +3525,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3298,6 +3548,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3320,6 +3571,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3373,6 +3625,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3395,6 +3648,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3417,6 +3671,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3470,6 +3725,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3492,6 +3748,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3514,6 +3771,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3573,6 +3831,10 @@
                     "data": {
                       "properties": {
                         "apps": {
+                          "example": [
+                            "com.android.settings",
+                            "com.android.chrome"
+                          ],
                           "items": {
                             "type": "string"
                           },
@@ -3585,6 +3847,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3683,6 +3946,7 @@
                       "$ref": "#/components/schemas/CurrentApp"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3731,6 +3995,7 @@
               "schema": {
                 "properties": {
                   "activity": {
+                    "example": ".Settings",
                     "type": "string"
                   }
                 },
@@ -3753,6 +4018,7 @@
                       "$ref": "#/components/schemas/CurrentApp"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3807,6 +4073,7 @@
                     "data": {
                       "properties": {
                         "app_id": {
+                          "example": "com.android.settings",
                           "type": "string"
                         }
                       },
@@ -3816,6 +4083,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3863,6 +4131,7 @@
                       "$ref": "#/components/schemas/ClipboardContent"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3886,6 +4155,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3908,6 +4178,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3959,6 +4230,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3981,6 +4253,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4003,6 +4276,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4046,6 +4320,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4090,6 +4365,7 @@
                       "$ref": "#/components/schemas/DeviceConnectInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4113,6 +4389,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4135,6 +4412,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4199,6 +4477,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4222,6 +4501,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4244,6 +4524,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4287,6 +4568,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4309,6 +4591,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4353,6 +4636,7 @@
                       "$ref": "#/components/schemas/DeviceMeta"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4376,6 +4660,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4431,6 +4716,7 @@
                       "$ref": "#/components/schemas/DeviceMeta"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4454,6 +4740,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4476,6 +4763,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4519,6 +4807,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4573,6 +4862,7 @@
                       "$ref": "#/components/schemas/Occupancy"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4596,6 +4886,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4618,6 +4909,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4640,6 +4932,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4662,6 +4955,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4711,6 +5005,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4734,6 +5029,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4756,6 +5052,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4800,9 +5097,11 @@
                       "type": "integer"
                     },
                     "data": {
+                      "example": "iVBORw0KGgo=",
                       "type": "string"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4826,6 +5125,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4848,6 +5148,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4901,17 +5202,10 @@
                       "type": "integer"
                     },
                     "data": {
-                      "properties": {
-                        "output": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "output"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/ShellResult"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4935,6 +5229,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4957,6 +5252,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5015,6 +5311,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5091,6 +5388,7 @@
                       "$ref": "#/components/schemas/Node"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5119,6 +5417,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5141,6 +5440,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5215,6 +5515,7 @@
                       "$ref": "#/components/schemas/Node"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5243,6 +5544,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5265,6 +5567,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5311,6 +5614,7 @@
                       "$ref": "#/components/schemas/ScreenSize"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5334,6 +5638,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5356,6 +5661,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5393,6 +5699,7 @@
                       "$ref": "#/components/schemas/JevConfig"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5416,6 +5723,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5461,6 +5769,7 @@
                       "$ref": "#/components/schemas/JevConfig"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5484,6 +5793,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5506,6 +5816,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5561,6 +5872,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5583,6 +5895,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5605,6 +5918,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5640,6 +5954,7 @@
                     "data": {
                       "properties": {
                         "locale": {
+                          "example": "zh-CN",
                           "type": "string"
                         }
                       },
@@ -5649,6 +5964,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5693,6 +6009,7 @@
                     "data": {
                       "properties": {
                         "locale": {
+                          "example": "zh-CN",
                           "type": "string"
                         }
                       },
@@ -5702,6 +6019,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5725,6 +6043,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5840,6 +6159,7 @@
                           "type": "integer"
                         },
                         "source": {
+                          "example": "https://plugins.uiautodev.com",
                           "type": "string"
                         },
                         "total": {
@@ -5857,6 +6177,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5880,6 +6201,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5935,15 +6257,18 @@
                     "data": {
                       "properties": {
                         "id": {
+                          "example": "device-doctor",
                           "type": "string"
                         },
                         "name": {
+                          "example": "Device Doctor",
                           "type": "string"
                         },
                         "official": {
                           "type": "boolean"
                         },
                         "version": {
+                          "example": "1.0.0",
                           "type": "string"
                         }
                       },
@@ -5956,6 +6281,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5979,6 +6305,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6015,6 +6342,7 @@
                       "$ref": "#/components/schemas/MarketSourceInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6038,6 +6366,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6082,6 +6411,7 @@
                       "$ref": "#/components/schemas/MarketSourceInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6105,6 +6435,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6127,6 +6458,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6163,6 +6495,7 @@
                       "$ref": "#/components/schemas/MeResponse"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6186,6 +6519,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6241,6 +6575,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6263,6 +6598,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6285,6 +6621,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6322,6 +6659,7 @@
                       "$ref": "#/components/schemas/OpenAIConfig"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6345,6 +6683,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6390,6 +6729,7 @@
                       "$ref": "#/components/schemas/OpenAIConfig"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6413,6 +6753,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6435,6 +6776,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6479,12 +6821,17 @@
                       "type": "integer"
                     },
                     "data": {
+                      "example": [
+                        "gpt-4o-mini",
+                        "gpt-4o"
+                      ],
                       "items": {
                         "type": "string"
                       },
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6508,6 +6855,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6530,6 +6878,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6552,6 +6901,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6611,6 +6961,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6666,6 +7017,7 @@
                       "$ref": "#/components/schemas/PluginInfo"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6689,6 +7041,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6711,6 +7064,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6750,15 +7104,18 @@
                           "type": "boolean"
                         },
                         "config_file": {
+                          "example": "/home/user/.config/uiautodev/config.json",
                           "type": "string"
                         },
                         "initialized": {
                           "type": "boolean"
                         },
                         "plugin_dir": {
+                          "example": "/home/user/.config/uiautodev/plugins",
                           "type": "string"
                         },
                         "suggested_password": {
+                          "example": "quiet-otter-42",
                           "type": "string"
                         }
                       },
@@ -6770,6 +7127,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6793,6 +7151,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6836,6 +7195,7 @@
                     "data": {
                       "properties": {
                         "token": {
+                          "example": "plugin-session-token",
                           "type": "string"
                         }
                       },
@@ -6845,6 +7205,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6868,6 +7229,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6890,6 +7252,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6912,6 +7275,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6958,6 +7322,7 @@
                     "data": {
                       "properties": {
                         "token": {
+                          "example": "plugin-session-token",
                           "type": "string"
                         }
                       },
@@ -6967,6 +7332,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6990,6 +7356,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7012,6 +7379,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7034,6 +7402,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7077,6 +7446,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7099,6 +7469,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7121,6 +7492,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7143,6 +7515,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7196,12 +7569,14 @@
                     "data": {
                       "properties": {
                         "display": {
+                          "example": "card",
                           "type": "string"
                         },
                         "enabled": {
                           "type": "boolean"
                         },
                         "id": {
+                          "example": "device-doctor",
                           "type": "string"
                         }
                       },
@@ -7213,6 +7588,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7236,6 +7612,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7258,6 +7635,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7280,6 +7658,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7318,6 +7697,13 @@
                           "additionalProperties": {
                             "$ref": "#/components/schemas/Occupancy"
                           },
+                          "example": {
+                            "emulator-5554": {
+                              "device_id": "emulator-5554",
+                              "state": "free",
+                              "takeover": "none"
+                            }
+                          },
                           "type": "object"
                         }
                       },
@@ -7327,6 +7713,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7350,6 +7737,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7396,6 +7784,13 @@
                           "additionalProperties": {
                             "$ref": "#/components/schemas/Occupancy"
                           },
+                          "example": {
+                            "emulator-5554": {
+                              "device_id": "emulator-5554",
+                              "state": "free",
+                              "takeover": "none"
+                            }
+                          },
                           "type": "object"
                         }
                       },
@@ -7405,6 +7800,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7428,6 +7824,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7450,6 +7847,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7472,6 +7870,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7494,6 +7893,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7530,6 +7930,7 @@
                     "data": {
                       "properties": {
                         "status": {
+                          "example": "quitting",
                           "type": "string"
                         }
                       },
@@ -7539,6 +7940,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7562,6 +7964,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7610,6 +8013,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7657,6 +8061,7 @@
                       "$ref": "#/components/schemas/Task"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7697,6 +8102,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7720,6 +8126,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7747,6 +8154,7 @@
               "schema": {
                 "properties": {
                   "name": {
+                    "example": "CI",
                     "type": "string"
                   },
                   "role": {
@@ -7775,6 +8183,7 @@
                       "$ref": "#/components/schemas/APIToken"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7798,6 +8207,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7820,6 +8230,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7863,6 +8274,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7885,6 +8297,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7907,6 +8320,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7951,9 +8365,11 @@
                       "type": "integer"
                     },
                     "data": {
+                      "example": "\u003chierarchy\u003e\u003cnode class=\"android.widget.TextView\" text=\"Sign in\"/\u003e\u003c/hierarchy\u003e",
                       "type": "string"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7977,6 +8393,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7999,6 +8416,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8048,6 +8466,7 @@
                       "type": "array"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8071,6 +8490,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8093,6 +8513,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8129,6 +8550,7 @@
                       "$ref": "#/components/schemas/Info"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8152,6 +8574,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8174,6 +8597,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8207,6 +8631,7 @@
                     "data": {
                       "properties": {
                         "version": {
+                          "example": "1.2.4",
                           "type": "string"
                         }
                       },
@@ -8216,6 +8641,7 @@
                       "type": "object"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8239,6 +8665,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8261,6 +8688,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8283,6 +8711,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8319,6 +8748,7 @@
                       "$ref": "#/components/schemas/Progress"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8342,6 +8772,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8378,6 +8809,7 @@
                       "$ref": "#/components/schemas/VersionCheckResult"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8401,6 +8833,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8475,6 +8908,7 @@
                       "type": "array"
                     },
                     "error": {
+                      "example": "failed to list devices",
                       "type": "string"
                     }
                   },
@@ -8493,6 +8927,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8662,6 +9097,7 @@
                       "type": "integer"
                     },
                     "message": {
+                      "example": "ok",
                       "type": "string"
                     }
                   },

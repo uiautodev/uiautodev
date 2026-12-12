@@ -146,7 +146,7 @@ func requireManagementAuth(next echo.HandlerFunc) echo.HandlerFunc {
 // Reports the plugin-management auth state and config location.
 //
 // Request: none
-// Response: APIResponse<{initialized: boolean, auth_required: boolean, config_file?: string, plugin_dir: string, suggested_password?: string}>
+// Response: APIResponse<{initialized: boolean, auth_required: boolean, config_file?: string = "/home/user/.config/uiautodev/config.json", plugin_dir: string = "/home/user/.config/uiautodev/plugins", suggested_password?: string = "quiet-otter-42"}>
 //
 // It never persists a password: before first-run setup it only reports the
 // config file the user can edit and a suggested password. When auth is
@@ -186,13 +186,13 @@ func managementAuthStatusHandler(c echo.Context) error {
 }
 
 type pluginAuthSetupRequest struct {
-	Password string `json:"password"`
+	Password string `json:"password" example:"correct horse battery staple"`
 }
 
 // Sets the first plugin-management password and issues a session token.
 //
 // Request: JSON {password: string}
-// Response: APIResponse<{token: string}>
+// Response: APIResponse<{token: string = "plugin-session-token"}>
 //
 // It only succeeds while no password is configured yet.
 func managementAuthSetupHandler(c echo.Context) error {
@@ -245,13 +245,13 @@ func managementAuthSetupHandler(c echo.Context) error {
 }
 
 type pluginAuthLoginRequest struct {
-	Password string `json:"password"`
+	Password string `json:"password" example:"correct horse battery staple"`
 }
 
 // Verifies the plugin-management password and issues a session token.
 //
 // Request: JSON {password: string}
-// Response: APIResponse<{token: string}>
+// Response: APIResponse<{token: string = "plugin-session-token"}>
 func managementAuthLoginHandler(c echo.Context) error {
 	if managementAuthDisabled {
 		token := globalSessionManager.issue()

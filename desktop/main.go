@@ -178,6 +178,14 @@ func main() {
 		}
 		app.installDroppedFiles(strings.TrimSpace(details.Attributes["data-device-id"]), event.Context().DroppedFiles())
 	})
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+		// Wails dispatches window events on its own goroutines, so this callback
+		// is not on the main thread. enableMacWebInspector touches NSWindow and
+		// WKWebView, which AppKit only allows on the main thread.
+		application.InvokeSync(func() {
+			enableMacWebInspector(window.NativeWindow())
+		})
+	})
 	wailsApp.Menu.Set(createMenu(app))
 
 	if err := wailsApp.Run(); err != nil {

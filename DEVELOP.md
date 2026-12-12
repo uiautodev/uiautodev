@@ -34,12 +34,19 @@ bindings 生成优先用已安装的 `wails3`，没有时用 `go run` 按 `go.mo
   设置页也不显示占用相关选项，避免 webview 页面、插件 iframe 和 websocket 因 cookie 会话不同而互相判成只读。
 - 进程 audience 只在入口调用 `SetAudience`（`desktop/app.go`、`cmd/uiautodev-server/main.go`）；
   `CreateEchoServerWithConfig` 不再改写它，测试用 `useAudience` 设置并在结束后恢复，避免用例互相污染。
-- 菜单「视图 → 开发者工具」（macOS `⌥⌘I`）只在带 `devtools` 标签的构建里出现，
-  正式包已经带该标签（`wails3 build -tags devtools` / `EXTRA_TAGS=devtools`），本地调试同理：
+- 菜单「视图 → 开发者工具」（macOS `⌥⌘I`）只在带 `devtools` 标签的构建里出现；
+  macOS 还需要 `private_mac_apis`，否则 Wails 打开 WebKit 检查器的调用是空操作。
+  另外窗口就绪时要补设 `developerExtrasEnabled`（`desktop/devtools_inspector_darwin.go`），
+  只靠 Wails 的 `inspectable` 在较新的 macOS 上仍然打不开。
+  正式包已经带上这两个标签（`EXTRA_TAGS=devtools,private_mac_apis`），本地调试同理：
 
 ```sh
-wails3 build -tags devtools APP_NAME=uiautodev-desktop
+wails3 build -tags devtools,private_mac_apis APP_NAME=uiautodev-desktop
 ```
+
+CI 的 `desktop-macos` job（`.github/workflows/ci.yml`）会用同样的
+`production,devtools,private_mac_apis` 组合编译并 vet `./desktop`，
+所以 `devtools_inspector_darwin.go` 的编译问题在 PR 阶段就能发现，不用等发版。
 
 以下需要安装的二进制：
 

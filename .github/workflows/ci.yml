@@ -33,3 +33,36 @@ jobs:
           wails3-version: ${{ env.WAILS3_VERSION }}
 
       - uses: ./.github/actions/run-checks
+
+  # desktop/devtools_inspector_darwin.go 只在 darwin + devtools + private_mac_apis
+  # 下参与编译，上面的 Linux 测试看不到它；这里按正式包的 tag 组合再编译一遍，
+  # 避免 cgo 错误要等到打 tag 发版才暴露。
+  desktop-macos:
+    name: Desktop macOS
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 嵌入的前端产物未入库，不构建前端时用占位文件让 go:embed 生效。
+      - name: Stub embedded frontend
+        run: |
+          rm -rf frontend/build
+          mkdir -p frontend/build
+          echo hello > frontend/build/index.html
+
+      - name: Generate version and plugin schema
+        run: go generate ./version ./webserver/...
+
+      - name: Build desktop with release tags
+        run: go build -tags production,devtools,private_mac_apis -o /dev/null ./desktop
+
+      - name: Vet desktop with release tags
+        run: go vet -tags production,devtools,private_mac_apis ./desktop

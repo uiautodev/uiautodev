@@ -234,7 +234,7 @@ jobs:
         run: go generate ./version ./webserver/...
 
       - name: Package universal app
-        run: wails3 task darwin:package:universal EXTRA_TAGS=devtools
+        run: wails3 task darwin:package:universal EXTRA_TAGS=devtools,private_mac_apis
 
       - name: Prepare app bundle
         run: |

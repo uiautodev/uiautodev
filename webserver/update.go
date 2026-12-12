@@ -121,7 +121,7 @@ func updateInfoHandler() echo.HandlerFunc {
 // Starts downloading and installing the latest update.
 //
 // Request: none
-// Response: APIResponse<{version: string}>
+// Response: APIResponse<{version: string = "1.2.4"}>
 func updateApplyHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		client, err := currentUpdateClient()
@@ -160,7 +160,7 @@ func updateStatusHandler() echo.HandlerFunc {
 // Asks the server process to exit so a supervisor can start it again.
 //
 // Request: none
-// Response: APIResponse<{status: string}>
+// Response: APIResponse<{status: string = "quitting"}>
 //
 // The dashboard cannot update a standalone server in place. Quitting lets the
 // supervisor (for example `supervisor` running `npx uiautodev`) start the

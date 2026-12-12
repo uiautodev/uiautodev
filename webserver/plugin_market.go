@@ -33,22 +33,22 @@ const (
 
 // PluginSummary mirrors the Registry plugin summary payload.
 type PluginSummary struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Author        string   `json:"author"`
-	Description   string   `json:"description"`
-	IconURL       string   `json:"icon_url,omitempty"`
-	Homepage      string   `json:"homepage,omitempty"`
-	Repository    string   `json:"repository,omitempty"`
-	License       string   `json:"license,omitempty"`
-	Tags          []string `json:"tags"`
-	Platforms     []string `json:"platforms"`
-	LatestVersion string   `json:"latest_version"`
+	ID            string   `json:"id" example:"device-doctor"`
+	Name          string   `json:"name" example:"Device Doctor"`
+	Author        string   `json:"author" example:"uiautodev"`
+	Description   string   `json:"description" example:"Checks device health and reports common issues."`
+	IconURL       string   `json:"icon_url,omitempty" example:"https://plugins.example.com/icons/device-doctor.png"`
+	Homepage      string   `json:"homepage,omitempty" example:"https://github.com/uiautodev/device-doctor"`
+	Repository    string   `json:"repository,omitempty" example:"https://github.com/uiautodev/device-doctor"`
+	License       string   `json:"license,omitempty" example:"MIT"`
+	Tags          []string `json:"tags" example:"[\"device\",\"diagnostics\"]"`
+	Platforms     []string `json:"platforms" example:"[\"android\",\"ios\"]"`
+	LatestVersion string   `json:"latest_version" example:"1.0.0"`
 	Downloads     int      `json:"downloads"`
 	PricePoints   int      `json:"price_points"`
-	UpdatedAt     string   `json:"updated_at"`
+	UpdatedAt     string   `json:"updated_at" example:"2026-01-15T08:00:00Z"`
 	Official      bool     `json:"official"`
-	KeyID         string   `json:"key_id,omitempty"`
+	KeyID         string   `json:"key_id,omitempty" example:"market-key-1"`
 	// Owned is only present when the request carried a market credential.
 	Owned bool `json:"owned,omitempty"`
 }
@@ -76,15 +76,15 @@ type PluginVersion struct {
 type MarketItem struct {
 	PluginSummary
 	Installed        bool   `json:"installed"`
-	InstalledVersion string `json:"installed_version,omitempty"`
+	InstalledVersion string `json:"installed_version,omitempty" example:"0.9.0"`
 	UpdateAvailable  bool   `json:"update_available"`
 	Owned            bool   `json:"owned"`
 }
 
 // MarketSourceInfo describes the effective plugin market source.
 type MarketSourceInfo struct {
-	URL        string `json:"url"`
-	DefaultURL string `json:"default_url"`
+	URL        string `json:"url" example:"https://plugins.uiautodev.com"`
+	DefaultURL string `json:"default_url" example:"https://plugins.uiautodev.com"`
 	IsCustom   bool   `json:"is_custom"`
 }
 
@@ -389,7 +389,7 @@ func marketSourceError(c echo.Context, err error) error {
 //
 // Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
 // Params: query q: string "Search text.", query tag: string "Filter by tag.", query platform: string "Filter by platform.", query author: string "Filter by author.", query sort: string "Sort order.", query page: integer "Page number (default 1).", query page_size: integer "Items per page."
-// Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
+// Response: APIResponse<{source: string = "https://plugins.uiautodev.com", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -548,13 +548,13 @@ func isNewerVersion(latest, current string) bool {
 }
 
 type marketInstallRequest struct {
-	Version string `json:"version,omitempty"`
+	Version string `json:"version,omitempty" example:"1.0.0"`
 }
 
 // Installs a plugin from the configured market.
 //
 // Request: JSON {version?: string}
-// Response: APIResponse<{id: string, name: string, version: string, official: boolean}>
+// Response: APIResponse<{id: string = "device-doctor", name: string = "Device Doctor", version: string = "1.0.0", official: boolean}>
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		id := c.Param("id")
@@ -786,7 +786,7 @@ func marketSourceGetHandler() echo.HandlerFunc {
 }
 
 type marketSourceRequest struct {
-	URL string `json:"url"`
+	URL string `json:"url" example:"https://plugins.uiautodev.com"`
 }
 
 // Changes the plugin market source.

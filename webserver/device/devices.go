@@ -11,7 +11,7 @@ import (
 
 // Screen represents a display/screen on the device
 type Screen struct {
-	ID string `json:"id"`
+	ID string `json:"id" example:"0"`
 }
 
 // DeviceInfo represents the device information returned by the API
@@ -23,43 +23,43 @@ type DeviceInfo struct {
 }
 
 type DeviceConnectInfo struct {
-	Type      string `json:"type"`
-	Transport string `json:"transport"`
-	Endpoint  string `json:"endpoint"`
+	Type      string `json:"type" example:"tcp"`
+	Transport string `json:"transport" example:"adb"`
+	Endpoint  string `json:"endpoint" example:"localhost:5037"`
 }
 
 // ScreenSize is the width/height response shape used by the device API.
 type ScreenSize struct {
-	Width  int `json:"width"`
-	Height int `json:"height"`
+	Width  int `json:"width" example:"1080"`
+	Height int `json:"height" example:"1920"`
 }
 
 // ShellRequest is the request body for running a shell command on a device.
 type ShellRequest struct {
-	Command string `json:"command"`
+	Command string `json:"command" example:"getprop ro.product.model"`
 	Timeout int64  `json:"timeout,omitempty"` // milliseconds
 }
 
 // ShellResult is the response shape for shell execution.
 type ShellResult struct {
-	Output string `json:"output"`
+	Output string `json:"output" example:"Pixel 7"`
 }
 
 // TapRequest is the request body for the tap action.
 type TapRequest struct {
-	X            float64  `json:"x"`
-	Y            float64  `json:"y"`
+	X            float64  `json:"x" example:"100"`
+	Y            float64  `json:"y" example:"200"`
 	ScreenWidth  *float64 `json:"screenWidth,omitempty"`
 	ScreenHeight *float64 `json:"screenHeight,omitempty"`
 }
 
 // SwipeRequest is the request body for the swipe action.
 type SwipeRequest struct {
-	X1           float64  `json:"x1"`
-	Y1           float64  `json:"y1"`
-	X2           float64  `json:"x2"`
-	Y2           float64  `json:"y2"`
-	DurationMs   int      `json:"durationMs"`
+	X1           float64  `json:"x1" example:"100"`
+	Y1           float64  `json:"y1" example:"200"`
+	X2           float64  `json:"x2" example:"400"`
+	Y2           float64  `json:"y2" example:"600"`
+	DurationMs   int      `json:"durationMs" example:"300"`
 	ScreenWidth  *float64 `json:"screenWidth,omitempty"`
 	ScreenHeight *float64 `json:"screenHeight,omitempty"`
 }
@@ -72,7 +72,7 @@ type PressKeyRequest struct {
 
 // InputTextRequest is the request body for the input_text action.
 type InputTextRequest struct {
-	Text string `json:"text"`
+	Text string `json:"text" example:"hello world"`
 }
 
 // ClipboardKind identifies the type of content held by the device clipboard.
@@ -96,8 +96,8 @@ const MaxClipboardImageBytes = 10 << 20
 // ClipboardImage is an image entry of the device clipboard. Data is standard
 // base64 so the API stays JSON.
 type ClipboardImage struct {
-	Mime string `json:"mime"`
-	Data string `json:"data"`
+	Mime string `json:"mime" example:"image/png"`
+	Data string `json:"data" example:"aGVsbG8="`
 }
 
 // ClipboardContent is a clipboard read or write payload. Text and image share
@@ -105,7 +105,7 @@ type ClipboardImage struct {
 // breaking the API.
 type ClipboardContent struct {
 	Kind  ClipboardKind   `json:"kind"`
-	Text  string          `json:"text,omitempty"`
+	Text  string          `json:"text,omitempty" example:"hello world"`
 	Image *ClipboardImage `json:"image,omitempty"`
 }
 

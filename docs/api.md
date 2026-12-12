@@ -117,14 +117,14 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 Returns the stored access configuration (authentication and presence).
 
 - Request: none
-- Response: APIResponse{data: {config: AccessConfig, config_file: string}}
+- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
 
 #### `PUT /api/v1/access/config`
 
 Saves the access configuration used by the standalone server.
 
 - Request: JSON AccessConfig
-- Response: APIResponse{data: {config: AccessConfig, config_file: string}}
+- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
 
 ### `account`
 
@@ -191,7 +191,7 @@ Parameters:
 Returns this node's cluster identity.
 
 - Request: none
-- Response: APIResponse<{node_id: string, is_master: boolean, version: string}>
+- Response: APIResponse<{node_id: string = "office-master", is_master: boolean, version: string = "1.2.3"}>
 
 #### `GET /api/v1/cluster/slaves`
 
@@ -205,7 +205,7 @@ Lists registered cluster slaves with their online state.
 Registers a push or direct cluster slave.
 
 - Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
-- Response: APIResponse<{slave: SlaveView, token?: string}>
+- Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 
 #### `DELETE /api/v1/cluster/slaves/:slave_id`
 
@@ -235,7 +235,7 @@ Parameters:
 - `slave_id` (path): string
 
 - Request: none
-- Response: APIResponse<{slave: SlaveView, token: string}>
+- Response: APIResponse<{slave: SlaveView, token: string = "slave-token"}>
 
 ### `config`
 
@@ -327,7 +327,7 @@ Parameters:
 - `scope` (query): string (one of user, system, all) — Installed app scope (default user).
 
 - Request: query `scope`: `user` (default), `system` or `all`
-- Response: APIResponse{data: {apps: []string}}
+- Response: APIResponse{data: {apps: []string = ["com.android.settings","com.android.chrome"]}}
 
 #### `POST /api/v1/devices/:device_id/apps`
 
@@ -348,7 +348,7 @@ Parameters:
 - `device_id` (path): string
 - `app_id` (path): string
 
-- Request: JSON {activity?: string}
+- Request: JSON {activity?: string = ".Settings"}
 - Response: APIResponse{data: CurrentApp{app_id, activity}}
 
 #### `POST /api/v1/devices/:device_id/apps/:app_id/stop`
@@ -360,7 +360,7 @@ Parameters:
 - `app_id` (path): string
 
 - Request: none
-- Response: APIResponse{data: {app_id: string}}
+- Response: APIResponse{data: {app_id: string = "com.android.settings"}}
 
 #### `GET /api/v1/devices/:device_id/apps/current`
 
@@ -491,7 +491,7 @@ Parameters:
 - `device_id` (path): string
 
 - Request: none
-- Response: APIResponse<string>
+- Response: APIResponse<string = "iVBORw0KGgo=">
 - Notes: The data field is a base64-encoded PNG image.
 
 #### `POST /api/v1/devices/:device_id/shell`
@@ -502,7 +502,7 @@ Parameters:
 - `device_id` (path): string
 
 - Request: JSON device.ShellRequest
-- Response: APIResponse{data: {output: string}}
+- Response: APIResponse<device.ShellResult>
 
 #### `GET /api/v1/devices/:device_id/tasks`
 
@@ -588,14 +588,14 @@ Forwards a Jev/System One decision request to the configured provider.
 Returns the UI locale configured on the server.
 
 - Request: none
-- Response: APIResponse<{locale: string}>
+- Response: APIResponse<{locale: string = "zh-CN"}>
 
 #### `PUT /api/v1/locale`
 
 Changes the UI locale configured on the server.
 
 - Request: JSON {locale: string}
-- Response: APIResponse<{locale: string}>
+- Response: APIResponse<{locale: string = "zh-CN"}>
 
 ### `market`
 
@@ -613,7 +613,7 @@ Parameters:
 - `page_size` (query): integer — Items per page.
 
 - Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
-- Response: APIResponse<{source: string, total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
+- Response: APIResponse<{source: string = "https://plugins.uiautodev.com", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 
 #### `POST /api/v1/market/plugins/:id/install`
 
@@ -623,7 +623,7 @@ Parameters:
 - `id` (path): string
 
 - Request: JSON {version?: string}
-- Response: APIResponse<{id: string, name: string, version: string, official: boolean}>
+- Response: APIResponse<{id: string = "device-doctor", name: string = "Device Doctor", version: string = "1.0.0", official: boolean}>
 
 #### `GET /api/v1/market/source`
 
@@ -679,7 +679,7 @@ Saves the OpenAI provider settings.
 Lists the models exposed by the OpenAI-compatible provider.
 
 - Request: JSON {base_url?, api_key?, proxy?}
-- Response: APIResponse{data: []string}
+- Response: APIResponse{data: []string = ["gpt-4o-mini","gpt-4o"]}
 - Notes: Empty base_url/api_key fall back to the persisted config; a masked api_key sent by the UI resolves to the stored key.
 
 ### `plugins`
@@ -720,14 +720,14 @@ Parameters:
 - `id` (path): string
 
 - Request: JSON {enabled?: boolean, display?: "card"|"tab"}
-- Response: APIResponse<{id: string, enabled: boolean, display: string}>
+- Response: APIResponse<{id: string = "device-doctor", enabled: boolean, display: string = "card"}>
 
 #### `GET /api/v1/plugins/auth`
 
 Reports the plugin-management auth state and config location.
 
 - Request: none
-- Response: APIResponse<{initialized: boolean, auth_required: boolean, config_file?: string, plugin_dir: string, suggested_password?: string}>
+- Response: APIResponse<{initialized: boolean, auth_required: boolean, config_file?: string = "/home/user/.config/uiautodev/config.json", plugin_dir: string = "/home/user/.config/uiautodev/plugins", suggested_password?: string = "quiet-otter-42"}>
 - Notes: It never persists a password: before first-run setup it only reports the config file the user can edit and a suggested password. When auth is disabled, auth_required is false and no password is needed.
 
 #### `POST /api/v1/plugins/auth`
@@ -735,14 +735,14 @@ Reports the plugin-management auth state and config location.
 Verifies the plugin-management password and issues a session token.
 
 - Request: JSON {password: string}
-- Response: APIResponse<{token: string}>
+- Response: APIResponse<{token: string = "plugin-session-token"}>
 
 #### `POST /api/v1/plugins/auth/setup`
 
 Sets the first plugin-management password and issues a session token.
 
 - Request: JSON {password: string}
-- Response: APIResponse<{token: string}>
+- Response: APIResponse<{token: string = "plugin-session-token"}>
 - Notes: It only succeeds while no password is configured yet.
 
 ### `presence`
@@ -752,14 +752,14 @@ Sets the first plugin-management password and issues a session token.
 Returns the occupancy snapshot visible to the caller.
 
 - Request: none
-- Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+- Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 
 #### `PUT /api/v1/presence`
 
 Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired.
 
 - Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
-- Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+- Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 
 ### `server`
 
@@ -768,7 +768,7 @@ Acquires or renews presence for several devices in one call. Unknown devices rej
 Asks the server process to exit so a supervisor can start it again.
 
 - Request: none
-- Response: APIResponse<{status: string}>
+- Response: APIResponse<{status: string = "quitting"}>
 - Notes: The dashboard cannot update a standalone server in place. Quitting lets the supervisor (for example `supervisor` running `npx uiautodev`) start the process again, which downloads the latest release. The handler answers before quitting so the caller sees the 202 instead of a dropped connection.
 
 ### `tasks`
@@ -824,7 +824,7 @@ Parameters:
 Converts a UI tree to Android-style XML.
 
 - Request: JSON UIXMLRequest
-- Response: APIResponse<string>
+- Response: APIResponse<string = "<hierarchy><node class=\"android.widget.TextView\" text=\"Sign in\"/></hierarchy>">
 - Notes: The data field is the Android-style XML string.
 
 #### `POST /api/v1/ui/xpath_query`
@@ -848,7 +848,7 @@ Checks the release service for a newer version.
 Starts downloading and installing the latest update.
 
 - Request: none
-- Response: APIResponse<{version: string}>
+- Response: APIResponse<{version: string = "1.2.4"}>
 
 #### `GET /api/v1/update/status`
 
@@ -885,7 +885,7 @@ Parameters:
 - `platform` (query): string (one of android, ios, harmony) — Optional platform filter.
 
 - Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
-- Response: WebSocket<{devices?: []APIDevice, error?: string}>
+- Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 
 #### `GET /stream/devices/:device_id/screen/frames`
 
@@ -1533,6 +1533,14 @@ ShellRequest is the request body for running a shell command on a device.
 | --- | --- | --- | --- |
 | `command` | string | yes |  |
 | `timeout` | integer | no | milliseconds |
+
+### `ShellResult`
+
+ShellResult is the response shape for shell execution.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `output` | string | yes |  |
 
 ### `SlaveMode`
 

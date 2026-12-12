@@ -53,8 +53,8 @@ func ParseAppScope(value string) (AppScope, error) {
 
 // CurrentApp describes the foreground app.
 type CurrentApp struct {
-	AppID    string `json:"app_id"`
-	Activity string `json:"activity,omitempty"`
+	AppID    string `json:"app_id" example:"com.android.settings"`
+	Activity string `json:"activity,omitempty" example:".Settings"`
 }
 
 // AppController is implemented by platforms that support app management.

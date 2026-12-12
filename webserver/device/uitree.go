@@ -36,10 +36,10 @@ type Rect struct {
 
 // Node represents a UI node returned by uiautomator dump
 type Node struct {
-	ID       string            `json:"id"`
-	TagName  string            `json:"tagName"`
-	Rect     Rect              `json:"rect"`
-	Props    map[string]string `json:"props"`
+	ID       string            `json:"id" example:"n-1"`
+	TagName  string            `json:"tagName" example:"android.widget.TextView"`
+	Rect     Rect              `json:"rect" example:"{\"x\":100,\"y\":200,\"width\":400,\"height\":100}"`
+	Props    map[string]string `json:"props" example:"{\"class\":\"android.widget.TextView\",\"text\":\"Sign in\",\"bounds\":\"[100,200][500,300]\"}"`
 	Children []Node            `json:"children,omitempty"`
 }
 

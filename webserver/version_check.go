@@ -42,8 +42,8 @@ type remoteVersionInfo struct {
 
 // VersionCheckResult is the response payload for GET /api/v1/version/latest.
 type VersionCheckResult struct {
-	CurrentVersion  string `json:"current_version"`
-	LatestVersion   string `json:"latest_version"`
+	CurrentVersion  string `json:"current_version" example:"1.2.3"`
+	LatestVersion   string `json:"latest_version" example:"1.2.4"`
 	UpdateAvailable bool   `json:"update_available"`
 }
 

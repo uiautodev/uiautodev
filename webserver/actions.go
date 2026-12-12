@@ -106,7 +106,7 @@ func runDeviceShell(dev *device.DeviceWrapper, command string, timeoutMs int64) 
 // Runs a shell command on the device.
 //
 // Request: JSON device.ShellRequest
-// Response: APIResponse{data: {output: string}}
+// Response: APIResponse<device.ShellResult>
 func deviceShellHandler(c echo.Context) error {
 	slog.Info("deviceShellHandler called")
 	deviceId := c.Param("device_id")

@@ -1,6 +1,8 @@
 package apidocgen
 
 import (
+	"go/ast"
+	"go/parser"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +84,78 @@ func register(e any) {
 	if !strings.Contains(openapi, `"type": "array"`) ||
 		!strings.Contains(openapi, `"$ref": "#/components/schemas/Device"`) {
 		t.Errorf("[]Device did not resolve to an array of component refs:\n%s", openapi)
+	}
+}
+
+// TestStructTagExamplesReachComponentSchema keeps the documentation example
+// block from falling back to placeholder values when a field carries an
+// `example` tag.
+func TestStructTagExamplesReachComponentSchema(t *testing.T) {
+	expr, err := parser.ParseExpr("struct {\n" +
+		"\tID string `json:\"id\" example:\"n-1\"`\n" +
+		"\tProps map[string]string `json:\"props\" example:\"{\\\"text\\\":\\\"Sign in\\\"}\"`\n" +
+		"\tCount int `json:\"count\" example:\"3\"`\n" +
+		"}")
+	if err != nil {
+		t.Fatalf("parse struct: %v", err)
+	}
+	st, ok := expr.(*ast.StructType)
+	if !ok {
+		t.Fatalf("parsed %T, want *ast.StructType", expr)
+	}
+	fields := parseStructFields(st, "device")
+	registry := newTypeRegistry(nil)
+	schema := registry.objectSchema(fields, "")
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema has no properties: %+v", schema)
+	}
+	if got := properties["id"].(map[string]any)["example"]; got != "n-1" {
+		t.Errorf("id example = %#v, want n-1", got)
+	}
+	props := properties["props"].(map[string]any)["example"]
+	if got := props.(map[string]any)["text"]; got != "Sign in" {
+		t.Errorf("props example = %#v", props)
+	}
+	if got := properties["count"].(map[string]any)["example"]; got != float64(3) {
+		t.Errorf("count example = %#v, want 3", got)
+	}
+}
+
+// TestInlineCommentExamples keeps `field: Type = value` from being parsed as
+// part of the type, and keeps the example attached to the rendered schema.
+func TestInlineCommentExamples(t *testing.T) {
+	response, kind := parseResponse(`APIResponse<{locale: string = "zh-CN", count: integer = 2}>`)
+	if kind != "json" {
+		t.Fatalf("kind = %q, want json", kind)
+	}
+	registry := newTypeRegistry(nil)
+	schema := registry.schemaFor(response, "")
+	data, ok := schema["properties"].(map[string]any)["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("data schema = %+v", schema["properties"])
+	}
+	properties := data["properties"].(map[string]any)
+	if got := properties["locale"].(map[string]any)["example"]; got != "zh-CN" {
+		t.Errorf("locale example = %#v", got)
+	}
+	if got := properties["count"].(map[string]any)["example"]; got != float64(2) {
+		t.Errorf("count example = %#v", got)
+	}
+}
+
+// TestTopLevelCommentExample covers the `Type = value` form used by endpoints
+// whose payload is a plain string, such as the screenshot response.
+func TestTopLevelCommentExample(t *testing.T) {
+	response, _ := parseResponse(`APIResponse<string = "hello">`)
+	registry := newTypeRegistry(nil)
+	schema := registry.schemaFor(response, "")
+	data := schema["properties"].(map[string]any)["data"].(map[string]any)
+	if got := data["example"]; got != "hello" {
+		t.Errorf("data example = %#v", got)
+	}
+	if got := data["type"]; got != "string" {
+		t.Errorf("data type = %#v", got)
 	}
 }
 

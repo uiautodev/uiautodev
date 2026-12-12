@@ -178,6 +178,9 @@ func main() {
 		}
 		app.installDroppedFiles(strings.TrimSpace(details.Attributes["data-device-id"]), event.Context().DroppedFiles())
 	})
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+		enableMacWebInspector(window.NativeWindow())
+	})
 	wailsApp.Menu.Set(createMenu(app))
 
 	if err := wailsApp.Run(); err != nil {

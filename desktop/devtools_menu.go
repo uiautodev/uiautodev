@@ -1,4 +1,4 @@
-//go:build devtools
+//go:build devtools && (private_mac_apis || !darwin)
 
 package main
 
@@ -11,7 +11,8 @@ import (
 // addDevToolsMenu appends a View menu with the native webview developer tools.
 // Only builds compiled with the Wails devtools tag get it: the menu item would
 // do nothing otherwise because Wails strips the devtools support from plain
-// production builds.
+// production builds. macOS additionally needs private_mac_apis, since opening
+// the WebKit inspector programmatically requires a private API there.
 func addDevToolsMenu(menu *application.Menu, labels nativeLabels, app *App) {
 	viewMenu := menu.AddSubmenu(labels.View)
 	item := viewMenu.Add(labels.DevTools)

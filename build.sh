@@ -91,9 +91,9 @@ build_mac() {
     log "${BLUE}[6/7]${NC} Building macOS $arch desktop app..."
     rm -rf ./build/bin
     if [ "$arch" = "universal" ]; then
-        wails3 task darwin:package:universal EXTRA_TAGS=devtools >> "$LOG_FILE" 2>&1
+        wails3 task darwin:package:universal EXTRA_TAGS=devtools,private_mac_apis >> "$LOG_FILE" 2>&1
     else
-        wails3 task darwin:package ARCH="$arch" EXTRA_TAGS=devtools >> "$LOG_FILE" 2>&1
+        wails3 task darwin:package ARCH="$arch" EXTRA_TAGS=devtools,private_mac_apis >> "$LOG_FILE" 2>&1
     fi
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.uiauto.desktop" "$app/Contents/Info.plist" >> "$LOG_FILE" 2>&1
     cp binaries/darwin/* "$app/Contents/MacOS/" >> "$LOG_FILE" 2>&1

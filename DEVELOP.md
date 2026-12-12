@@ -44,6 +44,10 @@ bindings 生成优先用已安装的 `wails3`，没有时用 `go run` 按 `go.mo
 wails3 build -tags devtools,private_mac_apis APP_NAME=uiautodev-desktop
 ```
 
+CI 的 `desktop-macos` job（`.github/workflows/ci.yml`）会用同样的
+`production,devtools,private_mac_apis` 组合编译并 vet `./desktop`，
+所以 `devtools_inspector_darwin.go` 的编译问题在 PR 阶段就能发现，不用等发版。
+
 以下需要安装的二进制：
 
 - rclone（可选，仅作为 S3 凭据来源）: https://rclone.org/downloads/

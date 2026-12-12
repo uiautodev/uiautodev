@@ -35,9 +35,20 @@ import "C"
 import "unsafe"
 
 // enableMacWebInspector enables WebKit's developer extras on the native window.
-// Wails only sets the public `inspectable` flag on macOS 13.3+, which is enough
-// for Safari but leaves the in-app inspector closed. The extra preference is
-// what makes window.OpenDevTools() work again.
+//
+// This is a temporary workaround for https://github.com/wailsapp/wails/issues/6121:
+// Wails documents `production,devtools,private_mac_apis` as enough to open the
+// inspector, but on macOS 26/27 windowEnableDevTools takes the 13.3+ early-return
+// branch that only sets the public `inspectable` flag, so window.OpenDevTools()
+// silently does nothing. Setting `developerExtrasEnabled` ourselves makes the
+// in-app inspector open again.
+//
+// Delete this file (and its call site in main.go) once upstream stops
+// early-returning for 13.3+ and sets developerExtrasEnabled itself. It is not
+// duplicated Wails code.
+//
+// The caller must be on the main thread: AppKit only allows NSWindow/WKWebView
+// access there, hence the application.InvokeSync around the call.
 func enableMacWebInspector(nativeWindow unsafe.Pointer) {
 	C.enableWebInspector(nativeWindow)
 }

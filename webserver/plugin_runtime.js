@@ -213,6 +213,18 @@ window.$u = Object.freeze({
   },
 
   /**
+   * Downloads a package from url and installs it on the device. Resolves with
+   * the finished task once the install succeeds; rejects with the device error
+   * when it fails.
+   */
+  appInstall(url) {
+    if (typeof url !== "string" || url === "") {
+      return Promise.reject(new TypeError("appInstall expects a package URL"));
+    }
+    return _call("appInstall", url);
+  },
+
+  /**
    * Subscribes to screen taps captured by the host while the screen mode is
    * "recording" (see setMode). Returns an unsubscribe function.
    */

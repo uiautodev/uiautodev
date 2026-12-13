@@ -186,6 +186,21 @@ const current = await $u.appCurrent();
 console.log(current.app_id);
 ```
 
+#### `$u.appInstall(url): Promise<AppInstallTask>`
+
+从 URL 下载应用包并安装。`url` 必须是 `http(s)` 地址。下载由服务端完成，包会按当前设备平台的后缀（`.apk` / `.ipa` / `.hap`）保存，大小上限与上传安装一致，随后进入与上传安装相同的设备任务队列；下载地址不需要带文件后缀。
+
+安装成功后返回完成的任务对象；下载或安装失败时 Promise reject，错误信息为失败原因。调用会等待整个下载和安装过程，期间插件可自行展示加载状态。
+
+```js
+try {
+  const task = await $u.appInstall("https://example.com/builds/app.apk");
+  console.log("installed", task.input.file_name);
+} catch (err) {
+  console.error("install failed", err.message);
+}
+```
+
 #### `$u.onScreenTap(callback): () => void`
 
 订阅屏幕模式为 `recording` 时捕获的点击事件（通过 `$u.setMode("recording")` 开启录制）。该事件不会直接操作设备，而是交给插件，可用于实现操作录制。返回取消订阅函数；请在不再需要时调用它，避免监听器持续累积。

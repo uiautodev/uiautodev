@@ -470,10 +470,16 @@ func (m *Master) newClient(slaveID, kind string) *http.Client {
 	return &http.Client{Transport: m.transport(slaveID, kind)}
 }
 
+// isAppInstallPath reports whether path targets an app install endpoint, both
+// of which may return a Task payload.
+func isAppInstallPath(path string) bool {
+	return strings.HasSuffix(path, "/apps") || strings.HasSuffix(path, "/apps/install")
+}
+
 // isAppInstallRequest reports whether a device request uploads and installs a
 // package, which only completes once the device finished installing it.
 func isAppInstallRequest(method, path string) bool {
-	return method == http.MethodPost && strings.HasSuffix(path, "/apps")
+	return method == http.MethodPost && isAppInstallPath(path)
 }
 
 // proxyTransport returns the transport for one proxied device request. An app

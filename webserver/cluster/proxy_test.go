@@ -17,6 +17,7 @@ import (
 
 func TestIsAppInstallRequest(t *testing.T) {
 	assert.True(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps"))
+	assert.True(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/install"))
 	assert.False(t, isAppInstallRequest(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x/start"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))

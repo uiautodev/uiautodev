@@ -3,6 +3,8 @@
     api,
     baseURL,
     getCurrentDeviceApp,
+    getTask,
+    installDeviceAppFromURL,
     listDeviceApps,
     postJevDecision,
     postOpenAICompletion,
@@ -10,7 +12,7 @@
     stopDeviceApp,
     tapDevice,
   } from "$lib/api/api.js";
-  import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
+  import { APP_SCOPE_LIST, type AppScope, type Plugin, type Task } from "$lib/api/schemas.js";
   import { clampPluginHeight, pluginCardHeight, pluginMaxHeight, pluginReportedHeight } from "$lib/plugin.js";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { onScreenTap } from "$lib/stores/screen-events.js";
@@ -46,6 +48,9 @@
   const isTab = $derived(plugin.manifest.display === "tab");
 
   const SCRCPY_TAP_TIMEOUT_MS = 2000;
+  // A URL install downloads first, then the device installs. The backend bounds
+  // the device part, but a lost task must not leave the plugin promise pending.
+  const APP_INSTALL_POLL_TIMEOUT_MS = 20 * 60 * 1000;
 
   function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
@@ -103,6 +108,20 @@
   $effect(() => {
     sendTheme();
   });
+
+  // Resolves once a queued app install reaches a terminal state. A failed
+  // install rejects with the device reason so the plugin's await rejects too.
+  async function waitForAppInstall(task: Task): Promise<Task> {
+    const deadline = Date.now() + APP_INSTALL_POLL_TIMEOUT_MS;
+    let current = task;
+    while (current.status !== "succeeded" && current.status !== "failed") {
+      if (Date.now() > deadline) throw new Error("app install timed out");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      current = await getTask(current.id);
+    }
+    if (current.status === "failed") throw new Error(current.error || "app install failed");
+    return current;
+  }
 
   async function streamOpenAI(id: number, params: unknown) {
     const targetOrigin = getTargetOrigin();
@@ -256,11 +275,21 @@
           result = await getCurrentDeviceApp(deviceId);
           break;
         }
+        case "appInstall": {
+          const url = args?.[0];
+          if (typeof url !== "string" || url === "") throw new Error("appInstall expects a package URL");
+          const task = await installDeviceAppFromURL(deviceId, url);
+          result = await waitForAppInstall(task);
+          break;
+        }
         default:
           error = `unknown method: ${method}`;
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Prefer the server's message over axios's generic "Request failed with
+      // status code N" so a plugin can show why a device operation failed.
+      const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      error = message || (e instanceof Error ? e.message : String(e));
     }
     const targetOrigin = getTargetOrigin();
     if (targetOrigin) {

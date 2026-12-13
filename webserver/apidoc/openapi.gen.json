@@ -3704,6 +3704,57 @@
         ]
       }
     },
+    "/api/v1/devices/{device_id}/apps/install": {
+      "post": {
+        "description": "The URL must be http(s). The server streams the response into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload, then queues the install like an uploaded package.",
+        "operationId": "postApiV1DevicesDeviceIdAppsInstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "description": "202 with APIResponse\u003cTask\u003e",
+                "schema": {
+                  "description": "202 with APIResponse\u003cTask\u003e"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "summary": "Downloads a device package from a URL and starts installing it.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/devices/{device_id}/apps/{app_id}/start": {
       "post": {
         "operationId": "postApiV1DevicesDeviceIdAppsAppIdStart",

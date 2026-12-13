@@ -356,7 +356,7 @@ func saveAppPackage(src io.Reader, ext string) (string, error) {
 		return "", errAppPackageTooLarge
 	case written == 0:
 		os.Remove(path)
-		return "", errors.New("uploaded package is empty")
+		return "", errors.New("package is empty")
 	}
 	return path, nil
 }
@@ -370,6 +370,8 @@ func writeAppError(c echo.Context, err error) error {
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, errTooManyPending):
 		status = http.StatusTooManyRequests
+	case errors.Is(err, errAppPackageDownload):
+		status = http.StatusBadGateway
 	}
 	return c.JSONPretty(status, APIResponse{Code: status, Message: err.Error()}, "  ")
 }

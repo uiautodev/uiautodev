@@ -23,6 +23,35 @@ interface CurrentApp {
   activity?: string;
 }
 
+/** Lifecycle state of an asynchronous app install task. */
+type AppInstallTaskStatus = "queued" | "running" | "succeeded" | "failed";
+
+/** Refines a running install with the phase it reached. */
+type AppInstallTaskStage = "installing" | "finalizing";
+
+interface AppInstallTaskProgress {
+  percent: number;
+  stage?: AppInstallTaskStage;
+}
+
+interface AppInstallTaskInput {
+  file_name?: string;
+}
+
+/** An asynchronous app install task returned by appInstall. */
+interface AppInstallTask {
+  id: string;
+  type: string;
+  device_id: string;
+  status: AppInstallTaskStatus;
+  progress: AppInstallTaskProgress;
+  input: AppInstallTaskInput;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
 /**
  * A screen tap captured while the screen mode is Recording (see setMode).
  * x/y are in the streamed video coordinate space defined by screenWidth/screenHeight
@@ -226,6 +255,11 @@ interface UiautodevAPI {
   appStop(appId: string): Promise<void>;
   /** 获取当前前台应用。 */
   appCurrent(): Promise<CurrentApp>;
+  /**
+   * 从 url 下载应用包并安装到设备。url 必须是 http(s) 地址，无需带包后缀。
+   * 安装成功后 resolve 完成的任务；失败时 reject，错误信息为设备返回的原因。
+   */
+  appInstall(url: string): Promise<AppInstallTask>;
 }
 
 declare var $u: UiautodevAPI;

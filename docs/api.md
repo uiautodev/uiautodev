@@ -49,6 +49,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
 | GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
+| POST | `/api/v1/devices/:device_id/apps/install` | Downloads a device package from a URL and starts installing it. |
 | GET | `/api/v1/devices/:device_id/clipboard` | Returns the device clipboard. |
 | PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
@@ -371,6 +372,17 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{data: CurrentApp{app_id, activity}}
+
+#### `POST /api/v1/devices/:device_id/apps/install`
+
+Downloads a device package from a URL and starts installing it.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: JSON {url: string}
+- Response: 202 with APIResponse<Task>
+- Notes: The URL must be http(s). The server streams the response into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload, then queues the install like an uploaded package.
 
 #### `GET /api/v1/devices/:device_id/clipboard`
 

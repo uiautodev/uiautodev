@@ -11,8 +11,8 @@
   import type { ScreenHandler, VideoEncoderSelection } from "./types";
   import Screen from "./screen.svelte";
   import { ScrcpyDeviceControlClient } from "./scrcpy";
+  import { isWebCodecsUsable } from "./webcodecs";
   import { closeReasonI18nKey } from "./close-reason";
-  import { WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
   import { baseWSURL, getDeviceEncoders, type TapPoint } from "$lib/api/api.js";
   import type { DeviceEncoder } from "$lib/api/schemas.js";
   import { registerScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
@@ -58,7 +58,7 @@
   // Without WebCodecs (e.g. a non-secure HTTP origin), the TinyH264 software
   // decoder is used. It only supports Baseline profile, so try hardware H.264
   // encoders first, then fall back to hybrid/software encoders.
-  const usesSoftwareDecoder = !WebCodecsVideoDecoder.isSupported;
+  const usesSoftwareDecoder = !isWebCodecsUsable();
   let encoderCandidates = $state<string[] | null>(usesSoftwareDecoder ? null : []);
   let encoderIndex = $state(0);
   // Auto mode requests Baseline first because TinyH264 needs it, then retries
@@ -255,7 +255,13 @@
         try {
           conn = await client.connect();
         } catch (e) {
-          streamMessage = describeClose(client) || streamMessage;
+          console.warn("[scrcpy] connect failed:", e);
+          const closeMessage = describeClose(client);
+          if (closeMessage) {
+            streamMessage = closeMessage;
+          } else if (e instanceof Error && e.message && e.message !== "connection superseded") {
+            streamMessage = $t("screen.status.reconnectReason", { values: { reason: e.message } });
+          }
           if (failAttempt()) {
             return new Promise<never>(() => {});
           }

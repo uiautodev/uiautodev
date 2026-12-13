@@ -122,6 +122,74 @@ func TestStructTagExamplesReachComponentSchema(t *testing.T) {
 	}
 }
 
+// TestStructTagExampleKeepsFieldType guards a numeric-looking example on a
+// string field: `example:"0"` decodes as a JSON number, but Screen.id really is
+// the string "0", so the rendered schema must stay type string with a string
+// example.
+func TestStructTagExampleKeepsFieldType(t *testing.T) {
+	expr, err := parser.ParseExpr("struct {\n" +
+		"\tID string `json:\"id\" example:\"0\"`\n" +
+		"}")
+	if err != nil {
+		t.Fatalf("parse struct: %v", err)
+	}
+	st := expr.(*ast.StructType)
+	registry := newTypeRegistry(nil)
+	schema := registry.objectSchema(parseStructFields(st, "device"), "")
+	id := schema["properties"].(map[string]any)["id"].(map[string]any)
+	if got := id["type"]; got != "string" {
+		t.Errorf("id type = %#v, want string", got)
+	}
+	if got := id["example"]; got != "0" {
+		t.Errorf("id example = %#v, want the string \"0\"", got)
+	}
+}
+
+// TestErrorResponsesHaveNoSuccessExample keeps the envelope's `message: "ok"`
+// sample on 2xx responses only; error responses share the envelope schema and
+// would otherwise contradict their status.
+func TestErrorResponsesHaveNoSuccessExample(t *testing.T) {
+	response, _ := parseResponse(`APIResponse<{ok: boolean}>`)
+	route := Route{
+		Method:       "GET",
+		Path:         "/api/v1/things",
+		Pkg:          "webserver",
+		Response:     response,
+		ResponseKind: "json",
+		ErrorStatus:  []int{400, 401, 500},
+	}
+	registry := newTypeRegistry(nil)
+	responses := buildResponses(route, registry)
+
+	messageExample := func(code string) (any, bool) {
+		response, ok := responses[code].(map[string]any)
+		if !ok {
+			t.Fatalf("response %s is missing: %+v", code, responses)
+		}
+		content := response["content"].(map[string]any)["application/json"].(map[string]any)
+		schema := content["schema"].(map[string]any)
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("response %s schema has no properties: %+v", code, schema)
+		}
+		message, ok := properties["message"].(map[string]any)
+		if !ok {
+			t.Fatalf("response %s has no message property: %+v", code, properties)
+		}
+		example, hasExample := message["example"]
+		return example, hasExample
+	}
+
+	if example, ok := messageExample("200"); !ok || example != "ok" {
+		t.Errorf("200 message example = %#v (present %v), want %q", example, ok, "ok")
+	}
+	for _, code := range []string{"400", "401", "500"} {
+		if example, ok := messageExample(code); ok {
+			t.Errorf("%s message example = %#v, want none", code, example)
+		}
+	}
+}
+
 // TestInlineCommentExamples keeps `field: Type = value` from being parsed as
 // part of the type, and keeps the example attached to the rendered schema.
 func TestInlineCommentExamples(t *testing.T) {

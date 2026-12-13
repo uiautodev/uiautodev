@@ -613,7 +613,7 @@ Parameters:
 - `page_size` (query): integer — Items per page.
 
 - Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
-- Response: APIResponse<{source: string = "https://plugins.uiautodev.com", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
+- Response: APIResponse<{source: string = "https://get.uiauto.dev", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 
 #### `POST /api/v1/market/plugins/:id/install`
 

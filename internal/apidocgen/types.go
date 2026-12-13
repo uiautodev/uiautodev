@@ -167,7 +167,7 @@ func (r *typeRegistry) objectSchema(fields []schemaField, doc string) map[string
 			prop["description"] = field.doc
 		}
 		if field.hasExample {
-			prop["example"] = field.example
+			prop["example"] = normalizeExample(field.example, prop)
 		}
 		properties[field.name] = prop
 		if field.required {
@@ -232,9 +232,30 @@ func (r *typeRegistry) schemaFor(expr *schemaExpr, currentPkg string) map[string
 		out["description"] = expr.description
 	}
 	if expr.hasExample {
-		out["example"] = expr.example
+		out["example"] = normalizeExample(expr.example, out)
 	}
 	return out
+}
+
+// normalizeExample keeps an example compatible with its schema type. A struct
+// tag such as `example:"0"` on a string field decodes as a JSON number, which
+// would otherwise emit {"type":"string","example":0} and break OpenAPI
+// validators and SDK generators. String schemas keep numbers and booleans as
+// text; other schema types are left alone because an example is already
+// expected to carry the right JSON type.
+func normalizeExample(example any, schema map[string]any) any {
+	if schema["type"] != "string" {
+		return example
+	}
+	switch value := example.(type) {
+	case string:
+		return value
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(value)
+	}
+	return example
 }
 
 func (r *typeRegistry) flattenEmbedded() {

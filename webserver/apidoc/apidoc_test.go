@@ -2,6 +2,8 @@ package apidoc_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,6 +133,64 @@ func TestOpenAPIHandlerReturnsDocument(t *testing.T) {
 		if schema["type"] == nil && schema["$ref"] == nil && schema["oneOf"] == nil {
 			t.Errorf("schema %s has no type", name)
 		}
+	}
+}
+
+// TestGeneratedExamplesMatchSchemaTypes walks the committed document and fails
+// when an example contradicts its schema type, such as a number on a string
+// property. Such a pair breaks OpenAPI validation and SDK generation, and it is
+// easy to introduce with a struct tag comment.
+func TestGeneratedExamplesMatchSchemaTypes(t *testing.T) {
+	var document any
+	if err := json.Unmarshal(apidoc.Spec(), &document); err != nil {
+		t.Fatalf("decode embedded spec: %v", err)
+	}
+	var walk func(where string, value any)
+	walk = func(where string, value any) {
+		switch node := value.(type) {
+		case map[string]any:
+			if example, ok := node["example"]; ok {
+				if typ, ok := node["type"].(string); ok && !exampleMatchesType(example, typ) {
+					t.Errorf("%s: example %#v does not match type %q", where, example, typ)
+				}
+			}
+			for key, child := range node {
+				walk(where+"."+key, child)
+			}
+		case []any:
+			for i, child := range node {
+				walk(fmt.Sprintf("%s[%d]", where, i), child)
+			}
+		}
+	}
+	walk("document", document)
+}
+
+// exampleMatchesType reports whether example is a valid JSON value for the
+// given OpenAPI type. Unknown or composite types (oneOf, $ref, any) are left to
+// the schema itself.
+func exampleMatchesType(example any, typ string) bool {
+	switch typ {
+	case "string":
+		_, ok := example.(string)
+		return ok
+	case "boolean":
+		_, ok := example.(bool)
+		return ok
+	case "integer":
+		value, ok := example.(float64)
+		return ok && value == math.Trunc(value)
+	case "number":
+		_, ok := example.(float64)
+		return ok
+	case "array":
+		_, ok := example.([]any)
+		return ok
+	case "object":
+		_, ok := example.(map[string]any)
+		return ok
+	default:
+		return true
 	}
 }
 

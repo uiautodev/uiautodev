@@ -83,8 +83,8 @@ type MarketItem struct {
 
 // MarketSourceInfo describes the effective plugin market source.
 type MarketSourceInfo struct {
-	URL        string `json:"url" example:"https://plugins.uiautodev.com"`
-	DefaultURL string `json:"default_url" example:"https://plugins.uiautodev.com"`
+	URL        string `json:"url" example:"https://get.uiauto.dev"`
+	DefaultURL string `json:"default_url" example:"https://get.uiauto.dev"`
 	IsCustom   bool   `json:"is_custom"`
 }
 
@@ -389,7 +389,7 @@ func marketSourceError(c echo.Context, err error) error {
 //
 // Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
 // Params: query q: string "Search text.", query tag: string "Filter by tag.", query platform: string "Filter by platform.", query author: string "Filter by author.", query sort: string "Sort order.", query page: integer "Page number (default 1).", query page_size: integer "Items per page."
-// Response: APIResponse<{source: string = "https://plugins.uiautodev.com", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
+// Response: APIResponse<{source: string = "https://get.uiauto.dev", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 func marketListHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
 		source, err := resolveMarketSource()
@@ -786,7 +786,7 @@ func marketSourceGetHandler() echo.HandlerFunc {
 }
 
 type marketSourceRequest struct {
-	URL string `json:"url" example:"https://plugins.uiautodev.com"`
+	URL string `json:"url" example:"https://get.uiauto.dev"`
 }
 
 // Changes the plugin market source.

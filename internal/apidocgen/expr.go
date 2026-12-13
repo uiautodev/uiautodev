@@ -50,11 +50,14 @@ func parseResponse(raw string) (*schemaExpr, string) {
 }
 
 // envelope builds the {code, message, data} wrapper used by every JSON
-// endpoint. A nil data expression means the endpoint returns no payload.
+// endpoint. A nil data expression means the endpoint returns no payload. No
+// example is attached here: the same wrapper tags the 4xx/5xx responses, where
+// a `message: "ok"` sample would contradict the status. buildResponses adds
+// the success example only to 2xx responses.
 func envelope(data *schemaExpr) *schemaExpr {
 	fields := []schemaField{
 		{name: "code", typ: primitiveExpr("integer"), required: true},
-		{name: "message", typ: primitiveExpr("string"), required: true, example: "ok", hasExample: true},
+		{name: "message", typ: primitiveExpr("string"), required: true},
 	}
 	if data != nil && data.kind != exprNone {
 		fields = append(fields, schemaField{name: "data", typ: data, required: true})

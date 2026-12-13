@@ -675,14 +675,14 @@
         "description": "MarketSourceInfo describes the effective plugin market source.",
         "properties": {
           "default_url": {
-            "example": "https://plugins.uiautodev.com",
+            "example": "https://get.uiauto.dev",
             "type": "string"
           },
           "is_custom": {
             "type": "boolean"
           },
           "url": {
-            "example": "https://plugins.uiautodev.com",
+            "example": "https://get.uiauto.dev",
             "type": "string"
           }
         },
@@ -1163,7 +1163,7 @@
         "description": "Screen represents a display/screen on the device",
         "properties": {
           "id": {
-            "example": 0,
+            "example": "0",
             "type": "string"
           }
         },
@@ -1688,7 +1688,7 @@
       "marketSourceRequest": {
         "properties": {
           "url": {
-            "example": "https://plugins.uiautodev.com",
+            "example": "https://get.uiauto.dev",
             "type": "string"
           }
         },
@@ -1910,7 +1910,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -1981,7 +1980,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2004,7 +2002,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2137,7 +2134,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2160,7 +2156,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2221,7 +2216,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2265,7 +2259,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2288,7 +2281,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2311,7 +2303,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2493,7 +2484,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2592,7 +2582,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2615,7 +2604,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2638,7 +2626,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2705,7 +2692,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2728,7 +2714,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2847,7 +2832,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2870,7 +2854,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2893,7 +2876,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -2916,7 +2898,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3000,7 +2981,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3023,7 +3003,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3046,7 +3025,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3164,7 +3142,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3187,7 +3164,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3258,7 +3234,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3281,7 +3256,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3348,7 +3322,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3371,7 +3344,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3448,7 +3420,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3471,7 +3442,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3548,7 +3518,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3571,7 +3540,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3648,7 +3616,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3671,7 +3638,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3748,7 +3714,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -3771,7 +3736,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4155,7 +4119,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4178,7 +4141,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4253,7 +4215,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4276,7 +4237,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4389,7 +4349,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4412,7 +4371,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4501,7 +4459,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4524,7 +4481,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4591,7 +4547,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4660,7 +4615,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4740,7 +4694,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4763,7 +4716,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4886,7 +4838,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4909,7 +4860,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4932,7 +4882,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -4955,7 +4904,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5029,7 +4977,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5052,7 +4999,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5125,7 +5071,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5148,7 +5093,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5229,7 +5173,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5252,7 +5195,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5417,7 +5359,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5440,7 +5381,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5544,7 +5484,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5567,7 +5506,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5638,7 +5576,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5661,7 +5598,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5723,7 +5659,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5793,7 +5728,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5816,7 +5750,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5872,7 +5805,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5895,7 +5827,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -5918,7 +5849,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6043,7 +5973,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6159,7 +6088,7 @@
                           "type": "integer"
                         },
                         "source": {
-                          "example": "https://plugins.uiautodev.com",
+                          "example": "https://get.uiauto.dev",
                           "type": "string"
                         },
                         "total": {
@@ -6201,7 +6130,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6305,7 +6233,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6366,7 +6293,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6435,7 +6361,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6458,7 +6383,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6519,7 +6443,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6575,7 +6498,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6598,7 +6520,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6621,7 +6542,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6683,7 +6603,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6753,7 +6672,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6776,7 +6694,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6855,7 +6772,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6878,7 +6794,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -6901,7 +6816,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7041,7 +6955,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7064,7 +6977,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7151,7 +7063,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7229,7 +7140,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7252,7 +7162,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7275,7 +7184,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7356,7 +7264,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7379,7 +7286,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7402,7 +7308,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7469,7 +7374,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7492,7 +7396,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7515,7 +7418,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7612,7 +7514,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7635,7 +7536,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7658,7 +7558,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7737,7 +7636,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7824,7 +7722,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7847,7 +7744,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7870,7 +7766,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7893,7 +7788,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -7964,7 +7858,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8126,7 +8019,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8207,7 +8099,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8230,7 +8121,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8297,7 +8187,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8320,7 +8209,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8393,7 +8281,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8416,7 +8303,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8490,7 +8376,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8513,7 +8398,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8574,7 +8458,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8597,7 +8480,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8665,7 +8547,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8688,7 +8569,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8711,7 +8591,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8772,7 +8651,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8833,7 +8711,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -8927,7 +8804,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },
@@ -9097,7 +8973,6 @@
                       "type": "integer"
                     },
                     "message": {
-                      "example": "ok",
                       "type": "string"
                     }
                   },

@@ -47,10 +47,10 @@ func (r TokenRole) Valid() bool {
 // token is stored in plain text so the settings page can show it again for
 // copying; config.json is already the trust boundary for all other secrets.
 type APIToken struct {
-	ID    string    `json:"id"`
-	Name  string    `json:"name"`
+	ID    string    `json:"id" example:"1a2b3c4d5e6f7081"`
+	Name  string    `json:"name" example:"CI"`
 	Role  TokenRole `json:"role"`
-	Token string    `json:"token"`
+	Token string    `json:"token" example:"ua-demo-token"`
 }
 
 const (
@@ -105,14 +105,14 @@ func (r *PluginRecord) UnmarshalJSON(data []byte) error {
 // appConfig. It is an object (not a bare string) so new fields can be added
 // later without breaking existing configs.
 type DeviceMeta struct {
-	Remark string `json:"remark,omitempty"`
+	Remark string `json:"remark,omitempty" example:"Work phone"`
 	// WDAPort and WDAMJPEGPort override the WebDriverAgent HTTP and MJPEG ports
 	// for iOS devices. Zero means the default (8100 / 9100).
 	WDAPort      int `json:"wda_port,omitempty"`
 	WDAMJPEGPort int `json:"wda_mjpeg_port,omitempty"`
 	// WDABundleID overrides the WebDriverAgent runner bundle id launched on iOS
 	// devices. Empty means the default runner bundle id.
-	WDABundleID string `json:"wda_bundle_id,omitempty"`
+	WDABundleID string `json:"wda_bundle_id,omitempty" example:"com.example.WebDriverAgentRunner"`
 }
 
 // VersionCheckRecord caches the last upstream version check so the app queries
@@ -127,12 +127,12 @@ type VersionCheckRecord struct {
 
 // OpenAIConfig holds the OpenAI-compatible provider settings persisted to disk.
 type OpenAIConfig struct {
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
-	Model   string `json:"model"`
+	BaseURL string `json:"base_url" example:"https://api.openai.com/v1"`
+	APIKey  string `json:"api_key" example:"your-api-key"`
+	Model   string `json:"model" example:"gpt-4o-mini"`
 	// Proxy is an optional proxy URL (http, https, socks5 or socks5h) used for
 	// provider requests. Empty means a direct connection.
-	Proxy string `json:"proxy"`
+	Proxy string `json:"proxy" example:"socks5://127.0.0.1:1080"`
 }
 
 // JevConfig holds the TypeSafe Jev (System One decision model) settings
@@ -141,12 +141,12 @@ type OpenAIConfig struct {
 type JevConfig struct {
 	// EndpointURL is the complete decision endpoint, e.g.
 	// https://api.typesafe.ai/v1/systemone.
-	EndpointURL string `json:"endpoint_url"`
-	APIKey      string `json:"api_key"`
-	Model       string `json:"model"`
+	EndpointURL string `json:"endpoint_url" example:"https://api.typesafe.ai/v1/systemone"`
+	APIKey      string `json:"api_key" example:"sk-example"`
+	Model       string `json:"model" example:"systemone"`
 	// Proxy is an optional proxy URL (http, https, socks5 or socks5h) used for
 	// provider requests. Empty means a direct connection.
-	Proxy string `json:"proxy"`
+	Proxy string `json:"proxy" example:"socks5://127.0.0.1:1080"`
 }
 
 // MarketAccount stores the device credential issued by the plugin registry's

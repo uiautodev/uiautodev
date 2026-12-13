@@ -14,15 +14,15 @@ import (
 // openAIModelsRequest carries the provider endpoint to query. The UI passes the
 // just-entered base URL and API key so model listing works before saving.
 type openAIModelsRequest struct {
-	BaseURL string `json:"base_url,omitempty"`
-	APIKey  string `json:"api_key,omitempty"`
-	Proxy   string `json:"proxy,omitempty"`
+	BaseURL string `json:"base_url,omitempty" example:"https://api.openai.com/v1"`
+	APIKey  string `json:"api_key,omitempty" example:"sk-example"`
+	Proxy   string `json:"proxy,omitempty" example:"socks5://127.0.0.1:1080"`
 }
 
 // Lists the models exposed by the OpenAI-compatible provider.
 //
 // Request: JSON {base_url?, api_key?, proxy?}
-// Response: APIResponse{data: []string}
+// Response: APIResponse{data: []string = ["gpt-4o-mini","gpt-4o"]}
 //
 // Empty base_url/api_key fall back to the persisted config; a masked api_key
 // sent by the UI resolves to the stored key.

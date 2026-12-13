@@ -268,13 +268,13 @@ func identityMiddleware() echo.MiddlewareFunc {
 
 // MeResponse is the payload of GET /api/v1/me.
 type MeResponse struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Email           string     `json:"email"`
+	ID              string     `json:"id" example:"login:alice"`
+	Name            string     `json:"name" example:"Alice"`
+	Email           string     `json:"email" example:"alice@example.com"`
 	Anonymous       bool       `json:"anonymous"`
 	AuthSource      AuthSource `json:"auth_source"`
-	AvatarURL       string     `json:"avatar_url"`
-	SignoutURL      string     `json:"signout_url"`
+	AvatarURL       string     `json:"avatar_url" example:"https://avatars.githubusercontent.com/u/1"`
+	SignoutURL      string     `json:"signout_url" example:"https://sso.example.com/logout"`
 	PresenceEnabled bool       `json:"presence_enabled"`
 	AuthRequired    bool       `json:"auth_required"`
 }

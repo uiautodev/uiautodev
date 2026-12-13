@@ -50,19 +50,19 @@ type RawTarget struct {
 
 // Device is a device as reported by a slave, or the master's view of it.
 type Device struct {
-	ID          string         `json:"id"`
-	Platform    string         `json:"platform"`
-	Props       map[string]any `json:"props"`
+	ID          string         `json:"id" example:"emulator-5554"`
+	Platform    string         `json:"platform" example:"android"`
+	Props       map[string]any `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
 	Disabled    bool           `json:"disabled"`
-	SlaveID     string         `json:"slave_id,omitempty"`
-	SlaveName   string         `json:"slave_name,omitempty"`
+	SlaveID     string         `json:"slave_id,omitempty" example:"slave-1"`
+	SlaveName   string         `json:"slave_name,omitempty" example:"Office Mac mini"`
 	Remote      bool           `json:"remote,omitempty"`
 	SlaveOnline bool           `json:"slave_online,omitempty"`
 	// Chain lists the node IDs a device passed through, ordered from the node
 	// the device is attached to up to the node that reported it. Masters use it
 	// to drop devices that already exist upstream when nested aggregation is
 	// enabled, so a cyclic master/slave topology cannot loop forever.
-	Chain []string `json:"chain,omitempty"`
+	Chain []string `json:"chain,omitempty" example:"[\"office-master\"]"`
 }
 
 // Snapshot is the slave's device inventory.
@@ -84,9 +84,9 @@ const (
 
 // DirectConfig holds the master-side connection settings for direct mode.
 type DirectConfig struct {
-	URL         string `json:"url"`
-	Username    string `json:"username"`
-	Password    string `json:"password"`
+	URL         string `json:"url" example:"https://slave.example.com:8443"`
+	Username    string `json:"username" example:"admin"`
+	Password    string `json:"password" example:"secret"`
 	InsecureTLS bool   `json:"insecure_tls,omitempty"`
 }
 
@@ -117,18 +117,18 @@ func (r SlaveRecord) DisplayMode() SlaveMode {
 
 // SlaveView is the public representation of a slave for the master UI.
 type SlaveView struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
+	ID            string    `json:"id" example:"slave-1"`
+	Name          string    `json:"name" example:"Office Mac mini"`
 	Mode          SlaveMode `json:"mode"`
-	URL           string    `json:"url,omitempty"`
-	Username      string    `json:"username,omitempty"`
+	URL           string    `json:"url,omitempty" example:"https://slave.example.com:8443"`
+	Username      string    `json:"username,omitempty" example:"admin"`
 	InsecureTLS   bool      `json:"insecure_tls,omitempty"`
 	Online        bool      `json:"online"`
 	Disabled      bool      `json:"disabled"`
 	IncludeNested bool      `json:"include_nested"`
-	NodeID        string    `json:"node_id,omitempty"`
+	NodeID        string    `json:"node_id,omitempty" example:"office-master"`
 	LastSeen      time.Time `json:"last_seen"`
-	Version       string    `json:"version,omitempty"`
+	Version       string    `json:"version,omitempty" example:"1.2.3"`
 	DeviceCount   int       `json:"device_count"`
 	CreatedAt     time.Time `json:"created_at"`
 }

@@ -160,12 +160,13 @@ func isJSONAppInstallRequest(c echo.Context) bool {
 // or JSON {url: string} to download and install from a URL
 // Response: 202 with APIResponse<Task>
 //
-// A JSON body makes the server download the package from an http(s) URL instead
-// of reading an upload. The response is streamed into a temporary package
-// carrying the device's extension (so download URLs without a file extension
-// still work), under the same size limit as an upload. Loopback, private and
-// link-local targets (including cloud metadata addresses) are rejected at dial
-// time so the endpoint cannot be used as an SSRF probe.
+// A JSON body queues a server-side download from an http(s) URL instead of
+// reading an upload; it returns before the download starts so clients can poll
+// the task's downloading, installing and finalizing stages. Downloads are
+// streamed into a temporary package carrying the device's extension (so URLs
+// without a file extension still work), under the same size limit as an upload.
+// Loopback, private and link-local targets (including cloud metadata addresses)
+// are rejected at dial time so the endpoint cannot be used as an SSRF probe.
 //
 // When the master proxies this route to a slave, the returned task's
 // `device_id` is rewritten to the master's global namespace

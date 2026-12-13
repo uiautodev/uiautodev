@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -88,9 +87,10 @@ func isPublicIP(ip net.IP) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate()
 }
 
-// installAppFromURL downloads a package from the JSON {url} body and queues the
-// install. The caller has already resolved the device controller. The download
-// is bounded and guarded against non-public addresses; see
+// installAppFromURL queues a package download from the JSON {url} body and
+// returns immediately. The task reports download progress and the install
+// result; the caller polls it through the task API or the plugin's appTask.
+// The download is bounded and guarded against non-public addresses; see
 // appInstallHandler's doc comment.
 func installAppFromURL(c echo.Context, deviceID string, controller device.AppController) error {
 	var req struct {
@@ -101,42 +101,23 @@ func installAppFromURL(c echo.Context, deviceID string, controller device.AppCon
 		return writeAppError(c, errors.New(`invalid request body: expected {"url": "..."}`))
 	}
 
-	ext := controller.PackageExtension()
-	source, name, err := parseAppPackageURL(strings.TrimSpace(req.URL), ext)
+	source, name, err := parseAppPackageURL(strings.TrimSpace(req.URL), controller.PackageExtension())
 	if err != nil {
 		return writeAppError(c, err)
 	}
 
-	// Hold a pending slot while downloading, mirroring the upload path, so a
-	// burst of URL installs cannot fill the temporary disk before tasks exist.
-	if !appTasks.reservePending(maxPendingTasks) {
-		return writeAppError(c, errTooManyPending)
-	}
-	reserved := true
-	defer func() {
-		if reserved {
-			appTasks.releasePending()
-		}
-	}()
-
-	localPath, err := downloadAppPackage(c.Request().Context(), appPackageHTTPClient, source, ext)
-	if err != nil {
-		return writeAppError(c, err)
-	}
-
+	// The task holds a pending slot for the whole download, so a burst of URL
+	// installs cannot fill the temporary disk before the queue accepts them.
 	task, err := appTasks.enqueue(taskRequest{
 		DeviceID:  deviceID,
 		Type:      TaskTypeAppInstall,
 		FileName:  name,
-		LocalPath: localPath,
+		RemoteURL: source,
 		Temporary: true,
-		Reserved:  true,
 	})
 	if err != nil {
-		os.Remove(localPath)
 		return writeAppError(c, err)
 	}
-	reserved = false
 	c.Response().Header().Set("Location", "/api/v1/tasks/"+task.ID)
 	return c.JSONPretty(http.StatusAccepted, APIResponse{
 		Code:    0,
@@ -173,8 +154,9 @@ func parseAppPackageURL(raw, ext string) (string, string, error) {
 
 // downloadAppPackage streams a package URL into a temporary file with the
 // platform extension. Redirects are followed by the client, and a chunked
-// response without a length is still bounded by saveAppPackage.
-func downloadAppPackage(ctx context.Context, client *http.Client, rawURL, ext string) (string, error) {
+// response without a length is still bounded by saveAppPackage. onProgress, if
+// set, runs after every read with the downloaded byte count.
+func downloadAppPackage(ctx context.Context, client *http.Client, rawURL, ext string, onProgress func(sent, total int64)) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errAppPackageDownload, err)
@@ -193,7 +175,15 @@ func downloadAppPackage(ctx context.Context, client *http.Client, rawURL, ext st
 	if resp.ContentLength > maxAppPackageBytes {
 		return "", errAppPackageTooLarge
 	}
-	localPath, err := saveAppPackage(resp.Body, ext)
+	var body io.Reader = resp.Body
+	if onProgress != nil {
+		body = &packageProgressReader{
+			reader:     resp.Body,
+			total:      resp.ContentLength,
+			onProgress: onProgress,
+		}
+	}
+	localPath, err := saveAppPackage(body, ext)
 	if err != nil {
 		if errors.Is(err, errAppPackageTooLarge) {
 			return "", err
@@ -201,4 +191,23 @@ func downloadAppPackage(ctx context.Context, client *http.Client, rawURL, ext st
 		return "", fmt.Errorf("%w: %v", errAppPackageDownload, err)
 	}
 	return localPath, nil
+}
+
+// packageProgressReader reports how many download bytes have been read. The
+// total is -1 when the server did not send a Content-Length, in which case the
+// caller can only show an indeterminate progress.
+type packageProgressReader struct {
+	reader     io.Reader
+	total      int64
+	sent       int64
+	onProgress func(sent, total int64)
+}
+
+func (r *packageProgressReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if n > 0 {
+		r.sent += int64(n)
+		r.onProgress(r.sent, r.total)
+	}
+	return n, err
 }

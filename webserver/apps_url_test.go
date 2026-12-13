@@ -78,6 +78,9 @@ func TestAppInstallURLHandlerDownloadsAndInstalls(t *testing.T) {
 	if task.Input.FileName != "game.apk" {
 		t.Fatalf("file name = %q", task.Input.FileName)
 	}
+	if task.Input.URL != packageServer.URL+"/game.apk" {
+		t.Fatalf("task url = %q", task.Input.URL)
+	}
 	if got := rec.Header().Get("Location"); got != "/api/v1/tasks/"+task.ID {
 		t.Fatalf("Location = %q", got)
 	}
@@ -94,6 +97,61 @@ func TestAppInstallURLHandlerDownloadsAndInstalls(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("temporary directory is not empty: %v %v", entries, err)
+	}
+}
+
+func TestAppInstallURLHandlerReportsDownloadProgress(t *testing.T) {
+	useAppPackageTempDir(t)
+	useTestPackageClient(t)
+	manager := useTaskManager(t)
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	release := make(chan struct{})
+	started := make(chan struct{})
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "8")
+		_, _ = w.Write([]byte("1234"))
+		w.(http.Flusher).Flush()
+		close(started)
+		<-release
+		_, _ = w.Write([]byte("5678"))
+	}))
+	defer packageServer.Close()
+
+	rec, response := runURLInstallHandler(t, `{"url": "`+packageServer.URL+`/game.apk"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	<-started
+
+	deadline := time.Now().Add(2 * time.Second)
+	var during Task
+	var found bool
+	for time.Now().Before(deadline) {
+		if snapshot, ok := manager.get(response.Data.ID); ok &&
+			snapshot.Status == TaskStatusRunning &&
+			snapshot.Progress.Stage == TaskStageDownloading &&
+			snapshot.Progress.Percent == 50 {
+			during, found = snapshot, true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !found {
+		t.Fatalf("task never reported 50%% downloading: %+v", during)
+	}
+	if during.Input.URL != packageServer.URL+"/game.apk" {
+		t.Fatalf("task url = %q", during.Input.URL)
+	}
+
+	close(release)
+	final := waitForTask(t, response.Data.ID)
+	if final.Status != TaskStatusSucceeded {
+		t.Fatalf("final task = %+v", final)
+	}
+	if string(controller.installedContent) != "12345678" {
+		t.Fatalf("installer got %q", controller.installedContent)
 	}
 }
 
@@ -211,11 +269,12 @@ func TestAppInstallURLHandlerReportsDownloadFailure(t *testing.T) {
 	defer packageServer.Close()
 
 	rec, response := runURLInstallHandler(t, `{"url": "`+packageServer.URL+`/game.hap"}`)
-	if rec.Code != http.StatusBadGateway {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(response.Message, "HTTP 404") {
-		t.Fatalf("message %q should include the upstream status", response.Message)
+	final := waitForTask(t, response.Data.ID)
+	if final.Status != TaskStatusFailed || !strings.Contains(final.Error, "HTTP 404") {
+		t.Fatalf("task = %+v, want a failed download naming the upstream status", final)
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)
@@ -234,16 +293,17 @@ func TestAppInstallURLHandlerReportsUnreachableHost(t *testing.T) {
 	packageServer.Close()
 
 	rec, response := runURLInstallHandler(t, `{"url": "`+url+`"}`)
-	if rec.Code != http.StatusBadGateway {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(response.Message, errAppPackageDownload.Error()) {
-		t.Fatalf("message %q", response.Message)
+	final := waitForTask(t, response.Data.ID)
+	if final.Status != TaskStatusFailed || !strings.Contains(final.Error, errAppPackageDownload.Error()) {
+		t.Fatalf("task = %+v, want a failed download", final)
 	}
 }
 
 func TestAppInstallURLHandlerRejectsTooLargePackage(t *testing.T) {
-	useAppPackageTempDir(t)
+	dir := useAppPackageTempDir(t)
 	useTestPackageClient(t)
 	useTaskManager(t)
 	originalLimit := maxAppPackageBytes
@@ -260,14 +320,18 @@ func TestAppInstallURLHandlerRejectsTooLargePackage(t *testing.T) {
 	defer packageServer.Close()
 
 	rec, response := runURLInstallHandler(t, `{"url": "`+packageServer.URL+`/game.apk"}`)
-	if rec.Code != http.StatusRequestEntityTooLarge {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	if response.Message != errAppPackageTooLarge.Error() {
-		t.Fatalf("message %q", response.Message)
+	final := waitForTask(t, response.Data.ID)
+	if final.Status != TaskStatusFailed || !strings.Contains(final.Error, errAppPackageTooLarge.Error()) {
+		t.Fatalf("task = %+v, want an oversized package failure", final)
 	}
 	if controller.installedPath != "" {
 		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary directory is not empty: %v %v", entries, err)
 	}
 }
 
@@ -310,11 +374,12 @@ func TestAppInstallURLHandlerRejectsNonPublicAddress(t *testing.T) {
 	defer packageServer.Close()
 
 	rec, response := runURLInstallHandler(t, `{"url": "`+packageServer.URL+`/game.apk"}`)
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(response.Message, errAppPackagePrivateAddress.Error()) {
-		t.Fatalf("message %q should explain the non-public address", response.Message)
+	final := waitForTask(t, response.Data.ID)
+	if final.Status != TaskStatusFailed || !strings.Contains(final.Error, errAppPackagePrivateAddress.Error()) {
+		t.Fatalf("task = %+v, want a non-public address failure", final)
 	}
 	if atomic.LoadInt32(&hits) != 0 {
 		t.Fatalf("the package server was contacted %d times", hits)

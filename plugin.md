@@ -190,18 +190,40 @@ console.log(current.app_id);
 
 从 URL 下载应用包并安装。`url` 必须是 `http(s)` 地址。下载由服务端完成，包会按当前设备平台的后缀（`.apk` / `.ipa` / `.hap`）保存，大小上限与上传安装一致，随后进入与上传安装相同的设备任务队列；下载地址不需要带文件后缀。
 
-出于安全考虑，解析到 loopback、私有网段或 link-local 地址（包括 `169.254.169.254` 云元数据地址）的 URL 会被拒绝，且没有关闭该限制的配置项；内网制品库需要通过公网入口或反向代理提供。
+调用会在任务入队后立即返回，不会等待下载或安装结束。用 `$u.appTask(task.id)` 查询下载/安装进度和最终结果；任务进行中 `progress.stage` 会依次为 `downloading`、`installing`、`finalizing`。
 
-安装成功后返回完成的任务对象；下载或安装失败时 Promise reject，错误信息为失败原因。调用会等待整个下载和安装过程，期间插件可自行展示加载状态。
+出于安全考虑，解析到 loopback、私有网段或 link-local 地址（包括 `169.254.169.254` 云元数据地址）的 URL 会被拒绝，且没有关闭该限制的配置项；内网制品库需要通过公网入口或反向代理提供。这类失败会体现为任务失败的错误信息。
 
 ```js
-try {
-  const task = await $u.appInstall("https://example.com/builds/app.apk");
-  console.log("installed", task.input.file_name);
-} catch (err) {
-  console.error("install failed", err.message);
-}
+const task = await $u.appInstall("https://example.com/builds/app.apk");
+const timer = setInterval(async () => {
+  try {
+    const current = await $u.appTask(task.id);
+    if (current.status === "running") {
+      console.log(current.progress.stage, current.progress.percent + "%");
+    }
+    if (current.status === "succeeded" || current.status === "failed") {
+      clearInterval(timer);
+      if (current.status === "failed") console.error(current.error);
+    }
+  } catch (err) {
+    clearInterval(timer);
+    console.error(err.message);
+  }
+}, 500);
 ```
+
+#### `$u.appTask(taskId): Promise<AppInstallTask>`
+
+查询应用安装任务的最新状态。任务进行中时轮询该方法；`progress.stage` 取值：
+
+| 取值 | 说明 |
+|------|------|
+| `downloading` | 正在从 URL 下载安装包，`progress.percent` 为已下载百分比；服务端未返回长度时百分比为 0 |
+| `installing` | 正在推送安装包并安装到设备 |
+| `finalizing` | 字节已发送完，设备正在提交安装 |
+
+`status` 为 `succeeded` 或 `failed` 时任务结束；失败原因在 `error` 字段。任务结束后仍可查询一段时间，超时或服务重启后会返回 404。
 
 #### `$u.onScreenTap(callback): () => void`
 

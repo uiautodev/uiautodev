@@ -1,11 +1,16 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
-import { afterEach, expect, test } from "bun:test";
-import { isWebCodecsUsable } from "./webcodecs";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { isWebCodecsUsable, resetWebCodecsUsableCache } from "./webcodecs";
 
 const original = globalThis.VideoDecoder;
 
+beforeEach(() => {
+  resetWebCodecsUsableCache();
+});
+
 afterEach(() => {
+  resetWebCodecsUsableCache();
   if (original === undefined) {
     delete globalThis.VideoDecoder;
   } else {
@@ -39,4 +44,20 @@ test("a constructible VideoDecoder is usable", () => {
   };
   expect(isWebCodecsUsable()).toBe(true);
   expect(closed).toBe(true);
+});
+
+// The encoder parameters and the decoder are chosen from separate calls, so the
+// probe must not return a different answer between them.
+test("the probe result is cached", () => {
+  globalThis.VideoDecoder = class {
+    close() {}
+  };
+  expect(isWebCodecsUsable()).toBe(true);
+
+  globalThis.VideoDecoder = class {
+    constructor() {
+      throw new Error("GPU process lost");
+    }
+  };
+  expect(isWebCodecsUsable()).toBe(true);
 });

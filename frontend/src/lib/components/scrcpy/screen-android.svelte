@@ -10,7 +10,7 @@
   } from "@yume-chan/scrcpy";
   import type { ScreenHandler, VideoEncoderSelection } from "./types";
   import Screen from "./screen.svelte";
-  import { ScrcpyDeviceControlClient } from "./scrcpy";
+  import { CONNECTION_SUPERSEDED, ScrcpyDeviceControlClient } from "./scrcpy";
   import { isWebCodecsUsable } from "./webcodecs";
   import { closeReasonI18nKey } from "./close-reason";
   import { baseWSURL, getDeviceEncoders, type TapPoint } from "$lib/api/api.js";
@@ -256,10 +256,18 @@
           conn = await client.connect();
         } catch (e) {
           console.warn("[scrcpy] connect failed:", e);
+          // A newer attempt replaced this one. It owns the client now, so do
+          // not touch the encoder list or the message of the attempt that
+          // follows (advancing the index would remount via wsURL and tear it
+          // down).
+          if (e instanceof Error && e.message === CONNECTION_SUPERSEDED) {
+            removeDisconnect();
+            throw e;
+          }
           const closeMessage = describeClose(client);
           if (closeMessage) {
             streamMessage = closeMessage;
-          } else if (e instanceof Error && e.message && e.message !== "connection superseded") {
+          } else if (e instanceof Error && e.message) {
             streamMessage = $t("screen.status.reconnectReason", { values: { reason: e.message } });
           }
           if (failAttempt()) {

@@ -9,7 +9,10 @@ import { TransformStream } from "@yume-chan/stream-extra";
 import type { ScrcpyMediaStreamPacket } from "@yume-chan/scrcpy";
 import { isWebCodecsUsable } from "./webcodecs";
 
-function createVideoFrameRenderer(
+/** Error used by #start when a newer connect() took over the attempt. */
+export const CONNECTION_SUPERSEDED = "connection superseded";
+
+export function createVideoFrameRenderer(
     canvasElement: HTMLCanvasElement,
 ): VideoFrameRenderer {
     if (WebGLVideoFrameRenderer.isSupported) {
@@ -20,7 +23,17 @@ function createVideoFrameRenderer(
             // still fail to create a context (for example after the GPU process
             // was lost). Fall back to the 2D renderer instead of failing the
             // whole connection.
-            console.warn("[scrcpy] WebGL renderer unavailable, using bitmap:", e);
+            //
+            // A canvas only ever hands out one context type. If WebGL failed
+            // after acquiring its context (shader compile/link), the bitmap
+            // context is unavailable and every draw() would throw, leaving a
+            // black screen. Surface the original failure instead so the
+            // reconnect overlay can report it.
+            if (canvasElement.getContext("bitmaprenderer")) {
+                console.warn("[scrcpy] WebGL renderer unavailable, using bitmap:", e);
+                return new BitmapVideoFrameRenderer(canvasElement);
+            }
+            throw e;
         }
     }
     return new BitmapVideoFrameRenderer(canvasElement);
@@ -101,7 +114,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         // it instead of overwriting the current connection's state.
         if (generation !== this.#generation) {
             socket.close();
-            throw new Error("connection superseded");
+            throw new Error(CONNECTION_SUPERSEDED);
         }
 
         console.log("Video Metadata:", JSON.stringify(videoMetadata));

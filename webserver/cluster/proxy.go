@@ -216,7 +216,7 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 // isTaskResponse reports whether a proxied device request returns task
 // payloads whose device_id must be mapped into the master namespace.
 func isTaskResponse(method, path string) bool {
-	if method == http.MethodPost && isAppInstallPath(path) {
+	if method == http.MethodPost && strings.HasSuffix(path, "/apps") {
 		return true
 	}
 	return method == http.MethodGet && strings.HasSuffix(path, "/tasks")

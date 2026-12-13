@@ -45,11 +45,10 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/devices/:device_id/actions/swipe` | Swipes between two points on the device. |
 | POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
 | GET | `/api/v1/devices/:device_id/apps` | Lists installed apps on the device. |
-| POST | `/api/v1/devices/:device_id/apps` | Uploads a device package and starts installing it. |
+| POST | `/api/v1/devices/:device_id/apps` | Uploads or downloads a device package and starts installing it. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
 | GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
-| POST | `/api/v1/devices/:device_id/apps/install` | Downloads a device package from a URL and starts installing it. |
 | GET | `/api/v1/devices/:device_id/clipboard` | Returns the device clipboard. |
 | PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
@@ -332,14 +331,14 @@ Parameters:
 
 #### `POST /api/v1/devices/:device_id/apps`
 
-Uploads a device package and starts installing it.
+Uploads or downloads a device package and starts installing it.
 
 Parameters:
 - `device_id` (path): string
 
-- Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
+- Request: multipart/form-data with the package in the `file` field (apk, hap or ipa), or JSON {url: string} to download and install from a URL
 - Response: 202 with APIResponse<Task>
-- Notes: When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
+- Notes: A JSON body makes the server download the package from an http(s) URL instead of reading an upload. The response is streamed into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe. When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
 #### `POST /api/v1/devices/:device_id/apps/:app_id/start`
 
@@ -372,17 +371,6 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{data: CurrentApp{app_id, activity}}
-
-#### `POST /api/v1/devices/:device_id/apps/install`
-
-Downloads a device package from a URL and starts installing it.
-
-Parameters:
-- `device_id` (path): string
-
-- Request: JSON {url: string}
-- Response: 202 with APIResponse<Task>
-- Notes: The URL must be http(s). The server streams the response into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload, then queues the install like an uploaded package. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe.
 
 #### `GET /api/v1/devices/:device_id/clipboard`
 

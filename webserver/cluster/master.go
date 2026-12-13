@@ -433,24 +433,10 @@ func (m *Master) currentSession(slaveID, kind string) *yamux.Session {
 var slaveResponseHeaderTimeout = 30 * time.Second
 
 // appInstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied app
-// install. The timeout starts when the upload finished, while the slave sends
-// its headers only after the ten-minute install, so the default 30s would turn
-// a successful remote install into a 502.
-var appInstallProxyTimeout = 15 * time.Minute
-
-// appInstallURLProxyTimeout replaces appInstallProxyTimeout for a URL install.
-// The slave downloads the package before it answers 202, and that download may
-// take up to the server's 30-minute download timeout, so the upload install
-// timeout would cancel a slow remote download.
-const appInstallURLProxyTimeout = 45 * time.Minute
-
-// appInstallProxyTimeoutFor picks the header timeout for an app install path.
-func appInstallProxyTimeoutFor(path string) time.Duration {
-	if strings.HasSuffix(path, "/apps/install") {
-		return appInstallURLProxyTimeout
-	}
-	return appInstallProxyTimeout
-}
+// install. The slave answers only after it has received an upload or finished
+// downloading the package from a URL; that download can take up to 30 minutes,
+// so the default 30s would turn a successful remote install into a 502.
+var appInstallProxyTimeout = 45 * time.Minute
 
 func (m *Master) transport(slaveID, kind string) *http.Transport {
 	return m.transportWithTimeout(slaveID, kind, slaveResponseHeaderTimeout)
@@ -484,39 +470,31 @@ func (m *Master) newClient(slaveID, kind string) *http.Client {
 	return &http.Client{Transport: m.transport(slaveID, kind)}
 }
 
-// isAppInstallPath reports whether path targets an app install endpoint, both
-// of which may return a Task payload.
-func isAppInstallPath(path string) bool {
-	return strings.HasSuffix(path, "/apps") || strings.HasSuffix(path, "/apps/install")
-}
-
 // isAppInstallRequest reports whether a device request uploads and installs a
 // package, which only completes once the device finished installing it.
 func isAppInstallRequest(method, path string) bool {
-	return method == http.MethodPost && isAppInstallPath(path)
+	return method == http.MethodPost && strings.HasSuffix(path, "/apps")
 }
 
 // proxyTransport returns the transport for one proxied device request. An app
-// install gets its install timeout instead of the default header timeout; URL
-// installs use a longer one because the slave downloads before answering.
+// install gets appInstallProxyTimeout instead of the default header timeout.
 func (m *Master) proxyTransport(slaveID, kind string, direct bool, method, path string) http.RoundTripper {
 	install := isAppInstallRequest(method, path)
-	timeout := appInstallProxyTimeoutFor(path)
 	if direct {
 		client := m.newClient(slaveID, kind)
 		switch {
 		case client.Transport == nil && install:
-			return m.transportWithTimeout(slaveID, kind, timeout)
+			return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
 		case client.Transport == nil:
 			return m.transport(slaveID, kind)
 		case install:
-			return transportWithHeaderTimeout(client.Transport, timeout)
+			return transportWithHeaderTimeout(client.Transport, appInstallProxyTimeout)
 		default:
 			return client.Transport
 		}
 	}
 	if install {
-		return m.transportWithTimeout(slaveID, kind, timeout)
+		return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
 	}
 	return m.transport(slaveID, kind)
 }

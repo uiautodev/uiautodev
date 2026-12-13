@@ -18,16 +18,16 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
-func runURLInstallHandler(t *testing.T, body string) (*httptest.ResponseRecorder, installResponse) {
+func runJSONInstallHandler(t *testing.T, body, contentType string) (*httptest.ResponseRecorder, installResponse) {
 	t.Helper()
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/test/apps/install", strings.NewReader(body))
-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/test/apps", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, contentType)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	c.SetParamNames("device_id")
 	c.SetParamValues("test")
-	if err := appInstallURLHandler(c); err != nil {
+	if err := appInstallHandler(c); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
 	var response installResponse
@@ -35,6 +35,11 @@ func runURLInstallHandler(t *testing.T, body string) (*httptest.ResponseRecorder
 		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
 	}
 	return rec, response
+}
+
+func runURLInstallHandler(t *testing.T, body string) (*httptest.ResponseRecorder, installResponse) {
+	t.Helper()
+	return runJSONInstallHandler(t, body, echo.MIMEApplicationJSON)
 }
 
 // useTestPackageClient swaps the guarded download client for a plain one so a
@@ -175,6 +180,21 @@ func TestAppInstallURLHandlerRejectsBadRequests(t *testing.T) {
 	}
 	if pending := manager.pending(); pending != 0 {
 		t.Fatalf("rejected requests leaked a pending slot: %d", pending)
+	}
+}
+
+func TestAppInstallHandlerDetectsJSONInstallWithCharset(t *testing.T) {
+	useAppPackageTempDir(t)
+	useTaskManager(t)
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	rec, response := runJSONInstallHandler(t, `{"url": "ftp://example.com/app.apk"}`, echo.MIMEApplicationJSON+"; charset=utf-8")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(response.Message, "unsupported url scheme") {
+		t.Fatalf("message %q should come from the URL branch", response.Message)
 	}
 }
 

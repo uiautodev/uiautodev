@@ -609,7 +609,6 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/devices/:device_id/encoders", deviceEncodersHandler)
 	e.GET("/api/v1/devices/:device_id/apps", appsListHandler)
 	e.POST("/api/v1/devices/:device_id/apps", appInstallHandler)
-	e.POST("/api/v1/devices/:device_id/apps/install", appInstallURLHandler)
 	e.GET("/api/v1/devices/:device_id/tasks", deviceTasksListHandler)
 	e.GET("/api/v1/tasks", tasksListHandler)
 	e.GET("/api/v1/tasks/:task_id", taskGetHandler)

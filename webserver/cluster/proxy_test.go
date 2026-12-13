@@ -17,7 +17,6 @@ import (
 
 func TestIsAppInstallRequest(t *testing.T) {
 	assert.True(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps"))
-	assert.True(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/install"))
 	assert.False(t, isAppInstallRequest(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x/start"))
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
@@ -88,15 +87,11 @@ func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {
 	}
 
 	assert.Equal(t, appInstallProxyTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/apps"))
-	assert.Equal(t, appInstallURLProxyTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/apps/install"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
-	// The installers bound an install at ten minutes, so the proxy must wait at
-	// least that long for the slave's response.
-	assert.GreaterOrEqual(t, appInstallProxyTimeout, 10*time.Minute)
-	// A URL install downloads on the slave before answering; the 30-minute
-	// download plus the install must fit inside the URL install timeout.
-	assert.GreaterOrEqual(t, appInstallURLProxyTimeout, 40*time.Minute)
+	// The server bounds a URL download at 30 minutes, so the proxy must wait at
+	// least that long plus headroom for a slow upload.
+	assert.GreaterOrEqual(t, appInstallProxyTimeout, 40*time.Minute)
 }
 
 func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {
@@ -144,7 +139,6 @@ func TestProxyAppliesInstallTimeoutOnlyToAppUploads(t *testing.T) {
 	e.Use(master.DeviceRouteMiddleware())
 	notProxied := func(c echo.Context) error { return c.NoContent(http.StatusTeapot) }
 	e.POST("/api/v1/devices/:device_id/apps", notProxied)
-	e.POST("/api/v1/devices/:device_id/apps/install", notProxied)
 	e.POST("/api/v1/devices/:device_id/actions/tap", notProxied)
 	server := httptest.NewServer(e)
 	defer server.Close()
@@ -158,8 +152,6 @@ func TestProxyAppliesInstallTimeoutOnlyToAppUploads(t *testing.T) {
 	globalID := GlobalDeviceID("s9", "a-1")
 
 	assert.Equal(t, http.StatusBadGateway, status("/api/v1/devices/"+globalID+"/apps"))
-	// The URL install timeout is independent of the shortened upload timeout.
-	assert.Equal(t, http.StatusOK, status("/api/v1/devices/"+globalID+"/apps/install"))
 	assert.Equal(t, http.StatusOK, status("/api/v1/devices/"+globalID+"/actions/tap"))
 }
 

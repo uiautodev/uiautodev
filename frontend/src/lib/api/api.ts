@@ -286,7 +286,7 @@ export async function getTask(taskId: string): Promise<Task> {
 
 /** Downloads a package from a URL and queues its installation. */
 export async function installDeviceAppFromURL(deviceId: string, url: string): Promise<Task> {
-  const res = await api.post<Task>(`/api/v1/devices/${encodeURIComponent(deviceId)}/apps/install`, { url });
+  const res = await api.post<Task>(`/api/v1/devices/${encodeURIComponent(deviceId)}/apps`, { url });
   return res.data;
 }
 

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 // appPackageDownloadTimeout bounds one package download. Downloads of
@@ -86,24 +88,11 @@ func isPublicIP(ip net.IP) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate()
 }
 
-// Downloads a device package from a URL and starts installing it.
-//
-// Request: JSON {url: string}
-// Response: 202 with APIResponse<Task>
-//
-// The URL must be http(s). The server streams the response into a temporary
-// package carrying the device's extension (so download URLs without a file
-// extension still work), under the same size limit as an upload, then queues
-// the install like an uploaded package. Loopback, private and link-local
-// targets (including cloud metadata addresses) are rejected at dial time so the
-// endpoint cannot be used as an SSRF probe.
-func appInstallURLHandler(c echo.Context) error {
-	deviceID := c.Param("device_id")
-	_, controller, err := appControllerLookup(deviceID)
-	if err != nil {
-		return writeAppError(c, err)
-	}
-
+// installAppFromURL downloads a package from the JSON {url} body and queues the
+// install. The caller has already resolved the device controller. The download
+// is bounded and guarded against non-public addresses; see
+// appInstallHandler's doc comment.
+func installAppFromURL(c echo.Context, deviceID string, controller device.AppController) error {
 	var req struct {
 		URL string `json:"url"`
 	}

@@ -196,6 +196,93 @@ func TestMcpListDevicesHandler(t *testing.T) {
 	}
 }
 
+func TestMcpListElementsOnScreenHandler(t *testing.T) {
+	newRequest := func(args map[string]any) mcp.CallToolRequest {
+		return mcp.CallToolRequest{
+			Params: mcp.CallToolParams{
+				Name:      "list_elements_on_screen",
+				Arguments: args,
+			},
+		}
+	}
+
+	t.Run("text format is the default", func(t *testing.T) {
+		result, err := mcpListElementsOnScreenHandler(context.Background(), newRequest(map[string]any{argDeviceID: "d-demo"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		text, ok := result.Content[0].(mcp.TextContent)
+		if !ok {
+			t.Fatalf("result has no text content: %v", result.Content)
+		}
+		if !strings.HasPrefix(text.Text, screenElementsHeader) {
+			t.Errorf("missing header, got %q", text.Text)
+		}
+		for _, want := range []string{`text="Wi-Fi"`, "center=", `label="Save"`} {
+			if !strings.Contains(text.Text, want) {
+				t.Errorf("expected %q in output, got:\n%s", want, text.Text)
+			}
+		}
+		if strings.Contains(text.Text, ":id/list") {
+			t.Errorf("identifier-only container should be skipped, got:\n%s", text.Text)
+		}
+	})
+
+	t.Run("json format returns structured elements", func(t *testing.T) {
+		result, err := mcpListElementsOnScreenHandler(context.Background(), newRequest(map[string]any{argDeviceID: "d-demo", "format": "json"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		text, ok := result.Content[0].(mcp.TextContent)
+		if !ok {
+			t.Fatalf("result has no text content: %v", result.Content)
+		}
+		var body struct {
+			Elements []device.ScreenElement `json:"elements"`
+		}
+		if err := json.Unmarshal([]byte(text.Text), &body); err != nil {
+			t.Fatalf("result is not valid JSON: %v", err)
+		}
+		if len(body.Elements) == 0 {
+			t.Fatalf("expected elements, got none")
+		}
+		if body.Elements[0].Index != 1 {
+			t.Errorf("expected first element index 1, got %d", body.Elements[0].Index)
+		}
+	})
+
+	t.Run("invalid format", func(t *testing.T) {
+		if _, err := mcpListElementsOnScreenHandler(context.Background(), newRequest(map[string]any{argDeviceID: "d-demo", "format": "xml"})); err == nil {
+			t.Fatalf("expected error for invalid format")
+		}
+	})
+}
+
+func TestFormatScreenElementLine(t *testing.T) {
+	element := device.ScreenElement{
+		Type:       "android.widget.Switch",
+		Text:       "On",
+		Label:      "Wi-Fi toggle",
+		Identifier: "com.example:id/switch_wifi",
+		Rect:       device.Rect{X: 852, Y: 430, Width: 136, Height: 88},
+		CenterX:    920,
+		CenterY:    474,
+		Checked:    true,
+		Focused:    true,
+		Disabled:   true,
+	}
+	want := `Switch text="On" label="Wi-Fi toggle" id="com.example:id/switch_wifi" at=852,430 size=136x88 center=920,474 focused checked disabled`
+	if got := formatScreenElementLine(element); got != want {
+		t.Errorf("formatScreenElementLine() = %q, want %q", got, want)
+	}
+}
+
+func TestFormatScreenElementsTextEmpty(t *testing.T) {
+	if got := formatScreenElementsText(nil); got != "No elements found on screen." {
+		t.Errorf("unexpected empty output: %q", got)
+	}
+}
+
 func TestMcpShellHandler(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -270,7 +357,7 @@ func TestBuildSSEServerTools(t *testing.T) {
 		t.Errorf("expected list_devices as first tool, got %q", names[0])
 	}
 	expected := []string{"get_window_size", "get_device_info", "screenshot", "dump_xml",
-		"tap", "swipe", "input_text", "clear_text", "press_key", "shell", "find_elements_by_xpath"}
+		"list_elements_on_screen", "tap", "swipe", "input_text", "clear_text", "press_key", "shell", "find_elements_by_xpath"}
 	for _, name := range expected {
 		found := false
 		for _, got := range names {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -281,6 +282,97 @@ func mcpShellHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 	return mcp.NewToolResultText(out), nil
 }
 
+// screenElementsHeader documents the text layout of list_elements_on_screen.
+const screenElementsHeader = "One element per line: Type text= label= name= value= id= at=x,y size=WxH center=x,y [focused] [selected] [checked] [disabled]"
+
+func mcpListElementsOnScreenHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	root, err := d.GetUITree()
+	if err != nil {
+		return nil, err
+	}
+	// Clip to the real screen: some platform sources also report off-screen
+	// pages. Fall back to the tree root bounds when the size lookup fails.
+	screen := root.Rect
+	if w, h, err := d.GetScreenSize(); err == nil {
+		screen = device.Rect{Width: w, Height: h}
+	}
+	elements := device.CollectScreenElements(root, screen)
+	format, _ := req.GetArguments()["format"].(string)
+	switch format {
+	case "", "text":
+		return mcp.NewToolResultText(formatScreenElementsText(elements)), nil
+	case "json":
+		return mcp.NewToolResultJSON(map[string]any{"elements": elements})
+	default:
+		return nil, fmt.Errorf("invalid format %q, valid values: text, json", format)
+	}
+}
+
+// formatScreenElementsText renders elements as one compact line each, the
+// default list_elements_on_screen output.
+func formatScreenElementsText(elements []device.ScreenElement) string {
+	if len(elements) == 0 {
+		return "No elements found on screen."
+	}
+	lines := make([]string, 0, len(elements)+1)
+	lines = append(lines, screenElementsHeader)
+	for _, element := range elements {
+		lines = append(lines, formatScreenElementLine(element))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func formatScreenElementLine(element device.ScreenElement) string {
+	parts := []string{shortElementType(element.Type)}
+	if element.Text != "" {
+		parts = append(parts, fmt.Sprintf("text=%q", element.Text))
+	}
+	if element.Label != "" {
+		parts = append(parts, fmt.Sprintf("label=%q", element.Label))
+	}
+	if element.Name != "" {
+		parts = append(parts, fmt.Sprintf("name=%q", element.Name))
+	}
+	if element.Value != "" {
+		parts = append(parts, fmt.Sprintf("value=%q", element.Value))
+	}
+	if element.Identifier != "" {
+		parts = append(parts, fmt.Sprintf("id=%q", element.Identifier))
+	}
+	parts = append(parts,
+		fmt.Sprintf("at=%d,%d", element.Rect.X, element.Rect.Y),
+		fmt.Sprintf("size=%dx%d", element.Rect.Width, element.Rect.Height),
+		fmt.Sprintf("center=%d,%d", element.CenterX, element.CenterY),
+	)
+	for _, state := range []struct {
+		on   bool
+		name string
+	}{
+		{element.Focused, "focused"},
+		{element.Selected, "selected"},
+		{element.Checked, "checked"},
+		{element.Disabled, "disabled"},
+	} {
+		if state.on {
+			parts = append(parts, state.name)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// shortElementType drops the platform package prefix from a node type, e.g.
+// "android.widget.Button" becomes "Button".
+func shortElementType(typ string) string {
+	if i := strings.LastIndex(typ, "."); i >= 0 {
+		return typ[i+1:]
+	}
+	return typ
+}
+
 func mcpFindElementByXpathHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
@@ -486,6 +578,17 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 		mcp.WithDescription("Dumps the UI hierarchy as XML"),
 		deviceIDOption(),
 	), mcpDumpXMLHandler)
+
+	addTool(mcp.NewTool("list_elements_on_screen",
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDescription("Lists the UI elements currently visible on screen with their type, text/label, id, bounds and center coordinates. Prefer this over dump_xml when locating a target to tap: use the reported center coordinates with tap, and list again after the screen changes"),
+		deviceIDOption(),
+		mcp.WithString("format",
+			mcp.Enum("text", "json"),
+			mcp.DefaultString("text"),
+			mcp.Description("Output format: text (default) is one compact line per element, json is a structured array"),
+		),
+	), mcpListElementsOnScreenHandler)
 
 	addTool(mcp.NewTool("tap",
 		mcp.WithDescription("Simulates a tap on the device. Coordinates can be provided either in device pixels, or normalized against an image width/height (e.g. the screenshot dimensions) in which case they are scaled to the device screen automatically"),

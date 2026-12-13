@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,16 +19,72 @@ import (
 
 // appPackageDownloadTimeout bounds one package download. Downloads of
 // game-sized bundles can legitimately take a while, so it is separate from the
-// device install timeout. It is a variable so tests can shorten it.
+// device install timeout.
 var appPackageDownloadTimeout = 30 * time.Minute
 
 // appPackageHTTPClient downloads URL installs. It is a variable so tests can
-// substitute a client bound to their test server.
-var appPackageHTTPClient = &http.Client{Timeout: appPackageDownloadTimeout}
+// substitute a client that trusts their loopback test server.
+var appPackageHTTPClient = newAppPackageHTTPClient()
 
 // errAppPackageDownload wraps transport, status and redirect failures so the
 // HTTP layer can answer 502 instead of blaming the request.
 var errAppPackageDownload = errors.New("app package download failed")
+
+// errAppPackagePrivateAddress rejects package URLs that resolve to a loopback,
+// private, link-local or otherwise non-public address. The server performs the
+// fetch itself, so without this a caller could use the endpoint to probe the
+// host network or cloud metadata services.
+var errAppPackagePrivateAddress = errors.New("app package url resolves to a non-public address")
+
+// newAppPackageHTTPClient returns the guarded client used for URL installs. The
+// dialer resolves the host and refuses non-public addresses, which also covers
+// redirects because every redirect opens a new connection. Proxy environment
+// variables are deliberately ignored: they would be another SSRF escape hatch.
+func newAppPackageHTTPClient() *http.Client {
+	dialer := &net.Dialer{}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("resolve %s: no addresses", host)
+			}
+			// Reject the whole host when any of its addresses is non-public:
+			// picking a public one would still let a DNS answer point the dial
+			// at the host's own network.
+			for _, ip := range ips {
+				if !isPublicIP(ip.IP) {
+					return nil, fmt.Errorf("%w: %s", errAppPackagePrivateAddress, ip.IP)
+				}
+			}
+			var lastErr error
+			for _, ip := range ips {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		},
+	}
+	return &http.Client{Timeout: appPackageDownloadTimeout, Transport: transport}
+}
+
+// isPublicIP reports whether ip is a globally routable address. Loopback,
+// private, link-local, multicast and unspecified addresses are rejected.
+func isPublicIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsGlobalUnicast() && !ip.IsPrivate()
+}
 
 // Downloads a device package from a URL and starts installing it.
 //
@@ -37,7 +94,9 @@ var errAppPackageDownload = errors.New("app package download failed")
 // The URL must be http(s). The server streams the response into a temporary
 // package carrying the device's extension (so download URLs without a file
 // extension still work), under the same size limit as an upload, then queues
-// the install like an uploaded package.
+// the install like an uploaded package. Loopback, private and link-local
+// targets (including cloud metadata addresses) are rejected at dial time so the
+// endpoint cannot be used as an SSRF probe.
 func appInstallURLHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	_, controller, err := appControllerLookup(deviceID)
@@ -133,6 +192,9 @@ func downloadAppPackage(ctx context.Context, client *http.Client, rawURL, ext st
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, errAppPackagePrivateAddress) {
+			return "", err
+		}
 		return "", fmt.Errorf("%w: %v", errAppPackageDownload, err)
 	}
 	defer resp.Body.Close()

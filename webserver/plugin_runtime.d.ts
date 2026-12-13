@@ -256,7 +256,8 @@ interface UiautodevAPI {
   /** 获取当前前台应用。 */
   appCurrent(): Promise<CurrentApp>;
   /**
-   * 从 url 下载应用包并安装到设备。url 必须是 http(s) 地址，无需带包后缀。
+   * 从 url 下载应用包并安装到设备。url 必须是 http(s) 地址，无需带包后缀；
+   * 服务端会拒绝解析到 loopback、私有网段或 link-local 地址的 URL。
    * 安装成功后 resolve 完成的任务；失败时 reject，错误信息为设备返回的原因。
    */
   appInstall(url: string): Promise<AppInstallTask>;

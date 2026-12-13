@@ -382,7 +382,7 @@ Parameters:
 
 - Request: JSON {url: string}
 - Response: 202 with APIResponse<Task>
-- Notes: The URL must be http(s). The server streams the response into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload, then queues the install like an uploaded package.
+- Notes: The URL must be http(s). The server streams the response into a temporary package carrying the device's extension (so download URLs without a file extension still work), under the same size limit as an upload, then queues the install like an uploaded package. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe.
 
 #### `GET /api/v1/devices/:device_id/clipboard`
 

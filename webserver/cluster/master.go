@@ -438,6 +438,20 @@ var slaveResponseHeaderTimeout = 30 * time.Second
 // a successful remote install into a 502.
 var appInstallProxyTimeout = 15 * time.Minute
 
+// appInstallURLProxyTimeout replaces appInstallProxyTimeout for a URL install.
+// The slave downloads the package before it answers 202, and that download may
+// take up to the server's 30-minute download timeout, so the upload install
+// timeout would cancel a slow remote download.
+const appInstallURLProxyTimeout = 45 * time.Minute
+
+// appInstallProxyTimeoutFor picks the header timeout for an app install path.
+func appInstallProxyTimeoutFor(path string) time.Duration {
+	if strings.HasSuffix(path, "/apps/install") {
+		return appInstallURLProxyTimeout
+	}
+	return appInstallProxyTimeout
+}
+
 func (m *Master) transport(slaveID, kind string) *http.Transport {
 	return m.transportWithTimeout(slaveID, kind, slaveResponseHeaderTimeout)
 }
@@ -483,24 +497,26 @@ func isAppInstallRequest(method, path string) bool {
 }
 
 // proxyTransport returns the transport for one proxied device request. An app
-// install gets appInstallProxyTimeout instead of the default header timeout.
+// install gets its install timeout instead of the default header timeout; URL
+// installs use a longer one because the slave downloads before answering.
 func (m *Master) proxyTransport(slaveID, kind string, direct bool, method, path string) http.RoundTripper {
 	install := isAppInstallRequest(method, path)
+	timeout := appInstallProxyTimeoutFor(path)
 	if direct {
 		client := m.newClient(slaveID, kind)
 		switch {
 		case client.Transport == nil && install:
-			return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+			return m.transportWithTimeout(slaveID, kind, timeout)
 		case client.Transport == nil:
 			return m.transport(slaveID, kind)
 		case install:
-			return transportWithHeaderTimeout(client.Transport, appInstallProxyTimeout)
+			return transportWithHeaderTimeout(client.Transport, timeout)
 		default:
 			return client.Transport
 		}
 	}
 	if install {
-		return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+		return m.transportWithTimeout(slaveID, kind, timeout)
 	}
 	return m.transport(slaveID, kind)
 }

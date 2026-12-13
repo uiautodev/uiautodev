@@ -965,6 +965,13 @@ func StreamReadOnly(ctx context.Context) bool {
 	return ok && mode == AccessModeReadOnly
 }
 
+// isAppInstallPath reports whether path targets an app install endpoint. Both
+// the multipart upload and the URL install change the device, while GET
+// .../apps only lists packages and stays readable for observers.
+func isAppInstallPath(path string) bool {
+	return strings.HasSuffix(path, "/apps") || strings.HasSuffix(path, "/apps/install")
+}
+
 // isControlRequest reports whether the request mutates or controls a device.
 func isControlRequest(c echo.Context) bool {
 	method := c.Request().Method
@@ -988,9 +995,7 @@ func isControlRequest(c echo.Context) bool {
 		return true
 	case strings.HasSuffix(path, "/start"), strings.HasSuffix(path, "/stop"):
 		return true
-	case method == http.MethodPost && strings.HasSuffix(path, "/apps"):
-		// Installing a package changes the device, while GET .../apps only
-		// lists packages and stays readable for observers.
+	case method == http.MethodPost && isAppInstallPath(path):
 		return true
 	}
 	return false

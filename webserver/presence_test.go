@@ -989,6 +989,12 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		t.Fatalf("expected 403 for observer control, got %d %s", denied.Code, denied.Body.String())
 	}
 
+	// A URL install also changes the device and must be denied to observers.
+	deniedInstall := request(http.MethodPost, "/api/v1/devices/a-1/apps/install", bob, `{"url":"https://example.com/app.apk"}`)
+	if deniedInstall.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for observer URL install, got %d %s", deniedInstall.Code, deniedInstall.Body.String())
+	}
+
 	// A read request from an observer (for example the screen asking for its
 	// window size) must not upgrade the session: AcquireAuto used to promote a
 	// read-only session to control and let a read-only embed send input.
@@ -1504,7 +1510,9 @@ func TestIsControlRequest(t *testing.T) {
 		{http.MethodPut, "/api/v1/devices/a-1/clipboard", true},
 		{http.MethodPost, "/api/v1/devices/a-1/apps/com.x/start", true},
 		{http.MethodPost, "/api/v1/devices/a-1/apps", true},
+		{http.MethodPost, "/api/v1/devices/a-1/apps/install", true},
 		{http.MethodGet, "/api/v1/devices/a-1/apps", false},
+		{http.MethodGet, "/api/v1/devices/a-1/apps/install", false},
 		{http.MethodPut, "/api/v1/devices/a-1/meta", false},
 		{http.MethodDelete, "/api/v1/devices/a-1/meta", false},
 		{"ANY", "/proxy/devices/a-1/tcp:8100/status", true},

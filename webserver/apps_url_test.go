@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -34,8 +37,18 @@ func runURLInstallHandler(t *testing.T, body string) (*httptest.ResponseRecorder
 	return rec, response
 }
 
+// useTestPackageClient swaps the guarded download client for a plain one so a
+// test can serve packages from its loopback httptest server.
+func useTestPackageClient(t *testing.T) {
+	t.Helper()
+	original := appPackageHTTPClient
+	appPackageHTTPClient = &http.Client{Timeout: 10 * time.Second}
+	t.Cleanup(func() { appPackageHTTPClient = original })
+}
+
 func TestAppInstallURLHandlerDownloadsAndInstalls(t *testing.T) {
 	dir := useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
@@ -81,6 +94,7 @@ func TestAppInstallURLHandlerDownloadsAndInstalls(t *testing.T) {
 
 func TestAppInstallURLHandlerAcceptsURLWithoutExtension(t *testing.T) {
 	useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
@@ -105,6 +119,7 @@ func TestAppInstallURLHandlerAcceptsURLWithoutExtension(t *testing.T) {
 
 func TestAppInstallURLHandlerFollowsRedirect(t *testing.T) {
 	useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
@@ -165,6 +180,7 @@ func TestAppInstallURLHandlerRejectsBadRequests(t *testing.T) {
 
 func TestAppInstallURLHandlerReportsDownloadFailure(t *testing.T) {
 	useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	controller := &fakeAppController{extension: device.HarmonyPackageExtension}
 	useFakeAppController(t, controller, nil)
@@ -188,6 +204,7 @@ func TestAppInstallURLHandlerReportsDownloadFailure(t *testing.T) {
 
 func TestAppInstallURLHandlerReportsUnreachableHost(t *testing.T) {
 	useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	controller := &fakeAppController{extension: device.AndroidPackageExtension}
 	useFakeAppController(t, controller, nil)
@@ -207,6 +224,7 @@ func TestAppInstallURLHandlerReportsUnreachableHost(t *testing.T) {
 
 func TestAppInstallURLHandlerRejectsTooLargePackage(t *testing.T) {
 	useAppPackageTempDir(t)
+	useTestPackageClient(t)
 	useTaskManager(t)
 	originalLimit := maxAppPackageBytes
 	t.Cleanup(func() { maxAppPackageBytes = originalLimit })
@@ -249,6 +267,70 @@ func TestAppInstallURLHandlerRespectsPendingLimit(t *testing.T) {
 	}
 	if response.Message != errTooManyPending.Error() {
 		t.Fatalf("message %q", response.Message)
+	}
+}
+
+func TestAppInstallURLHandlerRejectsNonPublicAddress(t *testing.T) {
+	useAppPackageTempDir(t)
+	useTaskManager(t)
+	controller := &fakeAppController{extension: device.AndroidPackageExtension}
+	useFakeAppController(t, controller, nil)
+
+	// Use the guarded production client: URLs resolving to loopback, private or
+	// link-local addresses must be rejected before any connection is made.
+	original := appPackageHTTPClient
+	appPackageHTTPClient = newAppPackageHTTPClient()
+	t.Cleanup(func() { appPackageHTTPClient = original })
+
+	var hits int32
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte("apk-bytes"))
+	}))
+	defer packageServer.Close()
+
+	rec, response := runURLInstallHandler(t, `{"url": "`+packageServer.URL+`/game.apk"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(response.Message, errAppPackagePrivateAddress.Error()) {
+		t.Fatalf("message %q should explain the non-public address", response.Message)
+	}
+	if atomic.LoadInt32(&hits) != 0 {
+		t.Fatalf("the package server was contacted %d times", hits)
+	}
+	if controller.installedPath != "" {
+		t.Fatalf("installer should not run, got %q", controller.installedPath)
+	}
+}
+
+func TestIsPublicIP(t *testing.T) {
+	for _, tc := range []struct {
+		addr string
+		want bool
+	}{
+		{"8.8.8.8", true},
+		{"1.1.1.1", true},
+		{"2606:4700:4700::1111", true},
+		{"10.0.0.1", false},
+		{"172.16.0.1", false},
+		{"192.168.1.1", false},
+		{"127.0.0.1", false},
+		{"169.254.169.254", false},
+		{"0.0.0.0", false},
+		{"::1", false},
+		{"fd00::1", false},
+		{"fe80::1", false},
+		{"224.0.0.1", false},
+	} {
+		t.Run(tc.addr, func(t *testing.T) {
+			if got := isPublicIP(net.ParseIP(tc.addr)); got != tc.want {
+				t.Fatalf("isPublicIP(%s) = %v, want %v", tc.addr, got, tc.want)
+			}
+		})
+	}
+	if isPublicIP(nil) {
+		t.Fatal("nil ip must not be public")
 	}
 }
 

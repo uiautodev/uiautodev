@@ -21,6 +21,7 @@
   let error = $derived(updateStore.error);
   let quitting = $derived(updateStore.quitting);
   let quitRequested = $derived(updateStore.quitRequested);
+  let restarting = $derived(updateStore.restarting);
   let releaseURL = $derived(info?.release_url ?? "");
   let quitOpen = $state(false);
 
@@ -57,7 +58,7 @@
         size="sm"
         class="ml-auto"
         onclick={() => updateStore.check()}
-        disabled={checking || starting}>
+        disabled={checking || starting || restarting}>
         {#if checking}
           <Spinner />
         {:else}
@@ -123,7 +124,12 @@
                 </Button>
               {/if}
             </div>
-            {#if quitRequested}
+            {#if restarting}
+              <p class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <Spinner />
+                {$t("config.update.serverRestarting")}
+              </p>
+            {:else if quitRequested}
               <p class="text-sm text-muted-foreground">{$t("config.update.quitRequested")}</p>
             {/if}
           {/if}

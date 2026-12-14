@@ -301,8 +301,8 @@ export async function getServerConfig(): Promise<ServerConfig> {
   return response.data;
 }
 
-export async function getLatestVersion(): Promise<VersionCheckResult> {
-  const response = await api.get<VersionCheckResult>("/api/v1/version/latest");
+export async function getLatestVersion(signal?: AbortSignal): Promise<VersionCheckResult> {
+  const response = await api.get<VersionCheckResult>("/api/v1/version/latest", { signal });
   return response.data;
 }
 

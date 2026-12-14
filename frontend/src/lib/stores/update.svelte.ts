@@ -2,10 +2,16 @@ import { get } from "svelte/store";
 import { t } from "svelte-i18n";
 import { getLatestVersion, getUpdateInfo, getUpdateProgress, quitServer, startUpdate } from "$lib/api/api";
 import type { UpdateInfo, UpdateProgress } from "$lib/api/schemas";
+import { serverRestartFinished } from "$lib/update-restart";
 
 const PROGRESS_POLL_MS = 500;
 const RESTART_PROBE_DELAY_MS = 3000;
 const RESTART_PROBE_ATTEMPTS = 60;
+// The supervisor has to download the release before it can listen again. The
+// server binary is around 35MB, so a slow link can take minutes; a 90 second
+// budget reported timeouts while the download was still running.
+const SERVER_RESTART_PROBE_ATTEMPTS = 300;
+const SERVER_PROBE_TIMEOUT_MS = 5000;
 const RESTART_PROBE_INTERVAL_MS = 1000;
 const AUTO_CHECK_TIMEOUT_MS = 8000;
 const AUTO_CHECK_THROTTLE_MS = 30_000;
@@ -28,6 +34,8 @@ class UpdateStore {
   error = $state("");
   quitting = $state(false);
   quitRequested = $state(false);
+  /** True while waiting for the supervisor to bring the server back. */
+  restarting = $state(false);
 
   #progressTimer: ReturnType<typeof setInterval> | null = null;
   #lastAutoCheck = 0;
@@ -123,9 +131,14 @@ class UpdateStore {
     if (this.quitting || this.quitRequested) return;
     this.quitting = true;
     this.error = "";
+    const previousVersion = this.info?.current ?? "";
     try {
       await quitServer(token);
       this.quitRequested = true;
+      this.restarting = true;
+      // The supervisor restarts the server after the process exits; keep the
+      // page on the waiting state until the release is actually running.
+      void this.#waitForServerRestart(previousVersion);
     } catch (e) {
       this.error = errorMessage(e);
     } finally {
@@ -182,6 +195,39 @@ class UpdateStore {
       clearInterval(this.#progressTimer);
       this.#progressTimer = null;
     }
+  }
+
+  /**
+   * Follow the supervisor restart after a server quit and reload once the new
+   * process reports the release. A successful response alone is not enough:
+   * the supervisor may still be installing the release the old process left.
+   */
+  async #waitForServerRestart(previousVersion: string): Promise<void> {
+    // Let the old process exit and the supervisor start the replacement.
+    await delay(RESTART_PROBE_DELAY_MS);
+    for (let attempt = 0; attempt < SERVER_RESTART_PROBE_ATTEMPTS; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), SERVER_PROBE_TIMEOUT_MS);
+      try {
+        // The cached version endpoint is cheap enough to poll; the full update
+        // info would hit the release manifest on every attempt.
+        const info = await getLatestVersion(controller.signal);
+        if (serverRestartFinished(info, previousVersion)) {
+          location.reload();
+          return;
+        }
+      } catch {
+        // The replacement process may still be downloading or starting.
+      } finally {
+        clearTimeout(timeout);
+      }
+      await delay(RESTART_PROBE_INTERVAL_MS);
+    }
+    this.restarting = false;
+    // Let the user retry once the supervisor is up: keep the quit button
+    // enabled instead of leaving the card stuck in the requested state.
+    this.quitRequested = false;
+    this.error = get(t)("config.update.serverRestartTimeout");
   }
 
   async #waitForRestart(): Promise<void> {

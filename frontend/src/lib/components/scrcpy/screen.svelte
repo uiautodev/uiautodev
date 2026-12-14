@@ -36,7 +36,13 @@
     Link,
     Unlink,
     Upload,
+    Volume1,
+    Volume2,
+    Crop,
+    BrushCleaning,
+    Cpu,
   } from "lucide-svelte";
+  import RotatePhone from "$lib/components/icons/rotatephone.svelte";
   import ButtonCopyScreenshot from "./button-copy-screenshot.svelte";
   import ButtonRecord from "./button-record.svelte";
   import { copyScreenshotToClipboard } from "./copy-screenshot.js";
@@ -48,7 +54,7 @@
   import type { VideoEncoderSelection } from "./types.js";
   import DumpMode from "./modes/dump-mode.svelte";
   import { getScreenMode, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
-  import { registerScreenControl, resetScreenRecording, screenRecording, toggleScreenRecording } from "$lib/stores/screen-control.svelte";
+  import { resetScreenRecording, screenRecording, toggleScreenRecording } from "$lib/stores/screen-control.svelte";
   import { relativePoint, videoPoint } from "./coords";
 
   interface ScreenProps {
@@ -63,7 +69,9 @@
     screenHeight: number;
     cropValue?: string;
     wsURL?: string;
-    navInHeader?: boolean;
+    // Group-control thumbnails share a device with the focused screen; only the
+    // focused one shows the toolbar, so a thumb keeps its whole area for video.
+    showToolbar?: boolean;
     supportedKeys?: AndroidKeyCode[];
     status?: ScreenConnectionStatus;
     retrySeconds?: number;
@@ -74,18 +82,19 @@
     errorMessage?: string;
     videoEncoder?: VideoEncoderSelection | null;
     onVideoEncoderChange?: (value: VideoEncoderSelection | null) => void;
-    // Screens that share a device with a screen that owns the toolbar (the
-    // group-control grid thumbnails) must not register, or a later mount
-    // overwrites the entry the toolbar points at.
-    registerControl?: boolean;
     [key: string]: any;
   }
 
-  const bottomKeyButtons = $derived([
+  // The left toolbar lists the device keys next to the app tools: the hardware
+  // keys read top-to-bottom like the edge of a phone, and the tool buttons keep
+  // the screen and its controls inside one pane.
+  const keyButtons = $derived([
     { keyCode: AndroidKeyCode.AndroidBack, tooltip: $t("screen.toolbar.back"), icon: ArrowLeft },
     { keyCode: AndroidKeyCode.AndroidHome, tooltip: $t("screen.toolbar.home"), icon: House },
     { keyCode: AndroidKeyCode.AndroidAppSwitch, tooltip: $t("screen.toolbar.recents"), icon: Menu },
     { keyCode: AndroidKeyCode.Power, tooltip: $t("screen.toolbar.power"), icon: Power },
+    { keyCode: AndroidKeyCode.VolumeUp, tooltip: $t("screen.toolbar.volumeUp"), icon: Volume2 },
+    { keyCode: AndroidKeyCode.VolumeDown, tooltip: $t("screen.toolbar.volumeDown"), icon: Volume1 },
   ]);
 
   const allKeyButtons = [
@@ -112,7 +121,7 @@
     screenHeight,
     cropValue = $bindable(""),
     wsURL = "",
-    navInHeader = false,
+    showToolbar = true,
     status = "connected",
     retrySeconds = 0,
     statusDetail = "",
@@ -121,7 +130,6 @@
     errorMessage = "",
     videoEncoder = null,
     onVideoEncoderChange,
-    registerControl = true,
     ...restProps
   }: ScreenProps = $props();
 
@@ -157,6 +165,14 @@
   let isPortrait = $derived(screenHeight >= screenWidth);
   let wrapperStyle = $derived(isPortrait ? `width: ${sizeLimit};` : `height: ${sizeLimit};`);
   let isTiny = $derived(blockSize.width < 200);
+  let toolbarShown = $derived(showToolbar && !isTiny);
+  // A portrait video is height-bound, so its column has to shrink to the video
+  // width for the toolbar to sit next to the screen instead of at the pane edge
+  // when the pane is much wider than the video. 2.75rem is the toolbar (w-10)
+  // plus the row gap; a landscape video fills the freed width on its own.
+  let canvasColumnClass = $derived(
+    !isPortrait ? "flex-1" : toolbarShown ? "flex-initial max-w-[calc(100%-2.75rem)]" : "flex-1",
+  );
   let mode = $derived(getScreenMode(deviceId));
   let recording = $derived(mode === ScreenMode.Recording);
   let controlsEnabled = $derived(
@@ -337,32 +353,9 @@
   let encoderDialogOpen = $state(false);
   let screenOn = $state(true);
 
-  // Share the live screen with the "common" tab toolbar, which lives in the
-  // other pane. The dialogs stay here because crop and encoder are driven by
-  // this screen's state, so the toolbar only asks for them to be opened. The
-  // registered snapshot is the one with the canvas fallback, so the toolbar's
-  // copy button works for TinyH264 and failed iOS screenshots too.
-  const screenControl = registerControl
-    ? registerScreenControl(deviceId, {
-        handler: screenHandler,
-        snapshot,
-        openCrop: () => (cropDialogOpen = true),
-        openEncoder: () => (encoderDialogOpen = true),
-      })
-    : undefined;
-  onDestroy(() => screenControl?.unregister());
-
-  $effect(() => {
-    screenControl?.update({
-      screenWidth,
-      screenHeight,
-      supportedKeys,
-      control,
-      cropActive: !!cropValue,
-      encoderPicker,
-      encoderActive: !!videoEncoder,
-    });
-  });
+  // The recorder dies with the screen's connection, so an unmounted screen must
+  // not leave a "recording" flag behind for the next mount.
+  onDestroy(() => resetScreenRecording(deviceId));
 
   // scrcpy's #teardown() drops the recorder on every reconnect without the
   // record button being involved; whenever the connection status changes, the
@@ -951,29 +944,88 @@
 
 <svelte:window onkeydown={syncCtrl} onkeyup={syncCtrl} onblur={handleWindowBlur} />
 
-{#snippet navButtons(inline: boolean)}
-  {#each bottomKeyButtons as { keyCode, tooltip, icon: Icon }, i (keyCode)}
-    <ButtonTooltip
-      side={inline ? "bottom" : "top"}
-      variant="ghost"
-      disabled={!controlsEnabled || !supportedKeys.includes(keyCode)}
-      {tooltip}
-      aria-label={tooltip}
-      onclick={() => inputKeyEvent(keyCode)}
-      class={inline
-        ? "h-7 px-2 rounded disabled:cursor-not-allowed disabled:!pointer-events-auto"
-        : "w-full flex-1 rounded-none min-h-9 disabled:cursor-not-allowed disabled:!pointer-events-auto"}>
-      <Icon />
-    </ButtonTooltip>
-    {#if !inline && i < bottomKeyButtons.length - 1}
-      <Separator orientation="vertical" class="shrink-0 bg-slate-300 dark:bg-slate-600 self-stretch w-px" />
+{#snippet toolbar()}
+  <div
+    class="flex max-h-full w-10 shrink-0 flex-col items-center gap-0.5 self-center overflow-x-hidden overflow-y-auto rounded-md border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
+    data-screen-toolbar>
+    {#each keyButtons as { keyCode, tooltip, icon: Icon } (keyCode)}
+      <ButtonTooltip
+        side="right"
+        variant="ghost"
+        size="sm"
+        disabled={!controlsEnabled || !supportedKeys.includes(keyCode)}
+        {tooltip}
+        aria-label={tooltip}
+        onclick={() => inputKeyEvent(keyCode)}
+        class="size-8 shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto">
+        <Icon />
+      </ButtonTooltip>
+    {/each}
+    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+    {#if screenHandler.rotateDevice}
+      <ButtonTooltip
+        side="right"
+        variant="ghost"
+        size="sm"
+        disabled={!controlsEnabled}
+        tooltip={$t("screen.toolbar.rotate")}
+        aria-label={$t("screen.toolbar.rotate")}
+        onclick={() => screenHandler.rotateDevice?.()}
+        class="size-8 shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto">
+        <RotatePhone />
+      </ButtonTooltip>
     {/if}
-  {/each}
-{/snippet}
-
-{#snippet navToolbar()}
-  <div class="shrink-0 flex w-full bg-slate-100 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700">
-    {@render navButtons(false)}
+    {#if encoderPicker}
+      <ButtonTooltip
+        side="right"
+        variant="ghost"
+        size="sm"
+        tooltip={$t("screen.toolbar.encoder")}
+        aria-label={$t("screen.toolbar.encoder")}
+        class={["size-8 shrink-0 rounded p-0", videoEncoder && "text-green-500"]}
+        onclick={() => (encoderDialogOpen = true)}>
+        <Cpu />
+      </ButtonTooltip>
+    {/if}
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      tooltip={$t("screen.toolbar.crop")}
+      aria-label={$t("screen.toolbar.crop")}
+      class={["size-8 shrink-0 rounded p-0", cropValue && "text-green-500"]}
+      onclick={() => (cropDialogOpen = true)}>
+      <Crop />
+    </ButtonTooltip>
+    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      disabled={deviceStore.dumping}
+      tooltip={$t("screen.toolbar.dump")}
+      aria-label={$t("screen.toolbar.dump")}
+      class={["size-8 shrink-0 rounded p-0", deviceStore.node && "text-green-500"]}
+      onclick={dumpHierarchy}>
+      {#if deviceStore.dumping}
+        <Spinner />
+      {:else}
+        <ListTree />
+      {/if}
+    </ButtonTooltip>
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      tooltip={$t("screen.toolbar.clearHierarchy")}
+      aria-label={$t("screen.toolbar.clearHierarchy")}
+      class="size-8 shrink-0 rounded p-0"
+      onclick={clearHierarchy}>
+      <BrushCleaning />
+    </ButtonTooltip>
+    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+    <ButtonCopyScreenshot {snapshot} />
+    <ButtonRecord {screenHandler} {deviceId} />
   </div>
 {/snippet}
 
@@ -1153,10 +1205,8 @@
   style={wrapperStyle}
   {...restProps}>
   <header
-    class="relative items-center gap-1 h-8 text-sm overflow-hidden bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 min-w-0 {navInHeader
-      ? 'grid grid-cols-2'
-      : 'flex justify-center'}">
-    {#if deviceName && !navInHeader}
+    class="relative flex min-w-0 items-center justify-center gap-1 h-8 overflow-hidden border-b border-slate-200 bg-slate-100 text-sm dark:border-slate-700 dark:bg-slate-800">
+    {#if deviceName}
       <span class="absolute left-1 truncate max-w-[calc(100%-60px)] pointer-events-none">{deviceName}</span>
     {/if}
     <div class="flex items-center gap-1 justify-center">
@@ -1280,13 +1330,6 @@
         </Tooltip.Content>
       </Tooltip.Root>
     </div>
-    {#if navInHeader}
-      <div class="flex items-center h-full justify-center">
-        {@render navButtons(true)}
-        <ButtonCopyScreenshot {snapshot} inline />
-        <ButtonRecord {screenHandler} {deviceId} inline />
-      </div>
-    {/if}
   </header>
   <main class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-gray-200 dark:bg-slate-900">
     <!-- The height chain stays definite so WebKit (the macOS desktop webview)
@@ -1294,12 +1337,14 @@
          chain WebKit ignored the video's max-height and left a large empty area
          above and below a portrait screen. -->
     <div class="flex h-full min-h-0 w-full flex-col">
-      <div class="relative flex min-h-0 w-full flex-1 items-center justify-center">
-        {@render canvasWrapper()}
+      <div class="relative flex min-h-0 w-full flex-1 items-stretch justify-center gap-1">
+        {#if toolbarShown}
+          {@render toolbar()}
+        {/if}
+        <div class="flex min-h-0 min-w-0 items-center justify-center {canvasColumnClass}">
+          {@render canvasWrapper()}
+        </div>
       </div>
-      {#if !isTiny && !navInHeader}
-        {@render navToolbar()}
-      {/if}
     </div>
   </main>
 </div>

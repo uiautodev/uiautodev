@@ -165,16 +165,16 @@
         <Resizable.PaneGroup direction={layoutStore.value}>
           <Resizable.Pane defaultSize={isHorizontal ? 30 : 40}>
             {#if device?.platform === "android"}
-              <ScreenAndroid {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
+              <ScreenAndroid {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "ios"}
-              <ScreenIos {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
+              <ScreenIos {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}
-              <ScreenHarmony {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
+              <ScreenHarmony {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "demo"}
-              <ScreenDemo {deviceId} navInHeader={isVertical} control={!readOnly} class="h-full flex-1" />
+              <ScreenDemo {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
           </Resizable.Pane>
           <Resizable.Handle withHandle />

@@ -4,7 +4,6 @@
   import AppInstall from "../cards/AppInstall.svelte";
   import CurrentApp from "../cards/CurrentApp.svelte";
   import Clipboard from "../cards/Clipboard.svelte";
-  import ScreenControls from "../cards/ScreenControls.svelte";
   import AutoGLM from "../cards/AutoGLM.svelte";
   import Plugin from "../cards/Plugin.svelte";
   import PluginIframe from "../cards/PluginIframe.svelte";
@@ -110,7 +109,6 @@
       <Plugin plugins={cardPlugins} />
     </TabContent>
     <TabContent value="common">
-      <ScreenControls {deviceId} class="mb-2" />
       {#each cards as Card}
         <Card {deviceId} {platform} class="mb-2" />
       {/each}

@@ -35,9 +35,14 @@ test("screen body keeps a definite height chain", async () => {
   const bodyTag = source.match(/<div class="flex h-full min-h-0 w-full flex-col"[\s\S]*?>/)?.[0] ?? "";
   expect(bodyTag).not.toBe("");
 
+  // The row holds the toolbar and the canvas column. The column stretches to
+  // the full row height so the canvas keeps its definite height chain.
   const canvasRowTag = source.match(/<div class="relative flex min-h-0 w-full flex-1[^"]*"[\s\S]*?>/)?.[0] ?? "";
-  expect(canvasRowTag).toContain("items-center");
-  expect(canvasRowTag).toContain("justify-center");
+  expect(canvasRowTag).toContain("items-stretch");
+
+  const canvasColumnTag = source.match(/<div class="flex min-h-0 min-w-0 items-center[^"]*"[\s\S]*?>/)?.[0] ?? "";
+  expect(canvasColumnTag).toContain("justify-center");
+  expect(canvasColumnTag).toContain("canvasColumnClass");
 });
 
 // Dropping a package onto the screen must only be offered for devices that can
@@ -112,19 +117,37 @@ test("screen stops following an untracked install task", async () => {
   expect(source).toContain('$t("screen.drop.untracked")');
 });
 
-// The screen must not reserve space for a toolbar anymore: the controls live in
-// the device page's "common" tab, so the canvas can use the full pane width.
-test("screen leaves no toolbar gutter", async () => {
+// The device keys and the screen tools live in one vertical toolbar on the left
+// edge of the screen. The bottom nav bar is gone, and the toolbar is rendered
+// before the canvas so it reads as the left side of the phone.
+test("screen keeps one toolbar on the left of the canvas", async () => {
   const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
-  expect(source).not.toContain("toolToolbar");
-  expect(source).not.toContain("showRightBar");
-  expect(source).not.toContain("w-[40px]");
-  expect(source).not.toContain("calc(100% - 40px)");
-  expect(source).not.toContain("pr-[40px]");
+  expect(source).toContain("data-screen-toolbar");
+  expect(source).toContain("{@render toolbar()}");
+  expect(source.indexOf("{@render toolbar()}")).toBeLessThan(source.indexOf("{@render canvasWrapper()}"));
+  // Every hardware key, the volume pair included, is part of the toolbar.
+  for (const key of ["AndroidBack", "AndroidHome", "AndroidAppSwitch", "Power", "VolumeUp", "VolumeDown"]) {
+    expect(source).toContain(`AndroidKeyCode.${key}`);
+  }
+  // The old bottom bar and the per-pane split are gone for good.
+  expect(source).not.toContain("navToolbar");
+  expect(source).not.toContain("navInHeader");
+  expect(source).not.toContain("registerScreenControl");
+  // Group-control thumbnails opt out; the focused screen keeps the toolbar.
+  expect(source).toContain("showToolbar");
+  const multiDevice = await Bun.file(new URL("../../../routes/multi-device/+page.svelte", import.meta.url)).text();
+  expect(multiDevice).toContain("showToolbar={false}");
+  // A height-bound portrait video must not push the toolbar to the pane edge in
+  // a wide pane; the column caps at the width left of the toolbar.
+  expect(source).toContain("toolbarShown");
+  expect(source).toContain("max-w-[calc(100%-2.75rem)]");
+});
 
-  const dumpMode = await Bun.file(new URL("./modes/dump-mode.svelte", import.meta.url)).text();
-  expect(dumpMode).not.toContain("mr-[40px]");
-  expect(dumpMode).not.toContain("showRightBar");
+// The toolbar moved back out of the "common" tab, so that tab must not render
+// an empty card where it used to be.
+test("the common tab no longer renders a screen controls card", async () => {
+  const cards = await Bun.file(new URL("../device/containers/CardsContainer.svelte", import.meta.url)).text();
+  expect(cards).not.toContain("ScreenControls");
 });
 
 // The canvas sits inside a shadcn context-menu trigger so a right click opens

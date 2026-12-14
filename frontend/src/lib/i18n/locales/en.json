@@ -492,9 +492,6 @@
       "untracked": "The install task is no longer tracked; refresh to check the result",
       "failed": "Install failed: {error}"
     },
-    "screenControls": {
-      "title": "Screen controls"
-    },
     "platform": {
       "android": "Android model",
       "ios": "iOS",

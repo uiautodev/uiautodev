@@ -331,10 +331,13 @@ jobs:
           path: dist/UiautodevDesktop-mac-*.dmg
           if-no-files-found: error
 
+  # Windows 桌面端在 Linux 上交叉编译（CGO_ENABLED=0，WebView2 通过 .syso
+  # 静态链接），和本地 ./build.sh 的做法一致：产物是纯 Go 二进制，不需要
+  # Windows runner，也不用处理 Git bash 缺 unzip 之类的环境差异。
   windows:
     name: Windows desktop
-    runs-on: windows-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: frontend
     steps:
       - uses: actions/checkout@v7
@@ -344,8 +347,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          # Windows runner 上保存模块缓存要 6 分钟以上，得不偿失
-          cache: false
+          cache: true
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -360,38 +362,33 @@ jobs:
 
       - name: Install wails3
         if: steps.wails3-cache.outputs.cache-hit != 'true'
-        shell: bash
         run: go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS3_VERSION}"
 
       - name: Add wails3 to PATH
-        shell: bash
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Download helper binaries
-        shell: bash
         run: scripts/download-binaries.sh windows
 
       - name: Generate version and plugin schema
-        shell: bash
         run: |
           go generate ./version ./webserver/...
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Build desktop app
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
         run: wails3 build -tags devtools APP_NAME=uiautodev-desktop
 
       - name: Package zip
-        shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/dist" | Out-Null
-          New-Item -ItemType Directory -Force -Path "build/bin/tools" | Out-Null
-          Copy-Item binaries/windows/* -Destination build/bin/tools/
-          Push-Location build/bin
-          try {
-            Compress-Archive -Path uiautodev-desktop.exe, tools -DestinationPath "$env:GITHUB_WORKSPACE/dist/UiautodevDesktop-windows-$env:VERSION.zip" -Force
-          } finally {
-            Pop-Location
-          }
+          set -euo pipefail
+          mkdir -p build/bin/tools dist
+          cp binaries/windows/* build/bin/tools/
+          (cd build/bin && zip -r "$GITHUB_WORKSPACE/dist/UiautodevDesktop-windows-${VERSION}.zip" uiautodev-desktop.exe tools)
+          ls -lh dist
 
       - uses: actions/upload-artifact@v7
         with:

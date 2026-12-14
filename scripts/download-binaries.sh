@@ -43,14 +43,30 @@ usage() {
 }
 
 extract_zip() {
-    local archive="$1" dir="$2"
+    local archive="$1" dir="$2" tar_bin root
     mkdir -p "$dir"
     if command -v unzip >/dev/null 2>&1; then
         unzip -oq "$archive" -d "$dir"
-    else
-        # bsdtar on Windows/macOS handles zip archives too.
-        tar -xf "$archive" -C "$dir"
+        return
     fi
+    # bsdtar can read zip archives, GNU tar cannot. Git for Windows ships GNU
+    # tar (no unzip either), so fall back to the bsdtar that Windows itself
+    # provides in %SystemRoot%\System32, which Git's tar shadows in PATH.
+    root="${SYSTEMROOT:-}"
+    if [ -n "$root" ] && command -v cygpath >/dev/null 2>&1; then
+        root="$(cygpath -u "$root")"
+    fi
+    for tar_bin in "$(command -v bsdtar || true)" "${root:+$root/System32/tar.exe}" tar; do
+        [ -n "$tar_bin" ] || continue
+        if [ -x "$tar_bin" ] || command -v "$tar_bin" >/dev/null 2>&1; then
+            if "$tar_bin" --version 2>/dev/null | grep -qi bsdtar; then
+                "$tar_bin" -xf "$archive" -C "$dir"
+                return
+            fi
+        fi
+    done
+    echo "no zip extractor (unzip or bsdtar) found for $archive" >&2
+    return 1
 }
 
 fetch_zip() {

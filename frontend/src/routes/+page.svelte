@@ -17,6 +17,7 @@
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { deviceControlAction, deviceControlLabelKey } from "$lib/components/device/device-control";
   import { identityStore } from "$lib/stores/identity.svelte";
   import {
@@ -302,18 +303,36 @@
                         {$t("presence.observeOnly")}
                       </Button>
                     {/if}
-                    <span
-                      class="inline-flex"
-                      title={controlAction === "unavailable"
-                        ? $t("presence.controlUnavailable")
-                        : undefined}>
+                    {#if controlAction === "unavailable"}
+                      <!-- A disabled button cannot receive focus, so the wrapper
+                           carries the reason for keyboard and screen-reader users. -->
+                      <Tooltip.Root>
+                        <Tooltip.Trigger>
+                          {#snippet child({ props })}
+                            <span
+                              {...props}
+                              role="button"
+                              aria-disabled="true"
+                              class="inline-flex cursor-not-allowed rounded-md outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                              tabindex="0"
+                              aria-label={$t("presence.controlUnavailable")}>
+                              <Button href={`/device/${device.id}`} size="sm" class="text-xs" disabled tabindex={-1}>
+                                <Mouse />
+                                {$t(deviceControlLabelKey(controlAction))}
+                              </Button>
+                            </span>
+                          {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content side="top">
+                          {$t("presence.controlUnavailable")}
+                        </Tooltip.Content>
+                      </Tooltip.Root>
+                    {:else}
                       <Button
-                        href={controlAction === "takeover"
-                          ? `/device/${device.id}?takeover=1`
-                          : `/device/${device.id}`}
+                        href={`/device/${device.id}`}
                         size="sm"
                         class="text-xs"
-                        disabled={!isDeviceAvailable(device) || controlAction === "unavailable"}>
+                        disabled={!isDeviceAvailable(device)}>
                         {#if controlAction === "takeover"}
                           <Lock />
                         {:else}
@@ -321,7 +340,7 @@
                         {/if}
                         {$t(deviceControlLabelKey(controlAction))}
                       </Button>
-                    </span>
+                    {/if}
                   </div>
                 </td>
               </tr>

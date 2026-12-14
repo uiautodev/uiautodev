@@ -35,6 +35,9 @@
   const deviceId = page.params.id as string;
   const title = page.url.searchParams.get("title") ?? deviceId;
   const initialMode: DeviceAccessMode = page.url.searchParams.get("mode") === "readonly" ? "readonly" : "control";
+  // The list links takeover actions with this intent so the first acquire can
+  // preempt the current controller instead of showing the busy card first.
+  const initialTakeover = page.url.searchParams.get("takeover") === "1";
 
   // 从 store 派生 device
   const device = $derived(deviceStore.deviceInfo);
@@ -147,7 +150,7 @@
       <GithubButton />
     </div>
   </header>
-  <DeviceGuard {deviceId} {initialMode} onstate={(next) => (presence = next)}>
+  <DeviceGuard {deviceId} {initialMode} {initialTakeover} onstate={(next) => (presence = next)}>
     <main class="flex-1 flex overflow-hidden border w-full h-full">
       {#if deviceStore.loading}
         <div class="flex flex-col items-center justify-center w-full gap-4">

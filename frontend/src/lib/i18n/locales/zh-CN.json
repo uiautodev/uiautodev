@@ -591,6 +591,7 @@
     "busyTitle": "设备使用中",
     "busyDesc": "你可以等待对方释放、仅观察，或直接抢占。",
     "busyDescNoTakeover": "你可以等待对方释放，或以只读方式观察。",
+    "controlUnavailable": "设备正被他人使用，当前身份无法抢占。",
     "busyEmbed": "这台设备当前正被其他人使用。",
     "observeDisabledTitle": "只读观察不可用",
     "observeDisabledDesc": "服务器关闭了观察者（presence.allow_observers=false），嵌入页无法以只读方式查看这台设备。",

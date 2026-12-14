@@ -2,7 +2,7 @@
 // @ts-nocheck
 import { expect, test } from "bun:test";
 import type { Occupancy } from "$lib/api/schemas";
-import { deviceControlAction } from "./device-control";
+import { deviceControlAction, deviceControlLabelKey } from "./device-control";
 
 function occupancy(overrides: Partial<Occupancy>): Occupancy {
   return {
@@ -52,4 +52,27 @@ test("observing a device nobody controls is still controllable", () => {
   expect(
     deviceControlAction(occupancy({ state: "readonly", in_use: false, can_takeover: false })),
   ).toBe("control");
+});
+
+// A disabled "control" button gave no reason on the list; label the action
+// "in use" and keep control/takeover labels for the other states.
+test("each action has a label that explains the list button", () => {
+  expect(deviceControlLabelKey("control")).toBe("home.control");
+  expect(deviceControlLabelKey("takeover")).toBe("presence.takeover");
+  expect(deviceControlLabelKey("unavailable")).toBe("presence.state.busy");
+});
+
+// "Take over" in the list must enter the page with that intent, otherwise the
+// first acquire returns 423 and the user has to confirm takeover a second time.
+test("the takeover action carries its intent into the device page", async () => {
+  const list = await Bun.file(new URL("../../../routes/+page.svelte", import.meta.url)).text();
+  expect(list).toContain("?takeover=1");
+
+  const page = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
+  expect(page).toContain('page.url.searchParams.get("takeover") === "1"');
+  expect(page).toContain("{initialTakeover}");
+
+  const guard = await Bun.file(new URL("./DeviceGuard.svelte", import.meta.url)).text();
+  expect(guard).toContain("initialTakeover = false");
+  expect(guard).toContain('enter(initialMode, initialMode === "control" && initialTakeover)');
 });

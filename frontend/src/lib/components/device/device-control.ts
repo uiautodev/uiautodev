@@ -14,3 +14,19 @@ export function deviceControlAction(occupancy: Occupancy | undefined): DeviceCon
   if (!occupancy?.in_use || occupancy.mine) return "control";
   return occupancy.can_takeover ? "takeover" : "unavailable";
 }
+
+/**
+ * i18n key of the list button label. An unavailable device is labelled "in
+ * use" instead of a disabled "control" so the list explains why it cannot be
+ * opened without hovering.
+ */
+export function deviceControlLabelKey(action: DeviceControlAction): string {
+  switch (action) {
+    case "takeover":
+      return "presence.takeover";
+    case "unavailable":
+      return "presence.state.busy";
+    default:
+      return "home.control";
+  }
+}

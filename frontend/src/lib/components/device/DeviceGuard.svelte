@@ -15,6 +15,7 @@
   let {
     deviceId,
     initialMode = "control",
+    initialTakeover = false,
     embedded = false,
     allowTakeover = true,
     onstate,
@@ -22,6 +23,8 @@
   }: {
     deviceId: string;
     initialMode?: DeviceAccessMode;
+    /** Ask for control with takeover on the first acquire (device list action). */
+    initialTakeover?: boolean;
     /** Inside an iframe: no navigation back to the device list, no read-only banner. */
     embedded?: boolean;
     /** Whether a read-only session may ask for control of a busy device. */
@@ -151,7 +154,7 @@
     // whether occupancy applies, so a slow or hanging /me must not keep the
     // page on the acquiring spinner.
     const mePromise = identityStore.ensure();
-    await enter(initialMode);
+    await enter(initialMode, initialMode === "control" && initialTakeover);
     const me = await mePromise;
     if (me?.presence_enabled === false) {
       // The desktop server ignores presence; drop the session state and

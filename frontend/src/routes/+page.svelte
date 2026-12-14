@@ -17,7 +17,7 @@
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
-  import { deviceControlAction } from "$lib/components/device/device-control";
+  import { deviceControlAction, deviceControlLabelKey } from "$lib/components/device/device-control";
   import { identityStore } from "$lib/stores/identity.svelte";
   import {
     cancelDeviceProps,
@@ -302,18 +302,26 @@
                         {$t("presence.observeOnly")}
                       </Button>
                     {/if}
-                    <Button
-                      href={`/device/${device.id}`}
-                      size="sm"
-                      class="text-xs"
-                      disabled={!isDeviceAvailable(device) || controlAction === "unavailable"}>
-                      {#if controlAction === "takeover"}
-                        <Lock />
-                      {:else}
-                        <Mouse />
-                      {/if}
-                      {$t(controlAction === "takeover" ? "presence.takeover" : "home.control")}
-                    </Button>
+                    <span
+                      class="inline-flex"
+                      title={controlAction === "unavailable"
+                        ? $t("presence.controlUnavailable")
+                        : undefined}>
+                      <Button
+                        href={controlAction === "takeover"
+                          ? `/device/${device.id}?takeover=1`
+                          : `/device/${device.id}`}
+                        size="sm"
+                        class="text-xs"
+                        disabled={!isDeviceAvailable(device) || controlAction === "unavailable"}>
+                        {#if controlAction === "takeover"}
+                          <Lock />
+                        {:else}
+                          <Mouse />
+                        {/if}
+                        {$t(deviceControlLabelKey(controlAction))}
+                      </Button>
+                    </span>
                   </div>
                 </td>
               </tr>

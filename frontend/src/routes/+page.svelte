@@ -3,7 +3,7 @@
   import { onDestroy, onMount } from "svelte";
   import { api, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
-  import { RefreshCcw, Mouse, Eye } from "lucide-svelte";
+  import { RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs";
   import * as Popover from "$lib/components/ui/popover/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
@@ -17,6 +17,7 @@
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import { deviceControlAction } from "$lib/components/device/device-control";
   import { identityStore } from "$lib/stores/identity.svelte";
   import {
     cancelDeviceProps,
@@ -232,6 +233,7 @@
           </thead>
           <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
             {#each visibleDevices as device, index (device.id)}
+              {@const controlAction = deviceControlAction(device.occupancy)}
               <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                   {index + 1}
@@ -304,9 +306,13 @@
                       href={`/device/${device.id}`}
                       size="sm"
                       class="text-xs"
-                      disabled={!isDeviceAvailable(device)}>
-                      <Mouse />
-                      {$t("home.control")}
+                      disabled={!isDeviceAvailable(device) || controlAction === "unavailable"}>
+                      {#if controlAction === "takeover"}
+                        <Lock />
+                      {:else}
+                        <Mouse />
+                      {/if}
+                      {$t(controlAction === "takeover" ? "presence.takeover" : "home.control")}
                     </Button>
                   </div>
                 </td>

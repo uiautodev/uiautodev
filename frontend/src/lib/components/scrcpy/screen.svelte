@@ -113,7 +113,6 @@
     sizeLimit = "",
     message = "",
     control = $bindable(true),
-    hasToolbar = true,
     class: externalClass = "",
     screenHandler,
     supportedKeys: supportedKeys = allKeyButtons,
@@ -164,14 +163,26 @@
 
   let isPortrait = $derived(screenHeight >= screenWidth);
   let wrapperStyle = $derived(isPortrait ? `width: ${sizeLimit};` : `height: ${sizeLimit};`);
-  let isTiny = $derived(blockSize.width < 200);
-  let toolbarShown = $derived(showToolbar && !isTiny);
-  // A portrait video is height-bound, so its column has to shrink to the video
-  // width for the toolbar to sit next to the screen instead of at the pane edge
-  // when the pane is much wider than the video. 2.75rem is the toolbar (w-10)
-  // plus the row gap; a landscape video fills the freed width on its own.
+  // The toolbar is the only entry point for crop and the encoder, so it never
+  // hides for a narrow pane; only thumbnails opt out through showToolbar.
+  let toolbarShown = $derived(showToolbar);
+  // All fourteen buttons need about 490px of height. A short pane (the vertical
+  // device layout, a short window) splits the keys and the tools into two
+  // columns so copy and record stay visible without scrolling, and uses the
+  // compact button size to fit the remaining height.
+  let toolbarTwoColumns = $derived(blockSize.height > 0 && blockSize.height < 530);
+  let toolbarButtonClass = $derived(toolbarTwoColumns ? "size-7" : "size-8");
+  // Both orientations use a shrink-to-fit column so the toolbar sits next to the
+  // screen instead of at the pane edge: a height-bound portrait video would stay
+  // centered in a full-width column, and a landscape video would fill the whole
+  // pane, pushing the toolbar away. 2.75rem is one w-10 toolbar column plus the
+  // row gap; two columns (w-10 + gap-1 + w-10) plus the row gap need 5.5rem.
   let canvasColumnClass = $derived(
-    !isPortrait ? "flex-1" : toolbarShown ? "flex-initial max-w-[calc(100%-2.75rem)]" : "flex-1",
+    !toolbarShown
+      ? "flex-1"
+      : toolbarTwoColumns
+        ? "flex-initial max-w-[calc(100%-5.5rem)]"
+        : "flex-initial max-w-[calc(100%-2.75rem)]",
   );
   let mode = $derived(getScreenMode(deviceId));
   let recording = $derived(mode === ScreenMode.Recording);
@@ -944,89 +955,110 @@
 
 <svelte:window onkeydown={syncCtrl} onkeyup={syncCtrl} onblur={handleWindowBlur} />
 
+{#snippet toolbarKeyButtons()}
+  {#each keyButtons as { keyCode, tooltip, icon: Icon } (keyCode)}
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      disabled={!controlsEnabled || !supportedKeys.includes(keyCode)}
+      {tooltip}
+      aria-label={tooltip}
+      onclick={() => inputKeyEvent(keyCode)}
+      class={[toolbarButtonClass, "shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto"]}>
+      <Icon />
+    </ButtonTooltip>
+  {/each}
+{/snippet}
+
+{#snippet toolbarTools()}
+  {#if screenHandler.rotateDevice}
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      disabled={!controlsEnabled}
+      tooltip={$t("screen.toolbar.rotate")}
+      aria-label={$t("screen.toolbar.rotate")}
+      onclick={() => screenHandler.rotateDevice?.()}
+      class={[toolbarButtonClass, "shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto"]}>
+      <RotatePhone />
+    </ButtonTooltip>
+  {/if}
+  {#if encoderPicker}
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      tooltip={$t("screen.toolbar.encoder")}
+      aria-label={$t("screen.toolbar.encoder")}
+      class={[toolbarButtonClass, "shrink-0 rounded p-0", videoEncoder && "text-green-500"]}
+      onclick={() => (encoderDialogOpen = true)}>
+      <Cpu />
+    </ButtonTooltip>
+  {/if}
+  <ButtonTooltip
+    side="right"
+    variant="ghost"
+    size="sm"
+    tooltip={$t("screen.toolbar.crop")}
+    aria-label={$t("screen.toolbar.crop")}
+    class={[toolbarButtonClass, "shrink-0 rounded p-0", cropValue && "text-green-500"]}
+    onclick={() => (cropDialogOpen = true)}>
+    <Crop />
+  </ButtonTooltip>
+  <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+  <ButtonTooltip
+    side="right"
+    variant="ghost"
+    size="sm"
+    disabled={deviceStore.dumping}
+    tooltip={$t("screen.toolbar.dump")}
+    aria-label={$t("screen.toolbar.dump")}
+    class={[toolbarButtonClass, "shrink-0 rounded p-0", deviceStore.node && "text-green-500"]}
+    onclick={dumpHierarchy}>
+    {#if deviceStore.dumping}
+      <Spinner />
+    {:else}
+      <ListTree />
+    {/if}
+  </ButtonTooltip>
+  <ButtonTooltip
+    side="right"
+    variant="ghost"
+    size="sm"
+    tooltip={$t("screen.toolbar.clearHierarchy")}
+    aria-label={$t("screen.toolbar.clearHierarchy")}
+    class={[toolbarButtonClass, "shrink-0 rounded p-0"]}
+    onclick={clearHierarchy}>
+    <BrushCleaning />
+  </ButtonTooltip>
+  <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+  <ButtonCopyScreenshot {snapshot} compact={toolbarTwoColumns} />
+  <ButtonRecord {screenHandler} {deviceId} compact={toolbarTwoColumns} />
+{/snippet}
+
 {#snippet toolbar()}
-  <div
-    class="flex max-h-full w-10 shrink-0 flex-col items-center gap-0.5 self-center overflow-x-hidden overflow-y-auto rounded-md border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
-    data-screen-toolbar>
-    {#each keyButtons as { keyCode, tooltip, icon: Icon } (keyCode)}
-      <ButtonTooltip
-        side="right"
-        variant="ghost"
-        size="sm"
-        disabled={!controlsEnabled || !supportedKeys.includes(keyCode)}
-        {tooltip}
-        aria-label={tooltip}
-        onclick={() => inputKeyEvent(keyCode)}
-        class="size-8 shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto">
-        <Icon />
-      </ButtonTooltip>
-    {/each}
-    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
-    {#if screenHandler.rotateDevice}
-      <ButtonTooltip
-        side="right"
-        variant="ghost"
-        size="sm"
-        disabled={!controlsEnabled}
-        tooltip={$t("screen.toolbar.rotate")}
-        aria-label={$t("screen.toolbar.rotate")}
-        onclick={() => screenHandler.rotateDevice?.()}
-        class="size-8 shrink-0 rounded p-0 disabled:cursor-not-allowed disabled:!pointer-events-auto">
-        <RotatePhone />
-      </ButtonTooltip>
-    {/if}
-    {#if encoderPicker}
-      <ButtonTooltip
-        side="right"
-        variant="ghost"
-        size="sm"
-        tooltip={$t("screen.toolbar.encoder")}
-        aria-label={$t("screen.toolbar.encoder")}
-        class={["size-8 shrink-0 rounded p-0", videoEncoder && "text-green-500"]}
-        onclick={() => (encoderDialogOpen = true)}>
-        <Cpu />
-      </ButtonTooltip>
-    {/if}
-    <ButtonTooltip
-      side="right"
-      variant="ghost"
-      size="sm"
-      tooltip={$t("screen.toolbar.crop")}
-      aria-label={$t("screen.toolbar.crop")}
-      class={["size-8 shrink-0 rounded p-0", cropValue && "text-green-500"]}
-      onclick={() => (cropDialogOpen = true)}>
-      <Crop />
-    </ButtonTooltip>
-    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
-    <ButtonTooltip
-      side="right"
-      variant="ghost"
-      size="sm"
-      disabled={deviceStore.dumping}
-      tooltip={$t("screen.toolbar.dump")}
-      aria-label={$t("screen.toolbar.dump")}
-      class={["size-8 shrink-0 rounded p-0", deviceStore.node && "text-green-500"]}
-      onclick={dumpHierarchy}>
-      {#if deviceStore.dumping}
-        <Spinner />
-      {:else}
-        <ListTree />
-      {/if}
-    </ButtonTooltip>
-    <ButtonTooltip
-      side="right"
-      variant="ghost"
-      size="sm"
-      tooltip={$t("screen.toolbar.clearHierarchy")}
-      aria-label={$t("screen.toolbar.clearHierarchy")}
-      class="size-8 shrink-0 rounded p-0"
-      onclick={clearHierarchy}>
-      <BrushCleaning />
-    </ButtonTooltip>
-    <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
-    <ButtonCopyScreenshot {snapshot} />
-    <ButtonRecord {screenHandler} {deviceId} />
-  </div>
+  {#if toolbarTwoColumns}
+    <div class="flex min-h-0 shrink-0 items-center gap-1 self-stretch" data-screen-toolbar>
+      <div
+        class="flex max-h-full w-10 flex-col items-center gap-0.5 self-center overflow-x-hidden overflow-y-auto rounded-md border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+        {@render toolbarKeyButtons()}
+      </div>
+      <div
+        class="flex max-h-full w-10 flex-col items-center gap-0.5 self-center overflow-x-hidden overflow-y-auto rounded-md border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
+        {@render toolbarTools()}
+      </div>
+    </div>
+  {:else}
+    <div
+      class="flex max-h-full w-10 shrink-0 flex-col items-center gap-0.5 self-center overflow-x-hidden overflow-y-auto rounded-md border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
+      data-screen-toolbar>
+      {@render toolbarKeyButtons()}
+      <Separator orientation="horizontal" class="my-1 w-6 shrink-0 bg-slate-300 dark:bg-slate-600" />
+      {@render toolbarTools()}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet canvasWrapper()}

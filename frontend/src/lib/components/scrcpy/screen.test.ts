@@ -137,10 +137,30 @@ test("screen keeps one toolbar on the left of the canvas", async () => {
   expect(source).toContain("showToolbar");
   const multiDevice = await Bun.file(new URL("../../../routes/multi-device/+page.svelte", import.meta.url)).text();
   expect(multiDevice).toContain("showToolbar={false}");
-  // A height-bound portrait video must not push the toolbar to the pane edge in
-  // a wide pane; the column caps at the width left of the toolbar.
+  // The toolbar is the only entry point for crop and the encoder, so a narrow
+  // pane must not hide it (the old bottom bar did that) and the dead hasToolbar
+  // prop must not linger next to showToolbar.
+  expect(source).not.toContain("isTiny");
+  expect(source).not.toContain("hasToolbar");
   expect(source).toContain("toolbarShown");
+  // A height-bound portrait video must not push the toolbar to the pane edge in
+  // a wide pane, and a landscape video must not fill the row either: both
+  // orientations cap the column at the width left of the toolbar.
   expect(source).toContain("max-w-[calc(100%-2.75rem)]");
+  expect(source).toContain("max-w-[calc(100%-5.5rem)]");
+});
+
+// All fourteen buttons need about 490px of height, which the vertical device
+// layout does not give them. The keys and the tools then split into two
+// columns, so copy and record stay visible without scrolling the 40px column.
+test("short panes split the toolbar into two columns", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain("toolbarTwoColumns");
+  expect(source).toMatch(/toolbarTwoColumns = \$derived\(blockSize\.height > 0 && blockSize\.height < \d+\)/);
+  expect(source).toContain("{@render toolbarKeyButtons()}");
+  expect(source).toContain("{@render toolbarTools()}");
+  // The compact size keeps the taller tools column inside a short pane.
+  expect(source).toContain('toolbarTwoColumns ? "size-7" : "size-8"');
 });
 
 // The toolbar moved back out of the "common" tab, so that tab must not render

@@ -45,11 +45,12 @@ test("observing a device nobody controls is still controllable", () => {
 });
 
 // A disabled "control" button gave no reason on the list; label the action
-// "in use" and keep control/takeover labels for the other states.
+// "unavailable" (not the occupancy column's "in use") and keep control/takeover
+// labels for the other states.
 test("each action has a label that explains the list button", () => {
   expect(deviceControlLabelKey("control")).toBe("home.control");
   expect(deviceControlLabelKey("takeover")).toBe("presence.takeover");
-  expect(deviceControlLabelKey("unavailable")).toBe("presence.state.busy");
+  expect(deviceControlLabelKey("unavailable")).toBe("presence.controlUnavailableLabel");
 });
 
 // "Take over" in the list only opens the device page: preempting someone must
@@ -59,6 +60,14 @@ test("the takeover action still goes through the busy confirmation", async () =>
   const list = await Bun.file(new URL("../../../routes/+page.svelte", import.meta.url)).text();
   expect(list).toContain("href={`/device/${device.id}`}");
   expect(list).not.toContain("takeover=1");
+  // The takeover branch keeps its icon, dedicated hint and availability guard.
+  expect(list).toContain('{#if controlAction === "takeover"}');
+  expect(list).toContain("presence.takeoverHint");
+  expect(list).toContain("disabled={!isDeviceAvailable(device)}");
+  // Unavailable keeps the focusable reason wrapper with a non-interactive label.
+  expect(list).toContain('controlAction === "unavailable"');
+  expect(list).toContain('aria-label={$t("presence.controlUnavailable")}');
+  expect(list).not.toContain('aria-label={$t("presence.state.busy")}');
 
   const page = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
   expect(page).not.toContain("initialTakeover");

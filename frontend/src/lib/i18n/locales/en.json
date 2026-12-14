@@ -592,6 +592,8 @@
     "busyDesc": "You can wait, observe, or take it over.",
     "busyDescNoTakeover": "You can wait for the other user to release it, or observe read-only.",
     "controlUnavailable": "The device is in use by someone else and your identity cannot take it over.",
+    "controlUnavailableLabel": "Unavailable",
+    "takeoverHint": "Opens the device page to confirm the takeover.",
     "busyEmbed": "This device is currently in use by someone else.",
     "observeDisabledTitle": "Observing is unavailable",
     "observeDisabledDesc": "This server does not allow observers (presence.allow_observers=false), so the embed cannot view this device read-only.",

@@ -16,16 +16,16 @@ export function deviceControlAction(occupancy: Occupancy | undefined): DeviceCon
 }
 
 /**
- * i18n key of the list button label. An unavailable device is labelled "in
- * use" instead of a disabled "control" so the list explains why it cannot be
- * opened without hovering.
+ * i18n key of the list button label. A busy device the caller cannot preempt
+ * says "unavailable" instead of repeating the occupancy column's "in use";
+ * the tooltip names the reason.
  */
 export function deviceControlLabelKey(action: DeviceControlAction): string {
   switch (action) {
     case "takeover":
       return "presence.takeover";
     case "unavailable":
-      return "presence.state.busy";
+      return "presence.controlUnavailableLabel";
     default:
       return "home.control";
   }

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Button } from "$lib/components/ui/button/index.js";
+  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import { cn } from "$lib/utils.js";
   import { onDestroy, onMount } from "svelte";
   import { api, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
@@ -304,8 +305,9 @@
                       </Button>
                     {/if}
                     {#if controlAction === "unavailable"}
-                      <!-- A disabled button cannot receive focus, so the wrapper
-                           carries the reason for keyboard and screen-reader users. -->
+                      <!-- The reason needs a focusable wrapper because the control
+                           itself is disabled; the label is a plain span so no
+                           interactive element is nested inside the trigger. -->
                       <Tooltip.Root>
                         <Tooltip.Trigger>
                           {#snippet child({ props })}
@@ -316,10 +318,11 @@
                               class="inline-flex cursor-not-allowed rounded-md outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
                               tabindex="0"
                               aria-label={$t("presence.controlUnavailable")}>
-                              <Button href={`/device/${device.id}`} size="sm" class="text-xs" disabled tabindex={-1}>
+                              <span
+                                class={cn(buttonVariants({ size: "sm" }), "pointer-events-none text-xs opacity-50")}>
                                 <Mouse />
                                 {$t(deviceControlLabelKey(controlAction))}
-                              </Button>
+                              </span>
                             </span>
                           {/snippet}
                         </Tooltip.Trigger>
@@ -332,6 +335,7 @@
                         href={`/device/${device.id}`}
                         size="sm"
                         class="text-xs"
+                        title={controlAction === "takeover" ? $t("presence.takeoverHint") : undefined}
                         disabled={!isDeviceAvailable(device)}>
                         {#if controlAction === "takeover"}
                           <Lock />

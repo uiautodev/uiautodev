@@ -624,6 +624,11 @@ export async function getMe(): Promise<Me> {
   return res.data;
 }
 
+export async function putNickname(nickname: string): Promise<Me> {
+  const res = await api.put<Me>("/api/v1/me/nickname", { nickname });
+  return res.data;
+}
+
 export async function getPresence(): Promise<Record<string, Occupancy>> {
   const res = await api.get<{ devices: Record<string, Occupancy> }>("/api/v1/presence");
   return res.data.devices ?? {};

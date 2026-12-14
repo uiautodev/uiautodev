@@ -617,6 +617,15 @@
       "anonymous": "Anonymous",
       "mcp": "MCP token",
       "token": "API token"
+    },
+    "nickname": {
+      "title": "Choose a nickname",
+      "description": "Anonymous access needs a nickname first. Other users see it wherever the device occupancy is shown.",
+      "placeholder": "Your nickname",
+      "hint": "Up to {max} characters.",
+      "save": "Start using",
+      "saving": "Saving...",
+      "failed": "Could not save the nickname. Please try again."
     }
   },
   "access": {

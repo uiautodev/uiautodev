@@ -14,7 +14,9 @@
   import { initI18n } from "$lib/i18n/index.svelte";
   import { AlertStack } from "$lib/components/ui/alert/index.js";
   import { updateStore } from "$lib/stores/update.svelte";
+  import { identityStore } from "$lib/stores/identity.svelte";
   import { isEmbedPath } from "$lib/utils/embed";
+  import NicknameDialog from "$lib/components/NicknameDialog.svelte";
 
   let { children } = $props();
   let serverConfig = $state<ServerConfig>();
@@ -30,6 +32,21 @@
   // the site footer out so the frame only contains the device screen.
   const isEmbed = $derived(isEmbedPath(page.url.pathname, base));
 
+  // The desktop app is single-user: it never asks /me and never needs a name.
+  const desktop = isWailsEnv();
+  // Wait for /me before mounting a page, otherwise the device list would create
+  // presence sessions labelled "Anonymous" before the gate has a chance to
+  // collect a nickname.
+  let identityChecked = $state(desktop);
+  const nicknameRequired = $derived(
+    identityChecked &&
+      !desktop &&
+      !isEmbed &&
+      !identityStore.me?.auth_required &&
+      identityStore.me?.anonymous === true &&
+      !identityStore.me.nickname,
+  );
+
   function openExternalLinkAnchor(e: MouseEvent) {
     if (!isWailsEnv()) return;
     const target = e.target as HTMLAnchorElement;
@@ -40,6 +57,9 @@
   }
 
   onMount(() => {
+    if (!desktop) {
+      void identityStore.ensure().finally(() => (identityChecked = true));
+    }
     (async () => {
       serverConfig = await getServerConfig();
     })();
@@ -106,7 +126,13 @@
 <div class="flex flex-col h-screen">
   <div class="flex-1 min-h-0 overflow-y-auto">
     <Tooltip.Provider>
-      {@render children()}
+      {#if !identityChecked}
+        <div class="flex h-full items-center justify-center" aria-busy="true">
+          <div class="size-8 animate-spin rounded-full border-b-2 border-foreground"></div>
+        </div>
+      {:else if !nicknameRequired}
+        {@render children()}
+      {/if}
     </Tooltip.Provider>
   </div>
   {#if !isEmbed}
@@ -169,4 +195,5 @@
   {/if}
 </div>
 
+<NicknameDialog open={nicknameRequired} />
 <AlertStack />

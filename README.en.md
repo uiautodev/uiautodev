@@ -145,6 +145,7 @@ See [docs/cluster.en.md](docs/cluster.en.md) for flags, cascading, ADB relay and
 When several people share one server, uiautodev can reuse the identity provided by oauth2-proxy / nginx `auth_request`, show who is controlling or observing each device, and support takeover, read-only observing and idle release.
 
 - Identity: trusted proxy headers > built-in login > anonymous (per browser session)
+- An anonymous browser must choose a nickname before the web UI opens; other users see it in device occupancy
 - Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly

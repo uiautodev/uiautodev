@@ -68,7 +68,7 @@ type Identity struct {
 |---|---|---|
 | 反代头 | 直连对端 IP 在 `access.auth.trusted_proxies` 内 | `proxy:<user>`；名字优先 `X-Forwarded-Preferred-Username`，其次 user |
 | 内置登录 | 现有 JWT / Basic Auth 通过 | `login:<username>` |
-| 匿名 | 以上都没有 | `anon:<hash8(sessionID)>` / `Anonymous` |
+| 匿名 | 以上都没有 | `anon:<hash8(sessionID)>` / 昵称，未填写时为 `Anonymous` |
 
 支持的请求头：
 
@@ -103,7 +103,8 @@ type Identity struct {
 ```json
 {
   "id": "anon:3f2a",
-  "name": "Anonymous",
+  "name": "Alice",
+  "nickname": "Alice",
   "email": "",
   "anonymous": true,
   "auth_source": "anonymous",
@@ -114,6 +115,8 @@ type Identity struct {
 ```
 
 `auth_source` 枚举：`proxy | login | anonymous`。
+
+匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符，保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；`/device/<id>/embed` 内嵌页面不弹窗。非匿名身份调用该接口返回 409。
 
 `signout_url` 来自配置，为空时前端不显示“退出登录”。
 
@@ -514,7 +517,8 @@ type Notice struct {
   - 控制中：`ring-2 ring-emerald-500 ring-offset-2 ring-offset-background` + 右下角实心圆点；
   - 控制中且是自己：额外显示「我」角标；
   - 观察者：`ring-1 ring-border` 弱化显示。
-- 匿名显示名：`Anonymous`，tooltip / 弹窗使用 `Anonymous · 3f2a`（ID 后 4 位）区分。
+- 匿名显示名：网页端首次打开时强制填写的昵称；未填写的 API/MCP 客户端仍是 `Anonymous`。tooltip / 弹窗使用 `<昵称> · 3f2a`（ID 后 4 位）区分。
+- `NicknameDialog.svelte`：挂载在根布局，`/api/v1/me` 返回匿名且无 `nickname` 时阻塞页面渲染并弹出不可关闭的昵称窗口；桌面端与 `/device/<id>/embed` 不弹窗。
 
 ### 10.2 导航
 
@@ -544,8 +548,9 @@ type Notice struct {
 
 ### 10.6 前端模块
 
-- `lib/stores/identity.svelte.ts`：`/api/v1/me`。
-- `lib/api/api.ts`：`getMe`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
+- `lib/stores/identity.svelte.ts`：`/api/v1/me`、匿名昵称。
+- `lib/components/NicknameDialog.svelte`：匿名昵称弹窗。
+- `lib/api/api.ts`：`getMe`、`putNickname`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
 - `lib/api/schemas.ts`：枚举数组、`Occupancy`、`Occupant`、`AccessConfig`、`Me`。
 - i18n：`en.json` 与 `zh-CN.json` 同步新增 `presence.*`、`access.*`、`me.*`。
 

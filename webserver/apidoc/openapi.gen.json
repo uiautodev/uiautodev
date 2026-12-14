@@ -721,6 +721,10 @@
             "example": "Alice",
             "type": "string"
           },
+          "nickname": {
+            "example": "Alice",
+            "type": "string"
+          },
           "presence_enabled": {
             "type": "boolean"
           },
@@ -1700,6 +1704,18 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "nicknamePutRequest": {
+        "properties": {
+          "nickname": {
+            "example": "Alice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname"
         ],
         "type": "object"
       },
@@ -6464,6 +6480,120 @@
           }
         },
         "summary": "Returns the authenticated identity of the caller.",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/v1/me/nickname": {
+      "put": {
+        "operationId": "putApiV1MeNickname",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/nicknamePutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MeResponse"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Sets the display name of the anonymous caller.",
         "tags": [
           "me"
         ]

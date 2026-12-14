@@ -34,3 +34,10 @@ test("the old version still reporting an update keeps waiting", () => {
 test("an empty version never counts as a finished restart", () => {
   expect(serverRestartFinished(versionCheck("", "1.2.4"), "1.2.3")).toBe(false);
 });
+
+test("without the previous version only an up-to-date server finishes the restart", () => {
+  // The old process may still answer; a still-available update must keep the
+  // wait going even though there is no version change to compare.
+  expect(serverRestartFinished(versionCheck("1.2.4", "1.2.5"), "")).toBe(false);
+  expect(serverRestartFinished(versionCheck("1.2.4", "1.2.4"), "")).toBe(true);
+});

@@ -7,9 +7,10 @@ import { serverRestartFinished } from "$lib/update-restart";
 const PROGRESS_POLL_MS = 500;
 const RESTART_PROBE_DELAY_MS = 3000;
 const RESTART_PROBE_ATTEMPTS = 60;
-// The supervisor has to download the release before it can listen again, so
-// the server probe waits longer than the desktop relaunch.
-const SERVER_RESTART_PROBE_ATTEMPTS = 90;
+// The supervisor has to download the release before it can listen again. The
+// server binary is around 35MB, so a slow link can take minutes; a 90 second
+// budget reported timeouts while the download was still running.
+const SERVER_RESTART_PROBE_ATTEMPTS = 300;
 const SERVER_PROBE_TIMEOUT_MS = 5000;
 const RESTART_PROBE_INTERVAL_MS = 1000;
 const AUTO_CHECK_TIMEOUT_MS = 8000;
@@ -223,6 +224,9 @@ class UpdateStore {
       await delay(RESTART_PROBE_INTERVAL_MS);
     }
     this.restarting = false;
+    // Let the user retry once the supervisor is up: keep the quit button
+    // enabled instead of leaving the card stuck in the requested state.
+    this.quitRequested = false;
     this.error = get(t)("config.update.serverRestartTimeout");
   }
 

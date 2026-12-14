@@ -46,6 +46,12 @@ test("a server that never comes back reports a timeout instead of waiting foreve
   expect(body).toContain('this.error = get(t)("config.update.serverRestartTimeout")');
 });
 
+test("a timed out wait clears the requested state so the quit button can be retried", () => {
+  const body = waitBody();
+
+  expect(body).toContain("this.quitRequested = false");
+});
+
 test("the restart messages are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../i18n/locales/${locale}.json`, import.meta.url)).json();

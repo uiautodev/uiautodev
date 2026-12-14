@@ -37,6 +37,9 @@ export const identityStore = $state({
   // setNickname persists the display name of an anonymous browser. The backend
   // keeps it in a cookie, so it also survives a server restart.
   async setNickname(nickname: string): Promise<Me> {
+    // Invalidate a slower /me that was sent before this PUT: its response has
+    // no nickname and would otherwise re-open the gate after a successful save.
+    ++requestGeneration;
     const me = await putNickname(nickname);
     this.me = me;
     this.loaded = true;

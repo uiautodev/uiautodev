@@ -34,16 +34,20 @@ func TestAnonymousNicknameCookieIsApplied(t *testing.T) {
 }
 
 // TestNicknameCookieIgnoresInvalidValues pins that a tampered or stale cookie
-// cannot leak an unbounded or control-character name into occupancy listings.
+// cannot leak an unbounded or invisible name into occupancy listings.
 func TestNicknameCookieIgnoresInvalidValues(t *testing.T) {
 	useTempConfig(t)
 	e := newIdentityProbe(t)
 	cases := map[string]string{
-		"bad base64":     "%%%%",
-		"control char":   base64.RawURLEncoding.EncodeToString([]byte("a\nb")),
-		"empty":          base64.RawURLEncoding.EncodeToString([]byte("   ")),
-		"too long":       base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("a", nicknameMaxRunes+1))),
-		"invalid base64": "not-base64",
+		"bad base64":          "%%%%",
+		"control char":        base64.RawURLEncoding.EncodeToString([]byte("a\nb")),
+		"empty":               base64.RawURLEncoding.EncodeToString([]byte("   ")),
+		"too long":            base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("a", nicknameMaxRunes+1))),
+		"invalid base64":      "not-base64",
+		"bidi override":       base64.RawURLEncoding.EncodeToString([]byte("a\u202eb")),
+		"zero width":          base64.RawURLEncoding.EncodeToString([]byte("\u200b")),
+		"line separator":      base64.RawURLEncoding.EncodeToString([]byte("a\u2028b")),
+		"paragraph separator": base64.RawURLEncoding.EncodeToString([]byte("a\u2029b")),
 	}
 	for name, value := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -53,6 +57,29 @@ func TestNicknameCookieIgnoresInvalidValues(t *testing.T) {
 			})
 			if identity.Name != "Anonymous" || identity.Nickname != "" {
 				t.Fatalf("invalid nickname cookie accepted: %+v", identity)
+			}
+		})
+	}
+}
+
+func TestNormalizeNickname(t *testing.T) {
+	name, err := normalizeNickname("  Alice  ")
+	if err != nil || name != "Alice" {
+		t.Fatalf("normal nickname rejected: %q %v", name, err)
+	}
+	invalid := map[string]string{
+		"empty":               "   ",
+		"control char":        "a\nb",
+		"bidi override":       "a\u202eb",
+		"zero width":          "\u200b",
+		"line separator":      "a\u2028b",
+		"paragraph separator": "a\u2029b",
+		"too long":            strings.Repeat("a", nicknameMaxRunes+1),
+	}
+	for label, raw := range invalid {
+		t.Run(label, func(t *testing.T) {
+			if name, err := normalizeNickname(raw); err == nil {
+				t.Fatalf("expected %q to be rejected, got %q", raw, name)
 			}
 		})
 	}
@@ -141,10 +168,14 @@ func TestNicknamePutHandlerValidation(t *testing.T) {
 	e := newNicknameProbe(t)
 	session := &http.Cookie{Name: sessionCookieName, Value: "0123456789abcdef0123456789abcdef"}
 	cases := map[string]string{
-		"empty":        `{"nickname":"   "}`,
-		"too long":     `{"nickname":"` + strings.Repeat("a", nicknameMaxRunes+1) + `"}`,
-		"control char": `{"nickname":"a\u0007b"}`,
-		"invalid json": `{"nickname":`,
+		"empty":               `{"nickname":"   "}`,
+		"too long":            `{"nickname":"` + strings.Repeat("a", nicknameMaxRunes+1) + `"}`,
+		"control char":        `{"nickname":"a\u0007b"}`,
+		"bidi override":       `{"nickname":"a\u202eb"}`,
+		"zero width":          `{"nickname":"\u200b"}`,
+		"line separator":      `{"nickname":"a\u2028b"}`,
+		"paragraph separator": `{"nickname":"a\u2029b"}`,
+		"invalid json":        `{"nickname":`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

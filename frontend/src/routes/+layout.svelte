@@ -15,7 +15,8 @@
   import { AlertStack } from "$lib/components/ui/alert/index.js";
   import { updateStore } from "$lib/stores/update.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
-  import { isEmbedPath } from "$lib/utils/embed";
+  import { isEmbedPath, parseEmbedParams, type EmbedMode } from "$lib/utils/embed";
+  import { nicknameRequired as nicknameGateRequired, waitForIdentity } from "$lib/utils/nickname-gate";
   import NicknameDialog from "$lib/components/NicknameDialog.svelte";
 
   let { children } = $props();
@@ -31,20 +32,21 @@
   // The embed routes (/device/<id>/embed) are iframed into another site: leave
   // the site footer out so the frame only contains the device screen.
   const isEmbed = $derived(isEmbedPath(page.url.pathname, base));
+  const embedMode = $derived<EmbedMode | null>(isEmbed ? parseEmbedParams(page.url.searchParams).mode : null);
 
   // The desktop app is single-user: it never asks /me and never needs a name.
   const desktop = isWailsEnv();
   // Wait for /me before mounting a page, otherwise the device list would create
   // presence sessions labelled "Anonymous" before the gate has a chance to
-  // collect a nickname.
+  // collect a nickname. waitForIdentity bounds that wait.
   let identityChecked = $state(desktop);
   const nicknameRequired = $derived(
-    identityChecked &&
-      !desktop &&
-      !isEmbed &&
-      !identityStore.me?.auth_required &&
-      identityStore.me?.anonymous === true &&
-      !identityStore.me.nickname,
+    nicknameGateRequired({
+      me: identityStore.me,
+      desktop,
+      embedMode,
+      identityChecked,
+    }),
   );
 
   function openExternalLinkAnchor(e: MouseEvent) {
@@ -57,9 +59,18 @@
   }
 
   onMount(() => {
-    if (!desktop) {
-      void identityStore.ensure().finally(() => (identityChecked = true));
+    if (desktop) return;
+    // A read-only embed is surfaced inside another site and needs no nickname,
+    // so it renders immediately; DeviceGuard still starts /me in the background.
+    if (embedMode === "readonly") {
+      void identityStore.ensure();
+      identityChecked = true;
+      return;
     }
+    void waitForIdentity(identityStore.ensure()).finally(() => (identityChecked = true));
+  });
+
+  onMount(() => {
     (async () => {
       serverConfig = await getServerConfig();
     })();

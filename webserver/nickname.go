@@ -20,9 +20,11 @@ const nicknameCookieName = "ua_nickname"
 // websocket close reasons.
 const nicknameMaxRunes = 32
 
-// normalizeNickname trims and validates a nickname. Control characters are
-// rejected because the name ends up in lists, logs and close reasons, where a
-// newline or escape would corrupt the surrounding line.
+// normalizeNickname trims and validates a nickname. Control and invisible
+// characters are rejected because the name ends up in lists, logs and close
+// reasons: a newline or escape corrupts the surrounding line, while bidi
+// overrides or zero-width characters make occupants visually indistinguishable
+// or blank.
 func normalizeNickname(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
@@ -35,8 +37,8 @@ func normalizeNickname(raw string) (string, error) {
 		return "", fmt.Errorf("nickname must be at most %d characters", nicknameMaxRunes)
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
-			return "", errors.New("nickname must not contain control characters")
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return "", errors.New("nickname must not contain control or invisible characters")
 		}
 	}
 	return name, nil

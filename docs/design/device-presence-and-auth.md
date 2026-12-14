@@ -116,7 +116,7 @@ type Identity struct {
 
 `auth_source` 枚举：`proxy | login | anonymous`。
 
-匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符，保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；`/device/<id>/embed` 内嵌页面不弹窗。非匿名身份调用该接口返回 409。
+匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
 
 `signout_url` 来自配置，为空时前端不显示“退出登录”。
 
@@ -517,8 +517,8 @@ type Notice struct {
   - 控制中：`ring-2 ring-emerald-500 ring-offset-2 ring-offset-background` + 右下角实心圆点；
   - 控制中且是自己：额外显示「我」角标；
   - 观察者：`ring-1 ring-border` 弱化显示。
-- 匿名显示名：网页端首次打开时强制填写的昵称；未填写的 API/MCP 客户端仍是 `Anonymous`。tooltip / 弹窗使用 `<昵称> · 3f2a`（ID 后 4 位）区分。
-- `NicknameDialog.svelte`：挂载在根布局，`/api/v1/me` 返回匿名且无 `nickname` 时阻塞页面渲染并弹出不可关闭的昵称窗口；桌面端与 `/device/<id>/embed` 不弹窗。
+- 匿名显示名：网页端（只读内嵌页除外）首次打开时强制填写的昵称；未填写的 API/MCP 客户端和只读内嵌页仍是 `Anonymous`。tooltip / 弹窗使用 `<昵称> · 3f2a`（ID 后 4 位）区分。
+- `NicknameDialog.svelte`：挂载在根布局，`/api/v1/me` 返回匿名且无 `nickname` 时阻塞页面渲染并弹出不可关闭的昵称窗口；等待 `/me` 最多 5 秒，失败或超时放行。桌面端与只读内嵌页面不弹窗，`?mode=control` 的内嵌页面仍要求昵称。
 
 ### 10.2 导航
 

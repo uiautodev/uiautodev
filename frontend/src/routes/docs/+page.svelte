@@ -8,7 +8,7 @@
   import SchemaTable from "$lib/components/api-docs/SchemaTable.svelte";
   import { methodBadgeClass } from "$lib/components/api-docs/method";
   import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
-  import { openExternalURL } from "$lib/compat";
+  import { isWailsEnv, openExternalURL } from "$lib/compat";
   import { buildTree, findTreeNode, iterateEndpoints } from "$lib/api/openapi.js";
   import type {
     ApiTreeLeaf,
@@ -160,16 +160,23 @@
               class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input bind:value={query} class="ps-9" placeholder={$t("api.searchPlaceholder")} />
           </label>
-          <!-- The desktop webview ignores blank targets, so open the raw
-               document through the compat helper (external browser on Wails). -->
-          <button
-            type="button"
+          <!-- The desktop webview drops blank targets, so hand the URL to the
+               system browser there; the web build keeps a normal link. -->
+          <a
             class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            onclick={() => openExternalURL(rawSpecURL)}
+            href={rawSpecURL}
+            target="_blank"
+            rel="noreferrer"
+            onclick={(event) => {
+              if (isWailsEnv()) {
+                event.preventDefault();
+                void openExternalURL(rawSpecURL);
+              }
+            }}
           >
             <ExternalLink class="size-3.5" />
             {$t("api.rawSpec")}
-          </button>
+          </a>
         </div>
       </div>
 

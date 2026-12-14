@@ -144,10 +144,29 @@ func appStopHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Uploads a device package and starts installing it.
+// isJSONAppInstallRequest reports whether the body is the JSON URL install
+// form instead of a multipart package upload.
+func isJSONAppInstallRequest(c echo.Context) bool {
+	mediaType := c.Request().Header.Get(echo.HeaderContentType)
+	if i := strings.IndexByte(mediaType, ';'); i >= 0 {
+		mediaType = mediaType[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(mediaType), echo.MIMEApplicationJSON)
+}
+
+// Uploads or downloads a device package and starts installing it.
 //
-// Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
+// Request: multipart/form-data with the package in the `file` field (apk, hap or ipa),
+// or JSON {url: string} to download and install from a URL
 // Response: 202 with APIResponse<Task>
+//
+// A JSON body queues a server-side download from an http(s) URL instead of
+// reading an upload; it returns before the download starts so clients can poll
+// the task's downloading, installing and finalizing stages. Downloads are
+// streamed into a temporary package carrying the device's extension (so URLs
+// without a file extension still work), under the same size limit as an upload.
+// Loopback, private and link-local targets (including cloud metadata addresses)
+// are rejected at dial time so the endpoint cannot be used as an SSRF probe.
 //
 // When the master proxies this route to a slave, the returned task's
 // `device_id` is rewritten to the master's global namespace
@@ -157,6 +176,9 @@ func appInstallHandler(c echo.Context) error {
 	_, controller, err := appControllerLookup(deviceID)
 	if err != nil {
 		return writeAppError(c, err)
+	}
+	if isJSONAppInstallRequest(c) {
+		return installAppFromURL(c, deviceID, controller)
 	}
 	// Reject a body that cannot fit before writing anything to disk; the
 	// stream limit below still catches a chunked upload without a length.
@@ -356,7 +378,7 @@ func saveAppPackage(src io.Reader, ext string) (string, error) {
 		return "", errAppPackageTooLarge
 	case written == 0:
 		os.Remove(path)
-		return "", errors.New("uploaded package is empty")
+		return "", errors.New("package is empty")
 	}
 	return path, nil
 }
@@ -370,6 +392,8 @@ func writeAppError(c echo.Context, err error) error {
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, errTooManyPending):
 		status = http.StatusTooManyRequests
+	case errors.Is(err, errAppPackageDownload):
+		status = http.StatusBadGateway
 	}
 	return c.JSONPretty(status, APIResponse{Code: status, Message: err.Error()}, "  ")
 }

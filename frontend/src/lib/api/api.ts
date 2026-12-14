@@ -284,6 +284,12 @@ export async function getTask(taskId: string): Promise<Task> {
   return res.data;
 }
 
+/** Downloads a package from a URL and queues its installation. */
+export async function installDeviceAppFromURL(deviceId: string, url: string): Promise<Task> {
+  const res = await api.post<Task>(`/api/v1/devices/${encodeURIComponent(deviceId)}/apps`, { url });
+  return res.data;
+}
+
 /** Lists the asynchronous tasks for a device, newest first. */
 export async function getDeviceTasks(deviceId: string): Promise<Task[]> {
   const res = await api.get<TaskList>(`/api/v1/devices/${encodeURIComponent(deviceId)}/tasks`);

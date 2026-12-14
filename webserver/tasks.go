@@ -58,12 +58,18 @@ func (s TaskStatus) Terminal() bool {
 type TaskStage string
 
 const (
-	TaskStageInstalling TaskStage = "installing"
-	TaskStageFinalizing TaskStage = "finalizing"
+	TaskStageDownloading TaskStage = "downloading"
+	TaskStageInstalling  TaskStage = "installing"
+	TaskStageFinalizing  TaskStage = "finalizing"
 )
 
 func (s TaskStage) Valid() bool {
-	return s == TaskStageInstalling || s == TaskStageFinalizing
+	switch s {
+	case TaskStageDownloading, TaskStageInstalling, TaskStageFinalizing:
+		return true
+	default:
+		return false
+	}
 }
 
 // TaskProgress is the live progress of a running task. Percent reaches 100
@@ -77,6 +83,9 @@ type TaskProgress struct {
 // TaskInput holds the type-specific input that describes a task.
 type TaskInput struct {
 	FileName string `json:"file_name,omitempty" example:"app-release.apk"`
+	// URL is the package source for a server-side download; empty for an
+	// uploaded package.
+	URL string `json:"url,omitempty" example:"https://example.com/app-release.apk"`
 }
 
 // Task is one asynchronous operation tracked by the server.
@@ -108,6 +117,7 @@ type taskRequest struct {
 	Type       TaskType
 	FileName   string
 	LocalPath  string
+	RemoteURL  string
 	Temporary  bool
 	Reserved   bool
 	OnStart    func()
@@ -117,6 +127,7 @@ type taskRequest struct {
 type taskJob struct {
 	task       Task
 	localPath  string
+	remoteURL  string
 	temporary  bool
 	onStart    func()
 	onProgress func(sent, total int64)
@@ -154,10 +165,11 @@ func (m *taskManager) enqueue(req taskRequest) (*Task, error) {
 			Type:      req.Type,
 			DeviceID:  req.DeviceID,
 			Status:    TaskStatusQueued,
-			Input:     TaskInput{FileName: req.FileName},
+			Input:     TaskInput{FileName: req.FileName, URL: req.RemoteURL},
 			CreatedAt: time.Now().UTC(),
 		},
 		localPath:  req.LocalPath,
+		remoteURL:  req.RemoteURL,
 		temporary:  req.Temporary,
 		onStart:    req.OnStart,
 		onProgress: req.OnProgress,
@@ -239,7 +251,11 @@ func (m *taskManager) drain(deviceID string) {
 		started := time.Now().UTC()
 		job.task.Status = TaskStatusRunning
 		job.task.StartedAt = &started
-		job.task.Progress = TaskProgress{Stage: TaskStageInstalling}
+		stage := TaskStageInstalling
+		if job.remoteURL != "" {
+			stage = TaskStageDownloading
+		}
+		job.task.Progress = TaskProgress{Stage: stage}
 		m.mu.Unlock()
 
 		err := m.execute(job)
@@ -283,7 +299,18 @@ func (m *taskManager) execute(job *taskJob) (err error) {
 	if err != nil {
 		return err
 	}
-	return device.InstallAppWithProgress(controller, job.localPath, func(sent, total int64) {
+	localPath := job.localPath
+	if job.remoteURL != "" {
+		localPath, err = downloadAppPackage(context.Background(), appPackageHTTPClient, job.remoteURL, controller.PackageExtension(), func(sent, total int64) {
+			m.updateStage(job, TaskStageDownloading, sent, total)
+		})
+		if err != nil {
+			return err
+		}
+		job.localPath = localPath
+		m.updateStage(job, TaskStageInstalling, 0, 0)
+	}
+	return device.InstallAppWithProgress(controller, localPath, func(sent, total int64) {
 		m.updateProgress(job, sent, total)
 		if job.onProgress != nil {
 			job.onProgress(sent, total)
@@ -292,15 +319,19 @@ func (m *taskManager) execute(job *taskJob) (err error) {
 }
 
 func (m *taskManager) updateProgress(job *taskJob, sent, total int64) {
-	percent := 0
 	stage := TaskStageInstalling
+	if total > 0 && sent >= total {
+		stage = TaskStageFinalizing
+	}
+	m.updateStage(job, stage, sent, total)
+}
+
+func (m *taskManager) updateStage(job *taskJob, stage TaskStage, sent, total int64) {
+	percent := 0
 	if total > 0 {
 		percent = int(sent * 100 / total)
 		if percent > 100 {
 			percent = 100
-		}
-		if sent >= total {
-			stage = TaskStageFinalizing
 		}
 	}
 	m.mu.Lock()

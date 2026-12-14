@@ -89,9 +89,9 @@ func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {
 	assert.Equal(t, appInstallProxyTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/apps"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
-	// The installers bound an install at ten minutes, so the proxy must wait at
-	// least that long for the slave's response.
-	assert.GreaterOrEqual(t, appInstallProxyTimeout, 10*time.Minute)
+	// The server bounds a URL download at 30 minutes, so the proxy must wait at
+	// least that long plus headroom for a slow upload.
+	assert.GreaterOrEqual(t, appInstallProxyTimeout, 40*time.Minute)
 }
 
 func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {

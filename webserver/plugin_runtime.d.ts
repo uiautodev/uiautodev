@@ -23,6 +23,37 @@ interface CurrentApp {
   activity?: string;
 }
 
+/** Lifecycle state of an asynchronous app install task. */
+type AppInstallTaskStatus = "queued" | "running" | "succeeded" | "failed";
+
+/** Refines a running install with the phase it reached. */
+type AppInstallTaskStage = "downloading" | "installing" | "finalizing";
+
+interface AppInstallTaskProgress {
+  percent: number;
+  stage?: AppInstallTaskStage;
+}
+
+interface AppInstallTaskInput {
+  file_name?: string;
+  /** Package URL for a server-side download; absent for an uploaded package. */
+  url?: string;
+}
+
+/** An asynchronous app install task returned by appInstall. */
+interface AppInstallTask {
+  id: string;
+  type: string;
+  device_id: string;
+  status: AppInstallTaskStatus;
+  progress: AppInstallTaskProgress;
+  input: AppInstallTaskInput;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
 /**
  * A screen tap captured while the screen mode is Recording (see setMode).
  * x/y are in the streamed video coordinate space defined by screenWidth/screenHeight
@@ -226,6 +257,17 @@ interface UiautodevAPI {
   appStop(appId: string): Promise<void>;
   /** 获取当前前台应用。 */
   appCurrent(): Promise<CurrentApp>;
+  /**
+   * 从 url 排队下载并安装应用包，立即返回任务对象；下载/安装进度和结果用
+   * appTask(task.id) 查询。url 必须是 http(s) 地址，无需带包后缀；
+   * 服务端会拒绝解析到 loopback、私有网段或 link-local 地址的 URL。
+   */
+  appInstall(url: string): Promise<AppInstallTask>;
+  /**
+   * 查询应用安装任务的最新状态。任务进行中时轮询该方法，
+   * progress.stage 会依次是 downloading、installing、finalizing。
+   */
+  appTask(taskId: string): Promise<AppInstallTask>;
 }
 
 declare var $u: UiautodevAPI;

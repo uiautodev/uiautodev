@@ -3,6 +3,8 @@
     api,
     baseURL,
     getCurrentDeviceApp,
+    getTask,
+    installDeviceAppFromURL,
     listDeviceApps,
     postJevDecision,
     postOpenAICompletion,
@@ -256,11 +258,29 @@
           result = await getCurrentDeviceApp(deviceId);
           break;
         }
+        case "appInstall": {
+          const url = args?.[0];
+          if (typeof url !== "string" || url === "") throw new Error("appInstall expects a package URL");
+          // Returns as soon as the download is queued; appTask reports progress.
+          result = await installDeviceAppFromURL(deviceId, url);
+          break;
+        }
+        case "appTask": {
+          const taskId = args?.[0];
+          if (typeof taskId !== "string" || taskId === "") throw new Error("appTask expects a task id");
+          const task = await getTask(taskId);
+          if (task.device_id !== deviceId) throw new Error("appTask belongs to another device");
+          result = task;
+          break;
+        }
         default:
           error = `unknown method: ${method}`;
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Prefer the server's message over axios's generic "Request failed with
+      // status code N" so a plugin can show why a device operation failed.
+      const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      error = message || (e instanceof Error ? e.message : String(e));
     }
     const targetOrigin = getTargetOrigin();
     if (targetOrigin) {

@@ -1476,6 +1476,11 @@
           "file_name": {
             "example": "app-release.apk",
             "type": "string"
+          },
+          "url": {
+            "description": "URL is the package source for a server-side download; empty for an uploaded package.",
+            "example": "https://example.com/app-release.apk",
+            "type": "string"
           }
         },
         "type": "object"
@@ -1498,6 +1503,7 @@
       "TaskStage": {
         "description": "TaskStage refines a running task with the phase its implementation reached.",
         "enum": [
+          "downloading",
           "installing",
           "finalizing"
         ],
@@ -3833,7 +3839,7 @@
         ]
       },
       "post": {
-        "description": "When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), matching the ID used in the request path.",
+        "description": "A JSON body queues a server-side download from an http(s) URL instead of reading an upload; it returns before the download starts so clients can poll the task's downloading, installing and finalizing stages. Downloads are streamed into a temporary package carrying the device's extension (so URLs without a file extension still work), under the same size limit as an upload. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe. When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-\u003cslave\u003e-\u003clocal\u003e`), matching the ID used in the request path.",
         "operationId": "postApiV1DevicesDeviceIdApps",
         "parameters": [
           {
@@ -3848,7 +3854,7 @@
         "requestBody": {
           "content": {
             "multipart/form-data": {
-              "description": "multipart/form-data with the package in the `file` field (apk, hap or ipa)",
+              "description": "multipart/form-data with the package in the `file` field (apk, hap or ipa), or JSON {url: string} to download and install from a URL",
               "schema": {
                 "properties": {
                   "file": {
@@ -3878,7 +3884,7 @@
             "description": "Accepted"
           }
         },
-        "summary": "Uploads a device package and starts installing it.",
+        "summary": "Uploads or downloads a device package and starts installing it.",
         "tags": [
           "devices"
         ]

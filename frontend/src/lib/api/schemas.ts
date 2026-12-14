@@ -291,7 +291,7 @@ export type TaskStatus = (typeof TASK_STATUS_LIST)[number];
 
 // Task stages refine a running task with the phase its implementation reached.
 // The Go side mirrors these in webserver.TaskStage.
-export const TASK_STAGE_LIST = ["installing", "finalizing"] as const;
+export const TASK_STAGE_LIST = ["downloading", "installing", "finalizing"] as const;
 export type TaskStage = (typeof TASK_STAGE_LIST)[number];
 
 export interface TaskProgress {
@@ -301,6 +301,7 @@ export interface TaskProgress {
 
 export interface TaskInput {
   file_name?: string;
+  url?: string;
 }
 
 // Task is one asynchronous operation tracked by the server.

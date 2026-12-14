@@ -433,10 +433,10 @@ func (m *Master) currentSession(slaveID, kind string) *yamux.Session {
 var slaveResponseHeaderTimeout = 30 * time.Second
 
 // appInstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied app
-// install. The timeout starts when the upload finished, while the slave sends
-// its headers only after the ten-minute install, so the default 30s would turn
-// a successful remote install into a 502.
-var appInstallProxyTimeout = 15 * time.Minute
+// install. The slave answers only after it has received an upload or finished
+// downloading the package from a URL; that download can take up to 30 minutes,
+// so the default 30s would turn a successful remote install into a 502.
+var appInstallProxyTimeout = 45 * time.Minute
 
 func (m *Master) transport(slaveID, kind string) *http.Transport {
 	return m.transportWithTimeout(slaveID, kind, slaveResponseHeaderTimeout)

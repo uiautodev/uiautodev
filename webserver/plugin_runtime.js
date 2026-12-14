@@ -213,6 +213,29 @@ window.$u = Object.freeze({
   },
 
   /**
+   * Queues a package download from url and returns the task immediately.
+   * Query appTask(task.id) for download/install progress and the final result.
+   */
+  appInstall(url) {
+    if (typeof url !== "string" || url === "") {
+      return Promise.reject(new TypeError("appInstall expects a package URL"));
+    }
+    return _call("appInstall", url);
+  },
+
+  /**
+   * Returns the latest snapshot of an app install task. Poll it while
+   * status is "queued" or "running"; progress.stage is "downloading",
+   * "installing" or "finalizing".
+   */
+  appTask(taskId) {
+    if (typeof taskId !== "string" || taskId === "") {
+      return Promise.reject(new TypeError("appTask expects a task id"));
+    }
+    return _call("appTask", taskId);
+  },
+
+  /**
    * Subscribes to screen taps captured by the host while the screen mode is
    * "recording" (see setMode). Returns an unsubscribe function.
    */

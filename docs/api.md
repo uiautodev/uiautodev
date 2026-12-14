@@ -45,7 +45,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/devices/:device_id/actions/swipe` | Swipes between two points on the device. |
 | POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
 | GET | `/api/v1/devices/:device_id/apps` | Lists installed apps on the device. |
-| POST | `/api/v1/devices/:device_id/apps` | Uploads a device package and starts installing it. |
+| POST | `/api/v1/devices/:device_id/apps` | Uploads or downloads a device package and starts installing it. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
 | GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
@@ -331,14 +331,14 @@ Parameters:
 
 #### `POST /api/v1/devices/:device_id/apps`
 
-Uploads a device package and starts installing it.
+Uploads or downloads a device package and starts installing it.
 
 Parameters:
 - `device_id` (path): string
 
-- Request: multipart/form-data with the package in the `file` field (apk, hap or ipa)
+- Request: multipart/form-data with the package in the `file` field (apk, hap or ipa), or JSON {url: string} to download and install from a URL
 - Response: 202 with APIResponse<Task>
-- Notes: When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
+- Notes: A JSON body queues a server-side download from an http(s) URL instead of reading an upload; it returns before the download starts so clients can poll the task's downloading, installing and finalizing stages. Downloads are streamed into a temporary package carrying the device's extension (so URLs without a file extension still work), under the same size limit as an upload. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe. When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
 #### `POST /api/v1/devices/:device_id/apps/:app_id/start`
 
@@ -1652,6 +1652,7 @@ TaskInput holds the type-specific input that describes a task.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `file_name` | string | no |  |
+| `url` | string | no | URL is the package source for a server-side download; empty for an uploaded package. |
 
 ### `TaskProgress`
 
@@ -1670,6 +1671,7 @@ TaskStage refines a running task with the phase its implementation reached.
 {
   "description": "TaskStage refines a running task with the phase its implementation reached.",
   "enum": [
+    "downloading",
     "installing",
     "finalizing"
   ],

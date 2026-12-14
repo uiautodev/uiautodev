@@ -1,6 +1,7 @@
 package apidocgen
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/token"
 	"reflect"
@@ -34,11 +35,13 @@ type typeRef struct {
 // schemaField is one object property. Embedded fields are flattened before the
 // schema is rendered, so they never reach the OpenAPI output.
 type schemaField struct {
-	name     string
-	typ      *schemaExpr
-	required bool
-	doc      string
-	embedded bool
+	name       string
+	typ        *schemaExpr
+	required   bool
+	doc        string
+	embedded   bool
+	example    any
+	hasExample bool
 }
 
 // schemaExpr is the intermediate representation shared by Go types and the
@@ -53,6 +56,8 @@ type schemaExpr struct {
 	additional  *schemaExpr
 	variants    []*schemaExpr
 	description string
+	example     any
+	hasExample  bool
 }
 
 type goType struct {
@@ -161,6 +166,9 @@ func (r *typeRegistry) objectSchema(fields []schemaField, doc string) map[string
 		if field.doc != "" {
 			prop["description"] = field.doc
 		}
+		if field.hasExample {
+			prop["example"] = normalizeExample(field.example, prop)
+		}
 		properties[field.name] = prop
 		if field.required {
 			required = append(required, field.name)
@@ -223,7 +231,31 @@ func (r *typeRegistry) schemaFor(expr *schemaExpr, currentPkg string) map[string
 	if expr.description != "" {
 		out["description"] = expr.description
 	}
+	if expr.hasExample {
+		out["example"] = normalizeExample(expr.example, out)
+	}
 	return out
+}
+
+// normalizeExample keeps an example compatible with its schema type. A struct
+// tag such as `example:"0"` on a string field decodes as a JSON number, which
+// would otherwise emit {"type":"string","example":0} and break OpenAPI
+// validators and SDK generators. String schemas keep numbers and booleans as
+// text; other schema types are left alone because an example is already
+// expected to carry the right JSON type.
+func normalizeExample(example any, schema map[string]any) any {
+	if schema["type"] != "string" {
+		return example
+	}
+	switch value := example.(type) {
+	case string:
+		return value
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(value)
+	}
+	return example
 }
 
 func (r *typeRegistry) flattenEmbedded() {
@@ -412,6 +444,28 @@ func parseJSONTag(tag *ast.BasicLit) jsonTagInfo {
 	return info
 }
 
+// parseExampleTag reads the `example:"..."` struct tag. JSON values keep their
+// type (objects, arrays, numbers, booleans); anything else is used verbatim as
+// a string.
+func parseExampleTag(tag *ast.BasicLit) (any, bool) {
+	if tag == nil {
+		return nil, false
+	}
+	raw, err := strconv.Unquote(tag.Value)
+	if err != nil {
+		return nil, false
+	}
+	value, ok := reflect.StructTag(raw).Lookup("example")
+	if !ok {
+		return nil, false
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(value), &decoded); err == nil {
+		return decoded, true
+	}
+	return value, true
+}
+
 func parseStructFields(st *ast.StructType, pkg string) []schemaField {
 	return parseStructFieldsWithLocals(st, pkg, nil)
 }
@@ -436,6 +490,7 @@ func parseStructFieldsWithLocals(st *ast.StructType, pkg string, locals map[stri
 		if doc == "" {
 			doc = commentText(field.Comment)
 		}
+		example, hasExample := parseExampleTag(field.Tag)
 		// Pointer fields carry optional semantics in request bodies even when
 		// they omit omitempty: nil means "leave the value unchanged".
 		_, isPointer := field.Type.(*ast.StarExpr)
@@ -445,10 +500,12 @@ func parseStructFieldsWithLocals(st *ast.StructType, pkg string, locals map[stri
 				jsonName = name.Name
 			}
 			fields = append(fields, schemaField{
-				name:     jsonName,
-				typ:      typ,
-				required: !tag.omitempty && !isPointer,
-				doc:      doc,
+				name:       jsonName,
+				typ:        typ,
+				required:   !tag.omitempty && !isPointer,
+				doc:        doc,
+				example:    example,
+				hasExample: hasExample,
 			})
 		}
 	}

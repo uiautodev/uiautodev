@@ -35,7 +35,7 @@ func tokensListHandler(c echo.Context) error {
 // Response: APIResponse{data: APIToken}
 func tokensCreateHandler(c echo.Context) error {
 	var req struct {
-		Name string    `json:"name"`
+		Name string    `json:"name" example:"CI"`
 		Role TokenRole `json:"role,omitempty"`
 	}
 	if err := c.Bind(&req); err != nil {

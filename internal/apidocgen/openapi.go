@@ -151,6 +151,9 @@ func buildResponses(route Route, registry *typeRegistry) map[string]any {
 	}
 	contentType := responseContentType(route.ResponseKind)
 	media := map[string]any{"schema": registry.schemaFor(route.Response, route.Pkg)}
+	if isSuccessStatus(status) && route.ResponseKind == "json" {
+		attachSuccessMessage(media["schema"])
+	}
 	if route.ResponseKind == "raw" && route.Response != nil && route.Response.description != "" {
 		media["description"] = route.Response.description
 	}
@@ -178,6 +181,29 @@ func buildResponses(route Route, registry *typeRegistry) map[string]any {
 		}
 	}
 	return responses
+}
+
+func isSuccessStatus(status int) bool {
+	return status >= 200 && status < 300
+}
+
+// attachSuccessMessage sets the `message: "ok"` sample on a successful
+// {code, message, data} envelope. Error responses share the envelope shape, so
+// the example is added per response instead of inside envelope().
+func attachSuccessMessage(schema any) {
+	object, ok := schema.(map[string]any)
+	if !ok {
+		return
+	}
+	properties, ok := object["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	message, ok := properties["message"].(map[string]any)
+	if !ok {
+		return
+	}
+	message["example"] = "ok"
 }
 
 func statusDescription(status int) string {

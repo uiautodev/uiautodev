@@ -56,9 +56,9 @@ func (p MarketLoginPhase) Valid() bool {
 type MarketAccountInfo struct {
 	LoggedIn  bool       `json:"logged_in"`
 	UserID    int64      `json:"user_id,omitempty"`
-	Login     string     `json:"login,omitempty"`
-	Name      string     `json:"name,omitempty"`
-	AvatarURL string     `json:"avatar_url,omitempty"`
+	Login     string     `json:"login,omitempty" example:"codeskyblue"`
+	Name      string     `json:"name,omitempty" example:"codeskyblue"`
+	AvatarURL string     `json:"avatar_url,omitempty" example:"https://avatars.githubusercontent.com/u/1"`
 	Points    int        `json:"points"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
@@ -66,12 +66,12 @@ type MarketAccountInfo struct {
 // MarketLoginStatus is the polling response for an in-flight device login.
 type MarketLoginStatus struct {
 	Status                  MarketLoginPhase   `json:"status"`
-	UserCode                string             `json:"user_code,omitempty"`
-	VerificationURI         string             `json:"verification_uri,omitempty"`
-	VerificationURIComplete string             `json:"verification_uri_complete,omitempty"`
+	UserCode                string             `json:"user_code,omitempty" example:"WDJB-MJHT"`
+	VerificationURI         string             `json:"verification_uri,omitempty" example:"https://plugins.example.com/device"`
+	VerificationURIComplete string             `json:"verification_uri_complete,omitempty" example:"https://plugins.example.com/device?user_code=WDJB-MJHT"`
 	ExpiresAt               *time.Time         `json:"expires_at,omitempty"`
 	Interval                int                `json:"interval,omitempty"`
-	Error                   string             `json:"error,omitempty"`
+	Error                   string             `json:"error,omitempty" example:"device code expired"`
 	Account                 *MarketAccountInfo `json:"account,omitempty"`
 }
 

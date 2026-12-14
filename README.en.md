@@ -199,7 +199,7 @@ Coding agents can read the same inventory as plain Markdown in [docs/api.md](doc
 go generate ./webserver
 ```
 
-The generator parses the Echo registrations in `webserver`, `webserver/cluster` and `webserver/device` that are mounted directly on `e` or an `e.Group(...)` (paths must be literals or same-package constants), builds schemas from the Go structs, then rewrites `webserver/apidoc/openapi.gen.json` and `docs/api.md`. `go test ./webserver/apidoc` fails when the committed output is stale.
+The generator parses the Echo registrations in `webserver`, `webserver/cluster` and `webserver/device` that are mounted directly on `e` or an `e.Group(...)` (paths must be literals or same-package constants), builds schemas from the Go structs, then rewrites `webserver/apidoc/openapi.gen.json` and `docs/api.md`. Add an `example:"..."` struct tag to a field to control the example JSON on the docs page (JSON literals keep their type; other values are treated as strings); inline schemas in a handler comment accept the same value after `=`, for example `Response: APIResponse<{locale: string = "zh-CN"}>`. `go test ./webserver/apidoc` fails when the committed output is stale.
 
 ## Sponsor
 

@@ -7,12 +7,34 @@ import { TinyH264Decoder, type ScrcpyVideoDecoder } from "@yume-chan/scrcpy-deco
 import { createRecorder, type Recorder } from "./record";
 import { TransformStream } from "@yume-chan/stream-extra";
 import type { ScrcpyMediaStreamPacket } from "@yume-chan/scrcpy";
+import { isWebCodecsUsable } from "./webcodecs";
 
-function createVideoFrameRenderer(
+/** Error used by #start when a newer connect() took over the attempt. */
+export const CONNECTION_SUPERSEDED = "connection superseded";
+
+export function createVideoFrameRenderer(
     canvasElement: HTMLCanvasElement,
 ): VideoFrameRenderer {
     if (WebGLVideoFrameRenderer.isSupported) {
-        return new WebGLVideoFrameRenderer(canvasElement);
+        try {
+            return new WebGLVideoFrameRenderer(canvasElement);
+        } catch (e) {
+            // The support probe uses a detached canvas, but the real one can
+            // still fail to create a context (for example after the GPU process
+            // was lost). Fall back to the 2D renderer instead of failing the
+            // whole connection.
+            //
+            // A canvas only ever hands out one context type. If WebGL failed
+            // after acquiring its context (shader compile/link), the bitmap
+            // context is unavailable and every draw() would throw, leaving a
+            // black screen. Surface the original failure instead so the
+            // reconnect overlay can report it.
+            if (canvasElement.getContext("bitmaprenderer")) {
+                console.warn("[scrcpy] WebGL renderer unavailable, using bitmap:", e);
+                return new BitmapVideoFrameRenderer(canvasElement);
+            }
+            throw e;
+        }
     }
     return new BitmapVideoFrameRenderer(canvasElement);
 }
@@ -51,7 +73,6 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         const generation = this.#generation;
 
         const options = this.options;
-        const scrcpyOptions = new ScrcpyOptions3_3_3({});
 
         const socket = new WebSocket(options.wsURL);
         this.socket = socket;
@@ -65,6 +86,26 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
             this.#disconnected.fire();
         });
 
+        try {
+            return await this.#start(socket, generation);
+        } catch (e) {
+            // The attempt opened a socket but never produced a connection, so
+            // the caller gets no handle and nothing else would close it. A
+            // leaked socket keeps the server-side stream and the device's
+            // scrcpy process alive until the next retry, which hides the real
+            // failure and repeats it on every backoff step.
+            if (generation === this.#generation) {
+                this.#teardown();
+            } else {
+                socket.close();
+            }
+            throw e;
+        }
+    }
+
+    async #start(socket: WebSocket, generation: number): Promise<DeviceConnection> {
+        const options = this.options;
+        const scrcpyOptions = new ScrcpyOptions3_3_3({});
         const videoSocket = createWebSocketReadableStream(socket);
         const { metadata: videoMetadata, stream: videoStream } =
             await scrcpyOptions.parseVideoStreamMetadata(videoSocket);
@@ -73,7 +114,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         // it instead of overwriting the current connection's state.
         if (generation !== this.#generation) {
             socket.close();
-            throw new Error("connection superseded");
+            throw new Error(CONNECTION_SUPERSEDED);
         }
 
         console.log("Video Metadata:", JSON.stringify(videoMetadata));
@@ -84,7 +125,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
         const codecName =
             ScrcpyVideoCodecNameMap.get(videoMetadata.codec) ?? `unknown(${videoMetadata.codec})`;
 
-        if (WebCodecsVideoDecoder.isSupported) {
+        if (isWebCodecsUsable()) {
             const renderer = createVideoFrameRenderer(options.node);
             console.log(
                 `[scrcpy] decoder: WebCodecs, codec: ${codecName}, renderer: ${renderer.constructor.name}`,
@@ -117,7 +158,7 @@ export class ScrcpyDeviceControlClient implements DeviceControlClient {
             .pipeThrough(scrcpyOptions.createMediaStreamTransformer())
             .pipeThrough(tap)
             .pipeTo(this.decoder.writable)
-            .catch((e) => console.error("Video stream pipe error: ", e));
+            .catch((e: unknown) => console.error("Video stream pipe error: ", e));
 
         const controlStream = createWebSocketWritableStream(socket);
         this.scrcpyWriter = new ScrcpyControlMessageWriter(controlStream.getWriter(), scrcpyOptions);

@@ -15,7 +15,7 @@ import (
 // Captures a PNG screenshot of the device.
 //
 // Request: none
-// Response: APIResponse<string>
+// Response: APIResponse<string = "iVBORw0KGgo=">
 //
 // The data field is a base64-encoded PNG image.
 func deviceScreenshotHandler(c echo.Context) error {
@@ -150,7 +150,7 @@ type UIXMLRequest struct {
 // Converts a UI tree to Android-style XML.
 //
 // Request: JSON UIXMLRequest
-// Response: APIResponse<string>
+// Response: APIResponse<string = "<hierarchy><node class=\"android.widget.TextView\" text=\"Sign in\"/></hierarchy>">
 //
 // The data field is the Android-style XML string.
 func uiXMLHandler(c echo.Context) error {
@@ -173,7 +173,7 @@ func uiXMLHandler(c echo.Context) error {
 
 // XPathQueryRequest represents the request body for XPath query
 type XPathQueryRequest struct {
-	XPath string       `json:"xpath"`
+	XPath string       `json:"xpath" example:"//node[@text='Sign in']"`
 	UTree *device.Node `json:"uitree"`
 }
 

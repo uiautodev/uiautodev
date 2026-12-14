@@ -46,10 +46,10 @@ func (s OccupancyState) Valid() bool {
 
 // Occupant is one identity using a device, aggregated across its sessions.
 type Occupant struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email,omitempty"`
-	AvatarURL string    `json:"avatar_url,omitempty"`
+	ID        string    `json:"id" example:"login:alice"`
+	Name      string    `json:"name" example:"Alice"`
+	Email     string    `json:"email,omitempty" example:"alice@example.com"`
+	AvatarURL string    `json:"avatar_url,omitempty" example:"https://avatars.githubusercontent.com/u/1"`
 	Anonymous bool      `json:"anonymous"`
 	Sessions  int       `json:"sessions"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -57,14 +57,14 @@ type Occupant struct {
 
 // Notice is attached to an occupancy after the caller was preempted.
 type Notice struct {
-	Reason string    `json:"reason"`
+	Reason string    `json:"reason" example:"taken over by another user"`
 	By     Occupant  `json:"by"`
 	At     time.Time `json:"at"`
 }
 
 // Occupancy is the occupancy snapshot of one device for one caller.
 type Occupancy struct {
-	DeviceID  string         `json:"device_id"`
+	DeviceID  string         `json:"device_id" example:"emulator-5554"`
 	State     OccupancyState `json:"state"`
 	InUse     bool           `json:"in_use"`
 	Mine      bool           `json:"mine"`
@@ -1173,7 +1173,7 @@ type presencePutRequest struct {
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
 	// explicit lease on the device. Empty keeps the session's current lease.
-	TTL string `json:"ttl,omitempty"`
+	TTL string `json:"ttl,omitempty" example:"30m"`
 }
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
@@ -1205,7 +1205,7 @@ func parseLeaseTTL(raw string) (time.Duration, error) {
 
 // presenceBatchRequest is the body of the batch presence endpoint.
 type presenceBatchRequest struct {
-	Devices map[string]presencePutRequest `json:"devices"`
+	Devices map[string]presencePutRequest `json:"devices" example:"{\"emulator-5554\":{\"ttl\":\"30m\"}}"`
 }
 
 // presenceEnabled reports whether this process tracks device occupancy. The
@@ -1283,7 +1283,7 @@ func presenceDeleteHandler(c echo.Context) error {
 // Returns the occupancy snapshot visible to the caller.
 //
 // Request: none
-// Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+// Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceSnapshotHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {
@@ -1313,7 +1313,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 // any session is acquired.
 //
 // Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
-// Response: APIResponse{data: {devices: {<device_id>: Occupancy}}}
+// Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {

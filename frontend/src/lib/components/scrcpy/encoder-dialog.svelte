@@ -5,7 +5,7 @@
   import { getDeviceEncoders } from "$lib/api/api.js";
   import type { DeviceEncoder } from "$lib/api/schemas.js";
   import type { VideoEncoderSelection } from "./types.js";
-  import { WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
+  import { isWebCodecsUsable } from "./webcodecs.js";
   import { t } from "svelte-i18n";
   import { Check } from "lucide-svelte";
 
@@ -21,7 +21,7 @@
   // Without WebCodecs the stream is decoded by TinyH264, which only supports
   // Baseline, so request it by default. With WebCodecs it is unnecessary and
   // may break hardware encoders that do not support it.
-  const baselineDefault = !WebCodecsVideoDecoder.isSupported;
+  const baselineDefault = !isWebCodecsUsable();
 
   let encoders = $state<DeviceEncoder[]>([]);
   let loading = $state(false);

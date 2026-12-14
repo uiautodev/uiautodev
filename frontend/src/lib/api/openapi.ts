@@ -281,6 +281,9 @@ export function buildExample(
     return buildExample(document, merged, depth + 1, seen);
   }
   if (schema.type === "array") {
+    // A recursive element would otherwise render as [null]; an empty array
+    // keeps the tree shape without implying a child value.
+    if (schema.items?.$ref && seen.has(decodeRef(schema.items.$ref))) return [];
     return [buildExample(document, schema.items, depth + 1, seen)];
   }
   if (isObjectSchema(schema)) {

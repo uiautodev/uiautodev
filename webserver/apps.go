@@ -56,7 +56,7 @@ var (
 //
 // Request: query `scope`: `user` (default), `system` or `all`
 // Params: query scope: string enum(user,system,all) "Installed app scope (default user)."
-// Response: APIResponse{data: {apps: []string}}
+// Response: APIResponse{data: {apps: []string = ["com.android.settings","com.android.chrome"]}}
 func appsListHandler(c echo.Context) error {
 	_, controller, err := device.GetAppController(c.Param("device_id"))
 	if err != nil {
@@ -95,7 +95,7 @@ func appCurrentHandler(c echo.Context) error {
 
 // Starts an installed app.
 //
-// Request: JSON {activity?: string}
+// Request: JSON {activity?: string = ".Settings"}
 // Response: APIResponse{data: CurrentApp{app_id, activity}}
 func appStartHandler(c echo.Context) error {
 	_, controller, err := device.GetAppController(c.Param("device_id"))
@@ -107,7 +107,7 @@ func appStartHandler(c echo.Context) error {
 		return writeAppError(c, errors.New("app_id is required"))
 	}
 	var req struct {
-		Activity string `json:"activity,omitempty"`
+		Activity string `json:"activity,omitempty" example:".Settings"`
 	}
 	if c.Request().Body != nil {
 		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -124,7 +124,7 @@ func appStartHandler(c echo.Context) error {
 // Stops an installed app.
 //
 // Request: none
-// Response: APIResponse{data: {app_id: string}}
+// Response: APIResponse{data: {app_id: string = "com.android.settings"}}
 func appStopHandler(c echo.Context) error {
 	_, controller, err := appControllerLookup(c.Param("device_id"))
 	if err != nil {

@@ -11,9 +11,9 @@ import (
 )
 
 type EncoderInfo struct {
-	Name   string `json:"name"`
-	Codec  string `json:"codec"`
-	Type   string `json:"type"`
+	Name   string `json:"name" example:"c2.android.avc.encoder"`
+	Codec  string `json:"codec" example:"h264"`
+	Type   string `json:"type" example:"hw"`
 	Vendor bool   `json:"vendor"`
 }
 

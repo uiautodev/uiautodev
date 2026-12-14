@@ -78,6 +78,8 @@
       "quitDesc": "The current server process stops. A supervisor (for example supervisor + npx uiautodev) starts it again and downloads the latest version. Without a supervisor the service stays down until you start it manually.",
       "quitConfirm": "Quit and restart",
       "quitRequested": "Quit requested. The server will be available again once the supervisor restarts it.",
+      "serverRestarting": "Waiting for the server to restart and finish updating. The page will refresh automatically.",
+      "serverRestartTimeout": "Timed out waiting for the server to restart. Make sure the supervisor started it again, then refresh the page.",
       "releaseNotes": "Release notes",
       "restartTimeout": "The update was installed but the app did not come back in time. Please restart it manually."
     }

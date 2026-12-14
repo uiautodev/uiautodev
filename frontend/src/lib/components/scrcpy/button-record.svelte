@@ -8,10 +8,11 @@
   interface Props {
     screenHandler: ScreenHandler;
     deviceId: string;
-    inline?: boolean;
+    // Two-column toolbars in a short pane use the smaller button that fits.
+    compact?: boolean;
   }
 
-  let { screenHandler, deviceId, inline = false }: Props = $props();
+  let { screenHandler, deviceId, compact = false }: Props = $props();
 
   let disabled = $derived(!screenHandler.startRecord || !screenHandler.stopRecord);
   let recording = $derived(!!screenRecording[deviceId]);
@@ -23,11 +24,15 @@
 </script>
 
 <ButtonTooltip
-  size={inline ? undefined : "sm"}
-  variant={inline ? "ghost" : "default"}
-  side="bottom"
+  size="sm"
+  variant="ghost"
+  side="right"
   {disabled}
-  class={[inline ? "h-7 px-2 rounded cursor-pointer" : "cursor-pointer", recording && "text-red-500"]}
+  class={[
+    compact ? "size-7" : "size-8",
+    "shrink-0 cursor-pointer rounded p-0 disabled:!pointer-events-auto",
+    recording && "text-red-500",
+  ]}
   tooltip={recording ? $t("screen.toolbar.stopRecording") : $t("screen.toolbar.startRecording")}
   onclick={handleClick}>
   {#if recording}

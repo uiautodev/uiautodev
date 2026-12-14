@@ -492,9 +492,6 @@
       "untracked": "安装任务已不再跟踪，请刷新查看结果",
       "failed": "安装失败：{error}"
     },
-    "screenControls": {
-      "title": "屏幕操作"
-    },
     "platform": {
       "android": "Android 型号",
       "ios": "iOS",

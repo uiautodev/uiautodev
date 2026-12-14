@@ -8,10 +8,11 @@
 
   type Props = {
     snapshot: () => Promise<Blob>;
-    inline?: boolean;
+    // Two-column toolbars in a short pane use the smaller button that fits.
+    compact?: boolean;
   };
 
-  let { snapshot, inline = false, ...restProps }: Props = $props();
+  let { snapshot, compact = false, ...restProps }: Props = $props();
 
   let copying = $state(false);
   let status = $state<CopyStatus | "">("");
@@ -26,12 +27,12 @@
 
 <ButtonTooltip
   {...restProps}
-  size={inline ? undefined : "sm"}
-  variant={inline ? "ghost" : "default"}
-  side="bottom"
+  size="sm"
+  variant="ghost"
+  side="right"
   tooltip={$t("screen.toolbar.copyScreenshot")}
   onclick={copyScreenshot}
-  class={inline ? "h-7 px-2 rounded cursor-pointer" : "cursor-pointer"}>
+  class={[compact ? "size-7" : "size-8", "shrink-0 cursor-pointer rounded p-0"]}>
   {#if copying}
     <Spinner />
   {:else if status === "failure"}

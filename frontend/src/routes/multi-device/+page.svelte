@@ -7,7 +7,6 @@
   import { t } from "svelte-i18n";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
-  import ScreenControls from "$lib/components/device/cards/ScreenControls.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
@@ -175,7 +174,7 @@
         maxSize={512}
         deviceId={device.id}
         control={false}
-        registerControl={false}
+        showToolbar={false}
         onclick={() => void activate(device.id)} />
     {/if}
   </div>
@@ -256,18 +255,14 @@
                     <span class="text-sm text-muted-foreground">{$t("presence.state.busy")}</span>
                   </div>
                 {:else}
-                  <!-- This page has no CardsContainer with a "common" tab, so
-                       the big preview renders the shared toolbar card itself;
-                       the thumbnails above stay out of the control registry. -->
-                  <div class="flex h-full w-full min-h-0 flex-col">
-                    <ScreenControls deviceId={activatedDeviceId} class="m-2 shrink-0" />
-                    <ScreenAndroid
-                      maxFps={30}
-                      maxSize={1024}
-                      deviceId={activatedDeviceId}
-                      control={!observedIds[activatedDeviceId]}
-                      class="min-h-0 flex-1 w-full" />
-                  </div>
+                  <!-- The focused preview keeps the toolbar next to its screen;
+                       the thumbnails above render without one. -->
+                  <ScreenAndroid
+                    maxFps={30}
+                    maxSize={1024}
+                    deviceId={activatedDeviceId}
+                    control={!observedIds[activatedDeviceId]}
+                    class="h-full w-full" />
                 {/if}
               {/key}
             {/if}

@@ -145,6 +145,7 @@ See [docs/cluster.en.md](docs/cluster.en.md) for flags, cascading, ADB relay and
 When several people share one server, uiautodev can reuse the identity provided by oauth2-proxy / nginx `auth_request`, show who is controlling or observing each device, and support takeover, read-only observing and idle release.
 
 - Identity: trusted proxy headers > built-in login > anonymous (per browser session)
+- An anonymous browser must choose a nickname before the web UI opens; other users see it in device occupancy. Anonymous callers without a nickname cannot occupy devices through the API and can only observe read-only.
 - Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly
@@ -182,7 +183,7 @@ A token represents one user identity and can call MCP and other APIs.
 
 - Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
 - Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
-- The takeover permission decides who may take over: `none` (No takeover) lets nobody take over; `admin` (Admin only) lets only `admin` tokens take over; `all` (Allow everyone) lets every identity take over, including `user` tokens, browser users, trusted-proxy identities and anonymous callers. A busy device can still be observed read-only when `allow_observers=true`.
+- The takeover permission decides who may take over: `none` (No takeover) lets nobody take over; `admin` (Admin only) lets only `admin` tokens take over; `all` (Allow everyone) lets every identity take over, including `user` tokens, browser users, trusted-proxy identities and anonymous callers that picked a nickname. A busy device can still be observed read-only when `allow_observers=true`. Anonymous callers without a nickname cannot occupy devices: control requests return 403 `nickname_required` and they can only observe.
 - Without a token: once any API token is configured, MCP requests need a login identity (`-auth` JWT / Basic or a trusted proxy) and otherwise return 401 (`/mcp/tools` stays public); with no tokens configured, `-auth` keeps using login auth, otherwise the API and MCP stay open.
 - A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.
 - Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves nobody able to take over under the admin-only permission, while the allow-everyone permission still lets every identity take over. Changes take effect immediately, no restart needed.

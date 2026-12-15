@@ -31,8 +31,12 @@ const (
 
 // Identity is the authenticated (or anonymous) caller behind a request.
 type Identity struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Nickname is the name an anonymous browser chose for itself. Name already
+	// carries it; the separate field lets the frontend tell a chosen nickname
+	// from the default "Anonymous" label without comparing UI strings.
+	Nickname  string   `json:"nickname,omitempty"`
 	Email     string   `json:"email,omitempty"`
 	Groups    []string `json:"groups,omitempty"`
 	AvatarURL string   `json:"avatar_url,omitempty"`
@@ -206,6 +210,10 @@ func resolveIdentity(c echo.Context, cfg AccessConfig) *requestIdentity {
 	}
 	if identity.Anonymous {
 		identity.ID = "anon:" + sessionID[:8]
+		if nickname := nicknameFromCookie(c); nickname != "" {
+			identity.Name = nickname
+			identity.Nickname = nickname
+		}
 	}
 	return &requestIdentity{Identity: identity, SessionID: sessionID, Source: source}
 }
@@ -270,6 +278,7 @@ func identityMiddleware() echo.MiddlewareFunc {
 type MeResponse struct {
 	ID              string     `json:"id" example:"login:alice"`
 	Name            string     `json:"name" example:"Alice"`
+	Nickname        string     `json:"nickname,omitempty" example:"Alice"`
 	Email           string     `json:"email" example:"alice@example.com"`
 	Anonymous       bool       `json:"anonymous"`
 	AuthSource      AuthSource `json:"auth_source"`
@@ -298,6 +307,7 @@ func meHandler(c echo.Context) error {
 		Data: MeResponse{
 			ID:              identity.ID,
 			Name:            identity.Name,
+			Nickname:        identity.Nickname,
 			Email:           identity.Email,
 			Anonymous:       identity.Anonymous,
 			AuthSource:      identity.Source,

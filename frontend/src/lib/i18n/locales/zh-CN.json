@@ -620,6 +620,15 @@
       "anonymous": "匿名",
       "mcp": "MCP Token",
       "token": "API Token"
+    },
+    "nickname": {
+      "title": "设置昵称",
+      "description": "匿名访问需要先填写昵称，其他用户会在设备占用信息中看到它。",
+      "placeholder": "请输入昵称",
+      "hint": "最多 {max} 个字符。",
+      "save": "开始使用",
+      "saving": "保存中...",
+      "failed": "昵称保存失败，请重试。"
     }
   },
   "access": {

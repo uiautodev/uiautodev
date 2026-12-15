@@ -721,6 +721,10 @@
             "example": "Alice",
             "type": "string"
           },
+          "nickname": {
+            "example": "Alice",
+            "type": "string"
+          },
           "presence_enabled": {
             "type": "boolean"
           },
@@ -915,6 +919,11 @@
             "type": "string"
           },
           "name": {
+            "example": "Alice",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "Nickname is set for anonymous browsers that chose a display name; the web UI shows it exactly as the caller typed it.",
             "example": "Alice",
             "type": "string"
           },
@@ -1700,6 +1709,18 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "nicknamePutRequest": {
+        "properties": {
+          "nickname": {
+            "example": "Alice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname"
         ],
         "type": "object"
       },
@@ -4857,6 +4878,28 @@
             },
             "description": "Bad Request"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -6469,6 +6512,120 @@
         ]
       }
     },
+    "/api/v1/me/nickname": {
+      "put": {
+        "operationId": "putApiV1MeNickname",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/nicknamePutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MeResponse"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Sets the display name of the anonymous caller.",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/v1/openai/chat/completions": {
       "post": {
         "description": "The persisted base_url and api_key are used, and the configured default model is injected when the request omits model.",
@@ -7740,6 +7897,28 @@
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

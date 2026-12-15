@@ -388,6 +388,8 @@ export type OccupancyState = (typeof OCCUPANCY_STATE_LIST)[number];
 export interface Me {
     id: string;
     name: string;
+    /** Display name chosen by an anonymous browser; empty until one is set. */
+    nickname?: string;
     email: string;
     anonymous: boolean;
     auth_source: AuthSource;

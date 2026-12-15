@@ -46,8 +46,11 @@ func (s OccupancyState) Valid() bool {
 
 // Occupant is one identity using a device, aggregated across its sessions.
 type Occupant struct {
-	ID        string    `json:"id" example:"login:alice"`
-	Name      string    `json:"name" example:"Alice"`
+	ID   string `json:"id" example:"login:alice"`
+	Name string `json:"name" example:"Alice"`
+	// Nickname is set for anonymous browsers that chose a display name; the
+	// web UI shows it exactly as the caller typed it.
+	Nickname  string    `json:"nickname,omitempty" example:"Alice"`
 	Email     string    `json:"email,omitempty" example:"alice@example.com"`
 	AvatarURL string    `json:"avatar_url,omitempty" example:"https://avatars.githubusercontent.com/u/1"`
 	Anonymous bool      `json:"anonymous"`
@@ -240,11 +243,23 @@ func isAdminIdentity(identity *Identity) bool {
 	return identity != nil && identity.TokenRole == TokenRoleAdmin
 }
 
+// canOccupyDevice reports whether the identity may hold a control session.
+// Anonymous callers must pick a nickname first (the web UI gates them and the
+// API rejects the acquire); unknown callers without a name cannot occupy
+// devices. Read-only observation does not require a nickname so the read-only
+// embed view keeps working.
+func canOccupyDevice(identity *Identity) bool {
+	if identity == nil {
+		return false
+	}
+	return !identity.Anonymous || identity.Nickname != ""
+}
+
 // canTakeover reports whether the caller may take over a device in use. The
 // takeover policy decides between no takeover, admin tokens only, or every
 // identity.
 func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
-	if identity == nil {
+	if identity == nil || !canOccupyDevice(identity) {
 		return false
 	}
 	switch cfg.Takeover {
@@ -306,6 +321,17 @@ func (m *PresenceManager) acquire(
 		}
 		m.mu.Unlock()
 		return occ, nil
+	}
+
+	if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
+		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
+		m.mu.Unlock()
+		return occ, &PresenceError{
+			Status:    http.StatusForbidden,
+			Code:      "nickname_required",
+			Message:   "nickname required to occupy devices",
+			Occupancy: occ,
+		}
 	}
 
 	device := m.devices[deviceID]
@@ -422,12 +448,16 @@ func (m *PresenceManager) acquire(
 
 // AcquireAuto implements the fallback used by requests that carry no explicit
 // presence intent: take control when the device is free, otherwise observe when
-// observers are allowed.
+// observers are allowed. Anonymous callers without a nickname are never made
+// controllers; they can only observe.
 func (m *PresenceManager) AcquireAuto(
 	deviceID string,
 	identity requestIdentity,
 	remote, ua string,
 ) (Occupancy, *PresenceError) {
+	if !canOccupyDevice(&identity.Identity) {
+		return m.Acquire(deviceID, identity, AccessModeReadOnly, false, remote, ua)
+	}
 	occ, err := m.Acquire(deviceID, identity, AccessModeControl, false, remote, ua)
 	if err == nil {
 		return occ, nil
@@ -614,6 +644,7 @@ func occupantFromSessions(identity Identity, sessions int, lastSeen time.Time) O
 	return Occupant{
 		ID:        identity.ID,
 		Name:      identity.Name,
+		Nickname:  identity.Nickname,
 		Email:     identity.Email,
 		AvatarURL: identity.AvatarURL,
 		Anonymous: identity.Anonymous,
@@ -1244,6 +1275,9 @@ func presencePutHandler(c echo.Context) error {
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
 	}
+	if req.Mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
+		return c.JSONPretty(http.StatusForbidden, APIResponse{Code: http.StatusForbidden, Message: "nickname required to occupy devices"}, "  ")
+	}
 	if clusterDeviceUnavailable(deviceID) {
 		if presenceManagerInstance.HasDeviceSessions(deviceID) {
 			presenceManagerInstance.ReleaseOfflineDevice(deviceID)
@@ -1364,6 +1398,16 @@ func presenceBatchPutHandler(c echo.Context) error {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl for " + deviceID + ": " + err.Error()}, "  ")
 		}
 		entries = append(entries, batchEntry{deviceID: deviceID, mode: mode, takeover: entry.Takeover, ttl: ttl})
+	}
+	if !canOccupyDevice(&identity.Identity) {
+		for _, entry := range entries {
+			if entry.mode == AccessModeControl {
+				return c.JSONPretty(http.StatusForbidden, APIResponse{
+					Code:    http.StatusForbidden,
+					Message: "nickname required to occupy devices",
+				}, "  ")
+			}
+		}
 	}
 	// Resolve every new device before acquiring anything for the same reason:
 	// one unknown ID must not leave the devices iterated before it occupied.

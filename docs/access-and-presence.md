@@ -23,6 +23,8 @@
 
 - 同一浏览器的多个标签页视为同一个身份。
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
+- 匿名浏览器首次打开网页时必须先填写昵称（`PUT /api/v1/me/nickname`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
+- 内嵌页面 `/device/<id>/embed` 默认只读（或显式 `?mode=readonly`），不弹昵称窗口；`?mode=control` 能控制设备，仍按匿名身份要求填写昵称。
 - 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认不信任任何代理。
 - 兜底会话把身份算进 hash：经同一反代或同一台机器访问的两个登录用户即使 IP 和 User-Agent 相同，也不会共用 presence 会话。
 - `require_identity=true` 时匿名的 API / 设备流请求返回 401；`/api/v1/me` 与前端静态资源不受影响，携带有效 API token 的请求视为已登录身份。
@@ -112,9 +114,16 @@
 | 设备空闲 | 直接获得控制权 |
 | 已被控制，`none` | 423，`can_takeover=false`，所有身份都不能抢占 |
 | 已被控制，`admin`，调用者为管理员 token | 423，`can_takeover=true`；带 `takeover=true` 可驱逐其他控制会话 |
-| 已被控制，`admin`，调用者为 `user` token、浏览器登录、可信代理或匿名身份 | 423，`can_takeover=false`，只能等待或只读观察 |
-| 已被控制，`all`，任意身份 | 423，`can_takeover=true`；带 `takeover=true` 可抢占（管理员 token 的控制请求会直接抢占） |
+| 已被控制，`admin`，调用者为 `user` token、浏览器登录、可信代理或已填昵称的匿名身份 | 423，`can_takeover=false`，只能等待或只读观察 |
+| 已被控制，`all`，已填昵称的身份 | 423，`can_takeover=true`；带 `takeover=true` 可抢占（管理员 token 的控制请求会直接抢占） |
 | 观察者 | 不参与冲突，`allow_observers=true` 时随时加入 |
+
+匿名（未填昵称）的调用者不能占用设备：
+
+- 显式 `PUT .../presence`（单个或批量）请求 `control` 返回 403 `nickname_required`，`takeover=true` 也一样被拒。
+- 隐式的设备请求（打开设备页、拉流）不会建立控制会话，只按观察者处理（`allow_observers=true` 时），占用列表里仍显示 `Anonymous`。
+- MCP `acquire_device` 请求 `control` 返回 `nickname_required` 工具错误；隐式工具调用同样只能观察。
+- 网页端在填完昵称后即可正常占用；API/MCP 调用方应改用 Bearer token 身份。
 
 抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开；其转发端口会立即关闭，被驱逐方不能再通过 adb 继续操作设备。10 秒宽限只用于显式 `DELETE .../presence`，避免浏览器刷新导致端口变化。
 
@@ -234,7 +243,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | HTTP | 场景 |
 |---|---|
 | 401 | `require_identity=true` 且匿名的 API / 设备流请求 |
-| 403 | 观察者调用控制接口（`readonly`） |
+| 403 | 观察者调用控制接口（`readonly`）；未填昵称的匿名调用者请求占用（`nickname_required`） |
 | 409 | 会话已被抢占（`preempted`，带 notice） |
 | 423 | 设备被他人控制（`device_busy`，带 Occupancy） |
 

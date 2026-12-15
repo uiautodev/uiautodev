@@ -386,6 +386,7 @@ func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.AddCookie(nicknameCookie("connect-test"))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -418,6 +419,7 @@ func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 	// the presence middleware before the handler can evict alice's port.
 	bobReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
 	bobReq.Header.Set("Authorization", "Bearer token-bob")
+	bobReq.AddCookie(nicknameCookie("connect-test"))
 	bobRec := httptest.NewRecorder()
 	e.ServeHTTP(bobRec, bobReq)
 	if bobRec.Code != http.StatusLocked {

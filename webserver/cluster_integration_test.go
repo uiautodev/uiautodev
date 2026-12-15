@@ -251,8 +251,13 @@ ready:
 	assert.True(t, found.Remote)
 	assert.Equal(t, "Demo LAN", found.SlaveName)
 
-	resp, err = http.Get(server.URL + "/api/v1/devices/" + remoteID + "/screenshot")
-	require.NoError(t, err)
+	{
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/devices/"+remoteID+"/screenshot", nil)
+		require.NoError(t, err)
+		req.AddCookie(nicknameCookie("cluster-test"))
+		resp, err = http.DefaultClient.Do(req)
+		require.NoError(t, err)
+	}
 	defer resp.Body.Close()
 	var screenshot struct {
 		Data string `json:"data"`
@@ -263,15 +268,21 @@ ready:
 	_, err = png.Decode(bytes.NewReader(raw))
 	require.NoError(t, err)
 
-	resp, err = http.Post(server.URL+"/api/v1/devices/"+remoteID+"/actions/tap", "application/json", strings.NewReader(`{"x":10,"y":20}`))
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var tap struct {
-		Code int `json:"code"`
+	{
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/devices/"+remoteID+"/actions/tap", strings.NewReader(`{"x":10,"y":20}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("cluster-test"))
+		resp, err = http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var tap struct {
+			Code int `json:"code"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&tap))
+		assert.Equal(t, 0, tap.Code)
+		resp.Body.Close()
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&tap))
-	assert.Equal(t, 0, tap.Code)
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + remoteID + "/screen/frames"
 	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
@@ -388,6 +399,8 @@ func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
 		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("User-Agent", userAgent)
+		// The browser session already picked a nickname through the web UI.
+		req.AddCookie(nicknameCookie("cluster-test"))
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		return resp
@@ -736,6 +749,7 @@ func TestClusterOfflineDeviceCannotBeAcquired(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", ua)
+		req.AddCookie(nicknameCookie("cluster-test"))
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()

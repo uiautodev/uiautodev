@@ -76,6 +76,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/market/source` | Returns the configured plugin market source. |
 | PUT | `/api/v1/market/source` | Changes the plugin market source. |
 | GET | `/api/v1/me` | Returns the authenticated identity of the caller. |
+| PUT | `/api/v1/me/nickname` | Sets the display name of the anonymous caller. |
 | POST | `/api/v1/openai/chat/completions` | Forwards an OpenAI-compatible chat completion request to the configured provider. |
 | GET | `/api/v1/openai/config` | Returns the OpenAI provider settings with the API key masked. |
 | PUT | `/api/v1/openai/config` | Saves the OpenAI provider settings. |
@@ -646,6 +647,13 @@ Changes the plugin market source.
 Returns the authenticated identity of the caller.
 
 - Request: none
+- Response: APIResponse<MeResponse>
+
+#### `PUT /api/v1/me/nickname`
+
+Sets the display name of the anonymous caller.
+
+- Request: JSON {nickname: string}
 - Response: APIResponse<MeResponse>
 
 ### `openai`
@@ -1323,6 +1331,7 @@ MeResponse is the payload of GET /api/v1/me.
 | `email` | string | yes |  |
 | `id` | string | yes |  |
 | `name` | string | yes |  |
+| `nickname` | string | no |  |
 | `presence_enabled` | boolean | yes |  |
 | `signout_url` | string | yes |  |
 
@@ -1410,6 +1419,7 @@ Occupant is one identity using a device, aggregated across its sessions.
 | `id` | string | yes |  |
 | `last_seen` | string | yes |  |
 | `name` | string | yes |  |
+| `nickname` | string | no | Nickname is set for anonymous browsers that chose a display name; the web UI shows it exactly as the caller typed it. |
 | `sessions` | integer | yes |  |
 
 ### `OpenAIConfig`
@@ -1813,6 +1823,12 @@ Device is a device as reported by a slave, or the master's view of it.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `url` | string | yes |  |
+
+### `nicknamePutRequest`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `nickname` | string | yes |  |
 
 ### `openAIModelsRequest`
 

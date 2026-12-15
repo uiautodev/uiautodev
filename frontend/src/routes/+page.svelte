@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { Button } from "$lib/components/ui/button/index.js";
+  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import { cn } from "$lib/utils.js";
   import { onDestroy, onMount } from "svelte";
   import { api, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
-  import { RefreshCcw, Mouse, Eye } from "lucide-svelte";
+  import { RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs";
   import * as Popover from "$lib/components/ui/popover/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
@@ -17,6 +18,8 @@
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import * as Tooltip from "$lib/components/ui/tooltip/index.js";
+  import { deviceControlAction, deviceControlLabelKey } from "$lib/components/device/device-control";
   import { identityStore } from "$lib/stores/identity.svelte";
   import {
     cancelDeviceProps,
@@ -232,6 +235,7 @@
           </thead>
           <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
             {#each visibleDevices as device, index (device.id)}
+              {@const controlAction = deviceControlAction(device.occupancy)}
               <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                   {index + 1}
@@ -300,14 +304,47 @@
                         {$t("presence.observeOnly")}
                       </Button>
                     {/if}
-                    <Button
-                      href={`/device/${device.id}`}
-                      size="sm"
-                      class="text-xs"
-                      disabled={!isDeviceAvailable(device)}>
-                      <Mouse />
-                      {$t("home.control")}
-                    </Button>
+                    {#if controlAction === "unavailable"}
+                      <!-- The reason needs a focusable wrapper because the control
+                           itself is disabled; the label is a plain span so no
+                           interactive element is nested inside the trigger. -->
+                      <Tooltip.Root>
+                        <Tooltip.Trigger>
+                          {#snippet child({ props })}
+                            <span
+                              {...props}
+                              role="button"
+                              aria-disabled="true"
+                              class="inline-flex cursor-not-allowed rounded-md outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                              tabindex="0"
+                              aria-label={$t("presence.controlUnavailable")}>
+                              <span
+                                class={cn(buttonVariants({ size: "sm" }), "pointer-events-none text-xs opacity-50")}>
+                                <Mouse />
+                                {$t(deviceControlLabelKey(controlAction))}
+                              </span>
+                            </span>
+                          {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content side="top">
+                          {$t("presence.controlUnavailable")}
+                        </Tooltip.Content>
+                      </Tooltip.Root>
+                    {:else}
+                      <Button
+                        href={`/device/${device.id}`}
+                        size="sm"
+                        class="text-xs"
+                        title={controlAction === "takeover" ? $t("presence.takeoverHint") : undefined}
+                        disabled={!isDeviceAvailable(device)}>
+                        {#if controlAction === "takeover"}
+                          <Lock />
+                        {:else}
+                          <Mouse />
+                        {/if}
+                        {$t(deviceControlLabelKey(controlAction))}
+                      </Button>
+                    {/if}
                   </div>
                 </td>
               </tr>

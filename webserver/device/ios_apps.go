@@ -14,9 +14,12 @@ import (
 
 var iosBundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// ListApps lists installed app bundle IDs. Real devices use the go-ios CLI;
-// simulators use `simctl listapps`.
+// ListApps lists installed app bundle IDs. vphone machines use the machine
+// socket; real devices use the go-ios CLI; simulators use `simctl listapps`.
 func (d *IOSDevice) ListApps(scope AppScope) ([]string, error) {
+	if d.vphone {
+		return d.vphoneListApps(scope)
+	}
 	if d.simulator {
 		return d.listSimulatorApps(scope)
 	}
@@ -61,7 +64,8 @@ func parseIOSAppList(output string) []string {
 	return apps
 }
 
-// StartApp launches an iOS app through WDA or the simulator runner.
+// StartApp launches an iOS app through the machine socket, WDA or the
+// simulator runner.
 func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	appID = strings.TrimSpace(appID)
 	if !iosBundleIDPattern.MatchString(appID) {
@@ -69,6 +73,9 @@ func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	}
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
+	}
+	if d.vphone {
+		return d.vphoneStartApp(appID)
 	}
 	if d.simulator {
 		if err := d.devicekit.LaunchApp(appID); err != nil {
@@ -82,7 +89,8 @@ func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	return CurrentApp{AppID: appID}, nil
 }
 
-// StopApp terminates an iOS app through WDA or the simulator runner.
+// StopApp terminates an iOS app through the machine socket, WDA or the
+// simulator runner.
 func (d *IOSDevice) StopApp(appID string) error {
 	appID = strings.TrimSpace(appID)
 	if !iosBundleIDPattern.MatchString(appID) {
@@ -91,16 +99,23 @@ func (d *IOSDevice) StopApp(appID string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.vphone {
+		return d.vphoneStopApp(appID)
+	}
 	if d.simulator {
 		return d.devicekit.TerminateApp(appID)
 	}
 	return d.wdaClient.TerminateApp(appID)
 }
 
-// CurrentApp returns the foreground iOS app through WDA or the simulator runner.
+// CurrentApp returns the foreground iOS app through the machine socket, WDA or
+// the simulator runner.
 func (d *IOSDevice) CurrentApp() (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
+	}
+	if d.vphone {
+		return d.vphoneCurrentApp()
 	}
 	var info WDAAppInfo
 	var err error
@@ -135,10 +150,17 @@ var installIOSPackage = func(udid, ipaPath string) error {
 	return nil
 }
 
-// InstallApp installs an IPA through the go-ios helper.
+// InstallApp installs an IPA. vphone machines upload it over the machine
+// socket; physical devices use the go-ios helper. Neither path reports
+// per-byte progress: vphoned's push verb answers only when the upload is done
+// and go-ios streams without callbacks, so IOSDevice does not implement
+// ProgressAppInstaller and callers fall back to the blocking installer.
 func (d *IOSDevice) InstallApp(localPath string) error {
 	if err := validatePackageExtension(localPath, IOSPackageExtension); err != nil {
 		return err
+	}
+	if d.vphone {
+		return d.vphoneInstallApp(localPath)
 	}
 	return installIOSPackage(d.udid, localPath)
 }

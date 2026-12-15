@@ -81,6 +81,35 @@ WebDriverAgent, Xcode build or code signing is involved.
 - Physical devices still use WebDriverAgent (the `ios` helper); the simulator path does not
   change it.
 
+## vphone virtual iPhones
+
+[vphone-cli](https://github.com/Lakr233/vphone-cli) runs virtual iPhones on Apple Silicon Macs
+through Virtualization.framework. A running machine shows up on usbmuxd as a virtual USB
+device, so it appears in the device list with the same `i-<UDID>` device ID (`props.vphone` is
+`true`, with the machine name, model and iOS version attached). It has no WebDriverAgent;
+uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
+the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
+keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /
+stop / IPA install, and accessibility UI trees.
+
+- Start the machine from vphone-launchpad first; uiautodev only connects to machines that are
+  already running and never starts or stops a VM itself.
+- Taps, swipes and key presses use host-level HID (the machine socket's `tap` / `swipe` /
+  `key` verbs), so they do not depend on the guest accessibility service; text input uses
+  keyboard events.
+- A virtual iPhone auto-locks and turns its screen off after about a minute of idle time;
+  opening the device page, taking a screenshot, dumping the UI tree or sending tap / swipe /
+  key / text input calls `screen.unlock` to wake it first and waits for the lock screen to
+  dismiss before acting. While the live view is open the screen state is re-checked every
+  30 seconds and the device is woken again automatically, so the stream never settles on a
+  black frame.
+- UI trees need vphoned to verify the foreground app, which it cannot do on the Home Screen
+  (SpringBoard); open an app on the device first. The live view and input are unaffected.
+- The machine library defaults to `~/.vphone/machines` and honours `VPHONE_LIBRARY_ROOT`; the
+  newest `vphone-cli` under
+  `/Library/Application Support/vphone-launchpad/Bundles/<version>/VPhone.bundle/Contents/MacOS/`
+  is used.
+
 ## uiautodev-server command line flags
 
 | Flag | Default | Description |

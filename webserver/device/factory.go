@@ -91,7 +91,11 @@ func NewDevice(deviceId string) (*DeviceWrapper, error) {
 	case Android:
 		device = NewAndroidDevice(idInfo.Serial)
 	case IOS:
-		device = NewIOSDevice(idInfo.Serial)
+		if IsVPhoneDevice(idInfo.Serial) {
+			device = newVPhoneDevice(idInfo.Serial)
+		} else {
+			device = NewIOSDevice(idInfo.Serial)
+		}
 	case HarmonyOS:
 		device = NewHarmonyOSDevice(idInfo.Serial)
 	case Demo:

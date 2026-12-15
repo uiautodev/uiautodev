@@ -31,6 +31,11 @@ func runIOSWDAWatcher(ctx context.Context, interval time.Duration) {
 		if isSimulatorUDID(serial) {
 			return
 		}
+		// vphone machines carry their own control socket; there is no
+		// WebDriverAgent to keep alive.
+		if IsVPhoneDevice(serial) {
+			return
+		}
 		if until, ok := retryAfter.Load(serial); ok {
 			if time.Now().Before(until.(time.Time)) {
 				return

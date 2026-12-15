@@ -296,6 +296,7 @@ func (m *IOSDeviceManager) ListSerials() ([]string, error) {
 type IOSDevice struct {
 	udid          string
 	simulator     bool
+	vphone        bool
 	wdaConfigured bool
 	wdaPort       int
 	mjpegPort     int
@@ -325,6 +326,12 @@ func NewIOSDevice(udid string) *IOSDevice {
 		}
 		// The runner serves JSON-RPC and MJPEG on the same listener.
 		device.mjpegPort = device.wdaPort
+		return device
+	}
+	// vphone virtual iPhones serve automation through their machine socket;
+	// they have no WebDriverAgent and need no port.
+	if IsVPhoneDevice(udid) {
+		device.vphone = true
 	}
 	return device
 }
@@ -376,6 +383,9 @@ func (d *IOSDevice) Info() DeviceInfo {
 	if d.simulator {
 		props["simulator"] = true
 	}
+	if d.vphone {
+		props = vphoneInfoProps(d.udid)
+	}
 	return DeviceInfo{
 		Platform: "ios",
 		ID:       "i-" + d.udid,
@@ -384,9 +394,13 @@ func (d *IOSDevice) Info() DeviceInfo {
 	}
 }
 
-// CheckWDA checks if the iOS automation server is running: WebDriverAgent for
-// physical devices, the devicekit health endpoint for simulators.
+// CheckWDA checks if the iOS automation server is running: the machine socket
+// for vphone, the devicekit health endpoint for simulators, WebDriverAgent for
+// physical devices.
 func (d *IOSDevice) CheckWDA() bool {
+	if d.vphone {
+		return vphoneCheckAlive(d.udid)
+	}
 	if d.simulator {
 		return devicekitHealthy(d.wdaPort)
 	}
@@ -433,6 +447,11 @@ func (d *IOSDevice) EnsureWDA() error {
 }
 
 func (d *IOSDevice) ensureWDA() error {
+	if d.vphone {
+		// vphone machines are started and stopped from Launchpad; the socket
+		// must already answer before automation calls can go through.
+		return CheckVPhoneRunning(d.udid)
+	}
 	if d.simulator {
 		return d.ensureSimulatorRunner()
 	}
@@ -555,6 +574,9 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return 0, 0, err
 	}
+	if d.vphone {
+		return vphoneScreenSize(d.udid)
+	}
 	if d.simulator {
 		return d.devicekit.ScreenSize()
 	}
@@ -564,6 +586,9 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 func (d *IOSDevice) Tap(x, y int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphoneTap(d.udid, x, y))
 	}
 	if d.simulator {
 		return d.devicekit.Tap(x, y)
@@ -575,6 +600,9 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphoneSwipe(d.udid, x1, y1, x2, y2, durationMs))
+	}
 	if d.simulator {
 		return d.devicekit.Swipe(x1, y1, x2, y2, durationMs)
 	}
@@ -584,6 +612,9 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 func (d *IOSDevice) InputText(text string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphoneInputText(d.udid, text))
 	}
 	if d.simulator {
 		return d.devicekit.InputText(text)
@@ -595,6 +626,9 @@ func (d *IOSDevice) ClearText() error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphoneClearText(d.udid))
+	}
 	if d.simulator {
 		return d.devicekit.ClearText()
 	}
@@ -605,6 +639,9 @@ func (d *IOSDevice) PressKey(keyName KeyName, metaState MetaState) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphonePressKey(d.udid, keyName, metaState))
+	}
 	if d.simulator {
 		return d.devicekit.PressKey(keyName, metaState)
 	}
@@ -612,6 +649,12 @@ func (d *IOSDevice) PressKey(keyName KeyName, metaState MetaState) error {
 }
 
 func (d *IOSDevice) Screenshot() (image.Image, error) {
+	if d.vphone {
+		if err := d.EnsureWDA(); err != nil {
+			return nil, err
+		}
+		return vphoneScreenshot(d.udid, 0)
+	}
 	if d.simulator {
 		if err := d.EnsureWDA(); err != nil {
 			return nil, err
@@ -689,6 +732,12 @@ func (d *IOSDevice) connectMJPEG(ctx context.Context) (net.Conn, error) {
 // each JPEG frame as a binary websocket message, matching the harmony/demo
 // screen frames protocol.
 func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Conn) error {
+	if d.vphone {
+		if err := d.EnsureWDA(); err != nil {
+			return err
+		}
+		return vphoneScreenshotStream(ctx, d.udid, conn)
+	}
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
@@ -741,6 +790,9 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 func (d *IOSDevice) GetUITree() (*Node, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return nil, err
+	}
+	if d.vphone {
+		return vphoneUITreeDump(d.udid)
 	}
 	if d.simulator {
 		return d.devicekit.DumpUI()

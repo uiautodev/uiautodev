@@ -76,6 +76,28 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   JSON-RPC 和 MJPEG，设置里的 MJPEG 端口对模拟器不生效。
 - 真机仍然需要 WebDriverAgent（`ios` 辅助程序），模拟器不影响原有真机流程。
 
+## vphone 虚拟 iPhone
+
+[vphone-cli](https://github.com/Lakr233/vphone-cli) 在 Apple Silicon Mac 上通过
+Virtualization.framework 运行虚拟 iPhone。运行中的机器会作为虚拟 USB 设备出现在 usbmuxd
+里，因此同样以 `i-<UDID>` 出现在设备列表（`props.vphone` 为 `true`，附带机器名、机型和
+iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `vphone-cli` 解析机器，
+再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`（vphoned）：支持
+点击、滑动、按键、输入文本、截图与实时画面、剪贴板文本、应用列表 / 启动 / 停止 / 安装 IPA
+以及无障碍 UI 树。
+
+- 先从 vphone-launchpad 启动机器；uiautodev 只连接已经在运行的机器，不会启动或停止 VM。
+- 点击、滑动、按键走宿主侧 HID（machine socket 的 `tap` / `swipe` / `key`），不依赖客户机
+  无障碍服务；文本输入走键盘事件。
+- 虚拟 iPhone 空闲约一分钟后会自动锁屏熄屏；打开设备页、截图、取 UI 树或执行点击 / 滑动 /
+  按键 / 输入时会自动调用 `screen.unlock` 唤醒，等锁屏退场后再执行操作。实时画面打开期间
+  每隔 30 秒检查一次屏幕状态，息屏时自动重新唤醒，不会一直停留在黑帧。
+- UI 树依赖 vphoned 校验前台应用，在主屏幕（SpringBoard）上无法取树，需要先在设备上打开
+  一个应用；实时画面、点击等操作不受影响。
+- 机器库默认在 `~/.vphone/machines`，可用 `VPHONE_LIBRARY_ROOT` 覆盖；`vphone-cli` 取
+  `/Library/Application Support/vphone-launchpad/Bundles/<version>/VPhone.bundle/Contents/MacOS/`
+  下的最新版本。
+
 ## uiautodev-server 命令行参数
 
 | 参数 | 默认值 | 说明 |

@@ -4,11 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,6 +101,64 @@ func vphoneStubCLI(t *testing.T, udid string, socketPath string) {
 
 	t.Setenv("VPHONE_LIBRARY_ROOT", library)
 	t.Setenv("VPHONE_BUNDLE_DIR", binDir)
+}
+
+// vphoneStubCLIWithList installs a fake CLI that answers `vm list` with an
+// arbitrary machine-list JSON document.
+func vphoneStubCLIWithList(t *testing.T, listJSON string) {
+	t.Helper()
+	base, err := os.MkdirTemp("/tmp", "vpt-")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(base) })
+
+	binDir := filepath.Join(base, "b")
+	bundleDir := filepath.Join(binDir, "9.9.9", "VPhone.bundle", "Contents", "MacOS")
+	require.NoError(t, os.MkdirAll(bundleDir, 0755))
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"vm\" ] && [ \"$2\" = \"list\" ]; then\n" +
+		"  printf '" + listJSON + "'\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"exit 1\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bundleDir, "vphone-cli"), []byte(script), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "m"), 0755))
+	t.Setenv("VPHONE_LIBRARY_ROOT", filepath.Join(base, "m"))
+	t.Setenv("VPHONE_BUNDLE_DIR", binDir)
+}
+
+// clearVPhoneCaches drops the UDID cache and the machine-list cache so a test
+// starts from a fresh lookup state.
+func clearVPhoneCaches(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		vphoneUDIDCache.Range(func(key, _ any) bool {
+			vphoneUDIDCache.Delete(key)
+			return true
+		})
+	})
+	vphoneUDIDCache.Range(func(key, _ any) bool {
+		vphoneUDIDCache.Delete(key)
+		return true
+	})
+	vphoneMachineListMu.Lock()
+	vphoneMachineListCache = nil
+	vphoneMachineListMu.Unlock()
+}
+
+// vphoneWakeSettleDelay and vphoneStreamWakeInterval would stall the wake
+// tests; tests shrink both instead of sleeping.
+func withVPhoneWakeSettleDelay(t *testing.T, delay time.Duration) {
+	t.Helper()
+	original := vphoneWakeSettleDelay
+	vphoneWakeSettleDelay = delay
+	t.Cleanup(func() { vphoneWakeSettleDelay = original })
+}
+
+func withVPhoneStreamWakeInterval(t *testing.T, interval time.Duration) {
+	t.Helper()
+	original := vphoneStreamWakeInterval
+	vphoneStreamWakeInterval = interval
+	t.Cleanup(func() { vphoneStreamWakeInterval = original })
 }
 
 func TestVPhoneClientTap(t *testing.T) {
@@ -230,6 +295,8 @@ func TestVPhoneUITreeToNode(t *testing.T) {
 		assert.Equal(t, "ui.tree", req["method"])
 		return `{"ok":true,"result":{"truncated":false,"elements":[` +
 			`{"label":"Settings","role":"button","identifier":"btn-1","enabled":true,"clickable":true,"frame":{"x":16,"y":100,"width":133,"height":40}},` +
+			`{"label":"NoEnabledField","role":"button","frame":{"x":16,"y":150,"width":133,"height":40}},` +
+			`{"label":"Disabled","role":"button","enabled":false,"frame":{"x":16,"y":200,"width":133,"height":40}},` +
 			`{"label":"","role":"element","enabled":true,"frame":null}]}}` + "\n"
 	})
 	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
@@ -242,13 +309,17 @@ func TestVPhoneUITreeToNode(t *testing.T) {
 	root, err := client.UITree(ctx, 0)
 	require.NoError(t, err)
 	assert.Equal(t, defaultRootTagName, root.TagName)
-	require.Len(t, root.Children, 1)
+	require.Len(t, root.Children, 3)
 	child := root.Children[0]
 	assert.Equal(t, "button", child.TagName)
 	assert.Equal(t, "Settings", child.Props["label"])
 	assert.Equal(t, "btn-1", child.Props["rawIdentifier"])
 	assert.Equal(t, "1", child.Props["enabled"])
 	assert.Equal(t, 16, child.Rect.X)
+	// An element without an enabled field must not be reported disabled, and
+	// an explicit false must be.
+	assert.NotContains(t, root.Children[1].Props, "enabled")
+	assert.Equal(t, "0", root.Children[2].Props["enabled"])
 	// The root frame unions the children.
 	assert.Equal(t, 16+133, root.Rect.Width)
 }
@@ -299,6 +370,166 @@ func TestVPhoneTapWakesLockedScreen(t *testing.T) {
 	assert.Equal(t, []string{"device.screen", "screen.unlock", "tap"}, methods)
 }
 
+// A UI tree or screenshot taken right after a wake lands in the lock-screen
+// dismissal, so both must wait for the settle delay before their request.
+func TestVPhoneUITreeAndScreenshotSettleAfterWake(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, 25*time.Millisecond)
+	for name, fn := range map[string]func(udid string) error{
+		"uitree": func(udid string) error {
+			_, err := vphoneUITreeDump(udid)
+			return err
+		},
+		"screenshot": func(udid string) error {
+			_, err := vphoneScreenshot(udid, 0)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			finalMethod := "screen.screenshot"
+			if name == "uitree" {
+				finalMethod = "ui.tree"
+			}
+			var methods []string
+			server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+				if req["t"] == "rpc" {
+					method := req["method"].(string)
+					methods = append(methods, method)
+					switch method {
+					case "device.screen":
+						return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":true,"screen_off":true}}` + "\n"
+					case "screen.unlock":
+						return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
+					case "ui.tree":
+						return `{"ok":true,"result":{"elements":[]}}` + "\n"
+					case "screen.screenshot":
+						data := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+						return `{"ok":true,"result":{"data":"` + data + `"}}` + "\n"
+					}
+				}
+				t.Errorf("unexpected request %v", req)
+				return `{"ok":false,"error":"unexpected"}` + "\n"
+			})
+			vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+			require.NoError(t, fn("0000FE01-9F706D2A0802C953"))
+			assert.Equal(t, []string{"device.screen", "screen.unlock", finalMethod}, methods)
+		})
+	}
+}
+
+// Keyboard keys must wake the guest first: input sent to an off display is
+// silently dropped. Hardware buttons go through as they are.
+func TestVPhonePressKeyWakesForKeyboardKeys(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, 5*time.Millisecond)
+	var methods []string
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		if req["t"] == "key" {
+			methods = append(methods, "key:"+req["name"].(string))
+			return `{"ok":true}` + "\n"
+		}
+		method := req["method"].(string)
+		methods = append(methods, method)
+		switch method {
+		case "device.screen":
+			return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":true,"screen_off":true}}` + "\n"
+		case "screen.unlock":
+			return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
+		}
+		t.Errorf("unexpected method %s", method)
+		return `{"ok":false,"error":"unexpected"}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	// Backspace is a keyboard key: wake, settle, then send.
+	require.NoError(t, vphonePressKey("0000FE01-9F706D2A0802C953", KeyBackspace, MetaNone))
+	assert.Equal(t, []string{"device.screen", "screen.unlock", "key:delete"}, methods)
+
+	// Power is a hardware button that wakes the screen itself: no wake round
+	// trip, the key goes straight through.
+	methods = nil
+	require.NoError(t, vphonePressKey("0000FE01-9F706D2A0802C953", KeyPower, MetaNone))
+	assert.Equal(t, []string{"key:power"}, methods)
+}
+
+// A stream that outlives the guest's idle timeout must re-wake: an off display
+// captures as pure black and the frame dedup would leave the page dark.
+func TestVPhoneScreenshotStreamRewakesLockedScreen(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, 1*time.Millisecond)
+	withVPhoneStreamWakeInterval(t, 40*time.Millisecond)
+
+	var mu sync.Mutex
+	screen := vphoneScreen{Width: 393, Height: 852, Scale: 3, Locked: true, ScreenOff: true}
+	var unlocks atomic.Int64
+	// The guest locks again after one screenshot frame, simulating the idle
+	// timeout striking while the live view stays open.
+	var relock atomic.Int64
+	relock.Store(1)
+	upgrader := websocket.Upgrader{}
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		if req["t"] == "rpc" {
+			method := req["method"].(string)
+			switch method {
+			case "device.screen":
+				mu.Lock()
+				locked := screen.Locked
+				mu.Unlock()
+				return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":` +
+					strconv.FormatBool(locked) + `,"screen_off":` + strconv.FormatBool(locked) + `}}` + "\n"
+			case "screen.unlock":
+				mu.Lock()
+				unlocks.Add(1)
+				screen.Locked = false
+				mu.Unlock()
+				return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
+			case "screen.screenshot":
+				mu.Lock()
+				if relock.CompareAndSwap(1, 0) {
+					screen.Locked = true
+					screen.ScreenOff = true
+				}
+				mu.Unlock()
+				data := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+				return `{"ok":true,"result":{"data":"` + data + `"}}` + "\n"
+			}
+		}
+		t.Errorf("unexpected request %v", req)
+		return `{"ok":false,"error":"unexpected"}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		defer cancel()
+		_ = vphoneScreenshotStream(ctx, "0000FE01-9F706D2A0802C953", conn)
+	}))
+	defer ws.Close()
+
+	url := "ws" + strings.TrimPrefix(ws.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// The stream answers the open with a Wake; then the guest locks again and
+	// the periodic check inside the loop must unlock it a second time.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		count := unlocks.Load()
+		if count >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stream never re-woke the locked screen; unlocks=%d", count)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = conn.Close()
+}
+
 func TestVPhoneTapSkipsWakeWhenAwake(t *testing.T) {
 	var methods []string
 	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
@@ -344,24 +575,36 @@ func TestVPhoneCLIPathPicksNewestBundle(t *testing.T) {
 	assert.Equal(t, filepath.Join(base, "2.19.0", "VPhone.bundle", "Contents", "MacOS", "vphone-cli"), VPhoneCLIPath())
 }
 
-func TestIsVPhoneDeviceCaches(t *testing.T) {
-	// No CLI anywhere: every lookup is false and cached.
+func TestIsVPhoneDeviceCachesHitsOnly(t *testing.T) {
+	// No CLI anywhere: every lookup is false, and misses must not be cached.
 	dir := t.TempDir()
 	t.Setenv("VPHONE_BUNDLE_DIR", filepath.Join(dir, "missing"))
 	t.Setenv("VPHONE_LIBRARY_ROOT", filepath.Join(dir, "machines"))
-	vphoneUDIDCache.Range(func(key, _ any) bool {
-		vphoneUDIDCache.Delete(key)
-		return true
-	})
-	t.Cleanup(func() {
-		vphoneUDIDCache.Range(func(key, _ any) bool {
-			vphoneUDIDCache.Delete(key)
-			return true
-		})
-	})
+	clearVPhoneCaches(t)
 
 	assert.False(t, IsVPhoneDevice("0000FE01-9F706D2A0802C953"))
 	assert.False(t, IsVPhoneDevice("ffffffffffffffffffffffffffffffffffffffff"))
+	_, cached := vphoneUDIDCache.Load(vphoneCacheKey("0000FE01-9F706D2A0802C953"))
+	assert.False(t, cached, "a negative answer must not be pinned in the UDID cache")
+}
+
+// A UDID absent from one machine list must be re-resolved when the list grows:
+// the machine may be created after the first query, and pinning false would
+// misroute the vphone UDID to the WDA path forever.
+func TestIsVPhoneDeviceRecognizesLaterMachines(t *testing.T) {
+	clearVPhoneCaches(t)
+
+	// The machine does not exist yet: the lookup misses.
+	vphoneStubCLIWithList(t, `[{"name":"TestMachine","udid":"ffffffffffffffffffffffffffffffffffffffff"}]`)
+	assert.False(t, IsVPhoneDevice("0000FE01-9F706D2A0802C953"))
+
+	// The machine is created and the list refreshes; the same UDID must now be
+	// recognized instead of staying pinned false.
+	vphoneStubCLIWithList(t, `[{"name":"TestMachine","udid":"0000FE01-9F706D2A0802C953"}]`)
+	vphoneMachineListMu.Lock()
+	vphoneMachineListCache = nil
+	vphoneMachineListMu.Unlock()
+	assert.True(t, IsVPhoneDevice("0000FE01-9F706D2A0802C953"))
 }
 
 func TestVPhoneInstallApp(t *testing.T) {
@@ -391,5 +634,5 @@ func TestVPhoneInstallApp(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	require.NoError(t, client.InstallApp(ctx, ipa, nil))
+	require.NoError(t, client.InstallApp(ctx, ipa))
 }

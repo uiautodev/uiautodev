@@ -243,8 +243,11 @@ func vphoneCacheKey(udid string) string {
 // because resolving the machine list on every request costs a CLI run.
 var vphoneUDIDCache sync.Map // vphoneCacheKey(udid) -> bool
 
-// IsVPhoneDevice reports whether the UDID is owned by a vphone machine. The
-// result is cached after the first successful machine-list lookup.
+// IsVPhoneDevice reports whether the UDID is owned by a vphone machine. Hits
+// are cached for the life of the process; misses are only served from the
+// short-lived machine-list cache, so a UDID absent from one list (the CLI
+// hiccuping, the machine created after the first query) is re-resolved once the
+// list changes instead of being pinned false forever.
 func IsVPhoneDevice(udid string) bool {
 	key := vphoneCacheKey(udid)
 	if cached, ok := vphoneUDIDCache.Load(key); ok {
@@ -261,15 +264,18 @@ func IsVPhoneDevice(udid string) bool {
 		// cache and retry on the next request instead of pinning false.
 		return false
 	}
-	found := false
 	for _, machine := range machines {
 		vphoneUDIDCache.Store(vphoneCacheKey(machine.UDID), true)
 		if machine.UDID == udid {
-			found = true
+			return true
 		}
 	}
-	vphoneUDIDCache.Store(key, found)
-	return found
+	// Do not cache the miss: an unknown UDID is usually a physical device, and
+	// caching it would (a) leak one cache entry per physical device and (b)
+	// permanently misroute a vphone UDID that was queried before its machine
+	// existed. The machine-list cache below already dedupes CLI runs, so the
+	// repeat lookups cost nothing.
+	return false
 }
 
 // vphoneRPCTimeout bounds one interactive machine-socket request. App installs
@@ -621,8 +627,10 @@ type vphoneUIElement struct {
 	Identifier string      `json:"identifier"`
 	Role       string      `json:"role"`
 	Frame      *vphoneRect `json:"frame"`
-	Enabled    bool        `json:"enabled"`
-	Clickable  bool        `json:"clickable"`
+	// Enabled is a pointer so elements that omit the field are not reported
+	// as disabled; only a present "enabled": false marks a disabled element.
+	Enabled   *bool `json:"enabled"`
+	Clickable bool  `json:"clickable"`
 }
 
 type vphoneRect struct {
@@ -683,7 +691,9 @@ func vphoneTreeToNode(tree *vphoneUITree) *Node {
 		if element.Identifier != "" {
 			props["rawIdentifier"] = element.Identifier
 		}
-		props["enabled"] = boolProp(element.Enabled)
+		if element.Enabled != nil {
+			props["enabled"] = boolProp(*element.Enabled)
+		}
 		if element.Clickable {
 			props["clickable"] = "true"
 		}
@@ -798,18 +808,16 @@ func (c *VPhoneClient) ForegroundApp(ctx context.Context) (vphoneApp, error) {
 // InstallApp streams an IPA into the guest and asks vphoned to install it.
 // vphoned signs and registers the app and deletes the staging file afterwards.
 // The upload uses the socket's streaming push verb because files.write sends
-// base64 JSON, which does not fit a real IPA.
-func (c *VPhoneClient) InstallApp(ctx context.Context, localPath string, onProgress func(sent, total int64)) error {
-	info, err := os.Stat(localPath)
-	if err != nil {
+// base64 JSON, which does not fit a real IPA. The push verb reads the file
+// host-side and answers a single JSON line, so no per-byte progress exists;
+// callers get no progress callback instead of a fake one.
+func (c *VPhoneClient) InstallApp(ctx context.Context, localPath string) error {
+	if _, err := os.Stat(localPath); err != nil {
 		return errors.Wrap(err, "stat IPA")
 	}
 	guestPath := fmt.Sprintf("/tmp/uiautodev-%d.ipa", time.Now().UnixNano())
 	if err := c.call(ctx, vphonePushRequest{T: "push", Local: localPath, Path: guestPath}, nil); err != nil {
 		return errors.Wrap(err, "upload IPA")
-	}
-	if onProgress != nil {
-		onProgress(info.Size(), info.Size())
 	}
 	return c.rpc(ctx, "apps.install", map[string]any{"path": guestPath}, nil)
 }

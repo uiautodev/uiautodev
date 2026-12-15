@@ -59,6 +59,6 @@ func (d *IOSDevice) vphoneCurrentApp() (CurrentApp, error) {
 }
 
 // InstallApp uploads and installs one IPA through the machine socket.
-func (d *IOSDevice) vphoneInstallApp(localPath string, onProgress func(sent, total int64)) error {
-	return vphoneInstallApp(d.udid, localPath, onProgress)
+func (d *IOSDevice) vphoneInstallApp(localPath string) error {
+	return vphoneInstallApp(d.udid, localPath)
 }

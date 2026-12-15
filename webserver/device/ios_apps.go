@@ -151,26 +151,16 @@ var installIOSPackage = func(udid, ipaPath string) error {
 }
 
 // InstallApp installs an IPA. vphone machines upload it over the machine
-// socket; physical devices use the go-ios helper.
+// socket; physical devices use the go-ios helper. Neither path reports
+// per-byte progress: vphoned's push verb answers only when the upload is done
+// and go-ios streams without callbacks, so IOSDevice does not implement
+// ProgressAppInstaller and callers fall back to the blocking installer.
 func (d *IOSDevice) InstallApp(localPath string) error {
 	if err := validatePackageExtension(localPath, IOSPackageExtension); err != nil {
 		return err
 	}
 	if d.vphone {
-		return d.vphoneInstallApp(localPath, nil)
-	}
-	return installIOSPackage(d.udid, localPath)
-}
-
-// InstallAppWithProgress installs an IPA and reports upload progress. Only
-// vphone machines can report it today; the go-ios helper streams without
-// progress callbacks.
-func (d *IOSDevice) InstallAppWithProgress(localPath string, onProgress func(sent, total int64)) error {
-	if err := validatePackageExtension(localPath, IOSPackageExtension); err != nil {
-		return err
-	}
-	if d.vphone {
-		return d.vphoneInstallApp(localPath, onProgress)
+		return d.vphoneInstallApp(localPath)
 	}
 	return installIOSPackage(d.udid, localPath)
 }

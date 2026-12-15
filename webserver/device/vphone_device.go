@@ -106,7 +106,13 @@ var errVPhoneHomeScreenTree = errors.New("vphone cannot dump the UI tree on the 
 func vphoneScreenshot(udid string, maxDimension int) (image.Image, error) {
 	var img image.Image
 	err := withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
-		if _, _, err := vphoneAwakeScreen(ctx, client); err != nil {
+		_, woke, err := vphoneAwakeScreen(ctx, client)
+		if err != nil {
+			return err
+		}
+		// A capture taken while the lock screen is still dismissing shows the
+		// lock UI, so wait for the wake to settle like the input paths do.
+		if err := vphoneSettleAfterWake(ctx, woke); err != nil {
 			return err
 		}
 		data, err := client.Screenshot(ctx, maxDimension, 0)
@@ -127,7 +133,14 @@ func vphoneScreenshot(udid string, maxDimension int) (image.Image, error) {
 func vphoneUITreeDump(udid string) (*Node, error) {
 	var root *Node
 	err := withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
-		if _, _, err := vphoneAwakeScreen(ctx, client); err != nil {
+		_, woke, err := vphoneAwakeScreen(ctx, client)
+		if err != nil {
+			return err
+		}
+		// A tree dumped during the lock-screen dismissal can carry lock screen
+		// elements or fail the foreground-app check, so wait for the wake to
+		// settle like the input paths do.
+		if err := vphoneSettleAfterWake(ctx, woke); err != nil {
 			return err
 		}
 		tree, err := client.UITree(ctx, 0)
@@ -154,6 +167,15 @@ const vphoneStreamFrameInterval = 33 * time.Millisecond
 // through Screenshot() instead.
 const vphoneStreamMaxDimension = 640
 
+// vphoneStreamWakeInterval re-checks the screen state while the live view runs.
+// The guest auto-locks after about a minute of idle time and an off display
+// captures as pure black, so a stream open longer than the idle timeout would
+// otherwise freeze on a black frame: the frame dedup only sends the first black
+// frame and the page stays dark until the user touches the device. One
+// device.screen round trip per wake check is cheap next to the capture loop.
+// It is a variable so tests can shrink it.
+var vphoneStreamWakeInterval = 30 * time.Second
+
 // vphoneScreenshotStream serves the websocket screen stream by capturing
 // screenshots back to back. vphoned has no video server on the machine socket;
 // a tight capture loop hits roughly 30 fps, where the previous 300 ms ticker
@@ -164,8 +186,9 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 		return err
 	}
 	// A vphone guest auto-locks and turns its display off when idle, and an
-	// off display captures as a pure black frame. Wake it once when the live
-	// view opens so the page shows the screen instead of black.
+	// off display captures as a pure black frame. Wake it when the live view
+	// opens, and again later: a stream open past the idle timeout re-wakes on
+	// the periodic check below instead of staying black.
 	wakeCtx, wakeCancel := context.WithTimeout(ctx, 15*time.Second)
 	if err := client.Wake(wakeCtx); err != nil && ctx.Err() == nil {
 		slog.Debug("vphone wake failed", "udid", udid, "error", err)
@@ -173,12 +196,22 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 	wakeCancel()
 
 	var lastFrame []byte
+	nextWakeCheck := time.Now().Add(vphoneStreamWakeInterval)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
 		frameStart := time.Now()
 		frameCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if !frameStart.Before(nextWakeCheck) {
+			nextWakeCheck = frameStart.Add(vphoneStreamWakeInterval)
+			// An off display captures as pure black, so re-wake before the
+			// frame. A failed check must not kill the stream; the next
+			// interval retries while frames keep flowing.
+			if _, _, err := vphoneAwakeScreen(frameCtx, client); err != nil {
+				slog.Debug("vphone stream wake check failed", "udid", udid, "error", err)
+			}
+		}
 		data, err := client.Screenshot(frameCtx, vphoneStreamMaxDimension, 0.6)
 		cancel()
 		if err != nil {
@@ -227,8 +260,8 @@ func vphoneInputError(udid string, err error) error {
 
 // vphoneWakeSettleDelay lets the lock screen finish dismissing after a wake.
 // HID events sent into that transition are dropped, which makes the first tap
-// after idle look like it did nothing.
-const vphoneWakeSettleDelay = 400 * time.Millisecond
+// after idle look like it did nothing. It is a variable so tests can shrink it.
+var vphoneWakeSettleDelay = 400 * time.Millisecond
 
 // vphoneAwakeScreen wakes a locked or sleeping guest and returns its screen
 // plus whether it had to wake. Virtual iPhones auto-lock after a minute of idle
@@ -326,8 +359,30 @@ func vphoneClearText(udid string) error {
 	})
 }
 
+// vphonePressKey wakes the guest before keyboard keys: key events sent to an
+// off display are silently dropped. Hardware buttons (home, power, volume) go
+// through as they are: power wakes the screen itself, and pressing home or
+// volume on a dark screen either wakes the guest or is a no-op, so there is
+// nothing to type into.
 func vphonePressKey(udid string, keyName KeyName, metaState MetaState) error {
+	isHardware := func() bool {
+		if _, ok := vphoneHIDButtons[keyName]; ok {
+			return true
+		}
+		_, ok := vphoneVolumeButtons[keyName]
+		return ok
+	}
 	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		if isHardware() {
+			return client.PressKey(ctx, keyName, metaState)
+		}
+		_, woke, err := vphoneAwakeScreen(ctx, client)
+		if err != nil {
+			return err
+		}
+		if err := vphoneSettleAfterWake(ctx, woke); err != nil {
+			return err
+		}
 		return client.PressKey(ctx, keyName, metaState)
 	})
 }
@@ -397,13 +452,15 @@ func vphoneCurrentApp(udid string) (CurrentApp, error) {
 }
 
 // vphoneInstallApp uploads and installs one IPA. Signing a large bundle takes
-// longer than interactive calls, so it uses the install deadline.
-func vphoneInstallApp(udid, localPath string, onProgress func(sent, total int64)) error {
+// longer than interactive calls, so it uses the install deadline. vphoned's
+// push verb gives no per-byte progress, so nothing is reported during the
+// upload instead of a misleading 0% -> 100% jump.
+func vphoneInstallApp(udid, localPath string) error {
 	client, err := vphoneClient(udid)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), appInstallTimeout)
 	defer cancel()
-	return client.InstallApp(ctx, localPath, onProgress)
+	return client.InstallApp(ctx, localPath)
 }

@@ -98,8 +98,11 @@ stop / IPA install, and accessibility UI trees.
   `key` verbs), so they do not depend on the guest accessibility service; text input uses
   keyboard events.
 - A virtual iPhone auto-locks and turns its screen off after about a minute of idle time;
-  opening the device page, taking a screenshot or sending tap / swipe / text input calls
-  `screen.unlock` to wake it first and waits for the lock screen to dismiss before input.
+  opening the device page, taking a screenshot, dumping the UI tree or sending tap / swipe /
+  key / text input calls `screen.unlock` to wake it first and waits for the lock screen to
+  dismiss before acting. While the live view is open the screen state is re-checked every
+  30 seconds and the device is woken again automatically, so the stream never settles on a
+  black frame.
 - UI trees need vphoned to verify the foreground app, which it cannot do on the Home Screen
   (SpringBoard); open an app on the device first. The live view and input are unaffected.
 - The machine library defaults to `~/.vphone/machines` and honours `VPHONE_LIBRARY_ROOT`; the

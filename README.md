@@ -89,8 +89,9 @@ iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `
 - 先从 vphone-launchpad 启动机器；uiautodev 只连接已经在运行的机器，不会启动或停止 VM。
 - 点击、滑动、按键走宿主侧 HID（machine socket 的 `tap` / `swipe` / `key`），不依赖客户机
   无障碍服务；文本输入走键盘事件。
-- 虚拟 iPhone 空闲约一分钟后会自动锁屏熄屏；打开设备页、截图或执行点击 / 滑动 / 输入时会
-  自动调用 `screen.unlock` 唤醒，等锁屏退场后再发送输入。
+- 虚拟 iPhone 空闲约一分钟后会自动锁屏熄屏；打开设备页、截图、取 UI 树或执行点击 / 滑动 /
+  按键 / 输入时会自动调用 `screen.unlock` 唤醒，等锁屏退场后再执行操作。实时画面打开期间
+  每隔 30 秒检查一次屏幕状态，息屏时自动重新唤醒，不会一直停留在黑帧。
 - UI 树依赖 vphoned 校验前台应用，在主屏幕（SpringBoard）上无法取树，需要先在设备上打开
   一个应用；实时画面、点击等操作不受影响。
 - 机器库默认在 `~/.vphone/machines`，可用 `VPHONE_LIBRARY_ROOT` 覆盖；`vphone-cli` 取

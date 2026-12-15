@@ -118,6 +118,8 @@ type Identity struct {
 
 匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
 
+**匿名（未填昵称）的调用者不能占用设备**：`canOccupyDevice` 要求匿名身份带昵称。`Acquire` 在 `control` 模式下对未填昵称的匿名身份返回 403 `nickname_required`，`AcquireAuto` 会把它们降级为只读观察会话，`canTakeover` 恒为 false；MCP `acquire_device` 返回同名工具错误，隐式工具调用同样只能观察。显式 `PUT .../presence`（单个/批量）在处理前校验并返回 403。已填昵称的匿名浏览器（网页端流程）不受影响。
+
 `signout_url` 来自配置，为空时前端不显示“退出登录”。
 
 ## 5. 配置：config.json + 设置界面
@@ -398,7 +400,8 @@ CI 不新增端点，复用显式占用接口：
 | 不同身份，已被控制，抢占权限 `none` | 返回 423 + `can_takeover=false`；所有身份都不能抢占 |
 | 不同身份，已被控制，抢占权限 `admin` 且调用者是管理员 token | 返回 423 + `can_takeover=true`；确认后带 `takeover=true` 重新 PUT，踢掉原控制会话 |
 | 不同身份，已被控制，抢占权限 `admin` 且调用者不是管理员 token | 返回 423 + `can_takeover=false`；只能等待或只读观察 |
-| 不同身份，已被控制，抢占权限 `all` | 返回 423 + `can_takeover=true`；任何身份都可以带 `takeover=true` 抢占 |
+| 不同身份，已被控制，抢占权限 `all` | 返回 423 + `can_takeover=true`；已填昵称的身份都可以带 `takeover=true` 抢占 |
+| 未填昵称的匿名身份请求 `control` | 403 `nickname_required`；隐式请求只按观察者加入 |
 | 观察者 | 不参与冲突，任何时候都能加入（开关允许时） |
 
 抢占细节：
@@ -439,8 +442,9 @@ CI 不新增端点，复用显式占用接口：
 
 | 请求 | 设备空闲 | 设备被他人控制 |
 |---|---|---|
-| 读接口 | 自动建立 control 会话（兼容插件） | 允许观察时自动建立 readonly 会话，否则 423 |
-| 控制接口 | 自动建立 control 会话（兼容旧行为） | 423，抢占必须显式确认 |
+| 读接口（已填昵称） | 自动建立 control 会话（兼容插件） | 允许观察时自动建立 readonly 会话，否则 423 |
+| 控制接口（已填昵称） | 自动建立 control 会话（兼容旧行为） | 423，抢占必须显式确认 |
+| 读/控制接口（未填昵称的匿名） | 只读观察会话 | 只读观察会话（允许观察时） |
 
 ## 9. 接口清单
 
@@ -463,6 +467,7 @@ CI 不新增端点，复用显式占用接口：
 type Occupant struct {
     ID        string    `json:"id"`
     Name      string    `json:"name"`
+    Nickname  string    `json:"nickname,omitempty"` // 匿名浏览器选择的昵称
     Email     string    `json:"email,omitempty"`
     AvatarURL string    `json:"avatar_url,omitempty"`
     Anonymous bool      `json:"anonymous"`

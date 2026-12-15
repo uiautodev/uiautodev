@@ -144,12 +144,18 @@ func TestClusterDirectMode(t *testing.T) {
 	assert.True(t, found.Remote)
 	assert.Equal(t, "Direct LAN", found.SlaveName)
 
-	resp, err = http.Post(
-		server.URL+"/api/v1/devices/"+remoteID+"/shell",
-		"application/json",
-		strings.NewReader(`{"command":"echo hi"}`),
-	)
-	require.NoError(t, err)
+	{
+		req, err := http.NewRequest(
+			http.MethodPost,
+			server.URL+"/api/v1/devices/"+remoteID+"/shell",
+			strings.NewReader(`{"command":"echo hi"}`),
+		)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("direct-test"))
+		resp, err = http.DefaultClient.Do(req)
+		require.NoError(t, err)
+	}
 	defer resp.Body.Close()
 	var shell struct {
 		Data struct {

@@ -17,7 +17,17 @@ import (
 
 func testIdentity(id, session string) requestIdentity {
 	return requestIdentity{
-		Identity:  Identity{ID: id, Name: id, Anonymous: true},
+		// A named anonymous browser: unnamed anonymous callers are rejected
+		// from control occupancy and covered by dedicated tests.
+		Identity:  Identity{ID: id, Name: id, Nickname: id, Anonymous: true},
+		SessionID: session,
+		Source:    AuthSourceAnonymous,
+	}
+}
+
+func unnamedIdentity(id, session string) requestIdentity {
+	return requestIdentity{
+		Identity:  Identity{ID: id, Name: "Anonymous", Anonymous: true},
 		SessionID: session,
 		Source:    AuthSourceAnonymous,
 	}
@@ -288,6 +298,7 @@ func TestPresenceAllTakeoverPolicyRequiresExplicitTakeoverForNonAdmin(t *testing
 				if body != "" {
 					req.Header.Set("Content-Type", "application/json")
 				}
+				req.AddCookie(nicknameCookie("all-explicit"))
 				if tc.token != "" {
 					req.Header.Set("Authorization", "Bearer "+tc.token)
 				}
@@ -929,6 +940,7 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		req.AddCookie(nicknameCookie("browser"))
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
@@ -1059,6 +1071,7 @@ func TestPresencePutRejectsUnknownDevice(t *testing.T) {
 		req.RemoteAddr = "198.51.100.9:4321"
 		req.Header.Set("User-Agent", "unknown-device")
 		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("unknown-device"))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec
@@ -1076,6 +1089,7 @@ func TestPresencePutRejectsUnknownDevice(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-missing", nil)
 	getReq.RemoteAddr = "198.51.100.9:4321"
 	getReq.Header.Set("User-Agent", "unknown-device")
+	getReq.AddCookie(nicknameCookie("unknown-device"))
 	getRec := httptest.NewRecorder()
 	e.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusNotFound {
@@ -1104,6 +1118,7 @@ func TestPresencePutReportsInventoryFailure(t *testing.T) {
 	req.RemoteAddr = "198.51.100.9:4321"
 	req.Header.Set("User-Agent", "inventory-failure")
 	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(nicknameCookie("inventory-failure"))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
@@ -1129,6 +1144,7 @@ func TestPresenceBatchPutRejectsUnknownDevice(t *testing.T) {
 	req.RemoteAddr = "198.51.100.9:4321"
 	req.Header.Set("User-Agent", "unknown-batch-device")
 	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(nicknameCookie("unknown-batch-device"))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -1158,6 +1174,7 @@ func TestPresencePutWithTTL(t *testing.T) {
 		req.RemoteAddr = "198.51.100.7:4321"
 		req.Header.Set("User-Agent", ua)
 		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie(ua))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec
@@ -1232,6 +1249,7 @@ func TestPresenceBatchPutWithTTL(t *testing.T) {
 		req.RemoteAddr = "198.51.100.7:4321"
 		req.Header.Set("User-Agent", "browser-a")
 		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("browser-a"))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec
@@ -1280,6 +1298,7 @@ func TestPresenceBatchInvalidEntryHasNoSideEffects(t *testing.T) {
 	req.RemoteAddr = "198.51.100.7:4321"
 	req.Header.Set("User-Agent", "browser-a")
 	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(nicknameCookie("browser-a"))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {

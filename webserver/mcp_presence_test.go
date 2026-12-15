@@ -27,6 +27,16 @@ func testMCPIdentity(id, session string) *requestIdentity {
 	}
 }
 
+// unnamedMCPIdentity returns an anonymous MCP caller, the shape an anonymous
+// browser session gets when it reaches the MCP endpoints without a nickname.
+func unnamedMCPIdentity(id, session string) *requestIdentity {
+	return &requestIdentity{
+		Identity:  Identity{ID: id, Name: "Anonymous", Anonymous: true},
+		SessionID: session,
+		Source:    AuthSourceAnonymous,
+	}
+}
+
 func mcpContextWithTestIdentity(identity *requestIdentity) context.Context {
 	return context.WithValue(context.Background(), mcpIdentityContextKey{}, identity)
 }
@@ -263,6 +273,50 @@ func TestMCPAcquireTool(t *testing.T) {
 	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: "observe"}
 	_, err = mcpAcquireDeviceHandler(mcpContextWithTestIdentity(admin), req)
 	require.Error(t, err)
+}
+
+// TestMCPUnnamedAnonymousCannotOccupy pins the acquire_device rule for MCP
+// callers: an anonymous session without a nickname cannot claim control, while
+// read-only acquisition still works and a nickname unlocks control.
+func TestMCPUnnamedAnonymousCannotOccupy(t *testing.T) {
+	isolateConfig(t)
+	useSyntheticDevices(t)
+	const deviceID = "a-mcp-unnamed"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	unnamed := unnamedMCPIdentity("anon:unnamed", "sess-unnamed")
+	req := mcp.CallToolRequest{}
+	req.Params.Name = toolAcquireDevice
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID}
+
+	result, err := mcpAcquireDeviceHandler(mcpContextWithTestIdentity(unnamed), req)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok, "expected a text result")
+	assert.Contains(t, text.Text, `"code":"nickname_required"`)
+
+	// Read-only acquisition is still allowed without a nickname.
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeReadOnly)}
+	result, err = mcpAcquireDeviceHandler(mcpContextWithTestIdentity(unnamed), req)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+
+	// Implicit control tool calls are downgraded to observation too: the
+	// session already exists as read-only, so control requests are refused.
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	_, ensureErr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(unnamed), deviceID, true)
+	require.NotNil(t, ensureErr)
+	assert.Equal(t, "nickname_required", ensureErr.Code)
+
+	// Once the session carries a nickname control acquisition succeeds.
+	unnamed.Nickname = "Alice"
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID}
+	result, err = mcpAcquireDeviceHandler(mcpContextWithTestIdentity(unnamed), req)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	occ := presenceManagerInstance.Occupancy(deviceID, &unnamed.Identity, unnamed.SessionID)
+	assert.Equal(t, OccupancyMine, occ.State)
 }
 
 // TestMCPPresenceRejectsUnknownDevice keeps acquire_device and implicit tool

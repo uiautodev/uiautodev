@@ -188,6 +188,15 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 			return nil, fmt.Errorf("invalid mode %q, valid values: control, readonly", raw)
 		}
 	}
+	identity := mcpIdentityFromContext(ctx)
+	if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
+		return mcpPresenceErrorResult(&PresenceError{
+			Status:    http.StatusForbidden,
+			Code:      "nickname_required",
+			Message:   "nickname required to occupy devices",
+			Occupancy: freeOccupancy(deviceID),
+		}), nil
+	}
 	takeover, _ := req.GetArguments()[argTakeover].(bool)
 
 	// The lease ttl is optional and shared with the HTTP presence API: a Go
@@ -206,7 +215,6 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		ttl = parsed
 	}
 
-	identity := mcpIdentityFromContext(ctx)
 	if identity == nil || !getAccessConfig().Presence.Enabled {
 		return mcp.NewToolResultJSON(freeOccupancy(deviceID))
 	}

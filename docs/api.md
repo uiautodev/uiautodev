@@ -1419,6 +1419,7 @@ Occupant is one identity using a device, aggregated across its sessions.
 | `id` | string | yes |  |
 | `last_seen` | string | yes |  |
 | `name` | string | yes |  |
+| `nickname` | string | no | Nickname is set for anonymous browsers that chose a display name; the web UI shows it exactly as the caller typed it. |
 | `sessions` | integer | yes |  |
 
 ### `OpenAIConfig`

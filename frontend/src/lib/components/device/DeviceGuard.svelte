@@ -11,7 +11,7 @@
   import { identityStore } from "$lib/stores/identity.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas";
   import { Eye, Lock, ShieldAlert } from "lucide-svelte";
-  import { canStopUsing } from "./device-stop-using";
+  import { canStopUsing, stopUsingSession } from "./device-stop-using";
 
   let {
     deviceId,
@@ -43,6 +43,7 @@
   let stopped = $state(false);
 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let heartbeatInFlight: Promise<void> | undefined;
 
   const mineId = $derived(identityStore.me?.id ?? "");
   // An embedded read-only page has no actions to offer when the device is busy.
@@ -131,13 +132,29 @@
     }
   }
 
-  async function heartbeatOnce() {
-    if (!ready || stopped) return;
-    try {
-      emit(await putDevicePresence(deviceId, mode));
-    } catch (e) {
-      handleError(e);
-    }
+  function heartbeatOnce(): Promise<void> {
+    if (!ready || stopped) return Promise.resolve();
+    if (heartbeatInFlight) return heartbeatInFlight;
+    const current = (async () => {
+      try {
+        const next = await putDevicePresence(deviceId, mode);
+        if (stopped) return;
+        emit(next);
+      } catch (e) {
+        if (stopped) return;
+        handleError(e);
+      }
+    })();
+    heartbeatInFlight = current;
+    void current.then(
+      () => {
+        if (heartbeatInFlight === current) heartbeatInFlight = undefined;
+      },
+      () => {
+        if (heartbeatInFlight === current) heartbeatInFlight = undefined;
+      },
+    );
+    return current;
   }
 
   // The desktop app runs without device occupancy, so there is no session to
@@ -175,20 +192,24 @@
     }, heartbeatIntervalMs);
   }
 
-  // Manual stop: halt renewals first so the session is not recreated after the
-  // release, then clear occupancy so the page can leave for the device list.
+  // Manual stop: mark stopped and halt renewals first, wait for an in-flight
+  // heartbeat so its PUT cannot land after the DELETE, then clear occupancy.
   export async function stopUsing(): Promise<void> {
     if (stopping || !canStopUsing(occupancy)) return;
     stopping = true;
-    stopHeartbeat();
     try {
-      await deleteDevicePresence(deviceId);
-      stopped = true;
+      await stopUsingSession({
+        stopHeartbeat,
+        startHeartbeat,
+        waitForHeartbeat: () => heartbeatInFlight ?? Promise.resolve(),
+        release: () => deleteDevicePresence(deviceId),
+        setStopped: (value) => {
+          stopped = value;
+        },
+        isReady: () => ready,
+      });
       blocked = null;
       emit(null);
-    } catch (e) {
-      if (ready) startHeartbeat();
-      throw e;
     } finally {
       stopping = false;
     }

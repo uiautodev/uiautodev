@@ -166,6 +166,18 @@ test("device header shows the stop button for control and returns to the list", 
   expect(source).toContain('$t("presence.stopUsingFailed")');
 });
 
+test("device list offers stop for own control occupancy and clears the row", async () => {
+  const source = await Bun.file(new URL("../../../routes/+page.svelte", import.meta.url)).text();
+
+  expect(source).toContain('import { canStopUsing } from "$lib/components/device/device-stop-using";');
+  expect(source).toContain("{#if canStopUsing(device.occupancy)}");
+  expect(source).toContain("onclick={() => stopUsingDevice(device)}");
+  expect(source).toContain("disabled={stoppingIds[device.id]}");
+  expect(source).toContain('$t("presence.stopUsing")');
+  expect(source).toContain("await deleteDevicePresence(device.id);");
+  expect(source).toContain('$t("presence.stopUsingFailed")');
+});
+
 test("stop action labels exist in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const path = new URL(`../../i18n/locales/${locale}.json`, import.meta.url);

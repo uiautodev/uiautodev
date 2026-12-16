@@ -311,7 +311,7 @@ func meHandler(c echo.Context) error {
 			Email:           identity.Email,
 			Anonymous:       identity.Anonymous,
 			AuthSource:      identity.Source,
-			AvatarURL:       identity.AvatarURL,
+			AvatarURL:       resolveAvatarURL(identity.ID, identity.AvatarURL),
 			SignoutURL:      cfg.Auth.SignoutURL,
 			PresenceEnabled: cfg.Presence.Enabled,
 			AuthRequired:    cfg.Auth.RequireIdentity,

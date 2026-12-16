@@ -646,7 +646,7 @@ func occupantFromSessions(identity Identity, sessions int, lastSeen time.Time) O
 		Name:      identity.Name,
 		Nickname:  identity.Nickname,
 		Email:     identity.Email,
-		AvatarURL: identity.AvatarURL,
+		AvatarURL: resolveAvatarURL(identity.ID, identity.AvatarURL),
 		Anonymous: identity.Anonymous,
 		Sessions:  sessions,
 		LastSeen:  lastSeen,

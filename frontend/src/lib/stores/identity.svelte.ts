@@ -1,5 +1,5 @@
 import type { Me } from "$lib/api/schemas";
-import { getMe, putNickname } from "$lib/api/api";
+import { deleteAvatar, getMe, putAvatar, putNickname } from "$lib/api/api";
 
 // pending is the in-flight /me request shared by every caller. Without it a
 // second caller (e.g. DeviceGuard racing the account menu) got `null` instead
@@ -41,6 +41,26 @@ export const identityStore = $state({
     // no nickname and would otherwise re-open the gate after a successful save.
     ++requestGeneration;
     const me = await putNickname(nickname);
+    this.me = me;
+    this.loaded = true;
+    return me;
+  },
+
+  // uploadAvatar stores a custom avatar for the current identity. The response
+  // carries the cache-busted avatar_url, so existing Avatar components refresh.
+  async uploadAvatar(file: File): Promise<Me> {
+    ++requestGeneration;
+    const me = await putAvatar(file);
+    this.me = me;
+    this.loaded = true;
+    return me;
+  },
+
+  // removeAvatar deletes the custom avatar and restores the default or proxy
+  // avatar reported by /me.
+  async removeAvatar(): Promise<Me> {
+    ++requestGeneration;
+    const me = await deleteAvatar();
     this.me = me;
     this.loaded = true;
     return me;

@@ -667,10 +667,14 @@ func (c *WDAClient) ClearText() error {
 
 // SetLocation simulates a geographic location through WebDriverAgent.
 func (c *WDAClient) SetLocation(location DeviceLocation) error {
-	body, err := json.Marshal(map[string]float64{
+	payload := map[string]any{
 		"latitude":  location.Latitude,
 		"longitude": location.Longitude,
-	})
+	}
+	if location.Altitude != nil {
+		payload["altitude"] = *location.Altitude
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return errors.Wrap(err, "failed to marshal simulated location request")
 	}

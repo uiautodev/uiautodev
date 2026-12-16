@@ -28,12 +28,16 @@ func simulatorClearLocation(udid string) error {
 	return err
 }
 
+// ensureIOSWDAForLocation is a seam so dispatch tests can verify which iOS
+// location paths wait for WebDriverAgent.
+var ensureIOSWDAForLocation = func(d *IOSDevice) error { return d.EnsureWDA() }
+
 // SetLocation simulates a location on vphone, an iOS simulator or a physical
 // iPhone. iOS simulators use simctl directly so they do not need the devicekit
 // runner; physical devices go through WebDriverAgent.
 func (d *IOSDevice) SetLocation(location DeviceLocation) error {
 	if d.vphone {
-		if err := d.EnsureWDA(); err != nil {
+		if err := ensureIOSWDAForLocation(d); err != nil {
 			return err
 		}
 		return vphoneSetLocation(d.udid, location)
@@ -41,7 +45,7 @@ func (d *IOSDevice) SetLocation(location DeviceLocation) error {
 	if d.simulator {
 		return simulatorSetLocation(d.udid, location)
 	}
-	if err := d.EnsureWDA(); err != nil {
+	if err := ensureIOSWDAForLocation(d); err != nil {
 		return err
 	}
 	return d.wdaClient.SetLocation(location)
@@ -51,7 +55,7 @@ func (d *IOSDevice) SetLocation(location DeviceLocation) error {
 // a physical iPhone.
 func (d *IOSDevice) ClearLocation() error {
 	if d.vphone {
-		if err := d.EnsureWDA(); err != nil {
+		if err := ensureIOSWDAForLocation(d); err != nil {
 			return err
 		}
 		return vphoneClearLocation(d.udid)
@@ -59,7 +63,7 @@ func (d *IOSDevice) ClearLocation() error {
 	if d.simulator {
 		return simulatorClearLocation(d.udid)
 	}
-	if err := d.EnsureWDA(); err != nil {
+	if err := ensureIOSWDAForLocation(d); err != nil {
 		return err
 	}
 	return d.wdaClient.ClearLocation()

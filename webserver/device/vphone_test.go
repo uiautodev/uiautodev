@@ -197,15 +197,23 @@ func TestVPhoneClientErrors(t *testing.T) {
 func TestVPhonePressKeyMapping(t *testing.T) {
 	var hidKeys []string
 	var buttons []string
+	var typed []string
 	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
 		if req["t"] == "key" {
 			assert.Equal(t, false, req["screen"], "key must not attach a preview screenshot")
 			hidKeys = append(hidKeys, req["name"].(string))
 			return `{"ok":true}` + "\n"
 		}
-		assert.Equal(t, "input.button", req["method"])
-		buttons = append(buttons, req["params"].(map[string]any)["name"].(string))
-		return `{"ok":true,"result":{"button":"volume-up"}}` + "\n"
+		switch req["method"] {
+		case "input.button":
+			buttons = append(buttons, req["params"].(map[string]any)["name"].(string))
+			return `{"ok":true,"result":{"button":"volume-up"}}` + "\n"
+		case "input.type":
+			typed = append(typed, req["params"].(map[string]any)["text"].(string))
+			return `{"ok":true,"result":{"sent":1,"method":"unicode_hid"}}` + "\n"
+		}
+		t.Errorf("unexpected request %v", req)
+		return `{"ok":false,"error":"unexpected"}` + "\n"
 	})
 	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
 
@@ -228,10 +236,18 @@ func TestVPhonePressKeyMapping(t *testing.T) {
 	// Single letters pass through, and modifiers combine into the key name.
 	require.NoError(t, client.PressKey(ctx, KeyName("a"), MetaMeta|MetaShift))
 	require.NoError(t, client.PressKey(ctx, KeyEnter, MetaCtrl))
-	// Digits have no vphoned key name.
-	require.Error(t, client.PressKey(ctx, KeyName("5"), MetaNone))
+	// Digits and punctuation have no vphoned key name, so they are typed as
+	// characters with Shift resolved like a US keyboard.
+	require.NoError(t, client.PressKey(ctx, KeyName("5"), MetaNone))
+	require.NoError(t, client.PressKey(ctx, KeyName("1"), MetaShift))
+	require.NoError(t, client.PressKey(ctx, KeyComma, MetaNone))
+	require.NoError(t, client.PressKey(ctx, KeyPeriod, MetaShift))
+	require.NoError(t, client.PressKey(ctx, KeyAt, MetaNone))
+	// Non-Shift modifiers cannot be expressed on a typed character.
+	require.Error(t, client.PressKey(ctx, KeyName("5"), MetaCtrl))
 	assert.Equal(t, []string{"home", "power", "delete", "shift+cmd+a", "ctrl+return"}, hidKeys)
 	assert.Equal(t, []string{"volume-up", "volume-down"}, buttons)
+	assert.Equal(t, []string{"5", "!", ",", ">", "@"}, typed)
 }
 
 func TestVPhoneSwipeScalesPointsToPixels(t *testing.T) {

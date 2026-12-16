@@ -122,7 +122,9 @@
   }
 
   function clearOwnOccupancy(device: APIDevice): APIDevice {
-    if (!device.occupancy) return device;
+    // In shared state DELETE only drops this session; wait for the server push
+    // instead of prematurely showing the device as free.
+    if (device.occupancy?.state !== "mine") return device;
     return {
       ...device,
       occupancy: {

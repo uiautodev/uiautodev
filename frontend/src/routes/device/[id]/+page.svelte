@@ -56,8 +56,8 @@
     if (stopping || !guard) return;
     stopping = true;
     try {
-      await guard.stopUsing();
-      goto("/");
+      const stopped = await guard.stopUsing();
+      if (stopped) goto("/");
     } catch (e) {
       alertStore.error(e instanceof Error ? e.message : $t("presence.stopUsingFailed"), {
         title: $t("presence.stopUsingFailed"),

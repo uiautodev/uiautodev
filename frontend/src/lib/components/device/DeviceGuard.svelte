@@ -41,6 +41,7 @@
   let pending = $state(false);
   let stopping = $state(false);
   let stopped = $state(false);
+  let alive = true;
 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let heartbeatInFlight: Promise<void> | undefined;
@@ -194,8 +195,8 @@
 
   // Manual stop: mark stopped and halt renewals first, wait for an in-flight
   // heartbeat so its PUT cannot land after the DELETE, then clear occupancy.
-  export async function stopUsing(): Promise<void> {
-    if (stopping || !canStopUsing(occupancy)) return;
+  export async function stopUsing(): Promise<boolean> {
+    if (stopping || !canStopUsing(occupancy)) return false;
     stopping = true;
     try {
       await stopUsingSession({
@@ -206,10 +207,11 @@
         setStopped: (value) => {
           stopped = value;
         },
-        isReady: () => ready,
+        isReady: () => ready && alive,
       });
       blocked = null;
       emit(null);
+      return true;
     } finally {
       stopping = false;
     }
@@ -230,6 +232,7 @@
   });
 
   onDestroy(() => {
+    alive = false;
     stopHeartbeat();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);

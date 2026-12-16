@@ -139,10 +139,13 @@ test("a failed release does not resume heartbeat while the page is not ready", a
 test("DeviceGuard ignores heartbeat responses after stopping and wires the stop helper", async () => {
   const source = await Bun.file(new URL("./DeviceGuard.svelte", import.meta.url)).text();
 
-  expect(source).toContain("export async function stopUsing()");
+  expect(source).toContain("export async function stopUsing(): Promise<boolean>");
+  expect(source).not.toContain("export async function stopUsing(): Promise<void>");
   expect(source).toContain("stopUsingSession({");
   expect(source).toContain("waitForHeartbeat: () => heartbeatInFlight ?? Promise.resolve(),");
   expect(source).toContain("release: () => deleteDevicePresence(deviceId),");
+  expect(source).toContain("isReady: () => ready && alive,");
+  expect(source).toContain("alive = false;");
   expect(source).toContain("if (!ready || stopped) return Promise.resolve();");
   const heartbeatBody = source.slice(
     source.indexOf("function heartbeatOnce()"),
@@ -161,8 +164,8 @@ test("device header shows the stop button for control and returns to the list", 
   expect(source).toContain('$t("presence.stopUsing")');
   expect(source).toContain("disabled={stopping}");
   expect(source).toContain("bind:this={guard}");
-  expect(source).toContain("await guard.stopUsing()");
-  expect(source).toContain('goto("/")');
+  expect(source).toContain("const stopped = await guard.stopUsing();");
+  expect(source).toContain('if (stopped) goto("/");');
   expect(source).toContain('$t("presence.stopUsingFailed")');
 });
 
@@ -175,6 +178,7 @@ test("device list offers stop for own control occupancy and clears the row", asy
   expect(source).toContain("disabled={stoppingIds[device.id]}");
   expect(source).toContain('$t("presence.stopUsing")');
   expect(source).toContain("await deleteDevicePresence(device.id);");
+  expect(source).toContain('if (device.occupancy?.state !== "mine") return device;');
   expect(source).toContain('$t("presence.stopUsingFailed")');
 });
 

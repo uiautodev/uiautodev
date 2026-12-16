@@ -232,7 +232,14 @@
                       <span class="truncate text-xs text-muted-foreground">{entry.email}</span>
                     {/if}
                   </div>
-                  <code class="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{entry.token}</code>
+                  <div class="mt-0.5 flex min-w-0 items-center gap-1.5">
+                    <code class="block truncate font-mono text-xs text-muted-foreground">{entry.token}</code>
+                    <CopyButton
+                      text={entry.token}
+                      title={$t("token.copy")}
+                      aria-label={$t("token.copy")}
+                      class="size-6 shrink-0" />
+                  </div>
                 </div>
               </div>
               <div class="flex shrink-0 flex-wrap items-center gap-2">
@@ -252,7 +259,6 @@
                     {/each}
                   </Select.Content>
                 </Select.Root>
-                <CopyButton text={entry.token} title={$t("token.copy")} aria-label={$t("token.copy")} />
                 <Button
                   variant="outline"
                   size="icon"
@@ -334,7 +340,14 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="truncate text-sm font-medium text-foreground">{entry.name}</span>
                 </div>
-                <code class="mt-1 block truncate font-mono text-xs text-muted-foreground">{entry.token}</code>
+                <div class="mt-1 flex min-w-0 items-center gap-1.5">
+                  <code class="block truncate font-mono text-xs text-muted-foreground">{entry.token}</code>
+                  <CopyButton
+                    text={entry.token}
+                    title={$t("token.copy")}
+                    aria-label={$t("token.copy")}
+                    class="size-6 shrink-0" />
+                </div>
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <Select.Root
@@ -353,7 +366,6 @@
                     {/each}
                   </Select.Content>
                 </Select.Root>
-                <CopyButton text={entry.token} title={$t("token.copy")} aria-label={$t("token.copy")} />
                 <Button
                   variant="outline"
                   size="icon"

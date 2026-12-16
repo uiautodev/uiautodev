@@ -38,6 +38,24 @@ func TestIsSimulatorUDID(t *testing.T) {
 	}
 }
 
+func TestIOSRuntimeVersion(t *testing.T) {
+	tests := []struct {
+		runtime string
+		want    string
+	}{
+		{"com.apple.CoreSimulator.SimRuntime.iOS-18-3", "18.3"},
+		{"com.apple.CoreSimulator.SimRuntime.iOS-26-5", "26.5"},
+		{"iOS-17", "17"},
+		{"com.apple.CoreSimulator.SimRuntime.watchOS-11-0", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := iosRuntimeVersion(tt.runtime); got != tt.want {
+			t.Errorf("iosRuntimeVersion(%q) = %q, want %q", tt.runtime, got, tt.want)
+		}
+	}
+}
+
 func TestParseSimctlDeviceList(t *testing.T) {
 	sample := `{
 	  "devices": {

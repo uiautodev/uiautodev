@@ -72,10 +72,11 @@ func (d *DemoDevice) Info() DeviceInfo {
 		Platform: "demo",
 		ID:       "d-" + d.serial,
 		Props: map[string]interface{}{
-			"serial":  d.serial,
-			"model":   "Demo Phone",
-			"product": "demo",
-			"state":   "device",
+			"serial":     d.serial,
+			"model":      "Demo Phone",
+			"product":    "demo",
+			"state":      "device",
+			"os_version": "14",
 		},
 		Disabled: false,
 	}

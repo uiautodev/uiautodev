@@ -400,6 +400,7 @@
       "platform": "Platform",
       "serial": "Serial",
       "model": "Model",
+      "osVersion": "OS Version",
       "product": "Product",
       "remark": "Remark",
       "status": "Status",

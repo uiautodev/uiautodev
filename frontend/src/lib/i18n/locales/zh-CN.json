@@ -400,6 +400,7 @@
       "platform": "平台",
       "serial": "序列号",
       "model": "型号",
+      "osVersion": "系统版本",
       "product": "产品",
       "remark": "备注",
       "status": "状态",

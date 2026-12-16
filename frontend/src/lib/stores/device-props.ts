@@ -18,8 +18,12 @@ export const DEVICE_PROPS_RETRY_DELAY_MS = 30 * 1000;
 export const DEVICE_PROPS_REQUEST_TIMEOUT_MS = 15 * 1000;
 /** Parallel device reads; the server really opens adb/idevice per request. */
 export const DEVICE_PROPS_MAX_CONCURRENT_READS = 4;
-/** localStorage key of the props cache. */
-export const DEVICE_PROPS_STORAGE_KEY = "device-props-cache";
+/**
+ * localStorage key of the props cache. Bump the version when a new prop is
+ * added so old entries without it are refetched instead of staying N/A until
+ * their TTL expires.
+ */
+export const DEVICE_PROPS_STORAGE_KEY = "device-props-cache-v2";
 
 /** Cache duration for a serial; emulator and `host:port` serials are reused. */
 export function devicePropsTTL(serial: string): number {

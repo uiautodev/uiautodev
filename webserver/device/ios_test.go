@@ -44,6 +44,9 @@ func TestIOSDeviceUsesConfiguredConfig(t *testing.T) {
 }
 
 func TestIOSInfoIsOnline(t *testing.T) {
+	orig := iosProductVersionLookup
+	iosProductVersionLookup = func(string) string { return "" }
+	t.Cleanup(func() { iosProductVersionLookup = orig })
 	device := NewIOSDevice("udid-test")
 	info := device.Info()
 	if info.Disabled {
@@ -54,6 +57,22 @@ func TestIOSInfoIsOnline(t *testing.T) {
 	}
 	if info.Platform != "ios" {
 		t.Errorf("Info().Platform = %q, want ios", info.Platform)
+	}
+}
+
+func TestIOSInfoPhysicalOSVersion(t *testing.T) {
+	orig := iosProductVersionLookup
+	iosProductVersionLookup = func(udid string) string {
+		if udid != "udid-version" {
+			t.Errorf("lookup udid = %q", udid)
+		}
+		return "17.4"
+	}
+	t.Cleanup(func() { iosProductVersionLookup = orig })
+
+	info := NewIOSDevice("udid-version").Info()
+	if got := info.Props["os_version"]; got != "17.4" {
+		t.Errorf("Info().Props[os_version] = %v, want 17.4", got)
 	}
 }
 

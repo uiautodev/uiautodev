@@ -91,10 +91,11 @@ func (d *AndroidDevice) Info() DeviceInfo {
 	state, _ := device.State()
 
 	propsMap := map[string]interface{}{
-		"serial":  d.serial,
-		"product": product,
-		"model":   model,
-		"state":   state,
+		"serial":     d.serial,
+		"product":    product,
+		"model":      model,
+		"state":      state,
+		"os_version": androidOSVersion(props),
 	}
 	disabled := state != "device" && state != "online"
 	return DeviceInfo{
@@ -103,6 +104,15 @@ func (d *AndroidDevice) Info() DeviceInfo {
 		Disabled: disabled,
 		Platform: "android",
 	}
+}
+
+// androidOSVersion returns the Android release version, falling back to the
+// SDK level when the release property is missing.
+func androidOSVersion(props map[string]string) string {
+	if release := strings.TrimSpace(props["ro.build.version.release"]); release != "" {
+		return release
+	}
+	return strings.TrimSpace(props["ro.build.version.sdk"])
 }
 
 // RunShell runs adb shell <cmd> with optional timeout in milliseconds.

@@ -382,9 +382,16 @@ func (d *IOSDevice) Info() DeviceInfo {
 	}
 	if d.simulator {
 		props["simulator"] = true
+		if version := simulatorOSVersion(d.udid); version != "" {
+			props["os_version"] = version
+		}
 	}
 	if d.vphone {
 		props = vphoneInfoProps(d.udid)
+	} else if !d.simulator {
+		if version := iosProductVersionLookup(d.udid); version != "" {
+			props["os_version"] = version
+		}
 	}
 	return DeviceInfo{
 		Platform: "ios",
@@ -392,6 +399,53 @@ func (d *IOSDevice) Info() DeviceInfo {
 		Props:    props,
 		Disabled: false,
 	}
+}
+
+// iosProductVersionLookup reads the iOS version from lockdown. It is a
+// variable so tests can stub the device connection.
+var iosProductVersionLookup = lookupIOSProductVersion
+
+// lookupIOSProductVersion returns the ProductVersion of a physical iOS device.
+func lookupIOSProductVersion(udid string) string {
+	device, err := ios.GetDevice(udid)
+	if err != nil {
+		return ""
+	}
+	version, err := ios.GetProductVersion(device)
+	if err != nil || version == nil {
+		return ""
+	}
+	return version.String()
+}
+
+// simulatorOSVersion finds the runtime version of a booted simulator.
+func simulatorOSVersion(udid string) string {
+	devices, err := listBootedSimulators()
+	if err != nil {
+		return ""
+	}
+	for _, simulator := range devices {
+		if simulator.UDID == udid {
+			return iosRuntimeVersion(simulator.Runtime)
+		}
+	}
+	return ""
+}
+
+// iosRuntimeVersion converts a simctl runtime identifier such as
+// com.apple.CoreSimulator.SimRuntime.iOS-18-3 to "18.3".
+func iosRuntimeVersion(runtime string) string {
+	index := strings.LastIndex(runtime, "iOS-")
+	if index < 0 {
+		return ""
+	}
+	parts := strings.Split(runtime[index+len("iOS-"):], "-")
+	for _, part := range parts {
+		if part == "" {
+			return ""
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 // CheckWDA checks if the iOS automation server is running: the machine socket

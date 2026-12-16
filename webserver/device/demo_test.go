@@ -21,6 +21,7 @@ func TestDemoDevice(t *testing.T) {
 	assert.Equal(t, "demo", info.Platform)
 	assert.Equal(t, "d-demo", info.ID)
 	assert.Equal(t, "demo", info.Props["serial"])
+	assert.Equal(t, "14", info.Props["os_version"])
 
 	w, h, err := d.GetScreenSize()
 	require.NoError(t, err)

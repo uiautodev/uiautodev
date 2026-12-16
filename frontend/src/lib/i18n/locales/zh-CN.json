@@ -641,7 +641,7 @@
     "requireIdentity": "要求身份",
     "requireIdentityHint": "拒绝匿名 API 请求。",
     "signoutUrl": "退出登录地址",
-    "signoutUrlHint": "可选，例如 /oauth2/sign_out。留空则不显示退出登录。",
+    "signoutUrlHint": "可选，留空时使用默认地址 /oauth2/sign_out。",
     "requireIdentityWarning": "已要求身份但未配置可信代理：匿名浏览器将无法使用 API。请编辑 config.json 后重启恢复。",
     "presenceSection": "设备占用",
     "presenceEnabled": "启用占用管理",

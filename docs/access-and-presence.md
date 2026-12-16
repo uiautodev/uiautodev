@@ -59,7 +59,7 @@
 |---|---|---|
 | `trusted_proxies` | `["127.0.0.1/32", "::1/128"]` | 可信代理 IP 或 CIDR，每项一个；显式写 `[]` 表示不信任任何代理 |
 | `require_identity` | `false` | 无身份时拒绝 API / 设备流请求 |
-| `signout_url` | `""` | 非空时导航头像菜单显示「退出登录」 |
+| `signout_url` | `"/oauth2/sign_out"` | 导航头像菜单始终显示「退出登录」；留空时使用默认值 `/oauth2/sign_out` |
 | `presence.enabled` | `true` | 是否启用设备占用管理（桌面端始终视为 `false`） |
 | `presence.takeover` | `all` | `none` 禁止抢占；`admin` 仅允许管理员 token 抢占；`all` 允许所有身份抢占 |
 | `presence.idle_timeout` | `10m` | 空闲释放时间：`1m` / `5m` / `10m` / `30m` / `1h` |

@@ -7,6 +7,7 @@
   import UserAvatar from "$lib/components/UserAvatar.svelte";
   import { isWailsEnv } from "$lib/compat.js";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import { resolveSignoutURL } from "$lib/utils/signout";
 
   let { compact = false }: { compact?: boolean } = $props();
 
@@ -28,9 +29,8 @@
   });
 
   function signOut() {
-    if (!me?.signout_url) return;
     menuOpen = false;
-    window.location.href = me.signout_url;
+    window.location.href = resolveSignoutURL(me?.signout_url);
   }
 
   onMount(() => {
@@ -63,7 +63,7 @@
           <p class="truncate text-xs text-muted-foreground">{me.email || sourceLabel}</p>
         </div>
       </div>
-      {#if me.signout_url && !me.anonymous}
+      {#if !me.anonymous}
         <div class="mt-3 border-t border-border pt-2">
           <Button variant="ghost" size="sm" class="w-full justify-start" onclick={signOut}>
             <LogOut class="size-4 mr-1" />

@@ -120,7 +120,7 @@ type Identity struct {
 
 **匿名（未填昵称）的调用者不能占用设备**：`canOccupyDevice` 要求匿名身份带昵称。`Acquire` 在 `control` 模式下对未填昵称的匿名身份返回 403 `nickname_required`，`AcquireAuto` 会把它们降级为只读观察会话，`canTakeover` 恒为 false；MCP `acquire_device` 返回同名工具错误，隐式工具调用同样只能观察。显式 `PUT .../presence`（单个/批量）在处理前校验并返回 403。已填昵称的匿名浏览器（网页端流程）不受影响。
 
-`signout_url` 来自配置，为空时前端不显示“退出登录”。
+`signout_url` 来自配置，为空时前端使用默认值 `/oauth2/sign_out`；非匿名身份始终显示“退出登录”。
 
 ## 5. 配置：config.json + 设置界面
 
@@ -209,7 +209,7 @@ const (
 | `presence.allow_observers` | `true` |
 | `access.auth.trusted_proxies` | `["127.0.0.1/32", "::1/128"]`（只信任本机回环代理） |
 | `access.auth.require_identity` | `false` |
-| `access.auth.signout_url` | `""` |
+| `access.auth.signout_url` | `"/oauth2/sign_out"` |
 
 释放宽限期固定 10 秒，不做配置。
 
@@ -251,7 +251,7 @@ const (
 校验规则：
 
 - `trusted_proxies`：每个元素必须是合法 IP 或 CIDR，否则 400。
-- `signout_url`：空、站内相对路径或 http(s) URL。
+- `signout_url`：留空时使用默认值 `/oauth2/sign_out`；或站内相对路径 / http(s) URL。
 - 枚举值必须在白名单内。
 - `require_identity=true` 且 `trusted_proxies` 为空时允许保存，但设置页显示警告（此时只有已登录用户能通过）。
 - `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录/可信代理身份自行认证，否则合法 MCP 客户端会被提前 401。配置了任意 API token 后，匿名 `/mcp/*` 返回 401（`/mcp/tools` 除外），保留旧 `mcp_token` 的门禁。
@@ -531,7 +531,7 @@ type Notice struct {
 `AppHeader.svelte` 右侧增加头像 + 名字（窄屏只显示头像），Tooltip 显示邮箱/登录方式，点击菜单：
 
 - 身份信息；
-- 退出登录（仅 `signout_url` 非空）。
+- 退出登录（非匿名身份始终显示，`signout_url` 留空时使用 `/oauth2/sign_out`）。
 
 ### 10.3 设备列表
 

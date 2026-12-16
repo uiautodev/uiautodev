@@ -42,6 +42,32 @@ func TestAccessConfigDefaults(t *testing.T) {
 	if len(cfg.Auth.TrustedProxies) != 2 || cfg.Auth.TrustedProxies[0] != "127.0.0.1/32" || cfg.Auth.TrustedProxies[1] != "::1/128" {
 		t.Fatalf("expected loopback trusted proxies by default, got %v", cfg.Auth.TrustedProxies)
 	}
+	if cfg.Auth.SignoutURL != defaultSignoutURL {
+		t.Fatalf("expected default signout url %q, got %q", defaultSignoutURL, cfg.Auth.SignoutURL)
+	}
+}
+
+func TestAccessConfigEmptySignoutURLUsesDefault(t *testing.T) {
+	path := useTempConfig(t)
+	raw := `{"access":{"auth":{"signout_url":"  "}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	ResetAccessConfigCache()
+
+	if got := getAccessConfig().Auth.SignoutURL; got != defaultSignoutURL {
+		t.Fatalf("empty signout_url must use %q, got %q", defaultSignoutURL, got)
+	}
+
+	cfg := defaultAccessConfig()
+	cfg.Auth.SignoutURL = ""
+	saved, err := setAccessConfig(cfg)
+	if err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	if saved.Auth.SignoutURL != defaultSignoutURL {
+		t.Fatalf("saved empty signout_url must use %q, got %q", defaultSignoutURL, saved.Auth.SignoutURL)
+	}
 }
 
 func TestAccessConfigAuthWithoutTrustedProxiesKeepsDefault(t *testing.T) {
@@ -304,6 +330,9 @@ func TestMeEndpoint(t *testing.T) {
 	}
 	if !body.Data.PresenceEnabled {
 		t.Fatalf("expected presence enabled")
+	}
+	if body.Data.SignoutURL != defaultSignoutURL {
+		t.Fatalf("expected default signout_url %q, got %q", defaultSignoutURL, body.Data.SignoutURL)
 	}
 	if body.Data.ID == "" {
 		t.Fatalf("expected identity id")

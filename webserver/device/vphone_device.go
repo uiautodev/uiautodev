@@ -387,6 +387,18 @@ func vphonePressKey(udid string, keyName KeyName, metaState MetaState) error {
 	})
 }
 
+func vphoneSetLocation(udid string, location DeviceLocation) error {
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		return client.SetLocation(ctx, location)
+	})
+}
+
+func vphoneClearLocation(udid string) error {
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		return client.ClearLocation(ctx)
+	})
+}
+
 func vphoneReadClipboard(udid string) (ClipboardContent, error) {
 	var content ClipboardContent
 	err := withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {

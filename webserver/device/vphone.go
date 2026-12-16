@@ -781,6 +781,23 @@ func (c *VPhoneClient) Wake(ctx context.Context) error {
 	return c.rpc(ctx, "screen.unlock", map[string]any{}, nil)
 }
 
+// SetLocation simulates a GPS location through vphoned.
+func (c *VPhoneClient) SetLocation(ctx context.Context, location DeviceLocation) error {
+	params := map[string]any{
+		"latitude":  location.Latitude,
+		"longitude": location.Longitude,
+	}
+	if location.Altitude != nil {
+		params["altitude"] = *location.Altitude
+	}
+	return c.rpc(ctx, "location.set", params, nil)
+}
+
+// ClearLocation stops simulating the location through vphoned.
+func (c *VPhoneClient) ClearLocation(ctx context.Context) error {
+	return c.rpc(ctx, "location.clear", map[string]any{}, nil)
+}
+
 // Clipboard reads the guest clipboard text. vphoned reports images separately;
 // image support is added when the API grows a way to pull them.
 func (c *VPhoneClient) Clipboard(ctx context.Context) (string, error) {

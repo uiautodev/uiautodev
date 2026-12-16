@@ -54,6 +54,8 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
 | GET | `/api/v1/devices/:device_id/connect` | Returns the adb forwarding endpoint for a device. |
 | GET | `/api/v1/devices/:device_id/encoders` | Lists the video and audio encoders an Android device supports. |
+| DELETE | `/api/v1/devices/:device_id/location` | Clears the device's simulated location. |
+| PUT | `/api/v1/devices/:device_id/location` | Sets the device's simulated location. |
 | DELETE | `/api/v1/devices/:device_id/meta` | Removes the stored metadata of a device. |
 | GET | `/api/v1/devices/:device_id/meta` | Returns the stored metadata of a device. |
 | PUT | `/api/v1/devices/:device_id/meta` | Replaces the stored metadata of a device. |
@@ -429,6 +431,26 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{data: {video: []EncoderInfo, audio: []EncoderInfo}}
+
+#### `DELETE /api/v1/devices/:device_id/location`
+
+Clears the device's simulated location.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse{code, message}
+
+#### `PUT /api/v1/devices/:device_id/location`
+
+Sets the device's simulated location.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: JSON device.DeviceLocation
+- Response: APIResponse{data: device.DeviceLocation}
 
 #### `DELETE /api/v1/devices/:device_id/meta`
 
@@ -1157,6 +1179,16 @@ DeviceAccessMode is the role a session holds on a device.
 | `endpoint` | string | yes |  |
 | `transport` | string | yes |  |
 | `type` | string | yes |  |
+
+### `DeviceLocation`
+
+DeviceLocation is a geographic coordinate in degrees.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `altitude` | number | no |  |
+| `latitude` | number | yes |  |
+| `longitude` | number | yes |  |
 
 ### `DeviceMeta`
 

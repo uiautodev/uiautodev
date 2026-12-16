@@ -566,15 +566,31 @@ func (c *WDAClient) sessionEndpoint(suffix string) (string, error) {
 // executeAction POSTs a JSON payload to endpoint and reports WDA-level errors.
 // WDA reports command failures with HTTP 200 and a value.error field.
 func (c *WDAClient) executeAction(endpoint string, payload []byte, action string) error {
-	resp, err := c.httpClient.Post(endpoint, "application/json", bytes.NewReader(payload))
+	return c.executeActionMethod(http.MethodPost, endpoint, payload, action)
+}
+
+// executeActionMethod sends a request to endpoint and reports WDA-level errors.
+func (c *WDAClient) executeActionMethod(method, endpoint string, payload []byte, action string) error {
+	var requestBody io.Reader
+	if payload != nil {
+		requestBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequest(method, endpoint, requestBody)
+	if err != nil {
+		return errors.Wrap(err, action)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return errors.Wrap(err, action)
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	responseBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s failed: HTTP %d: %s", action, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("%s failed: HTTP %d: %s", action, resp.StatusCode, strings.TrimSpace(string(responseBody)))
 	}
 	var v struct {
 		Value struct {
@@ -582,7 +598,7 @@ func (c *WDAClient) executeAction(endpoint string, payload []byte, action string
 			Message string `json:"message"`
 		} `json:"value"`
 	}
-	if json.Unmarshal(body, &v) == nil && v.Value.Error != "" {
+	if json.Unmarshal(responseBody, &v) == nil && v.Value.Error != "" {
 		return fmt.Errorf("%s failed: %s: %s", action, v.Value.Error, v.Value.Message)
 	}
 	return nil
@@ -647,6 +663,23 @@ func (c *WDAClient) ClearText() error {
 		return errors.Wrap(err, "failed to ensure session before clear text")
 	}
 	return c.executeAction(endpoint, body, "clear text")
+}
+
+// SetLocation simulates a geographic location through WebDriverAgent.
+func (c *WDAClient) SetLocation(location DeviceLocation) error {
+	body, err := json.Marshal(map[string]float64{
+		"latitude":  location.Latitude,
+		"longitude": location.Longitude,
+	})
+	if err != nil {
+		return errors.Wrap(err, "failed to marshal simulated location request")
+	}
+	return c.executeActionMethod(http.MethodPost, c.baseURL+"/wda/simulatedLocation", body, "set location")
+}
+
+// ClearLocation stops simulating the location through WebDriverAgent.
+func (c *WDAClient) ClearLocation() error {
+	return c.executeActionMethod(http.MethodDelete, c.baseURL+"/wda/simulatedLocation", nil, "clear location")
 }
 
 // PressKey presses a key, holding the modifiers in metaState while doing so.

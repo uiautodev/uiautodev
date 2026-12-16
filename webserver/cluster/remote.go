@@ -245,3 +245,13 @@ func (d *remoteDevice) ReadClipboard() (device.ClipboardContent, error) {
 func (d *remoteDevice) WriteClipboard(content device.ClipboardContent) error {
 	return d.doJSON(context.Background(), http.MethodPut, "/api/v1/devices/"+d.localID+"/clipboard", content, nil)
 }
+
+// SetLocation forwards the simulated-location update to the owning slave.
+func (d *remoteDevice) SetLocation(location device.DeviceLocation) error {
+	return d.doJSON(context.Background(), http.MethodPut, "/api/v1/devices/"+d.localID+"/location", location, nil)
+}
+
+// ClearLocation forwards the simulated-location clear to the owning slave.
+func (d *remoteDevice) ClearLocation() error {
+	return d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/location", nil, nil)
+}

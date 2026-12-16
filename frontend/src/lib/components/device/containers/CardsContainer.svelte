@@ -4,6 +4,7 @@
   import AppInstall from "../cards/AppInstall.svelte";
   import CurrentApp from "../cards/CurrentApp.svelte";
   import Clipboard from "../cards/Clipboard.svelte";
+  import Location from "../cards/Location.svelte";
   import AutoGLM from "../cards/AutoGLM.svelte";
   import Plugin from "../cards/Plugin.svelte";
   import PluginIframe from "../cards/PluginIframe.svelte";
@@ -18,8 +19,9 @@
   import { t } from "svelte-i18n";
   import { onMount } from "svelte";
   import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";
+  import { supportsDeviceLocation } from "../location-support";
 
-  let { deviceId, platform, remote = false, ...restProps } = $props();
+  let { deviceId, platform, remote = false, props = {}, ...restProps } = $props();
 
   // The interactive terminal is implemented for local Android (adb shell v2)
   // and local HarmonyOS (hdc shell); remote cluster devices would need a
@@ -29,13 +31,17 @@
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
   // go through WDA and it has no clipboard API, so it only gets the install
-  // card. The demo device has no app management at all.
-  function cardsFor(platform: string) {
-    if (platform === "ios") return [AppInstall];
+  // card; location is available on all iOS devices and Android emulators. The
+  // demo device has no app management at all.
+  function cardsFor(platform: string, locationSupported: boolean) {
+    if (platform === "ios") return locationSupported ? [AppInstall, Location] : [AppInstall];
     if (platform === "demo") return [];
-    return [AppInstall, CurrentApp, Clipboard];
+    const cards = [AppInstall, CurrentApp, Clipboard];
+    if (locationSupported) cards.push(Location);
+    return cards;
   }
-  const cards = $derived(cardsFor(platform));
+  const locationSupported = $derived(supportsDeviceLocation(platform, deviceId, props));
+  const cards = $derived(cardsFor(platform, locationSupported));
   let tabValue = useLocalStorage("device-cards-tab", "inspect");
   let tabsList: HTMLElement | null = $state(null);
 

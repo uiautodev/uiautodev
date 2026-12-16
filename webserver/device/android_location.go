@@ -1,0 +1,62 @@
+package device
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const locationCommandTimeout = 10 * time.Second
+
+// isAndroidEmulatorSerial reports whether an adb serial belongs to an Android
+// emulator whose console accepts `adb emu` commands.
+func isAndroidEmulatorSerial(serial string) bool {
+	return strings.HasPrefix(serial, "emulator-")
+}
+
+// androidGeoFixArgs builds the `adb emu` arguments for `geo fix`. The emulator
+// takes longitude before latitude and an optional altitude.
+func androidGeoFixArgs(location DeviceLocation) []string {
+	args := []string{
+		"geo", "fix",
+		strconv.FormatFloat(location.Longitude, 'f', -1, 64),
+		strconv.FormatFloat(location.Latitude, 'f', -1, 64),
+	}
+	if location.Altitude != nil {
+		args = append(args, strconv.FormatFloat(*location.Altitude, 'f', -1, 64))
+	}
+	return args
+}
+
+// runAdbEmuCommand is a seam so tests can inspect the console command.
+var runAdbEmuCommand = func(ctx context.Context, serial string, args ...string) (string, error) {
+	adbArgs := append([]string{"-s", serial, "emu"}, args...)
+	cmd := NewCommandContext(ctx, AdbPath(), adbArgs...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("adb emu %s failed: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+	}
+	return string(output), nil
+}
+
+// SetLocation sets the emulator GPS location with `adb emu geo fix`.
+func (d *AndroidDevice) SetLocation(location DeviceLocation) error {
+	if !isAndroidEmulatorSerial(d.serial) {
+		return ErrLocationUnsupported
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), locationCommandTimeout)
+	defer cancel()
+	_, err := runAdbEmuCommand(ctx, d.serial, androidGeoFixArgs(location)...)
+	return err
+}
+
+// ClearLocation reports that the emulator console has no command to clear a
+// simulated location.
+func (d *AndroidDevice) ClearLocation() error {
+	if !isAndroidEmulatorSerial(d.serial) {
+		return ErrLocationUnsupported
+	}
+	return ErrLocationClearUnsupported
+}

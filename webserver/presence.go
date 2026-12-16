@@ -1159,7 +1159,7 @@ func isControlRequest(c echo.Context) bool {
 		return true
 	case strings.HasSuffix(path, "/connect"):
 		return true
-	case strings.HasSuffix(path, "/clipboard"):
+	case strings.HasSuffix(path, "/clipboard"), strings.HasSuffix(path, "/location"):
 		return true
 	case strings.HasSuffix(path, "/start"), strings.HasSuffix(path, "/stop"):
 		return true

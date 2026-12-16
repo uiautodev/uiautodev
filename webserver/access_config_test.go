@@ -59,14 +59,18 @@ func TestAccessConfigEmptySignoutURLUsesDefault(t *testing.T) {
 		t.Fatalf("empty signout_url must use %q, got %q", defaultSignoutURL, got)
 	}
 
-	cfg := defaultAccessConfig()
-	cfg.Auth.SignoutURL = ""
-	saved, err := setAccessConfig(cfg)
-	if err != nil {
-		t.Fatalf("save config: %v", err)
-	}
-	if saved.Auth.SignoutURL != defaultSignoutURL {
-		t.Fatalf("saved empty signout_url must use %q, got %q", defaultSignoutURL, saved.Auth.SignoutURL)
+	for _, raw := range []string{"", "  "} {
+		t.Run("save "+raw, func(t *testing.T) {
+			cfg := defaultAccessConfig()
+			cfg.Auth.SignoutURL = raw
+			saved, err := setAccessConfig(cfg)
+			if err != nil {
+				t.Fatalf("save config: %v", err)
+			}
+			if saved.Auth.SignoutURL != defaultSignoutURL {
+				t.Fatalf("saved empty signout_url must use %q, got %q", defaultSignoutURL, saved.Auth.SignoutURL)
+			}
+		})
 	}
 }
 

@@ -299,8 +299,9 @@ func ValidateAccessConfig(cfg AccessConfig) error {
 			return fmt.Errorf("invalid trusted_proxies entry %q: %w", proxy, err)
 		}
 	}
-	if cfg.Auth.SignoutURL != "" && !validSignoutURL(cfg.Auth.SignoutURL) {
-		return fmt.Errorf("invalid signout_url: %s", cfg.Auth.SignoutURL)
+	signoutURL := strings.TrimSpace(cfg.Auth.SignoutURL)
+	if signoutURL != "" && !validSignoutURL(signoutURL) {
+		return fmt.Errorf("invalid signout_url: %s", signoutURL)
 	}
 	return nil
 }

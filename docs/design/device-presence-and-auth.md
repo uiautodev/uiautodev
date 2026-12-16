@@ -207,7 +207,7 @@ const (
 | `presence.takeover` | `all` |
 | `presence.idle_timeout` | `10m` |
 | `presence.allow_observers` | `true` |
-| `access.auth.trusted_proxies` | `[]`（不信任任何代理头） |
+| `access.auth.trusted_proxies` | `["127.0.0.1/32", "::1/128"]`（只信任本机回环代理） |
 | `access.auth.require_identity` | `false` |
 | `access.auth.signout_url` | `""` |
 
@@ -562,7 +562,7 @@ type Notice struct {
 
 ## 11. 安全
 
-- 默认不信任任何 `X-Forwarded-*`；只有对端 IP 在 `trusted_proxies` 内才解析身份。
+- 默认只信任本机回环地址的 `X-Forwarded-*`；只有对端 IP 在 `trusted_proxies` 内才解析身份。
 - 建议部署方式：uiautodev 只监听 `127.0.0.1`，由 oauth2-proxy 对外。
 - `require_identity=true` 时拒绝匿名的 API / 设备流请求；恢复方式是编辑 `config.json` 后重启。
 - `ua_sid` 只用于区分匿名会话，本身不是认证凭证。

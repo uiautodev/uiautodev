@@ -348,6 +348,12 @@ export interface DeviceClipboard {
     image?: DeviceClipboardImage;
 }
 
+export interface DeviceLocation {
+    latitude: number;
+    longitude: number;
+    altitude?: number;
+}
+
 export const AUDIENCE_LIST = ["desktop", "server"] as const;
 export type Audience = (typeof AUDIENCE_LIST)[number];
 

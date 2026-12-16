@@ -187,7 +187,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 |---|---|---|
 | 设备信息、`/meta`、截图、screens、uitree、window/size、encoders、apps 列表、clipboard GET | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被服务端丢弃 | ✅ |
-| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、apps start/stop、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
+| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、location PUT/DELETE、apps start/stop、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 `readonly` | ✅ |
 
 `allow_observers=false` 时，被占用设备的读接口也返回 423。

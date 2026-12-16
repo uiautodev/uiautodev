@@ -95,6 +95,7 @@ func (d *AndroidDevice) Info() DeviceInfo {
 		"product":    product,
 		"model":      model,
 		"state":      state,
+		"emulator":   isAndroidEmulatorSerial(d.serial),
 		"os_version": androidOSVersion(props),
 	}
 	disabled := state != "device" && state != "online"

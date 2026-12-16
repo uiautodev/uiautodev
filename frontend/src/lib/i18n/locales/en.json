@@ -494,6 +494,19 @@
       "copiedImage": "Copied the image to the computer",
       "copyImageFailed": "Failed to copy the image to the computer"
     },
+    "location": {
+      "title": "Location",
+      "description": "Set or clear the device's simulated location",
+      "latitude": "Latitude",
+      "longitude": "Longitude",
+      "set": "Set location",
+      "clear": "Clear location",
+      "setSuccess": "Location set",
+      "clearSuccess": "Simulated location cleared",
+      "invalidCoordinate": "Enter a valid latitude (-90 to 90) and longitude (-180 to 180)",
+      "setFailed": "Failed to set location: {error}",
+      "clearFailed": "Failed to clear location: {error}"
+    },
     "appInstall": {
       "title": "Install app",
       "description": "Choose a {ext} package and install it on this device",

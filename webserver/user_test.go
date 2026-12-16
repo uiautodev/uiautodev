@@ -129,7 +129,7 @@ func TestUserManagementHandlersAndStore(t *testing.T) {
 	assert.Contains(t, list.Body.String(), alice.ID)
 	assert.NotContains(t, list.Body.String(), bob.ID)
 
-	patch := httptest.NewRequest(http.MethodPatch, "/api/v1/users/"+alice.ID, strings.NewReader(`{"role":"user"}`))
+	patch := httptest.NewRequest(http.MethodPatch, "/api/v1/users/"+strings.ReplaceAll(alice.ID, ":", "%3A"), strings.NewReader(`{"role":"user"}`))
 	patch.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	patchRec := httptest.NewRecorder()
 	e.ServeHTTP(patchRec, patch)
@@ -137,7 +137,7 @@ func TestUserManagementHandlersAndStore(t *testing.T) {
 	assert.Contains(t, patchRec.Body.String(), `"role": "user"`)
 
 	resetRec := httptest.NewRecorder()
-	e.ServeHTTP(resetRec, httptest.NewRequest(http.MethodPut, "/api/v1/users/"+alice.ID+"/token", nil))
+	e.ServeHTTP(resetRec, httptest.NewRequest(http.MethodPut, "/api/v1/users/"+strings.ReplaceAll(alice.ID, ":", "%3A")+"/token", nil))
 	require.Equal(t, http.StatusOK, resetRec.Code, resetRec.Body.String())
 
 	missing := httptest.NewRecorder()

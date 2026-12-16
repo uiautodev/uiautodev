@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -287,6 +288,16 @@ func findUserToken(value string) (UserRecord, bool, error) {
 	return found, matched, nil
 }
 
+// userIDParam returns the decoded :id path parameter. Identity IDs contain
+// colons (for example proxy:alice), which the frontend percent-encodes.
+func userIDParam(c echo.Context) string {
+	raw := c.Param("id")
+	if decoded, err := url.PathUnescape(raw); err == nil {
+		return decoded
+	}
+	return raw
+}
+
 // Lists authenticated user tokens, optionally filtered by a substring query.
 //
 // Request: query `q`: case-insensitive match on id, name or email
@@ -323,7 +334,7 @@ func usersPatchHandler(c echo.Context) error {
 			Message: "invalid request body: " + err.Error(),
 		}, "  ")
 	}
-	updated, err := updateUserRole(c.Param("id"), req.Role)
+	updated, err := updateUserRole(userIDParam(c), req.Role)
 	switch {
 	case errors.Is(err, errUserNotFound):
 		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "user not found"}, "  ")
@@ -338,7 +349,7 @@ func usersPatchHandler(c echo.Context) error {
 // Request: none
 // Response: APIResponse<UserRecord>
 func usersResetTokenHandler(c echo.Context) error {
-	updated, err := resetUserToken(c.Param("id"))
+	updated, err := resetUserToken(userIDParam(c))
 	switch {
 	case errors.Is(err, errUserNotFound):
 		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "user not found"}, "  ")

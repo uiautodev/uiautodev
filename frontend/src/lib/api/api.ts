@@ -20,6 +20,7 @@ import type {
   TaskList,
   CurrentApp,
   DeviceClipboard,
+  DeviceLocation,
   AppScope,
   VersionCheckResult,
   ClusterSlave,
@@ -203,6 +204,16 @@ export async function getClipboard(deviceId: string): Promise<DeviceClipboard> {
 /** Replace the device clipboard with text or an image. */
 export async function setClipboard(deviceId: string, content: DeviceClipboard): Promise<void> {
   await api.put(`/api/v1/devices/${encodeURIComponent(deviceId)}/clipboard`, content);
+}
+
+/** Set the simulated location of the device. */
+export async function setDeviceLocation(deviceId: string, location: DeviceLocation): Promise<void> {
+  await api.put(`/api/v1/devices/${encodeURIComponent(deviceId)}/location`, location);
+}
+
+/** Clear the simulated location of the device. */
+export async function clearDeviceLocation(deviceId: string): Promise<void> {
+  await api.delete(`/api/v1/devices/${encodeURIComponent(deviceId)}/location`);
 }
 
 /**

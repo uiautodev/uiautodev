@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
@@ -244,4 +245,35 @@ func (d *remoteDevice) ReadClipboard() (device.ClipboardContent, error) {
 // WriteClipboard forwards the clipboard write to the slave that owns the device.
 func (d *remoteDevice) WriteClipboard(content device.ClipboardContent) error {
 	return d.doJSON(context.Background(), http.MethodPut, "/api/v1/devices/"+d.localID+"/clipboard", content, nil)
+}
+
+// forwardLocationError maps the slave's flattened error message back to the
+// sentinel the master handler uses to choose 400 vs 500.
+func forwardLocationError(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	for _, known := range []error{device.ErrLocationUnsupported, device.ErrLocationClearUnsupported} {
+		if strings.Contains(message, known.Error()) {
+			return known
+		}
+	}
+	return err
+}
+
+// SetLocation forwards the simulated-location update to the owning slave.
+func (d *remoteDevice) SetLocation(location device.DeviceLocation) error {
+	if err := d.doJSON(context.Background(), http.MethodPut, "/api/v1/devices/"+d.localID+"/location", location, nil); err != nil {
+		return forwardLocationError(err)
+	}
+	return nil
+}
+
+// ClearLocation forwards the simulated-location clear to the owning slave.
+func (d *remoteDevice) ClearLocation() error {
+	if err := d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/location", nil, nil); err != nil {
+		return forwardLocationError(err)
+	}
+	return nil
 }

@@ -614,6 +614,8 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/devices/:device_id/screens", deviceScreensHandler)
 	e.GET("/api/v1/devices/:device_id/clipboard", deviceClipboardGetHandler)
 	e.PUT("/api/v1/devices/:device_id/clipboard", deviceClipboardPutHandler)
+	e.PUT("/api/v1/devices/:device_id/location", deviceLocationPutHandler)
+	e.DELETE("/api/v1/devices/:device_id/location", deviceLocationDeleteHandler)
 	e.GET("/api/v1/devices/:device_id/window/size", deviceWindowSizeHandler)
 	e.GET("/api/v1/devices/:device_id/encoders", deviceEncodersHandler)
 	e.GET("/api/v1/devices/:device_id/apps", appsListHandler)

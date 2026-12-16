@@ -30,3 +30,10 @@ test("the active tab is revealed after restoring a plugin tab", async () => {
   expect(source).toContain("active.getBoundingClientRect()");
   expect(source).not.toContain("active.offsetLeft");
 });
+
+test("the location card is only offered on supported devices", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+  expect(source).toContain('import Location from "../cards/Location.svelte";');
+  expect(source).toContain("supportsDeviceLocation(platform, deviceId, props)");
+  expect(source).toContain("if (locationSupported) cards.push(Location);");
+});

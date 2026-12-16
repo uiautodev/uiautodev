@@ -91,10 +91,11 @@ func (d *AndroidDevice) Info() DeviceInfo {
 	state, _ := device.State()
 
 	propsMap := map[string]interface{}{
-		"serial":  d.serial,
-		"product": product,
-		"model":   model,
-		"state":   state,
+		"serial":   d.serial,
+		"product":  product,
+		"model":    model,
+		"state":    state,
+		"emulator": isAndroidEmulatorSerial(d.serial),
 	}
 	disabled := state != "device" && state != "online"
 	return DeviceInfo{

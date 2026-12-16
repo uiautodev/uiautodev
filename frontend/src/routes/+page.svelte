@@ -253,6 +253,10 @@
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                {$t("home.table.osVersion")}
+              </th>
+              <th
+                class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 {$t("home.table.product")}
               </th>
               <th
@@ -309,6 +313,9 @@
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
                   <DevicePropsValue value={deviceProps(device).model} loading={isDevicePropsLoading(device)} />
+                </td>
+                <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
+                  <DevicePropsValue value={deviceProps(device).os_version} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
                   <DevicePropsValue value={deviceProps(device).product} loading={isDevicePropsLoading(device)} />

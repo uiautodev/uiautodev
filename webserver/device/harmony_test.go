@@ -45,6 +45,26 @@ func TestScaleFrameToDisplay(t *testing.T) {
 	}
 }
 
+func TestHarmonyOSVersion(t *testing.T) {
+	tests := []struct {
+		name   string
+		params map[string]string
+		want   string
+	}{
+		{"software version", map[string]string{"const.product.software.version": "5.0.0.123"}, "5.0.0.123"},
+		{"openharmony fullname", map[string]string{"const.ohos.fullname": "OpenHarmony-5.0.0.71"}, "5.0.0.71"},
+		{"api version fallback", map[string]string{"const.ohos.apiversion": "12"}, "12"},
+		{"missing", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := harmonyOSVersion(tt.params); got != tt.want {
+				t.Errorf("harmonyOSVersion() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseHarmonyDisplaySize(t *testing.T) {
 	portrait := `---------------- Display ID: 0 ----------------
 [DISPLAY INFO]

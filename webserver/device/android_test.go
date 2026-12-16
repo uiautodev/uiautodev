@@ -45,6 +45,26 @@ func TestAndroidDeviceInfo(t *testing.T) {
 	}
 }
 
+func TestAndroidOSVersion(t *testing.T) {
+	tests := []struct {
+		name  string
+		props map[string]string
+		want  string
+	}{
+		{"release", map[string]string{"ro.build.version.release": "14"}, "14"},
+		{"trimmed", map[string]string{"ro.build.version.release": " 13 "}, "13"},
+		{"sdk fallback", map[string]string{"ro.build.version.sdk": "34"}, "34"},
+		{"missing", map[string]string{}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := androidOSVersion(tt.props); got != tt.want {
+				t.Errorf("androidOSVersion() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestAndroidKeyName(t *testing.T) {
 	tests := []struct {
 		input     KeyName

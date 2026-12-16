@@ -3,6 +3,7 @@ package device
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 // simulatorIntegrationEnv gates tests that install and launch the devicekit
@@ -43,7 +44,21 @@ func TestIOSDeviceUsesConfiguredConfig(t *testing.T) {
 	}
 }
 
+func resetIOSVersionCacheForTest() {
+	iosOSVersionCacheMu.Lock()
+	iosOSVersionCache = map[string]iosOSVersionCacheEntry{}
+	iosOSVersionInflight = map[string]*iosOSVersionCall{}
+	iosOSVersionCacheMu.Unlock()
+}
+
 func TestIOSInfoIsOnline(t *testing.T) {
+	orig := iosProductVersionLookup
+	iosProductVersionLookup = func(string) string { return "" }
+	resetIOSVersionCacheForTest()
+	t.Cleanup(func() {
+		iosProductVersionLookup = orig
+		resetIOSVersionCacheForTest()
+	})
 	device := NewIOSDevice("udid-test")
 	info := device.Info()
 	if info.Disabled {
@@ -54,6 +69,60 @@ func TestIOSInfoIsOnline(t *testing.T) {
 	}
 	if info.Platform != "ios" {
 		t.Errorf("Info().Platform = %q, want ios", info.Platform)
+	}
+}
+
+func TestIOSInfoPhysicalOSVersion(t *testing.T) {
+	orig := iosProductVersionLookup
+	calls := 0
+	iosProductVersionLookup = func(udid string) string {
+		if udid != "udid-version" {
+			t.Errorf("lookup udid = %q", udid)
+		}
+		calls++
+		return "17.4"
+	}
+	resetIOSVersionCacheForTest()
+	t.Cleanup(func() {
+		iosProductVersionLookup = orig
+		resetIOSVersionCacheForTest()
+	})
+
+	for i := 0; i < 2; i++ {
+		info := NewIOSDevice("udid-version").Info()
+		if got := info.Props["os_version"]; got != "17.4" {
+			t.Errorf("Info().Props[os_version] = %v, want 17.4", got)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("version lookup called %d times, want 1 cached lookup", calls)
+	}
+}
+
+func TestIOSInfoPhysicalVersionTimeout(t *testing.T) {
+	origLookup := iosProductVersionLookup
+	origTimeout := iosProductVersionTimeout
+	unblock := make(chan struct{})
+	iosProductVersionLookup = func(string) string {
+		<-unblock
+		return "17.4"
+	}
+	iosProductVersionTimeout = 20 * time.Millisecond
+	resetIOSVersionCacheForTest()
+	t.Cleanup(func() {
+		close(unblock)
+		iosProductVersionLookup = origLookup
+		iosProductVersionTimeout = origTimeout
+		resetIOSVersionCacheForTest()
+	})
+
+	start := time.Now()
+	info := NewIOSDevice("udid-slow").Info()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("Info() took %v, want timeout near 20ms", elapsed)
+	}
+	if _, ok := info.Props["os_version"]; ok {
+		t.Errorf("timed out lookup set os_version = %v", info.Props["os_version"])
 	}
 }
 

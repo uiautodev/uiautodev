@@ -41,10 +41,44 @@ func releaseOfflineSlaveSessions(slaveID string, deviceIDs []string) {
 	}
 }
 
-var snapshotCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	data cluster.Snapshot
+var (
+	snapshotCache struct {
+		mu   sync.Mutex
+		at   time.Time
+		data cluster.Snapshot
+	}
+	snapshotRebuildMu sync.Mutex
+)
+
+const snapshotCacheTTL = 30 * time.Second
+
+// getClusterSnapshot returns the cached inventory, rebuilding it without
+// holding snapshotCache.mu so slow device I/O does not block readers.
+func getClusterSnapshot() cluster.Snapshot {
+	snapshotCache.mu.Lock()
+	if time.Since(snapshotCache.at) <= snapshotCacheTTL && snapshotCache.data.Devices != nil {
+		data := snapshotCache.data
+		snapshotCache.mu.Unlock()
+		return data
+	}
+	snapshotCache.mu.Unlock()
+
+	snapshotRebuildMu.Lock()
+	defer snapshotRebuildMu.Unlock()
+	snapshotCache.mu.Lock()
+	if time.Since(snapshotCache.at) <= snapshotCacheTTL && snapshotCache.data.Devices != nil {
+		data := snapshotCache.data
+		snapshotCache.mu.Unlock()
+		return data
+	}
+	snapshotCache.mu.Unlock()
+
+	data := buildClusterSnapshot()
+	snapshotCache.mu.Lock()
+	snapshotCache.data = data
+	snapshotCache.at = time.Now()
+	snapshotCache.mu.Unlock()
+	return data
 }
 
 // Returns the aggregated device inventory of this cluster node.
@@ -54,13 +88,7 @@ var snapshotCache struct {
 // Response: APIResponse<cluster.Snapshot>
 func clusterDevicesHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
-		snapshotCache.mu.Lock()
-		if time.Since(snapshotCache.at) > 30*time.Second || snapshotCache.data.Devices == nil {
-			snapshotCache.data = buildClusterSnapshot()
-			snapshotCache.at = time.Now()
-		}
-		snapshot := snapshotCache.data
-		snapshotCache.mu.Unlock()
+		snapshot := getClusterSnapshot()
 
 		master := clusterMasterFrom(c)
 		visited := parseVisitedNodeIDs(c)

@@ -382,9 +382,16 @@ func (d *IOSDevice) Info() DeviceInfo {
 	}
 	if d.simulator {
 		props["simulator"] = true
+		if version := simulatorOSVersion(d.udid); version != "" {
+			props["os_version"] = version
+		}
 	}
 	if d.vphone {
 		props = vphoneInfoProps(d.udid)
+	} else if !d.simulator {
+		if version := physicalIOSVersion(d.udid); version != "" {
+			props["os_version"] = version
+		}
 	}
 	return DeviceInfo{
 		Platform: "ios",
@@ -392,6 +399,128 @@ func (d *IOSDevice) Info() DeviceInfo {
 		Props:    props,
 		Disabled: false,
 	}
+}
+
+const iosOSVersionCacheTTL = time.Minute
+
+type iosOSVersionCacheEntry struct {
+	version string
+	expires time.Time
+}
+
+type iosOSVersionCall struct {
+	done    chan struct{}
+	version string
+}
+
+var (
+	iosOSVersionCacheMu  sync.Mutex
+	iosOSVersionCache    = map[string]iosOSVersionCacheEntry{}
+	iosOSVersionInflight = map[string]*iosOSVersionCall{}
+)
+
+// cachedIOSVersion caches device version lookups per UDID. Info() is called
+// from device detail, MCP and cluster snapshots, so uncached device I/O would
+// repeat on every request and pile up when a device is slow.
+func cachedIOSVersion(key string, lookup func() string) string {
+	now := time.Now()
+	iosOSVersionCacheMu.Lock()
+	if entry, ok := iosOSVersionCache[key]; ok && now.Before(entry.expires) {
+		version := entry.version
+		iosOSVersionCacheMu.Unlock()
+		return version
+	}
+	if call, ok := iosOSVersionInflight[key]; ok {
+		iosOSVersionCacheMu.Unlock()
+		<-call.done
+		return call.version
+	}
+	call := &iosOSVersionCall{done: make(chan struct{})}
+	iosOSVersionInflight[key] = call
+	iosOSVersionCacheMu.Unlock()
+
+	version := lookup()
+
+	call.version = version
+	iosOSVersionCacheMu.Lock()
+	iosOSVersionCache[key] = iosOSVersionCacheEntry{version: version, expires: time.Now().Add(iosOSVersionCacheTTL)}
+	delete(iosOSVersionInflight, key)
+	iosOSVersionCacheMu.Unlock()
+	close(call.done)
+	return version
+}
+
+// iosProductVersionLookup reads the iOS version from lockdown. It is a
+// variable so tests can stub the device connection.
+var iosProductVersionLookup = lookupIOSProductVersion
+
+// iosProductVersionTimeout bounds lockdown lookups because go-ios does not
+// support context cancellation or socket read deadlines.
+var iosProductVersionTimeout = 2 * time.Second
+
+// lookupIOSProductVersion returns the ProductVersion of a physical iOS device.
+func lookupIOSProductVersion(udid string) string {
+	device, err := ios.GetDevice(udid)
+	if err != nil {
+		return ""
+	}
+	version, err := ios.GetProductVersion(device)
+	if err != nil || version == nil {
+		return ""
+	}
+	return version.String()
+}
+
+// physicalIOSVersion returns the cached OS version of a physical iOS device.
+func physicalIOSVersion(udid string) string {
+	return cachedIOSVersion("physical:"+udid, func() string {
+		result := make(chan string, 1)
+		lookup := iosProductVersionLookup
+		go func() {
+			result <- lookup(udid)
+		}()
+		timer := time.NewTimer(iosProductVersionTimeout)
+		defer timer.Stop()
+		select {
+		case version := <-result:
+			return version
+		case <-timer.C:
+			slog.Warn("iOS product version lookup timed out", "udid", udid)
+			return ""
+		}
+	})
+}
+
+// simulatorOSVersion finds the cached runtime version of a booted simulator.
+func simulatorOSVersion(udid string) string {
+	return cachedIOSVersion("simulator:"+udid, func() string {
+		devices, err := listBootedSimulatorsCached()
+		if err != nil {
+			return ""
+		}
+		for _, simulator := range devices {
+			if simulator.UDID == udid {
+				return iosRuntimeVersion(simulator.Runtime)
+			}
+		}
+		return ""
+	})
+}
+
+// iosRuntimeVersion converts a simctl runtime identifier such as
+// com.apple.CoreSimulator.SimRuntime.iOS-18-3 to "18.3".
+func iosRuntimeVersion(runtime string) string {
+	index := strings.LastIndex(runtime, "iOS-")
+	if index < 0 {
+		return ""
+	}
+	parts := strings.Split(runtime[index+len("iOS-"):], "-")
+	for _, part := range parts {
+		if part == "" {
+			return ""
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 // CheckWDA checks if the iOS automation server is running: the machine socket

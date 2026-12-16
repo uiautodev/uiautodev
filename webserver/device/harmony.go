@@ -197,11 +197,20 @@ func (d *HarmonyOSDevice) Info() DeviceInfo {
 		"serial":  d.connectKey,
 		"product": "HUAWEI",
 	}
+	var params map[string]string
 	if target, err := d.target(); err == nil {
-		if params, err := target.Parameters(ctx); err == nil {
-			for k, v := range params {
+		if values, err := target.Parameters(ctx); err == nil {
+			params = values
+			for k, v := range values {
 				props[k] = v
 			}
+		}
+	}
+	if version := harmonyOSVersion(params); version != "" {
+		props["os_version"] = version
+	} else if version, err := d.RunShell("param get const.product.software.version", 5000); err == nil {
+		if v := strings.TrimSpace(version); v != "" {
+			props["os_version"] = strings.TrimPrefix(v, "OpenHarmony-")
 		}
 	}
 	if model, err := d.RunShell("param get const.product.model", 5000); err == nil {
@@ -213,6 +222,18 @@ func (d *HarmonyOSDevice) Info() DeviceInfo {
 		Props:    props,
 		Disabled: false,
 	}
+}
+
+// harmonyOSVersion picks the system version from `param get` output. HarmonyOS
+// devices report the release under const.product.software.version; OpenHarmony
+// builds only carry the fullname with an OpenHarmony- prefix.
+func harmonyOSVersion(params map[string]string) string {
+	for _, key := range []string{"const.product.software.version", "const.ohos.fullname"} {
+		if value := strings.TrimSpace(params[key]); value != "" {
+			return strings.TrimPrefix(value, "OpenHarmony-")
+		}
+	}
+	return strings.TrimSpace(params["const.ohos.apiversion"])
 }
 
 func (d *HarmonyOSDevice) GetScreenSize() (int, int, error) {

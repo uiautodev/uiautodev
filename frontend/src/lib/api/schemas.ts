@@ -12,6 +12,7 @@ export interface APIDevice {
         serial: string;
         model?: string;
         product?: string;
+        os_version?: string;
         [key: string]: any;
     };
     disabled: boolean;

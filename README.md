@@ -197,12 +197,15 @@ i-00008101-000A1B2C # iPhone
 
 Token 代表一个使用者身份，可用于调用 MCP 和其他 API。
 
-- 在 Web 设置页「Token」中创建：填写名称并选择 `admin` / `user` 角色，不需要时可以删除；token 由服务端生成（`ua-` 前缀），列表中可直接复制。
+- 已登录用户（可信代理或内置登录，不含匿名用户）首次访问时会自动生成个人 Token，保存在 `~/.config/uiautodev/user.json`（可用 `-config-dir` 改变目录）；文件使用带版本号的 `users` 对象格式，便于后续扩展。点击右上角头像可在下拉菜单中复制自己的 Token。
+- Web 设置页「Token」中会列出登录用户，支持按名称、ID 或邮箱搜索，调整身份（`admin` / `user` / `observer`）或重置 Token；也可以手动创建具名 API Token，并调整身份、重置或删除。Token 由服务端生成（`ua-` 前缀），列表中可直接复制。
+- `observer` 身份是只读的：可以查看画面、截图和 UI 树，但不能控制设备，也不能抢占设备。
+- 已登录用户打开 MCP 页面时默认直接使用自己的 Token；匿名用户仍使用设置页的 API Token（需要管理密码）。
 - 调用 API 时使用 `Authorization: Bearer <token>`；MCP 客户端还可在 `/mcp/*` 地址后追加 `?token=<token>`（该 query 形式不接受用于其他 API）。
 - 抢占权限决定谁能抢占：`none`（禁止抢占）谁都不能抢占；`admin`（仅允许管理员抢占）只有 `admin` token 能抢占；`all`（允许所有人抢占）所有身份（含 `user` token、浏览器登录、可信代理和已填昵称的匿名）都能抢占。被占用时都可以只读观察（若 `allow_observers=true`）。未填昵称的匿名调用者不能占用设备：控制类接口返回 403 `nickname_required`，只能只读观察。
 - 未携带 token 时：已配置任意 API token 的 MCP 请求需要登录身份（`-auth` 的 JWT / Basic 或可信代理），否则返回 401（`/mcp/tools` 仍公开）；没有配置任何 token 时，启用 `-auth` 则沿用登录鉴权，否则 API 与 MCP 保持开放。
 - 旧版本的 `config.json` 中的 `mcp_token` 会在启动时自动迁移为名为 `MCP` 的管理员 token，并清空旧字段。
-- token 以明文保存在 `config.json` 的 `api_tokens` 中；删除最后一个管理员 token 后，抢占权限为「仅允许管理员抢占」时将无人可以抢占，「允许所有人抢占」仍允许所有身份抢占。修改后立即生效，无需重启。
+- 具名 API Token 以明文保存在 `config.json` 的 `api_tokens` 中，登录用户 Token 保存在 `user.json` 的 `users` 中；删除最后一个管理员 token 后，抢占权限为「仅允许管理员抢占」时将无人可以抢占，「允许所有人抢占」仍允许所有身份抢占。修改后立即生效，无需重启。
 
 MCP 请求使用 token 时身份为 `token:<id>`、显示名为 token 名称，占用、抢占、空闲释放与 Web 端一致；通过 `acquire_device` / `release_device` 申请与释放设备，其余设备工具会自动申请会话。详见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 

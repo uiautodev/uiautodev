@@ -19,3 +19,11 @@ test("UserMenu keeps sign-out visible and falls back to the default URL", async 
   expect(source).toContain("resolveSignoutURL(me?.signout_url)");
   expect(source).not.toContain("me.signout_url &&");
 });
+
+test("UserMenu lets logged-in users copy their own token", async () => {
+  const source = await Bun.file(new URL("./UserMenu.svelte", import.meta.url)).text();
+
+  expect(source).toContain('copyText(me.token)');
+  expect(source).toContain("{$t(\"me.copyToken\")}");
+  expect(source).toContain("{#if me.token}");
+});

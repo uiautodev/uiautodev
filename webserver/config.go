@@ -28,15 +28,18 @@ const (
 	// TokenRoleUser tokens may take over only when the takeover policy allows
 	// everyone takeover.
 	TokenRoleUser TokenRole = "user"
+	// TokenRoleObserver tokens are read-only: they can view a device but never
+	// control it, regardless of the takeover policy.
+	TokenRoleObserver TokenRole = "observer"
 )
 
 // TokenRoleList lists every supported token role.
-var TokenRoleList = []TokenRole{TokenRoleAdmin, TokenRoleUser}
+var TokenRoleList = []TokenRole{TokenRoleAdmin, TokenRoleUser, TokenRoleObserver}
 
 // Valid reports whether the role is one of the supported values.
 func (r TokenRole) Valid() bool {
 	switch r {
-	case TokenRoleAdmin, TokenRoleUser:
+	case TokenRoleAdmin, TokenRoleUser, TokenRoleObserver:
 		return true
 	default:
 		return false
@@ -744,6 +747,76 @@ func deleteAPIToken(id string) error {
 		}
 	}
 	return errTokenNotFound
+}
+
+// updateAPITokenRole changes the role of the token with the given id.
+func updateAPITokenRole(id string, role TokenRole) (APIToken, error) {
+	if !role.Valid() {
+		return APIToken{}, errors.New("invalid role")
+	}
+	configMu.Lock()
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		configMu.Unlock()
+		return APIToken{}, err
+	}
+	var updated APIToken
+	found := false
+	for i := range cfg.APITokens {
+		if cfg.APITokens[i].ID == id {
+			cfg.APITokens[i].Role = role
+			updated = cfg.APITokens[i]
+			found = true
+			break
+		}
+	}
+	if !found {
+		configMu.Unlock()
+		return APIToken{}, errTokenNotFound
+	}
+	err = saveConfigLocked(writeConfigPathLocked(), cfg)
+	configMu.Unlock()
+	if err != nil {
+		return APIToken{}, err
+	}
+	presenceManagerInstance.ApplyUserRoleChange("token:"+id, role)
+	return updated, nil
+}
+
+// resetAPIToken generates a new secret for the token with the given id.
+func resetAPIToken(id string) (APIToken, error) {
+	configMu.Lock()
+	cfg, err := loadConfigLocked()
+	if err != nil {
+		configMu.Unlock()
+		return APIToken{}, err
+	}
+	var updated APIToken
+	found := false
+	for i := range cfg.APITokens {
+		if cfg.APITokens[i].ID == id {
+			value, err := generateAPIToken()
+			if err != nil {
+				configMu.Unlock()
+				return APIToken{}, fmt.Errorf("generate api token: %w", err)
+			}
+			cfg.APITokens[i].Token = value
+			updated = cfg.APITokens[i]
+			found = true
+			break
+		}
+	}
+	if !found {
+		configMu.Unlock()
+		return APIToken{}, errTokenNotFound
+	}
+	err = saveConfigLocked(writeConfigPathLocked(), cfg)
+	configMu.Unlock()
+	if err != nil {
+		return APIToken{}, err
+	}
+	presenceManagerInstance.ReleaseTokenSessions("token:" + id)
+	return updated, nil
 }
 
 // findAPIToken returns the token record matching value, comparing every stored

@@ -8,7 +8,7 @@
 
 | 来源 | 条件 | 身份 |
 |---|---|---|
-| API Token | 请求带 `Authorization: Bearer <token>` 或 `?token=<token>` 且命中配置 | `token:<id>`（显示名为 token 名称） |
+| API Token | 请求带 `Authorization: Bearer <token>` 或 `?token=<token>` 且命中配置 | 具名 token 为 `token:<id>`（显示名为 token 名称）；用户 token 沿用自己的身份 ID |
 | 可信反代头 | 直连对端 IP 在 `access.auth.trusted_proxies` 内 | `proxy:<user>` |
 | 内置登录 | `-auth` 的 JWT / Basic Auth 通过 | `login:<username>` |
 | 匿名 | 以上都没有 | `anon:<sessionID 前 8 位>` |
@@ -196,12 +196,15 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 
 Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 API。
 
-- 在设置页「Token」中创建：名称必填且唯一，角色为 `admin` 或 `user`；token 由服务端生成（`ua-` 前缀），列表中可直接复制或删除。
-- 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。命中后身份为 `token:<id>`，显示名为 token 名称。
+- 已登录用户（可信代理 / 内置登录，不含匿名）首次访问时自动生成个人 Token，写入 `user.json`（格式为 `{"version":1,"users":{...}}`，按身份 ID 索引，字段可向后扩展）。点击右上角头像可在下拉菜单中复制自己的 Token。
+- 设置页「Token」列出全部登录用户，支持按名称、ID、邮箱搜索，调整身份（`admin` / `user` / `observer`）和重置 Token；也可以创建具名 API Token、调整身份、重置或删除。token 由服务端生成（`ua-` 前缀）。
+- `observer` 身份只读：只能查看设备，不能控制或抢占设备；即使在允许所有人抢占时也不会获得控制权。
+- 已登录用户打开 MCP 页面默认使用自己的 Token；匿名用户回退到设置页的具名 API Token。
+- 调用 API 使用 `Authorization: Bearer <token>`；MCP 客户端还可以在 `/mcp/*` 地址后追加 `?token=<token>`。query 形式不接受用于其他 API，避免 token 进入反代日志或浏览器历史。具名 token 命中后身份为 `token:<id>`；用户 token 命中后沿用登录用户的身份 ID，Web 与 MCP 的占用和显示名一致。
 - `admin` token 在抢占权限为 `admin` 和 `all` 时可以抢占使用中的设备，`none` 下不能。即使先以只读观察者加入，后续控制请求也会在允许时升级并抢占。
 - `user` token、浏览器登录、可信代理和匿名身份只在抢占权限为 `all` 时可以抢占（`user` token 和只读观察者需要显式 `takeover=true`）；`admin` 和 `none` 下都不能抢占，只能等待或只读观察。
-- token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改 `api_tokens` 后下一次请求即生效，无需重启。
-- `GET/POST /api/v1/tokens`、`DELETE /api/v1/tokens/:id` 受管理密码保护；创建时服务端生成 token，不接受客户端指定。
+- 具名 token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致；登录用户 token 保存在 `user.json`。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改后下一次请求即生效，无需重启。
+- `GET/POST /api/v1/tokens`、`PATCH /api/v1/tokens/:id`、`PUT /api/v1/tokens/:id/token`、`DELETE /api/v1/tokens/:id` 以及 `GET /api/v1/users`、`PATCH /api/v1/users/:id`、`PUT /api/v1/users/:id/token` 受管理密码保护；创建和重置时服务端生成 token。
 
 ## MCP
 
@@ -221,7 +224,12 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 |---|---|---|
 | GET | `/api/v1/me` | 当前身份 |
 | GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
+| PATCH | `/api/v1/tokens/:id` | 修改 API token 身份（管理密码保护） |
+| PUT | `/api/v1/tokens/:id/token` | 重置 API token（管理密码保护） |
 | DELETE | `/api/v1/tokens/:id` | 删除 API token（管理密码保护） |
+| GET | `/api/v1/users` | 列出登录用户 Token，可用 `?q=` 过滤（管理密码保护） |
+| PATCH | `/api/v1/users/:id` | 修改登录用户身份（管理密码保护） |
+| PUT | `/api/v1/users/:id/token` | 重置登录用户 Token（管理密码保护） |
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |

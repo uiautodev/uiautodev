@@ -85,6 +85,18 @@
     }
   },
   "token": {
+    "usersTitle": "Signed-in users",
+    "usersDesc": "Signed-in users (excluding anonymous visitors) automatically get a personal token on first visit, stored in user.json. Adjust their role or reset their token here.",
+    "usersHint": "Observers can view devices but cannot control them. The token also works for API and MCP calls.",
+    "searchUsers": "Search users by name, ID or email",
+    "userCount": "{count} user(s)",
+    "usersEmpty": "No signed-in users yet. A token is generated automatically on their first visit.",
+    "usersNoMatch": "No matching users",
+    "usersLoadFailed": "Failed to load users",
+    "reset": "Reset token",
+    "resetConfirm": "Reset the token for \"{name}\"? The old token stops working immediately.",
+    "resetFailed": "Failed to reset the token",
+    "roleUpdateFailed": "Failed to update the role",
     "title": "API Tokens",
     "desc": "A token represents one user identity and can call MCP and other APIs. Only admin tokens may take over when the takeover permission is admin-only; when it allows everyone, every identity may take over.",
     "nameLabel": "Name",
@@ -92,11 +104,13 @@
     "roleLabel": "Role",
     "role": {
       "admin": "Admin",
-      "user": "User"
+      "user": "User",
+      "observer": "Observer"
     },
     "roleHint": {
       "admin": "May take over devices in use when the takeover permission is admin-only or allow-everyone.",
-      "user": "May take over only when the takeover permission allows everyone."
+      "user": "May take over only when the takeover permission allows everyone.",
+      "observer": "Can view devices but cannot control them."
     },
     "create": "Create token",
     "creating": "Creating...",
@@ -614,6 +628,9 @@
   },
   "me": {
     "signOut": "Sign out",
+    "copyToken": "Copy my token",
+    "tokenCopied": "Token copied",
+    "copyTokenFailed": "Failed to copy token",
     "authSource": {
       "proxy": "Proxy",
       "login": "Login",

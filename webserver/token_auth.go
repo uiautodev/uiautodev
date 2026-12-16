@@ -39,24 +39,48 @@ func apiTokenAuthMiddleware() echo.MiddlewareFunc {
 					Message: "failed to load API tokens",
 				}, "  ")
 			}
-			if !ok {
-				if fromQuery {
-					return c.JSONPretty(http.StatusUnauthorized, APIResponse{
-						Code:    401,
-						Message: "authentication required",
+			var identity *requestIdentity
+			if ok {
+				identity = &requestIdentity{
+					Identity: Identity{
+						ID:        "token:" + token.ID,
+						Name:      token.Name,
+						TokenRole: token.Role,
+					},
+					SessionID: hashShort(token.Token),
+					Source:    AuthSourceToken,
+				}
+			} else {
+				user, userOK, userErr := findUserToken(value)
+				if userErr != nil {
+					return c.JSONPretty(http.StatusInternalServerError, APIResponse{
+						Code:    500,
+						Message: "failed to load user tokens",
 					}, "  ")
 				}
-				return next(c)
-			}
-
-			identity := &requestIdentity{
-				Identity: Identity{
-					ID:        "token:" + token.ID,
-					Name:      token.Name,
-					TokenRole: token.Role,
-				},
-				SessionID: hashShort(token.Token),
-				Source:    AuthSourceToken,
+				if !userOK {
+					if fromQuery {
+						return c.JSONPretty(http.StatusUnauthorized, APIResponse{
+							Code:    401,
+							Message: "authentication required",
+						}, "  ")
+					}
+					return next(c)
+				}
+				// A user token acts as the user's own identity so web and MCP
+				// sessions share occupancy, roles and display names.
+				identity = &requestIdentity{
+					Identity: Identity{
+						ID:        user.ID,
+						Name:      user.Name,
+						Email:     user.Email,
+						AvatarURL: user.AvatarURL,
+						TokenRole: user.Role,
+					},
+					SessionID: hashShort(user.Token),
+					Source:    AuthSourceToken,
+					UserToken: user.Token,
+				}
 			}
 			c.Set(identityContextKey, identity)
 			// MCP tool handlers only see the raw request context, so expose the

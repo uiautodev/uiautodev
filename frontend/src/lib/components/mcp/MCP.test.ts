@@ -68,3 +68,12 @@ test("mcp tool strings are translated in every locale", async () => {
     expect(messages.mcp.toolDescription.length).toBeGreaterThan(0);
   }
 });
+
+test("logged-in users use their own token on the MCP page", async () => {
+  const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
+
+  expect(source).toContain('import { identityStore } from "$lib/stores/identity.svelte";');
+  expect(source).toContain("const me = await identityStore.ensure();");
+  expect(source).toContain("if (me && !me.anonymous && me.token) {");
+  expect(source).toContain("mcpToken = me.token;");
+});

@@ -74,6 +74,14 @@ func (g *mcpToolGate) middleware() server.ToolHandlerMiddleware {
 				return next(ctx, req)
 			}
 			control := !g.isReadOnly(req.Params.Name)
+			if identity := mcpIdentityFromContext(ctx); control && identity != nil && isObserverIdentity(&identity.Identity) {
+				return mcpPresenceErrorResult(&PresenceError{
+					Status:    http.StatusForbidden,
+					Code:      "readonly",
+					Message:   "observer role cannot control the device",
+					Occupancy: freeOccupancy(deviceID),
+				}), nil
+			}
 			if _, perr := mcpEnsureDeviceSession(ctx, deviceID, control); perr != nil {
 				return mcpPresenceErrorResult(perr), nil
 			}
@@ -189,6 +197,14 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		}
 	}
 	identity := mcpIdentityFromContext(ctx)
+	if mode == AccessModeControl && identity != nil && isObserverIdentity(&identity.Identity) {
+		return mcpPresenceErrorResult(&PresenceError{
+			Status:    http.StatusForbidden,
+			Code:      "readonly",
+			Message:   "observer role cannot control the device",
+			Occupancy: freeOccupancy(deviceID),
+		}), nil
+	}
 	if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
 		return mcpPresenceErrorResult(&PresenceError{
 			Status:    http.StatusForbidden,

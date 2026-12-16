@@ -6,11 +6,12 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
-  import { deleteDevicePresenceKeepalive, putDevicePresence } from "$lib/api/api";
+  import { deleteDevicePresence, deleteDevicePresenceKeepalive, putDevicePresence } from "$lib/api/api";
   import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas";
   import { Eye, Lock, ShieldAlert } from "lucide-svelte";
+  import { canStopUsing } from "./device-stop-using";
 
   let {
     deviceId,
@@ -38,6 +39,8 @@
   let blocked = $state<Occupancy | null>(null);
   let error = $state("");
   let pending = $state(false);
+  let stopping = $state(false);
+  let stopped = $state(false);
 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
@@ -129,7 +132,7 @@
   }
 
   async function heartbeatOnce() {
-    if (!ready) return;
+    if (!ready || stopped) return;
     try {
       emit(await putDevicePresence(deviceId, mode));
     } catch (e) {
@@ -170,6 +173,25 @@
       if (typeof document !== "undefined" && document.hidden) return;
       void heartbeatOnce();
     }, heartbeatIntervalMs);
+  }
+
+  // Manual stop: halt renewals first so the session is not recreated after the
+  // release, then clear occupancy so the page can leave for the device list.
+  export async function stopUsing(): Promise<void> {
+    if (stopping || !canStopUsing(occupancy)) return;
+    stopping = true;
+    stopHeartbeat();
+    try {
+      await deleteDevicePresence(deviceId);
+      stopped = true;
+      blocked = null;
+      emit(null);
+    } catch (e) {
+      if (ready) startHeartbeat();
+      throw e;
+    } finally {
+      stopping = false;
+    }
   }
 
   function onVisibilityChange() {

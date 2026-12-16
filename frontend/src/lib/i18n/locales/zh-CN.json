@@ -610,7 +610,9 @@
     "preemptedToast": "{name} 抢占了这台设备。",
     "someone": "其他用户",
     "acquiring": "正在获取设备...",
-    "acquireError": "获取设备失败"
+    "acquireError": "获取设备失败",
+    "stopUsing": "停用",
+    "stopUsingFailed": "停用失败"
   },
   "me": {
     "signOut": "退出登录",

@@ -6,7 +6,7 @@
   import * as NavigationMenu from "$lib/components/ui/navigation-menu/index.js";
   import * as Resizable from "$lib/components/ui/resizable/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { ArrowLeft, Columns2, Rows2 } from "lucide-svelte";
+  import { ArrowLeft, CircleStop, Columns2, Rows2 } from "lucide-svelte";
   import CardsContainer from "$lib/components/device/containers/CardsContainer.svelte";
   import { CopyButton } from "$lib/components/ui/copy-button";
   import { deviceStore } from "$lib/stores/device.svelte.js";
@@ -28,6 +28,8 @@
   import { ScreenMode, setScreenMode } from "$lib/stores/screen-mode.svelte";
   import DeviceGuard from "$lib/components/device/DeviceGuard.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
+  import { canStopUsing } from "$lib/components/device/device-stop-using";
+  import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import UserMenu from "$lib/components/UserMenu.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas.js";
@@ -41,11 +43,28 @@
   const isVertical = $derived(layoutStore.value === "vertical");
   const isHorizontal = $derived(!isVertical);
   let presence = $state<Occupancy | null>(null);
+  let guard: ReturnType<typeof DeviceGuard> | undefined = $state();
+  let stopping = $state(false);
   const readOnly = $derived(presence?.state === "readonly");
   const mineId = $derived(identityStore.me?.id ?? "");
 
   function goBack() {
     goto("/");
+  }
+
+  async function stopUsing() {
+    if (stopping || !guard) return;
+    stopping = true;
+    try {
+      await guard.stopUsing();
+      goto("/");
+    } catch (e) {
+      alertStore.error(e instanceof Error ? e.message : $t("presence.stopUsingFailed"), {
+        title: $t("presence.stopUsingFailed"),
+      });
+    } finally {
+      stopping = false;
+    }
   }
 
   function handleMetaSaved(id: string, meta: DeviceMeta) {
@@ -103,6 +122,17 @@
             {#if presence}
               <PresenceBadge occupancy={presence} {mineId} />
             {/if}
+            {#if canStopUsing(presence)}
+              <Button
+                size="sm"
+                variant="outline"
+                class="shrink-0"
+                onclick={stopUsing}
+                disabled={stopping}>
+                <CircleStop class="size-4 mr-1" />
+                {$t("presence.stopUsing")}
+              </Button>
+            {/if}
             {#if device?.platform === "ios"}
               <div class="shrink-0">
                 <DeviceIosSettings {deviceId} meta={device?.meta} onsaved={handleMetaSaved} />
@@ -147,7 +177,7 @@
       <GithubButton />
     </div>
   </header>
-  <DeviceGuard {deviceId} {initialMode} onstate={(next) => (presence = next)}>
+  <DeviceGuard bind:this={guard} {deviceId} {initialMode} onstate={(next) => (presence = next)}>
     <main class="flex-1 flex overflow-hidden border w-full h-full">
       {#if deviceStore.loading}
         <div class="flex flex-col items-center justify-center w-full gap-4">

@@ -2,9 +2,9 @@
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import { cn } from "$lib/utils.js";
   import { onDestroy, onMount } from "svelte";
-  import { api, subscribeDeviceList } from "$lib/api/api.js";
+  import { api, deleteDevicePresence, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
-  import { RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
+  import { CircleStop, RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs";
   import * as Popover from "$lib/components/ui/popover/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
@@ -20,6 +20,8 @@
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { deviceControlAction, deviceControlLabelKey } from "$lib/components/device/device-control";
+  import { canStopUsing } from "$lib/components/device/device-stop-using";
+  import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import {
     cancelDeviceProps,
@@ -31,6 +33,7 @@
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
 
+  let stoppingIds = $state<Record<string, boolean>>({});
   let devices = $state<APIDevice[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -115,6 +118,43 @@
     } finally {
       inFlight = false;
       loading = false;
+    }
+  }
+
+  function clearOwnOccupancy(device: APIDevice): APIDevice {
+    // In shared state DELETE only drops this session; wait for the server push
+    // instead of prematurely showing the device as free.
+    if (device.occupancy?.state !== "mine") return device;
+    return {
+      ...device,
+      occupancy: {
+        ...device.occupancy,
+        state: "free",
+        in_use: false,
+        mine: false,
+        since: undefined,
+        occupants: [],
+        can_takeover: false,
+        notice: undefined,
+        expires_at: undefined,
+      },
+    };
+  }
+
+  async function stopUsingDevice(device: APIDevice) {
+    if (stoppingIds[device.id]) return;
+    stoppingIds = { ...stoppingIds, [device.id]: true };
+    try {
+      await deleteDevicePresence(device.id);
+      devices = devices.map((item) => (item.id === device.id ? clearOwnOccupancy(item) : item));
+    } catch (e) {
+      alertStore.error(e instanceof Error ? e.message : $t("presence.stopUsingFailed"), {
+        title: $t("presence.stopUsingFailed"),
+      });
+    } finally {
+      const next = { ...stoppingIds };
+      delete next[device.id];
+      stoppingIds = next;
     }
   }
 
@@ -302,6 +342,17 @@
                         disabled={!isDeviceAvailable(device)}>
                         <Eye />
                         {$t("presence.observeOnly")}
+                      </Button>
+                    {/if}
+                    {#if canStopUsing(device.occupancy)}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        class="text-xs"
+                        onclick={() => stopUsingDevice(device)}
+                        disabled={stoppingIds[device.id]}>
+                        <CircleStop />
+                        {$t("presence.stopUsing")}
                       </Button>
                     {/if}
                     {#if controlAction === "unavailable"}

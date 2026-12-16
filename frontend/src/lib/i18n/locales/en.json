@@ -624,7 +624,9 @@
     "preemptedToast": "{name} took over this device.",
     "someone": "another user",
     "acquiring": "Acquiring device...",
-    "acquireError": "Failed to acquire the device"
+    "acquireError": "Failed to acquire the device",
+    "stopUsing": "Stop using",
+    "stopUsingFailed": "Failed to stop using"
   },
   "me": {
     "signOut": "Sign out",

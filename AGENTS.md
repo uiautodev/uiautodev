@@ -34,14 +34,6 @@
 - 前后端的枚举取值必须保持一致；新增、删除或重命名取值时，两边同步修改，并更新设置界面文案、i18n 与相关文档。
 - 示例（设备占用相关）：`TakeoverPolicy`（none | admin | all）、`DeviceAccessMode`（control | readonly）、`IdleTimeout`（1m | 5m | 10m | 30m | 1h）、`OccupancyState`（free | mine | shared | readonly | busy | preempted）。
 
-# 代码审查流程
-
-- 完成一轮代码改动后，必须再做一次独立代码审查：另开一个 subagent/agent 检查本轮改动（`git diff`），不能只依赖自我检查。
-- 审查发现的问题：属于本次改动范围的直接修复，并补充或更新相应测试；不属于本次范围的先向用户说明，不要顺手扩大改动。
-- 修复后必须再次审查，循环执行“代码审查 → 修复审查发现的问题 → 再审查”，直到审查 agent 明确确认没有遗留问题，才算完成。
-- 每轮修复后都要重新运行相关测试：Go 改动运行对应单测（必要时全量 `go test ./...`），前端改动运行 `bun run --cwd frontend check` 和 `bun run --cwd frontend test`；涉及网页界面的改动仍需用 Playwright 验证。
-- 最终向用户汇报审查结论、发现并修复的问题以及最终测试结果。
-
 # 其他
 
 - 通过命令 kill $(lsof -i:33299 -t) 可以快速的释放33299端口

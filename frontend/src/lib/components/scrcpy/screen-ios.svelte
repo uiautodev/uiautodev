@@ -32,11 +32,24 @@
   // Control commands are sent over the same websocket that carries screen
   // frames, matching the harmony live view. Only vphone backends handle them.
   let controlSocket: WebSocket | undefined;
+  // Whether the live-touch gesture currently pressed on the guest sent its
+  // down over the open socket. A dropped down makes later moves/ups no-ops
+  // until a new down succeeds, and a dropped up leaves nothing to replay on a
+  // reconnected socket whose backend session already released the touch.
+  let touchSent = false;
 
-  function sendControl(message: Record<string, unknown>) {
+  function sendControl(message: Record<string, unknown>): boolean {
     if (controlSocket && controlSocket.readyState === WebSocket.OPEN) {
-      controlSocket.send(JSON.stringify(message));
+      try {
+        controlSocket.send(JSON.stringify(message));
+        return true;
+      } catch (err) {
+        console.error("[iOS] Control send failed:", err);
+        controlSocket.close();
+        return false;
+      }
     }
+    return false;
   }
 
   async function snapshot(): Promise<Blob | undefined> {
@@ -94,6 +107,7 @@
           socket.onopen = () => {
             opened = true;
             controlSocket = socket;
+            touchSent = false;
             resolve({ dispose: () => socket.close() });
           };
           socket.onmessage = async (event: MessageEvent) => {
@@ -119,7 +133,10 @@
             socket.close();
           };
           socket.onclose = () => {
-            if (controlSocket === socket) controlSocket = undefined;
+            if (controlSocket === socket) {
+              controlSocket = undefined;
+              touchSent = false;
+            }
             if (opened) onDisconnect();
             else reject(new Error("websocket closed before open"));
           };
@@ -133,6 +150,7 @@
       controller.dispose();
       connectFn = undefined;
       controlSocket = undefined;
+      touchSent = false;
     };
   }
 
@@ -142,7 +160,7 @@
 
   async function injectTouch(message: Omit<ScrcpyInjectTouchControlMessage, "type">) {
     if (streamTouch) {
-      let action: string;
+      let action: "down" | "move" | "up";
       switch (message.action) {
         case AndroidMotionEventAction.Down:
           action = "down";
@@ -159,7 +177,24 @@
         default:
           return;
       }
-      sendControl({ type: "touch", action, x: message.pointerX, y: message.pointerY, screenWidth, screenHeight });
+      // The backend tracks one pressed finger per websocket session: drop
+      // moves/ups whose down never went out on this socket, and forget the
+      // gesture after an up (or a failed send) so a reconnect cannot replay
+      // half a sequence.
+      if (action !== "down" && !touchSent) return;
+      const sent = sendControl({
+        type: "touch",
+        action,
+        x: message.pointerX,
+        y: message.pointerY,
+        screenWidth,
+        screenHeight,
+      });
+      if (action === "down") {
+        touchSent = sent;
+      } else if (action === "up" || !sent) {
+        touchSent = false;
+      }
       return;
     }
     if (message.action === AndroidMotionEventAction.Cancel) {

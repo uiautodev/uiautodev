@@ -258,12 +258,21 @@ func TestVPhoneSwipeScalesPointsToPixels(t *testing.T) {
 // of replaying a swipe after release; each message becomes one input.touch RPC
 // with coordinates normalized to the screen.
 func TestVPhoneDeviceStreamsTouchesOverControlMessage(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, time.Millisecond)
 	var mu sync.Mutex
+	var methods []string
 	var phases []string
 	var xs, ys []float64
 	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
 		assert.Equal(t, "rpc", req["t"])
-		assert.Equal(t, "input.touch", req["method"])
+		method := req["method"].(string)
+		mu.Lock()
+		methods = append(methods, method)
+		mu.Unlock()
+		if method == "device.screen" {
+			return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":false,"screen_off":false}}` + "\n"
+		}
+		assert.Equal(t, "input.touch", method)
 		params := req["params"].(map[string]any)
 		assert.Equal(t, true, params["normalized"])
 		mu.Lock()
@@ -287,16 +296,102 @@ func TestVPhoneDeviceStreamsTouchesOverControlMessage(t *testing.T) {
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
 	assert.Equal(t, []string{"down", "move", "up"}, phases)
 	assert.Equal(t, []float64{0.25, 0.5, 1}, xs)
 	assert.Equal(t, []float64{0.25, 0.5, 1}, ys)
+	assert.Equal(t, []string{"device.screen", "input.touch", "input.touch", "input.touch"}, methods)
+	mu.Unlock()
 
 	require.Error(t, device.HandleControlMessage(ctx, []byte("not json")))
 	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"key","action":"down"}`)))
 	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"hover","x":1,"y":1,"screenWidth":400,"screenHeight":800}`)))
 	// A zero screen size would divide by zero during normalization.
 	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"down","x":1,"y":1,"screenWidth":0,"screenHeight":800}`)))
+}
+
+// A touch down sent while the guest auto-locked must wake and settle before
+// pressing, like the tap path; later move/up phases skip the screen query so
+// the live drag stays responsive.
+func TestVPhoneDeviceStreamTouchWakesLockedScreenOnDown(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, 5*time.Millisecond)
+	var methods []string
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		method := req["method"].(string)
+		switch method {
+		case "device.screen":
+			methods = append(methods, method)
+			return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":true,"screen_off":true}}` + "\n"
+		case "screen.unlock":
+			methods = append(methods, method)
+			return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
+		case "input.touch":
+			params := req["params"].(map[string]any)
+			methods = append(methods, "input.touch:"+params["phase"].(string))
+			return `{"ok":true}` + "\n"
+		}
+		t.Errorf("unexpected method %s", method)
+		return `{"ok":false,"error":"unexpected"}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+	device := newVPhoneDevice("0000FE01-9F706D2A0802C953")
+
+	ctx := context.Background()
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"down","x":100,"y":200,"screenWidth":400,"screenHeight":800}`)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"move","x":200,"y":400,"screenWidth":400,"screenHeight":800}`)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"up","x":200,"y":400,"screenWidth":400,"screenHeight":800}`)))
+	assert.Equal(t, []string{"device.screen", "screen.unlock", "input.touch:down", "input.touch:move", "input.touch:up"}, methods)
+}
+
+// The backend tracks one virtual finger per websocket session: stray moves and
+// ups are dropped, a repeated down releases the old touch first, and a session
+// ending mid-drag releases the finger at its last position.
+func TestVPhoneDeviceNormalizesAndReleasesTouches(t *testing.T) {
+	withVPhoneWakeSettleDelay(t, time.Millisecond)
+	var phases []string
+	var xs, ys []float64
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		method := req["method"].(string)
+		if method == "device.screen" {
+			return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":false,"screen_off":false}}` + "\n"
+		}
+		assert.Equal(t, "input.touch", method)
+		params := req["params"].(map[string]any)
+		phases = append(phases, params["phase"].(string))
+		xs = append(xs, params["x"].(float64))
+		ys = append(ys, params["y"].(float64))
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+	device := newVPhoneDevice("0000FE01-9F706D2A0802C953")
+	ctx := context.Background()
+
+	down := `{"type":"touch","action":"down","x":100,"y":200,"screenWidth":400,"screenHeight":800}`
+	move := `{"type":"touch","action":"move","x":200,"y":400,"screenWidth":400,"screenHeight":800}`
+	up := `{"type":"touch","action":"up","x":200,"y":400,"screenWidth":400,"screenHeight":800}`
+
+	// Moves and ups without a down have no gesture to continue or end.
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(move)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(up)))
+	assert.Empty(t, phases)
+
+	// Session disconnect while the finger is still down releases it where the
+	// last move left it.
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(down)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(move)))
+	require.NoError(t, device.ReleaseControl(ctx))
+	// Repeated cleanup and late moves after release are no-ops.
+	require.NoError(t, device.ReleaseControl(ctx))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(move)))
+
+	// A repeated down releases the stale touch before pressing the new spot.
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(down)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"down","x":300,"y":600,"screenWidth":400,"screenHeight":800}`)))
+	require.NoError(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"up","x":300,"y":600,"screenWidth":400,"screenHeight":800}`)))
+	require.NoError(t, device.ReleaseControl(ctx))
+
+	assert.Equal(t, []string{"down", "move", "up", "down", "up", "down", "up"}, phases)
+	assert.Equal(t, []float64{0.25, 0.5, 0.5, 0.25, 0.25, 0.75, 0.75}, xs)
+	assert.Equal(t, []float64{0.25, 0.5, 0.5, 0.25, 0.25, 0.75, 0.75}, ys)
 }
 
 func TestCheckVPhoneRunningNotRunning(t *testing.T) {

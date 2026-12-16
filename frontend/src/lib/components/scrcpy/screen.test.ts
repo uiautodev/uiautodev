@@ -125,6 +125,28 @@ test("screen releases a pressed touch on pointercancel and lost capture", async 
   expect(android).toContain("message.action === AndroidMotionEventAction.Cancel ? AndroidMotionEventAction.Up");
 });
 
+// vphone streaming touches must not replay partial down/move/up sequences after
+// a socket drop: when the socket is not open no down is sent, later moves and
+// ups are ignored until a fresh down succeeds, and closing or remounting the
+// view resets the gesture so a reconnect cannot finish a stale one.
+test("ios live view drops partial streamed touches when the socket is not open", async () => {
+  const ios = await Bun.file(new URL("./screen-ios.svelte", import.meta.url)).text();
+  expect(ios).toContain("function sendControl(message: Record<string, unknown>): boolean");
+  expect(ios).toContain("let touchSent = false;");
+  expect(ios).toContain('if (action !== "down" && !touchSent) return;');
+  expect(ios).toContain("const sent = sendControl(");
+  expect(ios).toContain("touchSent = sent;");
+  expect(ios).toContain('} else if (action === "up" || !sent) {');
+  expect(ios).toContain("touchSent = false;");
+  expect(ios).toContain("controlSocket = undefined;");
+  // Resetting the gesture on socket close and unmount keeps a reconnect from
+  // sending move/up without a matching down.
+  const closeBlock = ios.slice(ios.indexOf("socket.onclose"), ios.indexOf("}),", ios.indexOf("socket.onclose")));
+  expect(closeBlock).toContain("touchSent = false;");
+  const unmount = ios.slice(ios.indexOf("controller.start()"), ios.indexOf("function reconnect()"));
+  expect(unmount).toContain("touchSent = false;");
+});
+
 // Dropping a file on a screen that cannot install it (readonly, dump, demo)
 // must still block the browser default, otherwise the SPA navigates to the
 // local file instead of just ignoring the drop. The Wails runtime handles this

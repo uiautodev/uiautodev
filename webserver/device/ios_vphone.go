@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/pkg/errors"
 )
@@ -18,6 +19,13 @@ import (
 // IOSDevice that is backed by a vphone machine.
 type vphoneDevice struct {
 	*IOSDevice
+
+	// touchMu serializes live touch handling with session cleanup so a
+	// disconnect cannot release a finger between a down/move and its reply.
+	touchMu   sync.Mutex
+	touchDown bool
+	touchX    float64
+	touchY    float64
 }
 
 const vphoneControlTouch = "touch"
@@ -54,7 +62,67 @@ func (d *vphoneDevice) HandleControlMessage(ctx context.Context, data []byte) er
 	}
 	x := clampUnit(msg.X / msg.ScreenWidth)
 	y := clampUnit(msg.Y / msg.ScreenHeight)
-	return vphoneStreamTouch(ctx, d.udid, msg.Action, x, y)
+	return d.handleTouch(ctx, msg.Action, x, y)
+}
+
+// handleTouch normalizes a live touch gesture for the single virtual finger:
+// stray moves and ups without a down are dropped, and a repeated down releases
+// the previous touch first.
+func (d *vphoneDevice) handleTouch(ctx context.Context, phase VPhoneTouchPhase, x, y float64) error {
+	d.touchMu.Lock()
+	defer d.touchMu.Unlock()
+	switch phase {
+	case VPhoneTouchMove:
+		if !d.touchDown {
+			return nil
+		}
+		if err := vphoneStreamTouch(ctx, d.udid, phase, x, y); err != nil {
+			return err
+		}
+		d.touchX, d.touchY = x, y
+		return nil
+	case VPhoneTouchUp:
+		if !d.touchDown {
+			return nil
+		}
+		if err := vphoneStreamTouch(ctx, d.udid, phase, x, y); err != nil {
+			return err
+		}
+		d.touchDown = false
+		d.touchX, d.touchY = x, y
+		return nil
+	case VPhoneTouchDown:
+		if d.touchDown {
+			if err := vphoneStreamTouch(ctx, d.udid, VPhoneTouchUp, d.touchX, d.touchY); err != nil {
+				return err
+			}
+			d.touchDown = false
+		}
+		if err := vphoneStreamTouch(ctx, d.udid, phase, x, y); err != nil {
+			return err
+		}
+		d.touchDown = true
+		d.touchX, d.touchY = x, y
+		return nil
+	default:
+		return fmt.Errorf("unknown vphone touch action: %q", phase)
+	}
+}
+
+// ReleaseControl releases a virtual finger still pressed when the screen
+// websocket session ends, so a disconnect or page unload does not leave the
+// guest holding the touch down.
+func (d *vphoneDevice) ReleaseControl(ctx context.Context) error {
+	d.touchMu.Lock()
+	defer d.touchMu.Unlock()
+	if !d.touchDown {
+		return nil
+	}
+	if err := vphoneStreamTouch(ctx, d.udid, VPhoneTouchUp, d.touchX, d.touchY); err != nil {
+		return err
+	}
+	d.touchDown = false
+	return nil
 }
 
 // clampUnit limits a normalized coordinate to the 0..1 range vphoned accepts.

@@ -85,18 +85,32 @@
     }
   },
   "token": {
+    "usersTitle": "登录用户",
+    "usersDesc": "已登录用户（匿名用户除外）首次访问时会自动生成个人 Token，保存在 user.json 中。可以在这里调整身份或重置 Token。",
+    "usersHint": "观察者只能查看设备，不能控制设备；Token 同时可用于 API 与 MCP 调用。",
+    "searchUsers": "按名称、ID 或邮箱搜索用户",
+    "userCount": "共 {count} 个用户",
+    "usersEmpty": "还没有登录用户。已登录用户首次访问时会自动生成 Token。",
+    "usersNoMatch": "没有匹配的用户",
+    "usersLoadFailed": "加载用户失败",
+    "reset": "重置 Token",
+    "resetConfirm": "确定重置「{name}」的 Token？旧 Token 会立即失效。",
+    "resetFailed": "重置 Token 失败",
+    "roleUpdateFailed": "更新身份失败",
     "title": "API Token",
     "desc": "Token 代表一个使用者身份，可用于调用 MCP 和其他 API。抢占权限为「仅允许管理员抢占」时只有管理员 token 能抢占；为「允许所有人抢占」时所有身份都可以抢占。",
     "nameLabel": "名称",
     "namePlaceholder": "例如：张三的 MacBook",
-    "roleLabel": "角色",
+    "roleLabel": "身份",
     "role": {
       "admin": "管理员",
-      "user": "普通用户"
+      "user": "普通用户",
+      "observer": "观察者"
     },
     "roleHint": {
       "admin": "可以抢占使用中的设备；在「仅允许管理员抢占」和「允许所有人抢占」时生效。",
-      "user": "在「允许所有人抢占」时可以抢占；其他权限下不能抢占。"
+      "user": "在「允许所有人抢占」时可以抢占；其他权限下不能抢占。",
+      "observer": "只能查看设备，不能控制设备。"
     },
     "create": "创建 Token",
     "creating": "创建中...",
@@ -614,6 +628,9 @@
   },
   "me": {
     "signOut": "退出登录",
+    "copyToken": "复制我的 Token",
+    "tokenCopied": "Token 已复制",
+    "copyTokenFailed": "复制 Token 失败",
     "authSource": {
       "proxy": "代理认证",
       "login": "登录",

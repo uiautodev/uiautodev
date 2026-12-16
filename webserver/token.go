@@ -31,7 +31,7 @@ func tokensListHandler(c echo.Context) error {
 
 // Creates an API token; the server generates its value.
 //
-// Request: JSON {name: string, role?: `user`|`admin`}
+// Request: JSON {name: string, role?: `admin`|`user`|`observer`}
 // Response: APIResponse{data: APIToken}
 func tokensCreateHandler(c echo.Context) error {
 	var req struct {
@@ -88,4 +88,46 @@ func tokensDeleteHandler(c echo.Context) error {
 		Code:    0,
 		Message: "ok",
 	}, "  ")
+}
+
+// Updates the role of an API token.
+//
+// Request: JSON {role: `admin`|`user`|`observer`}
+// Response: APIResponse<APIToken>
+func tokensPatchHandler(c echo.Context) error {
+	var req struct {
+		Role TokenRole `json:"role" example:"observer"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{
+			Code:    400,
+			Message: "invalid request body: " + err.Error(),
+		}, "  ")
+	}
+	updated, err := updateAPITokenRole(c.Param("id"), req.Role)
+	switch {
+	case errors.Is(err, errTokenNotFound):
+		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "token not found"}, "  ")
+	case err != nil:
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
+	}
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: updated}, "  ")
+}
+
+// Resets the secret of an API token to a freshly generated value.
+//
+// Request: none
+// Response: APIResponse<APIToken>
+func tokensResetHandler(c echo.Context) error {
+	updated, err := resetAPIToken(c.Param("id"))
+	switch {
+	case errors.Is(err, errTokenNotFound):
+		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "token not found"}, "  ")
+	case err != nil:
+		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
+			Code:    500,
+			Message: "failed to reset token: " + err.Error(),
+		}, "  ")
+	}
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: updated}, "  ")
 }

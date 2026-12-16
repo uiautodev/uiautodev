@@ -363,7 +363,7 @@ export type ServerConfig = {
 export const AUTH_SOURCE_LIST = ["proxy", "login", "mcp", "token", "anonymous"] as const;
 export type AuthSource = (typeof AUTH_SOURCE_LIST)[number];
 
-export const API_TOKEN_ROLES = ["admin", "user"] as const;
+export const API_TOKEN_ROLES = ["admin", "user", "observer"] as const;
 export type ApiTokenRole = (typeof API_TOKEN_ROLES)[number];
 
 export interface ApiToken {
@@ -371,6 +371,17 @@ export interface ApiToken {
     name: string;
     role: ApiTokenRole;
     token: string;
+}
+
+export interface UserRecord {
+    id: string;
+    name: string;
+    email?: string;
+    avatar_url?: string;
+    role: ApiTokenRole;
+    token: string;
+    created_at?: string;
+    updated_at?: string;
 }
 
 export const TAKEOVER_POLICY_LIST = ["none", "admin", "all"] as const;
@@ -397,6 +408,8 @@ export interface Me {
     signout_url: string;
     presence_enabled: boolean;
     auth_required: boolean;
+    token?: string;
+    role?: ApiTokenRole;
 }
 
 export interface Occupant {

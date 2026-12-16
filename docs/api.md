@@ -96,11 +96,16 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/tokens` | Lists API tokens without their secrets. |
 | POST | `/api/v1/tokens` | Creates an API token; the server generates its value. |
 | DELETE | `/api/v1/tokens/:id` | Deletes an API token by id. |
+| PATCH | `/api/v1/tokens/:id` | Updates the role of an API token. |
+| PUT | `/api/v1/tokens/:id/token` | Resets the secret of an API token to a freshly generated value. |
 | POST | `/api/v1/ui/xml` | Converts a UI tree to Android-style XML. |
 | POST | `/api/v1/ui/xpath_query` | Runs an XPath query against a UI tree. |
 | GET | `/api/v1/update` | Checks the release service for a newer version. |
 | POST | `/api/v1/update` | Starts downloading and installing the latest update. |
 | GET | `/api/v1/update/status` | Returns the progress of an update in flight. |
+| GET | `/api/v1/users` | Lists authenticated user tokens, optionally filtered by a substring query. |
+| PATCH | `/api/v1/users/:id` | Updates the role of an authenticated user. |
+| PUT | `/api/v1/users/:id/token` | Resets the token of an authenticated user to a freshly generated value. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
 | GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
 | GET | `/stream/devices` | Streams device list changes over a WebSocket. |
@@ -812,7 +817,7 @@ Lists API tokens without their secrets.
 
 Creates an API token; the server generates its value.
 
-- Request: JSON {name: string, role?: `user`|`admin`}
+- Request: JSON {name: string, role?: `admin`|`user`|`observer`}
 - Response: APIResponse{data: APIToken}
 
 #### `DELETE /api/v1/tokens/:id`
@@ -824,6 +829,26 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{code, message}
+
+#### `PATCH /api/v1/tokens/:id`
+
+Updates the role of an API token.
+
+Parameters:
+- `id` (path): string
+
+- Request: JSON {role: `admin`|`user`|`observer`}
+- Response: APIResponse<APIToken>
+
+#### `PUT /api/v1/tokens/:id/token`
+
+Resets the secret of an API token to a freshly generated value.
+
+Parameters:
+- `id` (path): string
+
+- Request: none
+- Response: APIResponse<APIToken>
 
 ### `ui`
 
@@ -864,6 +889,38 @@ Returns the progress of an update in flight.
 
 - Request: none
 - Response: APIResponse<update.Progress>
+
+### `users`
+
+#### `GET /api/v1/users`
+
+Lists authenticated user tokens, optionally filtered by a substring query.
+
+Parameters:
+- `q` (query): string
+
+- Request: query `q`: case-insensitive match on id, name or email
+- Response: APIResponse{data: []UserRecord}
+
+#### `PATCH /api/v1/users/:id`
+
+Updates the role of an authenticated user.
+
+Parameters:
+- `id` (path): string
+
+- Request: JSON {role: `admin`|`user`|`observer`}
+- Response: APIResponse<UserRecord>
+
+#### `PUT /api/v1/users/:id/token`
+
+Resets the token of an authenticated user to a freshly generated value.
+
+Parameters:
+- `id` (path): string
+
+- Request: none
+- Response: APIResponse<UserRecord>
 
 ### `version`
 
@@ -1333,7 +1390,9 @@ MeResponse is the payload of GET /api/v1/me.
 | `name` | string | yes |  |
 | `nickname` | string | no |  |
 | `presence_enabled` | boolean | yes |  |
+| `role` | [TokenRole](#tokenrole) | no |  |
 | `signout_url` | string | yes |  |
+| `token` | string | no | Token is the caller's own persistent token, generated on first use for logged-in users. It is omitted for anonymous callers. |
 
 ### `MetaState`
 
@@ -1757,7 +1816,8 @@ TokenRole controls what an API token is allowed to do.
   "description": "TokenRole controls what an API token is allowed to do.",
   "enum": [
     "admin",
-    "user"
+    "user",
+    "observer"
   ],
   "type": "string"
 }
@@ -1770,6 +1830,21 @@ UIXMLRequest represents the request body for UI tree XML conversion.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `uitree` | [Node](#node) | no |  |
+
+### `UserRecord`
+
+UserRecord is the persisted state of one authenticated (non-anonymous) user, keyed by identity ID in user.json. The token is stored in plain text so the management UI and the user's avatar menu can show it again; user.json is already the trust boundary for this server's state.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `avatar_url` | string | no |  |
+| `created_at` | string | no | CreatedAt and UpdatedAt are metadata only; they are omitted for records created by hand. |
+| `email` | string | no |  |
+| `id` | string | yes |  |
+| `name` | string | yes |  |
+| `role` | [TokenRole](#tokenrole) | yes |  |
+| `token` | string | yes |  |
+| `updated_at` | string | no |  |
 
 ### `VersionCheckResult`
 

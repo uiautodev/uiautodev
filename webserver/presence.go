@@ -243,6 +243,13 @@ func isAdminIdentity(identity *Identity) bool {
 	return identity != nil && identity.TokenRole == TokenRoleAdmin
 }
 
+// isObserverIdentity reports whether the caller has the read-only observer
+// role. Observer users and tokens may view a device but never control it,
+// regardless of the takeover policy.
+func isObserverIdentity(identity *Identity) bool {
+	return identity != nil && identity.TokenRole == TokenRoleObserver
+}
+
 // canOccupyDevice reports whether the identity may hold a control session.
 // Anonymous callers must pick a nickname first (the web UI gates them and the
 // API rejects the acquire); unknown callers without a name cannot occupy
@@ -259,7 +266,7 @@ func canOccupyDevice(identity *Identity) bool {
 // takeover policy decides between no takeover, admin tokens only, or every
 // identity.
 func canTakeover(identity *Identity, cfg PresenceAccessConfig) bool {
-	if identity == nil || !canOccupyDevice(identity) {
+	if identity == nil || isObserverIdentity(identity) || !canOccupyDevice(identity) {
 		return false
 	}
 	switch cfg.Takeover {
@@ -321,6 +328,17 @@ func (m *PresenceManager) acquire(
 		}
 		m.mu.Unlock()
 		return occ, nil
+	}
+
+	if mode == AccessModeControl && isObserverIdentity(&identity.Identity) {
+		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
+		m.mu.Unlock()
+		return occ, &PresenceError{
+			Status:    http.StatusForbidden,
+			Code:      "readonly",
+			Message:   "observer role is read-only",
+			Occupancy: occ,
+		}
 	}
 
 	if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
@@ -455,7 +473,7 @@ func (m *PresenceManager) AcquireAuto(
 	identity requestIdentity,
 	remote, ua string,
 ) (Occupancy, *PresenceError) {
-	if !canOccupyDevice(&identity.Identity) {
+	if isObserverIdentity(&identity.Identity) || !canOccupyDevice(&identity.Identity) {
 		return m.Acquire(deviceID, identity, AccessModeReadOnly, false, remote, ua)
 	}
 	occ, err := m.Acquire(deviceID, identity, AccessModeControl, false, remote, ua)
@@ -1084,6 +1102,14 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			}
 			cfg := getAccessConfig().Presence
 			if !cfg.Enabled {
+				if identity, ok := identityFrom(c); ok && isObserverIdentity(&identity.Identity) && isControlRequest(c) {
+					return writePresenceError(c, &PresenceError{
+						Status:    http.StatusForbidden,
+						Code:      "readonly",
+						Message:   "observer role cannot control the device",
+						Occupancy: freeOccupancy(deviceID),
+					})
+				}
 				return next(c)
 			}
 			identity, ok := identityFrom(c)

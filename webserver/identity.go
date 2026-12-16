@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -41,8 +42,9 @@ type Identity struct {
 	Groups    []string `json:"groups,omitempty"`
 	AvatarURL string   `json:"avatar_url,omitempty"`
 	Anonymous bool     `json:"anonymous"`
-	// TokenRole is set when the identity came from an API token. It is never
-	// serialized so occupancy listings do not expose token roles.
+	// TokenRole is set when the identity came from an API token or from a
+	// persisted user record. It is never serialized so occupancy listings do
+	// not expose token roles.
 	TokenRole TokenRole `json:"-"`
 }
 
@@ -51,6 +53,29 @@ type requestIdentity struct {
 	Identity
 	SessionID string
 	Source    AuthSource
+	// UserToken is the persisted per-user token attached to logged-in
+	// (non-anonymous) browser identities. It is empty for token-authenticated
+	// and anonymous requests.
+	UserToken string
+}
+
+// hydrateUserIdentity attaches the persisted user record (and its token) to a
+// logged-in browser identity, creating one on first use. Token-authenticated
+// and anonymous callers are left untouched.
+func hydrateUserIdentity(identity *requestIdentity) {
+	if identity == nil || identity.Anonymous {
+		return
+	}
+	if identity.Source != AuthSourceProxy && identity.Source != AuthSourceLogin {
+		return
+	}
+	record, err := ensureUserToken(identity.Identity)
+	if err != nil {
+		slog.Warn("failed to ensure user token", "user", identity.ID, "error", err)
+		return
+	}
+	identity.UserToken = record.Token
+	identity.TokenRole = record.Role
 }
 
 const (
@@ -246,6 +271,7 @@ func identityMiddleware() echo.MiddlewareFunc {
 			identity, ok := identityFrom(c)
 			if !ok {
 				identity = resolveIdentity(c, cfg)
+				hydrateUserIdentity(identity)
 				c.Set(identityContextKey, identity)
 
 				// Keep the anonymous session stable across tabs and requests. A
@@ -286,6 +312,10 @@ type MeResponse struct {
 	SignoutURL      string     `json:"signout_url" example:"/oauth2/sign_out"`
 	PresenceEnabled bool       `json:"presence_enabled"`
 	AuthRequired    bool       `json:"auth_required"`
+	// Token is the caller's own persistent token, generated on first use for
+	// logged-in users. It is omitted for anonymous callers.
+	Token string    `json:"token,omitempty" example:"ua-demo-token"`
+	Role  TokenRole `json:"role,omitempty" example:"user"`
 }
 
 // Returns the authenticated identity of the caller.
@@ -315,6 +345,8 @@ func meHandler(c echo.Context) error {
 			SignoutURL:      cfg.Auth.SignoutURL,
 			PresenceEnabled: cfg.Presence.Enabled,
 			AuthRequired:    cfg.Auth.RequireIdentity,
+			Token:           identity.UserToken,
+			Role:            identity.TokenRole,
 		},
 	}, "  ")
 }

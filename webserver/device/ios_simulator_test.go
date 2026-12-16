@@ -56,6 +56,44 @@ func TestIOSRuntimeVersion(t *testing.T) {
 	}
 }
 
+func resetSimulatorDeviceListCacheForTest() {
+	simulatorDeviceListCacheMu.Lock()
+	simulatorDeviceListCache = nil
+	simulatorDeviceListCacheMu.Unlock()
+}
+
+func TestSimulatorOSVersionCachesDeviceList(t *testing.T) {
+	origLister := simulatorDeviceLister
+	calls := 0
+	simulatorDeviceLister = func() ([]simulatorDevice, error) {
+		calls++
+		return []simulatorDevice{
+			{UDID: "sim-a", Runtime: "com.apple.CoreSimulator.SimRuntime.iOS-18-3"},
+			{UDID: "sim-b", Runtime: "com.apple.CoreSimulator.SimRuntime.iOS-17-5"},
+		}, nil
+	}
+	resetIOSVersionCacheForTest()
+	resetSimulatorDeviceListCacheForTest()
+	t.Cleanup(func() {
+		simulatorDeviceLister = origLister
+		resetIOSVersionCacheForTest()
+		resetSimulatorDeviceListCacheForTest()
+	})
+
+	if got := simulatorOSVersion("sim-a"); got != "18.3" {
+		t.Errorf("simulatorOSVersion(sim-a) = %q, want 18.3", got)
+	}
+	if got := simulatorOSVersion("sim-b"); got != "17.5" {
+		t.Errorf("simulatorOSVersion(sim-b) = %q, want 17.5", got)
+	}
+	if got := simulatorOSVersion("sim-a"); got != "18.3" {
+		t.Errorf("cached simulatorOSVersion(sim-a) = %q, want 18.3", got)
+	}
+	if calls != 1 {
+		t.Errorf("simctl listing called %d times, want 1 shared listing", calls)
+	}
+}
+
 func TestParseSimctlDeviceList(t *testing.T) {
 	sample := `{
 	  "devices": {

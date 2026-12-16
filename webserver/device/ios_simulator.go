@@ -120,19 +120,76 @@ func runSimctl(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+const (
+	// simulatorVersionLookupTimeout bounds the simctl call made while reading
+	// device info; the full tool timeout stays available for device operations.
+	simulatorVersionLookupTimeout = 3 * time.Second
+	// simulatorDeviceListCacheTTL lets several simulators in one snapshot share
+	// the same simctl listing.
+	simulatorDeviceListCacheTTL = 5 * time.Second
+)
+
+type simulatorDeviceListCacheEntry struct {
+	fetched time.Time
+	devices []simulatorDevice
+	err     error
+}
+
+var (
+	simulatorDeviceListCacheMu   sync.Mutex
+	simulatorDeviceListCache     *simulatorDeviceListCacheEntry
+	simulatorDeviceListRefreshMu sync.Mutex
+	simulatorDeviceLister        = func() ([]simulatorDevice, error) {
+		return listBootedSimulatorsWithTimeout(simulatorVersionLookupTimeout)
+	}
+)
+
 // listBootedSimulators returns the booted, available simulators. It is empty on
 // non-macOS hosts and when xcrun is not installed.
 func listBootedSimulators() ([]simulatorDevice, error) {
+	return listBootedSimulatorsWithTimeout(simulatorToolTimeout)
+}
+
+// listBootedSimulatorsWithTimeout runs simctl with a caller-chosen deadline.
+func listBootedSimulatorsWithTimeout(timeout time.Duration) ([]simulatorDevice, error) {
 	if !simulatorsSupported() {
 		return []simulatorDevice{}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), simulatorToolTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	output, err := runSimctl(ctx, "list", "devices", "-j")
 	if err != nil {
 		return nil, err
 	}
 	return parseSimctlDeviceList(output)
+}
+
+// listBootedSimulatorsCached returns a short-lived cached simctl listing so
+// Info() does not spawn xcrun once per simulator on every request.
+func listBootedSimulatorsCached() ([]simulatorDevice, error) {
+	simulatorDeviceListCacheMu.Lock()
+	if entry := simulatorDeviceListCache; entry != nil && time.Since(entry.fetched) < simulatorDeviceListCacheTTL {
+		devices, err := entry.devices, entry.err
+		simulatorDeviceListCacheMu.Unlock()
+		return devices, err
+	}
+	simulatorDeviceListCacheMu.Unlock()
+
+	simulatorDeviceListRefreshMu.Lock()
+	defer simulatorDeviceListRefreshMu.Unlock()
+	simulatorDeviceListCacheMu.Lock()
+	if entry := simulatorDeviceListCache; entry != nil && time.Since(entry.fetched) < simulatorDeviceListCacheTTL {
+		devices, err := entry.devices, entry.err
+		simulatorDeviceListCacheMu.Unlock()
+		return devices, err
+	}
+	simulatorDeviceListCacheMu.Unlock()
+
+	devices, err := simulatorDeviceLister()
+	simulatorDeviceListCacheMu.Lock()
+	simulatorDeviceListCache = &simulatorDeviceListCacheEntry{fetched: time.Now(), devices: devices, err: err}
+	simulatorDeviceListCacheMu.Unlock()
+	return devices, err
 }
 
 // bootedSimulatorUDIDs is the sorted UDID list used to hand out ports.

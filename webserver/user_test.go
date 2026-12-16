@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -205,6 +206,12 @@ func TestObserverDeniedControlEvenWhenPresenceDisabled(t *testing.T) {
 		e.POST("/api/v1/devices/:device_id/actions/tap", func(c echo.Context) error {
 			return c.String(http.StatusOK, "ok")
 		})
+		e.GET("/stream/devices/:device_id/*", func(c echo.Context) error {
+			if StreamReadOnly(c.Request().Context()) {
+				return c.String(http.StatusOK, "readonly")
+			}
+			return c.String(http.StatusOK, "control")
+		})
 		return e
 	}
 
@@ -217,6 +224,24 @@ func TestObserverDeniedControlEvenWhenPresenceDisabled(t *testing.T) {
 	rec = httptest.NewRecorder()
 	newServer(TokenRoleUser).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/devices/a-1/actions/tap", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
+
+	// Streams cannot control devices either: the observer role must mark
+	// scrcpy/frames/terminal websockets read-only even with presence disabled.
+	for _, path := range []string{
+		"/stream/devices/a-1/screen/scrcpy",
+		"/stream/devices/a-1/screen/frames",
+		"/stream/devices/a-1/terminal",
+	} {
+		rec = httptest.NewRecorder()
+		newServer(TokenRoleObserver).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Equal(t, "readonly", rec.Body.String(), path)
+
+		rec = httptest.NewRecorder()
+		newServer(TokenRoleUser).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Equal(t, "control", rec.Body.String(), path)
+	}
 }
 
 func TestTokenRoleUpdateAndReset(t *testing.T) {
@@ -238,4 +263,129 @@ func TestTokenRoleUpdateAndReset(t *testing.T) {
 	_, ok, err = findAPIToken(rotated.Token)
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+func TestApplyUserRoleChangeDowngradesAndKicksStreams(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-user-role-change"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	alice, err := ensureUserToken(Identity{ID: "login:alice", Name: "Alice"})
+	require.NoError(t, err)
+	identity := requestIdentity{
+		Identity:  Identity{ID: alice.ID, Name: alice.Name, TokenRole: alice.Role},
+		SessionID: "sess-alice",
+		Source:    AuthSourceLogin,
+	}
+	if _, perr := presenceManagerInstance.Acquire(deviceID, identity, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("acquire failed: %+v", perr)
+	}
+	kicked := make(chan string, 1)
+	unregister := presenceManagerInstance.attachStream(
+		&presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID},
+		func(reason string) { kicked <- reason },
+	)
+	require.NotNil(t, unregister)
+	t.Cleanup(unregister)
+
+	if _, err := updateUserRole(alice.ID, TokenRoleObserver); err != nil {
+		t.Fatalf("update role: %v", err)
+	}
+	mode, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID)
+	require.True(t, ok)
+	assert.Equal(t, AccessModeReadOnly, mode, "control session must downgrade to observer")
+	select {
+	case reason := <-kicked:
+		assert.Contains(t, reason, "observer")
+	case <-time.After(time.Second):
+		t.Fatal("open stream was not kicked after role downgrade")
+	}
+	occ := presenceManagerInstance.Occupancy(deviceID, &Identity{ID: alice.ID}, identity.SessionID)
+	assert.False(t, occ.InUse)
+	assert.Empty(t, occ.Occupants)
+	require.Len(t, occ.Observers, 1)
+}
+
+func TestResetUserTokenClosesOnlyTokenSessions(t *testing.T) {
+	useTempConfig(t)
+	const deviceID = "a-user-token-reset"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	alice, err := ensureUserToken(Identity{ID: "login:alice", Name: "Alice"})
+	require.NoError(t, err)
+	base := Identity{ID: alice.ID, Name: alice.Name, TokenRole: alice.Role}
+	tokenIdentity := requestIdentity{Identity: base, SessionID: "sess-token", Source: AuthSourceToken}
+	browserIdentity := requestIdentity{Identity: base, SessionID: "sess-browser", Source: AuthSourceLogin}
+	if _, perr := presenceManagerInstance.Acquire(deviceID, tokenIdentity, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("token acquire failed: %+v", perr)
+	}
+	if _, perr := presenceManagerInstance.Acquire(deviceID, browserIdentity, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("browser acquire failed: %+v", perr)
+	}
+	kicked := make(chan string, 1)
+	unregister := presenceManagerInstance.attachStream(
+		&presenceSessionRef{DeviceID: deviceID, SessionID: tokenIdentity.SessionID},
+		func(reason string) { kicked <- reason },
+	)
+	require.NotNil(t, unregister)
+	t.Cleanup(unregister)
+
+	if _, err := resetUserToken(alice.ID); err != nil {
+		t.Fatalf("reset token: %v", err)
+	}
+	if _, ok := presenceManagerInstance.Mode(deviceID, tokenIdentity.SessionID); ok {
+		t.Fatal("token session must be released after token reset")
+	}
+	select {
+	case <-kicked:
+	case <-time.After(time.Second):
+		t.Fatal("open token stream was not closed after token reset")
+	}
+	mode, ok := presenceManagerInstance.Mode(deviceID, browserIdentity.SessionID)
+	require.True(t, ok, "browser session must survive token reset")
+	assert.Equal(t, AccessModeControl, mode)
+}
+
+func TestUserFileCacheSeesExternalChange(t *testing.T) {
+	useTempConfig(t)
+	_, err := ensureUserToken(Identity{ID: "login:alice", Name: "Alice"})
+	require.NoError(t, err)
+
+	path := userStorePath()
+	external := `{"version":1,"users":{"login:alice":{"id":"login:alice","name":"Alice 2","role":"observer","token":"ua-external-user-token"}}}`
+	require.NoError(t, os.WriteFile(path, []byte(external), 0600))
+	future := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(path, future, future))
+
+	found, ok, err := findUserToken("ua-external-user-token")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Alice 2", found.Name)
+	assert.Equal(t, TokenRoleObserver, found.Role)
+	users, err := listUsers("alice")
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, "Alice 2", users[0].Name)
+}
+
+func TestRoleChangeKicksIdentityStreamsWithoutPresenceSession(t *testing.T) {
+	manager := NewPresenceManager(nil)
+	t.Cleanup(manager.Close)
+
+	owner := streamOwner{IdentityID: "login:alice", Source: AuthSourceToken}
+	kickedRole := false
+	unregister := manager.attachIdentityStream(owner, func(reason string) {
+		kickedRole = reason == "role changed to observer"
+	})
+	manager.ApplyUserRoleChange("login:alice", TokenRoleObserver)
+	assert.True(t, kickedRole, "observer downgrade must close open identity streams")
+	unregister()
+
+	kickedReset := false
+	unregister = manager.attachIdentityStream(owner, func(reason string) {
+		kickedReset = reason == "token reset"
+	})
+	manager.ReleaseTokenSessions("login:alice")
+	assert.True(t, kickedReset, "token reset must close open token streams")
+	unregister()
 }

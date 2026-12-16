@@ -105,6 +105,7 @@ func (e *PresenceError) Error() string { return e.Code }
 type presenceSession struct {
 	SessionID string
 	Identity  Identity
+	Source    AuthSource
 	Mode      DeviceAccessMode
 	StartedAt time.Time
 	LastSeen  time.Time
@@ -149,7 +150,11 @@ type PresenceManager struct {
 	// still hold sessions there, so only their forwarded port is released.
 	emptyOwners map[ownerRef]time.Time
 	evicted     map[string]evictionRecord
-	onIdle      func(deviceID string)
+	// identityStreams tracks open streams without a presence session (for
+	// example when presence is disabled) so role changes and token resets can
+	// still close existing connections.
+	identityStreams map[streamOwner]map[int]func(string)
+	onIdle          func(deviceID string)
 	// onOwnerIdle releases one identity's cached port when that identity has no
 	// session left on the device but the device itself is still in use.
 	onOwnerIdle func(deviceID, identityID string)
@@ -169,13 +174,14 @@ type PresenceManager struct {
 // lock) when a device becomes idle and its resource should be released.
 func NewPresenceManager(onIdle func(deviceID string)) *PresenceManager {
 	return &PresenceManager{
-		devices:     make(map[string]*devicePresence),
-		emptySince:  make(map[string]time.Time),
-		emptyOwners: make(map[ownerRef]time.Time),
-		evicted:     make(map[string]evictionRecord),
-		onIdle:      onIdle,
-		now:         time.Now,
-		stop:        make(chan struct{}),
+		devices:         make(map[string]*devicePresence),
+		emptySince:      make(map[string]time.Time),
+		emptyOwners:     make(map[ownerRef]time.Time),
+		evicted:         make(map[string]evictionRecord),
+		identityStreams: make(map[streamOwner]map[int]func(string)),
+		onIdle:          onIdle,
+		now:             time.Now,
+		stop:            make(chan struct{}),
 	}
 }
 
@@ -420,6 +426,7 @@ func (m *PresenceManager) acquire(
 		session := &presenceSession{
 			SessionID: identity.SessionID,
 			Identity:  identity.Identity,
+			Source:    identity.Source,
 			Mode:      mode,
 			StartedAt: now,
 			LastSeen:  now,
@@ -435,6 +442,7 @@ func (m *PresenceManager) acquire(
 		existing.Mode = mode
 		existing.LastSeen = now
 		existing.Identity = identity.Identity
+		existing.Source = identity.Source
 		existing.Remote = remote
 		existing.UA = ua
 		if ttl > 0 {
@@ -568,6 +576,80 @@ func (m *PresenceManager) Release(deviceID, sessionID string) {
 	// previous one can still operate it.
 	for _, kick := range kicks {
 		kick("device session released")
+	}
+}
+
+// ApplyUserRoleChange updates the identity snapshot stored in existing
+// presence sessions when a user's or token's role changes. Downgrading to
+// observer turns control sessions into read-only observers immediately and
+// closes their open streams so an already connected client cannot keep sending
+// input with the old permissions.
+func (m *PresenceManager) ApplyUserRoleChange(identityID string, role TokenRole) {
+	var kicks []func(string)
+	m.mu.Lock()
+	for _, device := range m.devices {
+		for _, session := range device.sessions {
+			if session.Identity.ID != identityID {
+				continue
+			}
+			session.Identity.TokenRole = role
+			if role == TokenRoleObserver && session.Mode == AccessModeControl {
+				session.Mode = AccessModeReadOnly
+				for _, kick := range session.kicks {
+					kicks = append(kicks, kick)
+				}
+			}
+		}
+	}
+	if role == TokenRoleObserver {
+		for owner, streams := range m.identityStreams {
+			if owner.IdentityID != identityID {
+				continue
+			}
+			for _, kick := range streams {
+				kicks = append(kicks, kick)
+			}
+			delete(m.identityStreams, owner)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, kick := range kicks {
+		kick("role changed to observer")
+	}
+}
+
+// ReleaseTokenSessions removes every session that authenticated with an API or
+// user token for identityID and closes its streams. Sessions for the same user
+// from a browser login or trusted proxy stay intact.
+func (m *PresenceManager) ReleaseTokenSessions(identityID string) {
+	type sessionRef struct{ deviceID, sessionID string }
+	var refs []sessionRef
+	var kicks []func(string)
+	m.mu.Lock()
+	for deviceID, device := range m.devices {
+		for sessionID, session := range device.sessions {
+			if session.Identity.ID == identityID && session.Source == AuthSourceToken {
+				refs = append(refs, sessionRef{deviceID, sessionID})
+			}
+		}
+	}
+	for owner, streams := range m.identityStreams {
+		if owner.IdentityID != identityID || owner.Source != AuthSourceToken {
+			continue
+		}
+		for _, kick := range streams {
+			kicks = append(kicks, kick)
+		}
+		delete(m.identityStreams, owner)
+	}
+	m.mu.Unlock()
+
+	for _, kick := range kicks {
+		kick("token reset")
+	}
+	for _, ref := range refs {
+		m.Release(ref.deviceID, ref.sessionID)
 	}
 }
 
@@ -914,6 +996,15 @@ type presenceSessionRef struct {
 
 type presenceContextKey struct{}
 
+// streamOwner identifies the identity behind a stream connection so streams
+// opened while presence is disabled can still be revoked on role/token changes.
+type streamOwner struct {
+	IdentityID string
+	Source     AuthSource
+}
+
+type streamOwnerContextKey struct{}
+
 // presenceSessionFromContext returns the session a stream request holds.
 func presenceSessionFromContext(ctx context.Context) *presenceSessionRef {
 	ref, _ := ctx.Value(presenceContextKey{}).(*presenceSessionRef)
@@ -928,10 +1019,6 @@ func presenceSessionFromContext(ctx context.Context) *presenceSessionRef {
 // screen stream that keeps rendering is activity even though it carries no HTTP
 // requests.
 func (m *PresenceManager) RegisterStreamConn(ctx context.Context, conn *websocket.Conn) func() {
-	ref := presenceSessionFromContext(ctx)
-	if ref == nil {
-		return nil
-	}
 	kick := func(reason string) {
 		_ = conn.WriteControl(
 			websocket.CloseMessage,
@@ -940,7 +1027,46 @@ func (m *PresenceManager) RegisterStreamConn(ctx context.Context, conn *websocke
 		)
 		_ = conn.Close()
 	}
-	return m.attachStream(ref, kick)
+	if ref := presenceSessionFromContext(ctx); ref != nil {
+		return m.attachStream(ref, kick)
+	}
+	owner, ok := ctx.Value(streamOwnerContextKey{}).(streamOwner)
+	if !ok || owner.IdentityID == "" {
+		return nil
+	}
+	return m.attachIdentityStream(owner, kick)
+}
+
+// attachIdentityStream registers a stream connection that has no presence
+// session (presence disabled) under its owning identity.
+func (m *PresenceManager) attachIdentityStream(owner streamOwner, kick func(string)) func() {
+	m.mu.Lock()
+	if m.identityStreams == nil {
+		m.identityStreams = make(map[streamOwner]map[int]func(string))
+	}
+	streams := m.identityStreams[owner]
+	if streams == nil {
+		streams = make(map[int]func(string))
+		m.identityStreams[owner] = streams
+	}
+	m.nextKickID++
+	id := m.nextKickID
+	streams[id] = kick
+	m.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if current := m.identityStreams[owner]; current != nil {
+				delete(current, id)
+				if len(current) == 0 {
+					delete(m.identityStreams, owner)
+				}
+			}
+		})
+	}
 }
 
 // attachStream registers the kick callback of one stream connection and marks
@@ -1101,8 +1227,16 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				return next(c)
 			}
 			cfg := getAccessConfig().Presence
-			if !cfg.Enabled {
-				if identity, ok := identityFrom(c); ok && isObserverIdentity(&identity.Identity) && isControlRequest(c) {
+			identity, ok := identityFrom(c)
+			if ok {
+				ctx := context.WithValue(c.Request().Context(), streamOwnerContextKey{}, streamOwner{
+					IdentityID: identity.ID,
+					Source:     identity.Source,
+				})
+				c.SetRequest(c.Request().WithContext(ctx))
+			}
+			if ok && isObserverIdentity(&identity.Identity) {
+				if isControlRequest(c) {
 					return writePresenceError(c, &PresenceError{
 						Status:    http.StatusForbidden,
 						Code:      "readonly",
@@ -1110,10 +1244,13 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 						Occupancy: freeOccupancy(deviceID),
 					})
 				}
-				return next(c)
+				// Mark streams read-only even when presence is disabled: the
+				// device layer drops input for observer connections based on
+				// this request context.
+				ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
+				c.SetRequest(c.Request().WithContext(ctx))
 			}
-			identity, ok := identityFrom(c)
-			if !ok {
+			if !cfg.Enabled || !ok {
 				return next(c)
 			}
 

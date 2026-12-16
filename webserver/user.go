@@ -29,6 +29,15 @@ const (
 var (
 	errUserNotFound = errors.New("user not found")
 	userMu          sync.Mutex
+	// Parsed user.json cache, revalidated against the file mtime/size like
+	// apiTokensLocked so per-request lookups do not re-read and unmarshal the
+	// whole file. Callers must not mutate the cached map; writers clone it.
+	userCacheValid   bool
+	userCachePath    string
+	userCacheModTime time.Time
+	userCacheSize    int64
+	userCacheExists  bool
+	userCache        userFile
 )
 
 // UserRecord is the persisted state of one authenticated (non-anonymous)
@@ -68,25 +77,62 @@ func userStorePath() string {
 	return filepath.Join(GetUserConfigDir(), userFileName)
 }
 
-// loadUserFileLocked reads user.json. Caller must hold userMu.
+// cloneUserFile returns a copy whose Users map can be mutated independently of
+// the cached snapshot.
+func cloneUserFile(file userFile) userFile {
+	out := userFile{Version: file.Version, Users: make(map[string]UserRecord, len(file.Users))}
+	for id, record := range file.Users {
+		out.Users[id] = record
+	}
+	return out
+}
+
+// loadUserFileLocked reads user.json, reusing the parsed cache while the file
+// path, mtime and size are unchanged. The returned map is shared and must be
+// cloned before mutation. Caller must hold userMu.
 func loadUserFileLocked() (userFile, error) {
 	path := userStorePath()
+	if userCacheValid && userCachePath == path {
+		info, statErr := os.Stat(path)
+		switch {
+		case statErr == nil && userCacheExists &&
+			info.ModTime().Equal(userCacheModTime) && info.Size() == userCacheSize:
+			return userCache, nil
+		case os.IsNotExist(statErr) && !userCacheExists:
+			return userCache, nil
+		}
+	}
+
+	var file userFile
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return userFile{Version: userFileVersion, Users: make(map[string]UserRecord)}, nil
+		if !os.IsNotExist(err) {
+			return userFile{}, err
 		}
-		return userFile{}, err
+		file = userFile{Version: userFileVersion, Users: make(map[string]UserRecord)}
+	} else {
+		if err := json.Unmarshal(data, &file); err != nil {
+			return userFile{}, err
+		}
+		if file.Version == 0 {
+			file.Version = userFileVersion
+		}
+		if file.Users == nil {
+			file.Users = make(map[string]UserRecord)
+		}
 	}
-	var file userFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		return userFile{}, err
-	}
-	if file.Version == 0 {
-		file.Version = userFileVersion
-	}
-	if file.Users == nil {
-		file.Users = make(map[string]UserRecord)
+
+	userCache = file
+	userCachePath = path
+	userCacheValid = true
+	if info, statErr := os.Stat(path); statErr == nil {
+		userCacheExists = true
+		userCacheModTime = info.ModTime()
+		userCacheSize = info.Size()
+	} else {
+		userCacheExists = false
+		userCacheModTime = time.Time{}
+		userCacheSize = 0
 	}
 	return file, nil
 }
@@ -101,7 +147,12 @@ func saveUserFileLocked(file userFile) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	userCacheValid = false
+	userCache = userFile{}
+	return nil
 }
 
 // ensureUserToken returns the persistent record for an authenticated identity,
@@ -136,6 +187,7 @@ func ensureUserToken(identity Identity) (UserRecord, error) {
 			CreatedAt: &now,
 			UpdatedAt: &now,
 		}
+		file = cloneUserFile(file)
 		file.Users[identity.ID] = record
 		if err := saveUserFileLocked(file); err != nil {
 			return UserRecord{}, err
@@ -176,6 +228,7 @@ func ensureUserToken(identity Identity) (UserRecord, error) {
 		return record, nil
 	}
 	record.UpdatedAt = &now
+	file = cloneUserFile(file)
 	file.Users[identity.ID] = record
 	if err := saveUserFileLocked(file); err != nil {
 		return UserRecord{}, err
@@ -218,50 +271,63 @@ func updateUserRole(id string, role TokenRole) (UserRecord, error) {
 		return UserRecord{}, errors.New("invalid role")
 	}
 	userMu.Lock()
-	defer userMu.Unlock()
-
 	file, err := loadUserFileLocked()
 	if err != nil {
+		userMu.Unlock()
 		return UserRecord{}, err
 	}
 	record, ok := file.Users[id]
 	if !ok {
+		userMu.Unlock()
 		return UserRecord{}, errUserNotFound
 	}
 	now := time.Now()
 	record.Role = role
 	record.UpdatedAt = &now
+	file = cloneUserFile(file)
 	file.Users[id] = record
-	if err := saveUserFileLocked(file); err != nil {
+	err = saveUserFileLocked(file)
+	userMu.Unlock()
+	if err != nil {
 		return UserRecord{}, err
 	}
+	// Existing sessions must not keep the old role: observer downgrades lose
+	// control and open streams immediately.
+	presenceManagerInstance.ApplyUserRoleChange(id, role)
 	return record, nil
 }
 
 // resetUserToken replaces the token of a persisted user with a fresh value.
 func resetUserToken(id string) (UserRecord, error) {
 	userMu.Lock()
-	defer userMu.Unlock()
-
 	file, err := loadUserFileLocked()
 	if err != nil {
+		userMu.Unlock()
 		return UserRecord{}, err
 	}
 	record, ok := file.Users[id]
 	if !ok {
+		userMu.Unlock()
 		return UserRecord{}, errUserNotFound
 	}
 	value, err := generateAPIToken()
 	if err != nil {
+		userMu.Unlock()
 		return UserRecord{}, fmt.Errorf("generate user token: %w", err)
 	}
 	now := time.Now()
 	record.Token = value
 	record.UpdatedAt = &now
+	file = cloneUserFile(file)
 	file.Users[id] = record
-	if err := saveUserFileLocked(file); err != nil {
+	err = saveUserFileLocked(file)
+	userMu.Unlock()
+	if err != nil {
 		return UserRecord{}, err
 	}
+	// Open sessions authenticated with the old token must be closed; browser
+	// sessions for the same user keep working.
+	presenceManagerInstance.ReleaseTokenSessions(id)
 	return record, nil
 }
 

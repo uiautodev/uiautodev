@@ -755,47 +755,68 @@ func updateAPITokenRole(id string, role TokenRole) (APIToken, error) {
 		return APIToken{}, errors.New("invalid role")
 	}
 	configMu.Lock()
-	defer configMu.Unlock()
-
 	cfg, err := loadConfigLocked()
 	if err != nil {
+		configMu.Unlock()
 		return APIToken{}, err
 	}
+	var updated APIToken
+	found := false
 	for i := range cfg.APITokens {
 		if cfg.APITokens[i].ID == id {
 			cfg.APITokens[i].Role = role
-			if err := saveConfigLocked(writeConfigPathLocked(), cfg); err != nil {
-				return APIToken{}, err
-			}
-			return cfg.APITokens[i], nil
+			updated = cfg.APITokens[i]
+			found = true
+			break
 		}
 	}
-	return APIToken{}, errTokenNotFound
+	if !found {
+		configMu.Unlock()
+		return APIToken{}, errTokenNotFound
+	}
+	err = saveConfigLocked(writeConfigPathLocked(), cfg)
+	configMu.Unlock()
+	if err != nil {
+		return APIToken{}, err
+	}
+	presenceManagerInstance.ApplyUserRoleChange("token:"+id, role)
+	return updated, nil
 }
 
 // resetAPIToken generates a new secret for the token with the given id.
 func resetAPIToken(id string) (APIToken, error) {
 	configMu.Lock()
-	defer configMu.Unlock()
-
 	cfg, err := loadConfigLocked()
 	if err != nil {
+		configMu.Unlock()
 		return APIToken{}, err
 	}
+	var updated APIToken
+	found := false
 	for i := range cfg.APITokens {
 		if cfg.APITokens[i].ID == id {
 			value, err := generateAPIToken()
 			if err != nil {
+				configMu.Unlock()
 				return APIToken{}, fmt.Errorf("generate api token: %w", err)
 			}
 			cfg.APITokens[i].Token = value
-			if err := saveConfigLocked(writeConfigPathLocked(), cfg); err != nil {
-				return APIToken{}, err
-			}
-			return cfg.APITokens[i], nil
+			updated = cfg.APITokens[i]
+			found = true
+			break
 		}
 	}
-	return APIToken{}, errTokenNotFound
+	if !found {
+		configMu.Unlock()
+		return APIToken{}, errTokenNotFound
+	}
+	err = saveConfigLocked(writeConfigPathLocked(), cfg)
+	configMu.Unlock()
+	if err != nil {
+		return APIToken{}, err
+	}
+	presenceManagerInstance.ReleaseTokenSessions("token:" + id)
+	return updated, nil
 }
 
 // findAPIToken returns the token record matching value, comparing every stored

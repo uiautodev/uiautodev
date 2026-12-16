@@ -50,6 +50,27 @@ func TestStartWebsocketReaderDispatchesMessages(t *testing.T) {
 	}
 }
 
+// recordingControlDevice stands in for a control handler that keeps
+// per-session input state; the embedded Device is never called.
+type recordingControlDevice struct {
+	Device
+	released bool
+}
+
+func (d *recordingControlDevice) ReleaseControl(ctx context.Context) error {
+	d.released = ctx.Err() == nil
+	return nil
+}
+
+func TestReleaseControlSessionReleasesHandlerState(t *testing.T) {
+	device := &recordingControlDevice{}
+	releaseControlSession(device)()
+	require.True(t, device.released)
+
+	// Handlers without session-scoped control state have nothing to release.
+	releaseControlSession(&DeviceWrapper{})()
+}
+
 func TestCancelOnWebsocketClose(t *testing.T) {
 	serverDone := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

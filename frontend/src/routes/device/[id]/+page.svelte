@@ -198,7 +198,11 @@
               <ScreenAndroid {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "ios"}
-              <ScreenIos {deviceId} control={!readOnly} class="h-full flex-1" />
+              <ScreenIos
+                {deviceId}
+                control={!readOnly}
+                streamTouch={device?.props.vphone === true}
+                class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}
               <ScreenHarmony {deviceId} control={!readOnly} class="h-full flex-1" />

@@ -57,7 +57,13 @@
         {#if device.platform === "android"}
           <ScreenAndroid {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
         {:else if device.platform === "ios"}
-          <ScreenIos {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
+          <ScreenIos
+            {deviceId}
+            {control}
+            streamTouch={device.props.vphone === true}
+            maxFps={15}
+            maxSize={1024}
+            class="h-full w-full" />
         {:else if device.platform === "harmony"}
           <ScreenHarmony {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
         {:else if device.platform === "demo"}

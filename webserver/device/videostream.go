@@ -93,6 +93,13 @@ type wsControlHandler interface {
 	HandleControlMessage(ctx context.Context, data []byte) error
 }
 
+// wsControlReleaser is implemented by control handlers that keep per-session
+// input state (such as a pressed touch) and need cleanup when the websocket
+// session ends.
+type wsControlReleaser interface {
+	ReleaseControl(ctx context.Context) error
+}
+
 // Streams encoded screen frames over a WebSocket.
 //
 // Request: WebSocket upgrade
@@ -126,6 +133,7 @@ func WSScreenFramesHandler(c echo.Context) error {
 	var onMessage func(context.Context, []byte)
 	if !isReadOnlyStream(c.Request().Context()) {
 		onMessage = controlMessageHandler(dev.Device)
+		defer releaseControlSession(dev.Device)()
 	}
 	ctx, cancel := startWebsocketReader(c.Request().Context(), ws, onMessage)
 	defer cancel()
@@ -147,6 +155,23 @@ func controlMessageHandler(dev Device) func(ctx context.Context, data []byte) {
 	return func(ctx context.Context, data []byte) {
 		if err := handler.HandleControlMessage(ctx, data); err != nil {
 			slog.Warn("failed to handle websocket control message", "err", err)
+		}
+	}
+}
+
+// releaseControlSession returns a cleanup callback for handlers that keep
+// session-scoped control state. It uses a fresh context because the session
+// context is canceled once the reader stops.
+func releaseControlSession(dev Device) func() {
+	releaser, ok := dev.(wsControlReleaser)
+	if !ok {
+		return func() {}
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := releaser.ReleaseControl(ctx); err != nil {
+			slog.Warn("failed to release websocket control state", "err", err)
 		}
 	}
 }

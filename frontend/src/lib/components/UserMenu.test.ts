@@ -12,3 +12,10 @@ test("UserMenu is hidden in the desktop app and skips the /me request", async ()
   expect(source).toContain("{#if !desktop && me}");
   expect(source).toMatch(/onMount\(\(\) => \{\s*if \(desktop\) return;\s*void identityStore\.ensure\(\);/);
 });
+
+test("UserMenu keeps sign-out visible and falls back to the default URL", async () => {
+  const source = await Bun.file(new URL("./UserMenu.svelte", import.meta.url)).text();
+
+  expect(source).toContain("resolveSignoutURL(me?.signout_url)");
+  expect(source).not.toContain("me.signout_url &&");
+});

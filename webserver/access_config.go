@@ -132,7 +132,8 @@ type AuthAccessConfig struct {
 	TrustedProxies []string `json:"trusted_proxies" example:"[\"10.0.0.0/8\",\"192.168.0.0/16\"]"`
 	// RequireIdentity rejects anonymous API requests when true.
 	RequireIdentity bool `json:"require_identity"`
-	// SignoutURL is shown in the frontend when non-empty.
+	// SignoutURL is the URL the sign-out action navigates to. Empty values use
+	// defaultSignoutURL.
 	SignoutURL string `json:"signout_url" example:"https://sso.example.com/logout"`
 }
 
@@ -226,6 +227,10 @@ const releaseGrace = 10 * time.Second
 // evictionTTL bounds how long a takeover notice is kept.
 const evictionTTL = 2 * time.Minute
 
+// defaultSignoutURL is the conventional oauth2-proxy sign-out endpoint. The
+// sign-out action is always shown, so an empty signout_url falls back to it.
+const defaultSignoutURL = "/oauth2/sign_out"
+
 // defaultTrustedProxies trusts loopback so a reverse proxy on the same host
 // works out of the box without exposing X-Forwarded-* to remote callers.
 func defaultTrustedProxies() []string {
@@ -239,7 +244,7 @@ func defaultAccessConfig() AccessConfig {
 		Auth: AuthAccessConfig{
 			TrustedProxies:  defaultTrustedProxies(),
 			RequireIdentity: false,
-			SignoutURL:      "",
+			SignoutURL:      defaultSignoutURL,
 		},
 		Presence: PresenceAccessConfig{
 			Enabled:        true,
@@ -265,6 +270,9 @@ func normalizeAccessConfig(cfg AccessConfig) AccessConfig {
 	}
 	cfg.Auth.TrustedProxies = trimmed
 	cfg.Auth.SignoutURL = strings.TrimSpace(cfg.Auth.SignoutURL)
+	if cfg.Auth.SignoutURL == "" {
+		cfg.Auth.SignoutURL = defaultSignoutURL
+	}
 	if !cfg.Presence.Takeover.Valid() {
 		// A typo must not fall back to the permissive default: fail closed so a
 		// hand-edited config cannot silently open every device to takeover.
@@ -291,8 +299,9 @@ func ValidateAccessConfig(cfg AccessConfig) error {
 			return fmt.Errorf("invalid trusted_proxies entry %q: %w", proxy, err)
 		}
 	}
-	if cfg.Auth.SignoutURL != "" && !validSignoutURL(cfg.Auth.SignoutURL) {
-		return fmt.Errorf("invalid signout_url: %s", cfg.Auth.SignoutURL)
+	signoutURL := strings.TrimSpace(cfg.Auth.SignoutURL)
+	if signoutURL != "" && !validSignoutURL(signoutURL) {
+		return fmt.Errorf("invalid signout_url: %s", signoutURL)
 	}
 	return nil
 }

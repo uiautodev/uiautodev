@@ -641,7 +641,7 @@
     "requireIdentity": "Require identity",
     "requireIdentityHint": "Reject anonymous API requests.",
     "signoutUrl": "Sign-out URL",
-    "signoutUrlHint": "Optional, e.g. /oauth2/sign_out. Leave empty to hide the sign-out action.",
+    "signoutUrlHint": "Optional, e.g. /oauth2/sign_out. Defaults to /oauth2/sign_out when left empty.",
     "requireIdentityWarning": "Identity is required but no trusted proxy is configured: anonymous browsers cannot use the API. Edit config.json and restart to recover.",
     "presenceSection": "Device presence",
     "presenceEnabled": "Enable presence management",

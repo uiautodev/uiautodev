@@ -283,7 +283,7 @@ type MeResponse struct {
 	Anonymous       bool       `json:"anonymous"`
 	AuthSource      AuthSource `json:"auth_source"`
 	AvatarURL       string     `json:"avatar_url" example:"https://avatars.githubusercontent.com/u/1"`
-	SignoutURL      string     `json:"signout_url" example:"https://sso.example.com/logout"`
+	SignoutURL      string     `json:"signout_url" example:"/oauth2/sign_out"`
 	PresenceEnabled bool       `json:"presence_enabled"`
 	AuthRequired    bool       `json:"auth_required"`
 }

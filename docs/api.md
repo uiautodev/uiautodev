@@ -998,7 +998,7 @@ AuthAccessConfig configures where identities come from.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `require_identity` | boolean | yes | RequireIdentity rejects anonymous API requests when true. |
-| `signout_url` | string | yes | SignoutURL is shown in the frontend when non-empty. |
+| `signout_url` | string | yes | SignoutURL is the URL the sign-out action navigates to. Empty values use defaultSignoutURL. |
 | `trusted_proxies` | []string | yes | TrustedProxies lists IPs or CIDRs whose X-Forwarded-* headers are trusted. |
 
 ### `AuthSource`

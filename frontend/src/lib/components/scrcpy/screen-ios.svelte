@@ -13,11 +13,12 @@
     AndroidKeyCode,
     AndroidKeyEventAction,
     AndroidKeyEventMeta,
+    AndroidMotionEventAction,
     type ScrcpyInjectTouchControlMessage,
     type ScrcpyInjectKeyCodeControlMessage,
   } from "@yume-chan/scrcpy";
 
-  let { deviceId, ...restProps } = $props();
+  let { deviceId, streamTouch = false, ...restProps } = $props();
 
   let screenWidth = $state(200);
   let screenHeight = $state(400);
@@ -27,6 +28,16 @@
   });
 
   const framesURL = `${baseWSURL}/stream/devices/${deviceId}/screen/frames`;
+
+  // Control commands are sent over the same websocket that carries screen
+  // frames, matching the harmony live view. Only vphone backends handle them.
+  let controlSocket: WebSocket | undefined;
+
+  function sendControl(message: Record<string, unknown>) {
+    if (controlSocket && controlSocket.readyState === WebSocket.OPEN) {
+      controlSocket.send(JSON.stringify(message));
+    }
+  }
 
   async function snapshot(): Promise<Blob | undefined> {
     try {
@@ -82,6 +93,7 @@
 
           socket.onopen = () => {
             opened = true;
+            controlSocket = socket;
             resolve({ dispose: () => socket.close() });
           };
           socket.onmessage = async (event: MessageEvent) => {
@@ -107,6 +119,7 @@
             socket.close();
           };
           socket.onclose = () => {
+            if (controlSocket === socket) controlSocket = undefined;
             if (opened) onDisconnect();
             else reject(new Error("websocket closed before open"));
           };
@@ -119,6 +132,7 @@
     return () => {
       controller.dispose();
       connectFn = undefined;
+      controlSocket = undefined;
     };
   }
 
@@ -127,6 +141,31 @@
   }
 
   async function injectTouch(message: Omit<ScrcpyInjectTouchControlMessage, "type">) {
+    if (streamTouch) {
+      let action: string;
+      switch (message.action) {
+        case AndroidMotionEventAction.Down:
+          action = "down";
+          break;
+        case AndroidMotionEventAction.Move:
+          action = "move";
+          break;
+        case AndroidMotionEventAction.Up:
+        // vphoned only knows down/move/up; a cancelled gesture must release
+        // the virtual finger it pressed instead of leaving it held.
+        case AndroidMotionEventAction.Cancel:
+          action = "up";
+          break;
+        default:
+          return;
+      }
+      sendControl({ type: "touch", action, x: message.pointerX, y: message.pointerY, screenWidth, screenHeight });
+      return;
+    }
+    if (message.action === AndroidMotionEventAction.Cancel) {
+      // A cancelled gesture must not replay as a tap or swipe.
+      return;
+    }
     if (message.action === 0) {
       // ACTION_DOWN: record start position
       isSwiping = false;

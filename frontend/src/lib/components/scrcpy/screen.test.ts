@@ -81,6 +81,50 @@ test("platform screens pass their package format to the drop target", async () =
   }
 });
 
+// vphone touches are streamed over the screen websocket as down/move/up
+// events so the virtual finger follows the pointer while it is still moving,
+// instead of waiting for pointerup and replaying a whole swipe.
+test("ios live view streams vphone touches over the screen websocket", async () => {
+  const source = await Bun.file(new URL("./screen-ios.svelte", import.meta.url)).text();
+  expect(source).toContain("streamTouch = false");
+  expect(source).toContain('type: "touch"');
+  expect(source).toContain("screenWidth, screenHeight");
+  expect(source).toContain("controlSocket.send(JSON.stringify(message))");
+  const devicePage = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
+  expect(devicePage).toContain("streamTouch={device?.props.vphone === true}");
+  const embedPage = await Bun.file(new URL("../../../routes/device/[id]/embed/+page.svelte", import.meta.url)).text();
+  expect(embedPage).toContain("streamTouch={device.props.vphone === true}");
+});
+
+// A streaming touch that already sent down must be released when the pointer
+// is cancelled or its capture is lost (window blur), otherwise the guest
+// keeps the virtual finger pressed. Cancel is mapped per platform: streaming
+// handlers deliver an up, the tap/swipe replay path ignores it.
+test("screen releases a pressed touch on pointercancel and lost capture", async () => {
+  const source = await Bun.file(new URL("./screen.svelte", import.meta.url)).text();
+  expect(source).toContain('case "pointercancel":');
+  expect(source).toContain("if (!touchPressed) return;");
+  expect(source).toContain("let touchPressed = false;");
+  expect(source).toContain("action === AndroidMotionEventAction.Down");
+  expect(source).toContain("action === AndroidMotionEventAction.Up || action === AndroidMotionEventAction.Cancel");
+  const lostCapture = source.slice(
+    source.indexOf("function handleLostPointerCapture"),
+    source.indexOf("function handlePointer"),
+  );
+  expect(lostCapture).toContain("if (!touchPressed) return;");
+  expect(lostCapture).toContain("action: AndroidMotionEventAction.Cancel");
+  expect(lostCapture).toContain("pointerX: lastTouchX");
+
+  const ios = await Bun.file(new URL("./screen-ios.svelte", import.meta.url)).text();
+  expect(ios).toContain("case AndroidMotionEventAction.Cancel:");
+  // Non-vphone iOS replays a tap/swipe on Up; a cancelled pointer must not.
+  expect(ios).toContain("if (message.action === AndroidMotionEventAction.Cancel)");
+  const harmony = await Bun.file(new URL("./screen-harmony.svelte", import.meta.url)).text();
+  expect(harmony).toContain("case AndroidMotionEventAction.Cancel:");
+  const android = await Bun.file(new URL("./screen-android.svelte", import.meta.url)).text();
+  expect(android).toContain("message.action === AndroidMotionEventAction.Cancel ? AndroidMotionEventAction.Up");
+});
+
 // Dropping a file on a screen that cannot install it (readonly, dump, demo)
 // must still block the browser default, otherwise the SPA navigates to the
 // local file instead of just ignoring the drop. The Wails runtime handles this

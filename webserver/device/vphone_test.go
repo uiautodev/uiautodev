@@ -254,6 +254,51 @@ func TestVPhoneSwipeScalesPointsToPixels(t *testing.T) {
 	require.NoError(t, vphoneSwipe("0000FE01-9F706D2A0802C953", 100, 200, 300, 600, 400))
 }
 
+// Live view drags stream touch down/move/up over the screen websocket instead
+// of replaying a swipe after release; each message becomes one input.touch RPC
+// with coordinates normalized to the screen.
+func TestVPhoneDeviceStreamsTouchesOverControlMessage(t *testing.T) {
+	var mu sync.Mutex
+	var phases []string
+	var xs, ys []float64
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		assert.Equal(t, "rpc", req["t"])
+		assert.Equal(t, "input.touch", req["method"])
+		params := req["params"].(map[string]any)
+		assert.Equal(t, true, params["normalized"])
+		mu.Lock()
+		phases = append(phases, params["phase"].(string))
+		xs = append(xs, params["x"].(float64))
+		ys = append(ys, params["y"].(float64))
+		mu.Unlock()
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+	device := newVPhoneDevice("0000FE01-9F706D2A0802C953")
+
+	ctx := context.Background()
+	messages := []string{
+		`{"type":"touch","action":"down","x":100,"y":200,"screenWidth":400,"screenHeight":800}`,
+		`{"type":"touch","action":"move","x":200,"y":400,"screenWidth":400,"screenHeight":800}`,
+		`{"type":"touch","action":"up","x":500,"y":800,"screenWidth":400,"screenHeight":800}`,
+	}
+	for _, message := range messages {
+		require.NoError(t, device.HandleControlMessage(ctx, []byte(message)))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"down", "move", "up"}, phases)
+	assert.Equal(t, []float64{0.25, 0.5, 1}, xs)
+	assert.Equal(t, []float64{0.25, 0.5, 1}, ys)
+
+	require.Error(t, device.HandleControlMessage(ctx, []byte("not json")))
+	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"key","action":"down"}`)))
+	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"hover","x":1,"y":1,"screenWidth":400,"screenHeight":800}`)))
+	// A zero screen size would divide by zero during normalization.
+	require.Error(t, device.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"down","x":1,"y":1,"screenWidth":0,"screenHeight":800}`)))
+}
+
 func TestCheckVPhoneRunningNotRunning(t *testing.T) {
 	base, err := os.MkdirTemp("/tmp", "vpt-")
 	require.NoError(t, err)

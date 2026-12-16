@@ -333,6 +333,20 @@ func vphoneSwipe(udid string, x1, y1, x2, y2, durationMs int) error {
 	})
 }
 
+// vphoneStreamTouch injects one live touch phase received over the screen
+// websocket. It skips the per-event screen query and wake that one-shot taps
+// use so the pointer stays in step with the user's finger; the live stream
+// keeps the screen awake while the view is open.
+func vphoneStreamTouch(ctx context.Context, udid string, phase VPhoneTouchPhase, x, y float64) error {
+	client, err := vphoneClient(udid)
+	if err != nil {
+		return err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, vphoneRPCTimeout)
+	defer cancel()
+	return client.Touch(callCtx, phase, x, y)
+}
+
 func vphoneInputText(udid string, text string) error {
 	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
 		_, woke, err := vphoneAwakeScreen(ctx, client)

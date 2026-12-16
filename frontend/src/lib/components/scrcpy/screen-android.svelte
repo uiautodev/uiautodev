@@ -389,7 +389,10 @@
   }
 
   function injectTouch(message: Omit<ScrcpyInjectTouchControlMessage, "type">): void {
-    scrcpyClient?.scrcpyWriter?.injectTouch(message);
+    // A cancelled gesture must release the pressed pointer; scrcpy's control
+    // protocol only injects down/move/up, so deliver it as an Up.
+    const action = message.action === AndroidMotionEventAction.Cancel ? AndroidMotionEventAction.Up : message.action;
+    scrcpyClient?.scrcpyWriter?.injectTouch({ ...message, action });
   }
   function injectKeyCode(message: Omit<ScrcpyInjectKeyCodeControlMessage, "type">): void {
     scrcpyClient?.scrcpyWriter?.injectKeyCode(message);

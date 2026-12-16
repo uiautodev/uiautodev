@@ -142,6 +142,14 @@
   // including its pointerup; the flag swallows the rest of that gesture.
   let dismissPointer = false;
 
+  // Whether the device-side finger is currently pressed and where it last was.
+  // The lostpointercapture fallback below uses both to release it when the
+  // window loses focus mid-drag (that event carries no coordinates); pointerup
+  // and pointercancel clear the flag so a normal release never double-fires.
+  let touchPressed = false;
+  let lastTouchX = 0;
+  let lastTouchY = 0;
+
   // Ring cursor state, in viewport coordinates. The ring replaces the hidden
   // system cursor so it can be drawn inside the phone screen and clamped to its
   // edges while the pointer is dragged outside. Viewport coordinates keep the
@@ -598,10 +606,27 @@
   // lostpointercapture is the fallback for a pointerup the canvas never sees
   // (window unfocused mid-drag). After a normal pointerup the drag flag is
   // already cleared, so this is a no-op.
-  function handleLostPointerCapture() {
-    if (!cursorDragging) return;
+  function handleLostPointerCapture(e: PointerEvent) {
+    if (!cursorDragging && !touchPressed) return;
     cursorDragging = false;
     cursorVisible = false;
+    // The finger may still be pressed when the capture drops (window blur,
+    // another element stealing the pointer). End the gesture with Cancel so
+    // streaming handlers release it instead of leaving it pressed; pointerup
+    // and pointercancel already cleared touchPressed so this never double-fires.
+    if (!touchPressed) return;
+    touchPressed = false;
+    screenHandler.injectTouch({
+      action: AndroidMotionEventAction.Cancel,
+      pointerId: BigInt(e.pointerId),
+      pointerX: lastTouchX,
+      pointerY: lastTouchY,
+      videoWidth: screenWidth,
+      videoHeight: screenHeight,
+      pressure: 0,
+      actionButton: PointerEventButtonToAndroidButton[0],
+      buttons: 0,
+    });
   }
 
   function handlePointer(e: PointerEvent) {
@@ -730,9 +755,25 @@
       case "pointerup":
         action = AndroidMotionEventAction.Up;
         break;
+      case "pointercancel":
+        // A cancelled drag (context menu, OS gesture, touch-action scroll)
+        // must still end the device gesture it pressed down, or the guest
+        // keeps its finger pressed; without a matching Down there is nothing
+        // to end.
+        if (!touchPressed) return;
+        action = AndroidMotionEventAction.Cancel;
+        break;
       default:
         throw new Error(`Unsupported event type: ${type}`);
     }
+
+    if (action === AndroidMotionEventAction.Down) {
+      touchPressed = true;
+    } else if (action === AndroidMotionEventAction.Up || action === AndroidMotionEventAction.Cancel) {
+      touchPressed = false;
+    }
+    lastTouchX = pointerX;
+    lastTouchY = pointerY;
 
     screenHandler.injectTouch({
       action,

@@ -473,6 +473,41 @@ func (c *VPhoneClient) SwipePixels(ctx context.Context, x1, y1, x2, y2, duration
 	return c.call(ctx, vphoneHIDSwipe{T: "swipe", X1: x1, Y1: y1, X2: x2, Y2: y2, MS: durationMs}, nil)
 }
 
+// VPhoneTouchPhase is one phase of a streaming single-finger touch gesture.
+type VPhoneTouchPhase string
+
+const (
+	VPhoneTouchDown VPhoneTouchPhase = "down"
+	VPhoneTouchMove VPhoneTouchPhase = "move"
+	VPhoneTouchUp   VPhoneTouchPhase = "up"
+)
+
+// Valid reports whether vphoned's input.touch accepts the phase.
+func (p VPhoneTouchPhase) Valid() bool {
+	switch p {
+	case VPhoneTouchDown, VPhoneTouchMove, VPhoneTouchUp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Touch injects one phase of a single-finger touch sequence. Coordinates are
+// 0..1 fractions of the screen. Each call becomes a HID digitizer event in the
+// guest immediately, so a live view drag follows the pointer while it moves
+// instead of replaying the whole gesture after release.
+func (c *VPhoneClient) Touch(ctx context.Context, phase VPhoneTouchPhase, x, y float64) error {
+	if !phase.Valid() {
+		return fmt.Errorf("invalid touch phase %q", phase)
+	}
+	return c.rpc(ctx, "input.touch", map[string]any{
+		"phase":      phase,
+		"x":          x,
+		"y":          y,
+		"normalized": true,
+	}, nil)
+}
+
 // HIDKey presses one HID key. Hardware names (home, power, volup, voldown,
 // side) go to the host HID; any other name is passed to vphoned's input.key.
 func (c *VPhoneClient) HIDKey(ctx context.Context, name string) error {

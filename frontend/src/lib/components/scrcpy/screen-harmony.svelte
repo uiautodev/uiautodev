@@ -122,6 +122,9 @@
         action = "move";
         break;
       case AndroidMotionEventAction.Up:
+      // The driver only knows down/move/up; a cancelled gesture must release
+      // the finger it pressed instead of leaving it held.
+      case AndroidMotionEventAction.Cancel:
         action = "up";
         break;
       default:

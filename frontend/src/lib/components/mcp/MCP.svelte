@@ -8,6 +8,7 @@
   import { Braces, BugPlay, ChevronDown, ExternalLink, Lock } from "lucide-svelte";
   import * as Collapsible from "$lib/components/ui/collapsible/index.js";
   import { managementAuth } from "$lib/stores/management-auth.svelte";
+  import { identityStore } from "$lib/stores/identity.svelte";
   import OpenCodeIcon from "$lib/components/icons/opencode.svelte";
   import ClaudeIcon from "$lib/components/icons/claude.svelte";
   import CursorIcon from "$lib/components/icons/cursor.svelte";
@@ -50,14 +51,21 @@
   let toolsOpen = $state(false);
 
   onMount(async () => {
-    try {
-      // Prefer an admin token so the generated client config can control and
-      // take over devices; fall back to the first token of any role.
-      const tokens = await listTokens(managementAuth.token);
-      mcpToken = (tokens.find((token) => token.role === "admin") ?? tokens[0])?.token ?? "";
-    } catch (e) {
-      if ((e as { response?: { status?: number } })?.response?.status === 401) {
-        tokenLocked = true;
+    // Logged-in users already have their own persistent token: use it by
+    // default so the MCP page does not depend on the management password.
+    const me = await identityStore.ensure();
+    if (me && !me.anonymous && me.token) {
+      mcpToken = me.token;
+    } else {
+      try {
+        // Fall back to a managed token for anonymous/desktop sessions; prefer
+        // an admin token so the client config can control and take over devices.
+        const tokens = await listTokens(managementAuth.token);
+        mcpToken = (tokens.find((token) => token.role === "admin") ?? tokens[0])?.token ?? "";
+      } catch (e) {
+        if ((e as { response?: { status?: number } })?.response?.status === 401) {
+          tokenLocked = true;
+        }
       }
     }
 

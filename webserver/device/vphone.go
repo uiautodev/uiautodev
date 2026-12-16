@@ -525,6 +525,49 @@ func vphoneKeyName(keyName KeyName) (string, error) {
 	return "", fmt.Errorf("unsupported key %s on vphone", keyName)
 }
 
+// vphoneTypedKeys maps logical keys that vphoned's input.key does not name
+// (digits and punctuation) to the character typed without and with Shift.
+// Typing those keys through input.type keeps the same characters other
+// platforms produce with a US keyboard layout.
+var vphoneTypedKeys = map[KeyName][2]string{
+	KeyName("0"):    {"0", ")"},
+	KeyName("1"):    {"1", "!"},
+	KeyName("2"):    {"2", "@"},
+	KeyName("3"):    {"3", "#"},
+	KeyName("4"):    {"4", "$"},
+	KeyName("5"):    {"5", "%"},
+	KeyName("6"):    {"6", "^"},
+	KeyName("7"):    {"7", "&"},
+	KeyName("8"):    {"8", "*"},
+	KeyName("9"):    {"9", "("},
+	KeyComma:        {",", "<"},
+	KeyPeriod:       {".", ">"},
+	KeyMinus:        {"-", "_"},
+	KeyEquals:       {"=", "+"},
+	KeySemicolon:    {";", ":"},
+	KeyQuote:        {"'", "\""},
+	KeySlash:        {"/", "?"},
+	KeyBackslash:    {"\\", "|"},
+	KeyLeftBracket:  {"[", "{"},
+	KeyRightBracket: {"]", "}"},
+	KeyBackquote:    {"`", "~"},
+	KeyPlus:         {"+", "+"},
+	KeyAt:           {"@", "@"},
+}
+
+// vphoneHasShift reports whether metaState holds either Shift key.
+func vphoneHasShift(metaState MetaState) bool {
+	return metaState&(MetaShift|MetaShiftLeft|MetaShiftRight) != 0
+}
+
+// vphoneHasNonShiftModifier reports whether metaState holds any modifier other
+// than Shift. Typed characters cannot carry those combinations.
+func vphoneHasNonShiftModifier(metaState MetaState) bool {
+	return metaState&(MetaCtrl|MetaCtrlLeft|MetaCtrlRight|
+		MetaAlt|MetaAltLeft|MetaAltRight|
+		MetaMeta|MetaMetaLeft|MetaMetaRight) != 0
+}
+
 // vphoneModifierNames converts a meta state into the modifier names vphoned
 // combines in input.key names, such as "shift+cmd+a". The order matches the
 // simulator runner's modifier order.
@@ -560,6 +603,16 @@ func (c *VPhoneClient) PressKey(ctx context.Context, keyName KeyName, metaState 
 			return fmt.Errorf("hardware button %s does not support modifiers on vphone", keyName)
 		}
 		return c.rpc(ctx, "input.button", map[string]any{"name": button}, nil)
+	}
+	if chars, ok := vphoneTypedKeys[keyName]; ok {
+		if vphoneHasNonShiftModifier(metaState) {
+			return fmt.Errorf("unsupported key %s with modifiers on vphone", keyName)
+		}
+		char := chars[0]
+		if vphoneHasShift(metaState) {
+			char = chars[1]
+		}
+		return c.InputText(ctx, char)
 	}
 	name, err := vphoneKeyName(keyName)
 	if err != nil {

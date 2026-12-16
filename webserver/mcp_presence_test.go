@@ -361,6 +361,40 @@ func TestMCPPresenceDisabled(t *testing.T) {
 	assert.Equal(t, OccupancyFree, occ.State)
 }
 
+func TestMCPObserverDeniedControlWhenPresenceDisabled(t *testing.T) {
+	isolateConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Presence.Enabled = false
+	_, err := setAccessConfig(cfg)
+	require.NoError(t, err)
+
+	observer := testMCPIdentity("token:observer", "sess-observer")
+	observer.TokenRole = TokenRoleObserver
+	observer.Source = AuthSourceToken
+	ctx := mcpContextWithTestIdentity(observer)
+
+	gate := newMCPToolGate()
+	gate.register(mcp.NewTool("tap"))
+	wrapped := gate.middleware()(func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("ok"), nil
+	})
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "tap"
+	req.Params.Arguments = map[string]any{argDeviceID: "a-mcp-observer-disabled"}
+	result, err := wrapped(ctx, req)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
+
+	acquire := mcp.CallToolRequest{}
+	acquire.Params.Name = toolAcquireDevice
+	acquire.Params.Arguments = map[string]any{argDeviceID: "a-mcp-observer-disabled", argMode: string(AccessModeControl)}
+	result, err = mcpAcquireDeviceHandler(ctx, acquire)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
+}
+
 func TestMCPToolGateClassification(t *testing.T) {
 	gate := newMCPToolGate()
 	gate.register(mcp.NewTool("screenshot", mcp.WithReadOnlyHintAnnotation(true)))

@@ -211,12 +211,15 @@ The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `
 
 A token represents one user identity and can call MCP and other APIs.
 
-- Create tokens on the "Tokens" settings tab: give each a name and an `admin` / `user` role, and delete them when no longer needed. The server generates the value (`ua-` prefix) and the list lets you copy it.
+- Signed-in users (trusted proxy or built-in login, excluding anonymous visitors) automatically get a personal token on their first visit, stored in `~/.config/uiautodev/user.json` (honors `-config-dir`). The file uses a versioned `users` object layout so it can grow with new fields. Click the avatar in the top-right corner to copy your own token from the dropdown.
+- The "Tokens" settings tab lists signed-in users with search by name, ID or email, role changes (`admin` / `user` / `observer`) and token reset; you can also create named API tokens and change their role, reset or delete them. The server generates the value (`ua-` prefix) and the list lets you copy it.
+- The `observer` role is read-only: it can view the screen, screenshots and the UI tree, but cannot control or take over devices.
+- Signed-in users get their own token on the MCP page by default; anonymous visitors still use the managed API tokens on the settings tab (requires the admin password).
 - Call the API with `Authorization: Bearer <token>`; MCP clients may also append `?token=<token>` to a `/mcp/*` URL (the query form is not accepted by other APIs).
 - The takeover permission decides who may take over: `none` (No takeover) lets nobody take over; `admin` (Admin only) lets only `admin` tokens take over; `all` (Allow everyone) lets every identity take over, including `user` tokens, browser users, trusted-proxy identities and anonymous callers that picked a nickname. A busy device can still be observed read-only when `allow_observers=true`. Anonymous callers without a nickname cannot occupy devices: control requests return 403 `nickname_required` and they can only observe.
 - Without a token: once any API token is configured, MCP requests need a login identity (`-auth` JWT / Basic or a trusted proxy) and otherwise return 401 (`/mcp/tools` stays public); with no tokens configured, `-auth` keeps using login auth, otherwise the API and MCP stay open.
 - A legacy `mcp_token` in `config.json` is migrated at startup into an admin token named `MCP`, and the old field is cleared.
-- Tokens are stored in plain text under `api_tokens` in `config.json`. Removing the last admin token leaves nobody able to take over under the admin-only permission, while the allow-everyone permission still lets every identity take over. Changes take effect immediately, no restart needed.
+- Named API tokens are stored in plain text under `api_tokens` in `config.json`, and signed-in user tokens under `users` in `user.json`. Removing the last admin token leaves nobody able to take over under the admin-only permission, while the allow-everyone permission still lets every identity take over. Changes take effect immediately, no restart needed.
 
 MCP requests authenticated with a token act as `token:<id>` with the token name as the display name and follow the same occupancy, takeover and idle rules as the Web UI. Use `acquire_device` / `release_device` to claim and release devices; other device tools acquire a session automatically. See [docs/access-and-presence.md](docs/access-and-presence.md).
 

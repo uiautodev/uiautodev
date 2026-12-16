@@ -596,7 +596,12 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/server/quit", serverQuitHandler(config), managementAuthMiddleware(config))
 	e.GET("/api/v1/tokens", tokensListHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/tokens", tokensCreateHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/tokens/:id", tokensPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/tokens/:id/token", tokensResetHandler, managementAuthMiddleware(config))
 	e.DELETE("/api/v1/tokens/:id", tokensDeleteHandler, managementAuthMiddleware(config))
+	e.GET("/api/v1/users", usersListHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/users/:id", usersPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/users/:id/token", usersResetTokenHandler, managementAuthMiddleware(config))
 	if !config.DisableDeviceListing {
 		e.GET("/api/v1/devices", devicesHandler)
 		e.GET("/stream/devices", deviceListStreamHandler)

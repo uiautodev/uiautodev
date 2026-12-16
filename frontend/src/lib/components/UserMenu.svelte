@@ -2,13 +2,15 @@
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Popover from "$lib/components/ui/popover/index.js";
-  import { Camera, LogOut } from "lucide-svelte";
+  import { Camera, Copy, LogOut } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import UserAvatar from "$lib/components/UserAvatar.svelte";
   import AvatarDialog from "$lib/components/AvatarDialog.svelte";
   import { isWailsEnv } from "$lib/compat.js";
   import { identityStore } from "$lib/stores/identity.svelte";
   import { resolveSignoutURL } from "$lib/utils/signout";
+  import { copyText } from "$lib/utils/clipboard";
+  import { alertStore } from "$lib/stores/alert.svelte";
 
   let { compact = false }: { compact?: boolean } = $props();
 
@@ -38,6 +40,17 @@
   function signOut() {
     menuOpen = false;
     window.location.href = resolveSignoutURL(me?.signout_url);
+  }
+
+  async function copyToken() {
+    if (!me?.token) return;
+    const status = await copyText(me.token);
+    if (status === "success") {
+      alertStore.success($t("me.tokenCopied"));
+    } else {
+      alertStore.error($t("me.copyTokenFailed"));
+    }
+    menuOpen = false;
   }
 
   onMount(() => {
@@ -76,6 +89,12 @@
           {$t("me.avatar.change")}
         </Button>
         {#if !me.anonymous}
+          {#if me.token}
+            <Button variant="ghost" size="sm" class="w-full justify-start" onclick={copyToken}>
+              <Copy class="size-4 mr-1" />
+              {$t("me.copyToken")}
+            </Button>
+          {/if}
           <Button variant="ghost" size="sm" class="w-full justify-start" onclick={signOut}>
             <LogOut class="mr-1 size-4" />
             {$t("me.signOut")}

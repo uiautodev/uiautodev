@@ -35,6 +35,7 @@ import type {
   AccessConfigResponse,
   ApiToken,
   ApiTokenRole,
+  UserRecord,
 } from "./schemas";
 import type { OpenAPIDocument } from "./openapi";
 
@@ -538,6 +539,43 @@ export async function deleteToken(token: string, id: string): Promise<void> {
   await api.delete(`/api/v1/tokens/${id}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
+}
+
+export async function updateTokenRole(token: string, id: string, role: ApiTokenRole): Promise<ApiToken> {
+  const res = await api.patch<ApiToken>(`/api/v1/tokens/${id}`, { role }, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function resetToken(token: string, id: string): Promise<ApiToken> {
+  const res = await api.put<ApiToken>(`/api/v1/tokens/${id}/token`, {}, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+// --- User tokens ---
+export async function listUsers(token: string, query = ""): Promise<UserRecord[]> {
+  const res = await api.get<UserRecord[]>("/api/v1/users", {
+    headers: { Authorization: `Bearer ${token}` },
+    params: query ? { q: query } : undefined,
+  });
+  return res.data;
+}
+
+export async function updateUserRole(token: string, id: string, role: ApiTokenRole): Promise<UserRecord> {
+  const res = await api.patch<UserRecord>(`/api/v1/users/${encodeURIComponent(id)}`, { role }, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function resetUserToken(token: string, id: string): Promise<UserRecord> {
+  const res = await api.put<UserRecord>(`/api/v1/users/${encodeURIComponent(id)}/token`, {}, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
 }
 
 // --- OpenAI provider config ---

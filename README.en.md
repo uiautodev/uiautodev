@@ -175,6 +175,7 @@ When several people share one server, uiautodev can reuse the identity provided 
 
 - Identity: trusted proxy headers > built-in login > anonymous (per browser session)
 - An anonymous browser must choose a nickname before the web UI opens; other users see it in device occupancy. Anonymous callers without a nickname cannot occupy devices through the API and can only observe read-only.
+- Use "Change avatar" in the top-right avatar menu to upload and crop a custom avatar. Images are stored under `avatars/` in the config directory with count/size caps and automatic stale cleanup, and are shown to other users in device occupancy; removing the avatar restores the proxy-provided image or the default pattern. With `require_identity` enabled, anonymous calls cannot upload or read avatars.
 - Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly

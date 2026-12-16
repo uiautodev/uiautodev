@@ -2,9 +2,10 @@
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Popover from "$lib/components/ui/popover/index.js";
-  import { Copy, LogOut } from "lucide-svelte";
+  import { Camera, Copy, LogOut } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import UserAvatar from "$lib/components/UserAvatar.svelte";
+  import AvatarDialog from "$lib/components/AvatarDialog.svelte";
   import { isWailsEnv } from "$lib/compat.js";
   import { identityStore } from "$lib/stores/identity.svelte";
   import { resolveSignoutURL } from "$lib/utils/signout";
@@ -18,6 +19,7 @@
   const desktop = isWailsEnv();
 
   let menuOpen = $state(false);
+  let avatarOpen = $state(false);
 
   const me = $derived(identityStore.me);
   const displayName = $derived.by(() => {
@@ -29,6 +31,11 @@
     if (!me) return "";
     return $t(`me.authSource.${me.auth_source}`);
   });
+
+  function openAvatarDialog() {
+    menuOpen = false;
+    avatarOpen = true;
+  }
 
   function signOut() {
     menuOpen = false;
@@ -76,8 +83,12 @@
           <p class="truncate text-xs text-muted-foreground">{me.email || sourceLabel}</p>
         </div>
       </div>
-      {#if !me.anonymous}
-        <div class="mt-3 space-y-1 border-t border-border pt-2">
+      <div class="mt-3 flex flex-col gap-1 border-t border-border pt-2">
+        <Button variant="ghost" size="sm" class="w-full justify-start" onclick={openAvatarDialog}>
+          <Camera class="mr-1 size-4" />
+          {$t("me.avatar.change")}
+        </Button>
+        {#if !me.anonymous}
           {#if me.token}
             <Button variant="ghost" size="sm" class="w-full justify-start" onclick={copyToken}>
               <Copy class="size-4 mr-1" />
@@ -85,11 +96,12 @@
             </Button>
           {/if}
           <Button variant="ghost" size="sm" class="w-full justify-start" onclick={signOut}>
-            <LogOut class="size-4 mr-1" />
+            <LogOut class="mr-1 size-4" />
             {$t("me.signOut")}
           </Button>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </Popover.Content>
   </Popover.Root>
+  <AvatarDialog bind:open={avatarOpen} />
 {/if}

@@ -646,6 +646,22 @@
       "save": "Start using",
       "saving": "Saving...",
       "failed": "Could not save the nickname. Please try again."
+    },
+    "avatar": {
+      "change": "Change avatar",
+      "title": "Change avatar",
+      "description": "Upload a photo, drag to adjust the crop, then save. Other users see it wherever device occupancy is shown.",
+      "choose": "Upload photo",
+      "chooseAnother": "Choose another",
+      "remove": "Remove avatar",
+      "cropHint": "Drag the image to reposition it.",
+      "zoom": "Zoom",
+      "preview": "Avatar preview",
+      "invalidType": "Choose a PNG, JPEG, GIF or WebP image.",
+      "tooLarge": "The image is too large (max 10 MB).",
+      "invalidImage": "Could not read that image.",
+      "saveFailed": "Could not save the avatar. Please try again.",
+      "removeFailed": "Could not remove the avatar. Please try again."
     }
   },
   "access": {

@@ -28,7 +28,7 @@
 
 ### 非目标
 
-- 不做用户 CRUD、角色/权限系统、登录页、头像上传。
+- 不做用户 CRUD、角色/权限系统、登录页；自定义头像上传后续单独实现（见 `docs/access-and-presence.md`）。
 - 不做排队、顺位、通知。
 - 占用状态不持久化，进程重启即清空。
 - 不接管 `adb connect` 的状态，不执行 `adb disconnect`。
@@ -254,7 +254,7 @@ const (
 - `signout_url`：留空时使用默认值 `/oauth2/sign_out`；或站内相对路径 / http(s) URL。
 - 枚举值必须在白名单内。
 - `require_identity=true` 且 `trusted_proxies` 为空时允许保存，但设置页显示警告（此时只有已登录用户能通过）。
-- `require_identity` 只拦截 `/api/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录/可信代理身份自行认证，否则合法 MCP 客户端会被提前 401。配置了任意 API token 后，匿名 `/mcp/*` 返回 401（`/mcp/tools` 除外），保留旧 `mcp_token` 的门禁。
+- `require_identity` 只拦截 `/api/`、`/avatars/`、`/proxy/`、`/stream/` 请求（`/api/v1/me` 除外）：前端静态资源仍可加载，`/mcp/` 由 named API token 或登录/可信代理身份自行认证，否则合法 MCP 客户端会被提前 401。配置了任意 API token 后，匿名 `/mcp/*` 返回 401（`/mcp/tools` 除外），保留旧 `mcp_token` 的门禁。
 
 ### 5.8 设置界面
 
@@ -564,7 +564,7 @@ type Notice struct {
 
 - 默认只信任本机回环地址的 `X-Forwarded-*`；只有对端 IP 在 `trusted_proxies` 内才解析身份。
 - 建议部署方式：uiautodev 只监听 `127.0.0.1`，由 oauth2-proxy 对外。
-- `require_identity=true` 时拒绝匿名的 API / 设备流请求；恢复方式是编辑 `config.json` 后重启。
+- `require_identity=true` 时拒绝匿名的 API / 设备流 / 头像请求；恢复方式是编辑 `config.json` 后重启。
 - `ua_sid` 只用于区分匿名会话，本身不是认证凭证。
 - 设置接口受管理会话保护（`managementAuthMiddleware`），桌面版保持现有的免密行为。
 - 配置校验失败不覆盖原配置；写入沿用现有 `0600` 权限。

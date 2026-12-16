@@ -215,6 +215,7 @@ func TestIdentityRequireIdentityOnlyGuardsAPITraffic(t *testing.T) {
 	e.GET("/api/v1/devices", ok)
 	e.GET("/mcp/tools", ok)
 	e.GET("/api/v1/me", ok)
+	e.GET("/avatars/:id", ok)
 
 	cases := []struct {
 		path string
@@ -224,6 +225,7 @@ func TestIdentityRequireIdentityOnlyGuardsAPITraffic(t *testing.T) {
 		{path: "/mcp/tools", want: http.StatusOK},
 		{path: "/api/v1/me", want: http.StatusOK},
 		{path: "/api/v1/devices", want: http.StatusUnauthorized},
+		{path: "/avatars/proxy:alice", want: http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)

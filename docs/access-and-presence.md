@@ -24,10 +24,11 @@
 - 同一浏览器的多个标签页视为同一个身份。
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
 - 匿名浏览器首次打开网页时必须先填写昵称（`PUT /api/v1/me/nickname`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
+- 所有身份都可以在右上角头像菜单中上传自定义头像（`PUT /api/v1/me/avatar`，multipart 的 `file` 字段支持 PNG / JPEG / GIF，最大 2 MB、单边不超过 1024 像素；服务端会校验后统一转存为 PNG）。头像文件按身份 ID 的哈希保存在配置目录的 `avatars/` 下，`GET /avatars/:id` 返回图片；`GET /api/v1/me` 和设备占用中的 `avatar_url` 会优先指向上传的头像并带版本参数，删除（`DELETE /api/v1/me/avatar`）后恢复代理提供的 `X-Forwarded-Avatar` 或前端默认图案。目录最多保留 1024 个头像且总大小不超过 128 MB，超出时淘汰最旧的文件；超过 180 天未更新的头像会在上传时清理。开启 `require_identity=true` 后匿名的头像上传、删除和读取请求都返回 401。
 - 内嵌页面 `/device/<id>/embed` 默认只读（或显式 `?mode=readonly`），不弹昵称窗口；`?mode=control` 能控制设备，仍按匿名身份要求填写昵称。
 - 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认只信任本机回环地址（`127.0.0.1/32`、`::1/128`）。
 - 兜底会话把身份算进 hash：经同一反代或同一台机器访问的两个登录用户即使 IP 和 User-Agent 相同，也不会共用 presence 会话。
-- `require_identity=true` 时匿名的 API / 设备流请求返回 401；`/api/v1/me` 与前端静态资源不受影响，携带有效 API token 的请求视为已登录身份。
+- `require_identity=true` 时匿名的 API / 设备流 / 头像（`/avatars/`）请求返回 401；`/api/v1/me` 与前端静态资源不受影响，携带有效 API token 的请求视为已登录身份。
 
 支持的请求头：`X-Forwarded-User` / `X-Auth-Request-User`（必需其一）、`X-Forwarded-Email` / `X-Auth-Request-Email`、`X-Forwarded-Preferred-Username`、`X-Forwarded-Groups`、`X-Forwarded-Avatar`。
 
@@ -58,7 +59,7 @@
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `trusted_proxies` | `["127.0.0.1/32", "::1/128"]` | 可信代理 IP 或 CIDR，每项一个；显式写 `[]` 表示不信任任何代理 |
-| `require_identity` | `false` | 无身份时拒绝 API / 设备流请求 |
+| `require_identity` | `false` | 无身份时拒绝 API / 设备流 / 头像请求 |
 | `signout_url` | `"/oauth2/sign_out"` | 导航头像菜单始终显示「退出登录」；留空时使用默认值 `/oauth2/sign_out` |
 | `presence.enabled` | `true` | 是否启用设备占用管理（桌面端始终视为 `false`） |
 | `presence.takeover` | `all` | `none` 禁止抢占；`admin` 仅允许管理员 token 抢占；`all` 允许所有身份抢占 |
@@ -223,6 +224,8 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/me` | 当前身份 |
+| PUT/DELETE | `/api/v1/me/avatar` | 上传 / 删除当前身份的自定义头像 |
+| GET | `/avatars/:id` | 读取某个身份上传的头像图片（受 `require_identity` 保护） |
 | GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
 | PATCH | `/api/v1/tokens/:id` | 修改 API token 身份（管理密码保护） |
 | PUT | `/api/v1/tokens/:id/token` | 重置 API token（管理密码保护） |
@@ -250,7 +253,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 
 | HTTP | 场景 |
 |---|---|
-| 401 | `require_identity=true` 且匿名的 API / 设备流请求 |
+| 401 | `require_identity=true` 且匿名的 API / 设备流 / 头像请求 |
 | 403 | 观察者调用控制接口（`readonly`）；未填昵称的匿名调用者请求占用（`nickname_required`） |
 | 409 | 会话已被抢占（`preempted`，带 notice） |
 | 423 | 设备被他人控制（`device_busy`，带 Occupancy） |

@@ -667,6 +667,18 @@ export async function putNickname(nickname: string): Promise<Me> {
   return res.data;
 }
 
+export async function putAvatar(file: File): Promise<Me> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await api.put<Me>("/api/v1/me/avatar", form);
+  return res.data;
+}
+
+export async function deleteAvatar(): Promise<Me> {
+  const res = await api.delete<Me>("/api/v1/me/avatar");
+  return res.data;
+}
+
 export async function getPresence(): Promise<Record<string, Occupancy>> {
   const res = await api.get<{ devices: Record<string, Occupancy> }>("/api/v1/presence");
   return res.data.devices ?? {};

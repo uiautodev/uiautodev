@@ -15,8 +15,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -31,7 +34,24 @@ const (
 	avatarUploadBodySlack = 1 << 20
 )
 
-var errInvalidAvatar = errors.New("invalid avatar image")
+var (
+	// avatarMaxStoredFiles bounds how many avatars stay on disk. The oldest
+	// files are evicted when an upload would exceed the cap; it is a variable
+	// so tests can shrink it.
+	avatarMaxStoredFiles = 1024
+	// avatarMaxStorageBytes bounds the total size of stored avatars for the
+	// same reason.
+	avatarMaxStorageBytes int64 = 128 << 20
+	// staleAvatarAge removes avatars abandoned by expired anonymous sessions.
+	// It is a variable so tests can shorten it.
+	staleAvatarAge = 180 * 24 * time.Hour
+)
+
+var (
+	errInvalidAvatar     = errors.New("invalid avatar image")
+	errAvatarStorageFull = errors.New("avatar storage limit reached; try again after old avatars expire")
+	avatarMu             sync.Mutex
+)
 
 // avatarStorageDir keeps uploaded avatars next to the active config file so
 // -config-dir isolation and per-test config overrides apply to them too.
@@ -75,8 +95,34 @@ func resolveAvatarURL(identityID, fallback string) string {
 	return fallback
 }
 
+// cleanupStaleAvatarsLocked removes avatars older than staleAvatarAge.
+// Caller must hold avatarMu.
+func cleanupStaleAvatarsLocked(dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := now.Add(-staleAvatarAge)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".png") && !strings.HasPrefix(name, ".avatar-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		os.Remove(filepath.Join(dir, name))
+	}
+}
+
 // saveUploadedAvatar validates and normalizes the uploaded image to PNG, then
-// atomically replaces the identity's stored avatar.
+// atomically replaces the identity's stored avatar. It also enforces the
+// directory-wide count/size caps so expired anonymous sessions cannot grow the
+// avatar directory without bound.
 func saveUploadedAvatar(identityID string, data []byte) error {
 	if strings.TrimSpace(identityID) == "" {
 		return errors.New("identity unavailable")
@@ -106,6 +152,63 @@ func saveUploadedAvatar(identityID string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create avatar directory: %w", err)
 	}
+
+	avatarMu.Lock()
+	defer avatarMu.Unlock()
+
+	now := time.Now()
+	cleanupStaleAvatarsLocked(dir, now)
+	if avatarMaxStoredFiles < 1 || int64(encoded.Len()) > avatarMaxStorageBytes {
+		return errAvatarStorageFull
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read avatar directory: %w", err)
+	}
+	others := make([]avatarDirEntry, 0, len(entries))
+	count := 1 // the avatar being written
+	total := int64(encoded.Len())
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".png") {
+			continue
+		}
+		entryPath := filepath.Join(dir, name)
+		if entryPath == path {
+			// The existing file is replaced, so it does not count toward the cap.
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		others = append(others, avatarDirEntry{path: entryPath, size: info.Size(), modTime: info.ModTime()})
+		count++
+		total += info.Size()
+	}
+	sort.Slice(others, func(i, j int) bool {
+		if others[i].modTime.Equal(others[j].modTime) {
+			return others[i].path < others[j].path
+		}
+		return others[i].modTime.Before(others[j].modTime)
+	})
+	for _, oldest := range others {
+		if count <= avatarMaxStoredFiles && total <= avatarMaxStorageBytes {
+			break
+		}
+		if err := os.Remove(oldest.path); err != nil && !os.IsNotExist(err) {
+			continue
+		}
+		count--
+		total -= oldest.size
+	}
+	if count > avatarMaxStoredFiles || total > avatarMaxStorageBytes {
+		return errAvatarStorageFull
+	}
+
 	tmp, err := os.CreateTemp(dir, ".avatar-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create avatar file: %w", err)
@@ -135,12 +238,21 @@ func saveUploadedAvatar(identityID string, data []byte) error {
 	return nil
 }
 
+// avatarDirEntry is one stored avatar considered for quota eviction.
+type avatarDirEntry struct {
+	path    string
+	size    int64
+	modTime time.Time
+}
+
 // deleteUploadedAvatar removes the identity's custom avatar. Missing files are
 // already in the desired state.
 func deleteUploadedAvatar(identityID string) error {
 	if strings.TrimSpace(identityID) == "" {
 		return nil
 	}
+	avatarMu.Lock()
+	defer avatarMu.Unlock()
 	if err := os.Remove(avatarFilePath(identityID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -202,8 +314,11 @@ func avatarPutHandler(c echo.Context) error {
 	}
 	if err := saveUploadedAvatar(identity.ID, data); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, errInvalidAvatar) {
+		switch {
+		case errors.Is(err, errInvalidAvatar):
 			status = http.StatusBadRequest
+		case errors.Is(err, errAvatarStorageFull):
+			status = http.StatusInsufficientStorage
 		}
 		return c.JSONPretty(status, APIResponse{Code: status, Message: err.Error()}, "  ")
 	}

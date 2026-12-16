@@ -3,6 +3,7 @@ package webserver
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +296,132 @@ func TestAvatarOverridesProxyAvatarAndOccupantShowsUploaded(t *testing.T) {
 	}
 	if deleted.Data.AvatarURL != "https://example.com/alice.png" {
 		t.Fatalf("deleted avatar must fall back to proxy url, got %q", deleted.Data.AvatarURL)
+	}
+}
+
+func useAvatarLimits(t *testing.T, files int, maxBytes int64, stale time.Duration) {
+	t.Helper()
+	originalFiles, originalBytes, originalAge := avatarMaxStoredFiles, avatarMaxStorageBytes, staleAvatarAge
+	avatarMaxStoredFiles, avatarMaxStorageBytes, staleAvatarAge = files, maxBytes, stale
+	t.Cleanup(func() {
+		avatarMaxStoredFiles, avatarMaxStorageBytes, staleAvatarAge = originalFiles, originalBytes, originalAge
+	})
+}
+
+func TestAvatarStorageEvictsOldestWhenFull(t *testing.T) {
+	useTempConfig(t)
+	useAvatarLimits(t, 2, 128<<20, time.Hour)
+	data := testAvatarPNG(t, 2, 2)
+	if err := saveUploadedAvatar("anon:a", data); err != nil {
+		t.Fatalf("save a: %v", err)
+	}
+	old := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(avatarFilePath("anon:a"), old, old); err != nil {
+		t.Fatalf("age a: %v", err)
+	}
+	if err := saveUploadedAvatar("anon:b", data); err != nil {
+		t.Fatalf("save b: %v", err)
+	}
+	if err := saveUploadedAvatar("anon:c", data); err != nil {
+		t.Fatalf("save c: %v", err)
+	}
+	if uploadedAvatarURL("anon:a") != "" {
+		t.Fatalf("oldest avatar should be evicted at the file cap")
+	}
+	if uploadedAvatarURL("anon:b") == "" || uploadedAvatarURL("anon:c") == "" {
+		t.Fatalf("recent avatars should survive the file cap")
+	}
+}
+
+func TestAvatarStorageRemovesStaleAndRespectsByteCap(t *testing.T) {
+	useTempConfig(t)
+	useAvatarLimits(t, 10, 128<<20, time.Hour)
+	data := testAvatarPNG(t, 2, 2)
+	if err := saveUploadedAvatar("anon:old", data); err != nil {
+		t.Fatalf("save stale: %v", err)
+	}
+	stale := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(avatarFilePath("anon:old"), stale, stale); err != nil {
+		t.Fatalf("age stale avatar: %v", err)
+	}
+	if err := saveUploadedAvatar("anon:fresh", data); err != nil {
+		t.Fatalf("save fresh: %v", err)
+	}
+	if uploadedAvatarURL("anon:old") != "" {
+		t.Fatalf("stale avatar should be cleaned on upload")
+	}
+
+	info, err := os.Stat(avatarFilePath("anon:fresh"))
+	if err != nil {
+		t.Fatalf("stat fresh avatar: %v", err)
+	}
+	avatarMaxStorageBytes = info.Size() + 1
+	if err := saveUploadedAvatar("anon:second", data); err != nil {
+		t.Fatalf("save second: %v", err)
+	}
+	if uploadedAvatarURL("anon:fresh") != "" {
+		t.Fatalf("oldest avatar should be evicted at the byte cap")
+	}
+	if uploadedAvatarURL("anon:second") == "" {
+		t.Fatalf("new avatar should fit within the byte cap")
+	}
+
+	avatarMaxStorageBytes = 1
+	if err := saveUploadedAvatar("anon:third", data); !errors.Is(err, errAvatarStorageFull) {
+		t.Fatalf("expected storage full error, got %v", err)
+	}
+}
+
+func TestAvatarUploadRejectsWhenStorageFull(t *testing.T) {
+	useTempConfig(t)
+	useAvatarLimits(t, 10, 1, time.Hour)
+	e := newAvatarProbe()
+	req := avatarUploadRequest(t, testAvatarPNG(t, 2, 2), avatarSession("e"))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInsufficientStorage {
+		t.Fatalf("expected 507 when storage is full, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAvatarRequiresIdentityWhenConfigured(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Auth.RequireIdentity = true
+	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32"}
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	if err := saveUploadedAvatar("proxy:alice", testAvatarPNG(t, 2, 2)); err != nil {
+		t.Fatalf("save avatar: %v", err)
+	}
+	e := newAvatarProbe()
+	avatarPath := "/avatars/" + url.PathEscape("proxy:alice")
+
+	anonReq := httptest.NewRequest(http.MethodGet, avatarPath, nil)
+	anonReq.RemoteAddr = "203.0.113.5:1234"
+	anonRec := httptest.NewRecorder()
+	e.ServeHTTP(anonRec, anonReq)
+	if anonRec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous avatar GET must be rejected when identity is required, got %d", anonRec.Code)
+	}
+
+	uploadRec := httptest.NewRecorder()
+	e.ServeHTTP(uploadRec, avatarUploadRequest(t, testAvatarPNG(t, 2, 2), avatarSession("f")))
+	if uploadRec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous avatar PUT must be rejected when identity is required, got %d", uploadRec.Code)
+	}
+
+	authReq := httptest.NewRequest(http.MethodGet, avatarPath, nil)
+	authReq.RemoteAddr = "127.0.0.1:5555"
+	authReq.Header.Set("X-Forwarded-User", "alice")
+	authReq.Header.Set("X-Forwarded-Preferred-Username", "Alice")
+	authRec := httptest.NewRecorder()
+	e.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("authenticated avatar GET failed: %d %s", authRec.Code, authRec.Body.String())
+	}
+	if ct := authRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/png") {
+		t.Fatalf("unexpected content type %q", ct)
 	}
 }

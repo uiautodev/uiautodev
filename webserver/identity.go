@@ -222,14 +222,17 @@ func resolveIdentity(c echo.Context, cfg AccessConfig) *requestIdentity {
 // Only API traffic is rejected (except /api/v1/me and the OpenAPI document,
 // which the frontend needs to render the signed-out state and the API browser).
 // The document lives at /openapi.json; its /api/v1/openapi.json alias stays
-// reachable so old links receive the redirect instead of a 401. The MCP
-// endpoints authenticate with their own token and the frontend shell plus
-// static assets stay reachable so the page can show the 401 instead of raw JSON.
+// reachable so old links receive the redirect instead of a 401. Uploaded
+// avatars are rejected too so anonymous callers cannot fetch them by identity
+// ID when identity is required. The MCP endpoints authenticate with their own
+// token and the frontend shell plus static assets stay reachable so the page
+// can show the 401 instead of raw JSON.
 func identityRequiredPath(path string) bool {
 	switch {
 	case path == "/api/v1/me", path == "/api/v1/openapi.json":
 		return false
-	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/proxy/"), strings.HasPrefix(path, "/stream/"):
+	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/avatars/"),
+		strings.HasPrefix(path, "/proxy/"), strings.HasPrefix(path, "/stream/"):
 		return true
 	default:
 		return false
@@ -237,8 +240,8 @@ func identityRequiredPath(path string) bool {
 }
 
 // identityMiddleware resolves the caller identity, issues the anonymous session
-// cookie and enforces require_identity on API traffic. An identity already
-// resolved by the API token middleware is left untouched.
+// cookie and enforces require_identity on API and avatar traffic. An identity
+// already resolved by the API token middleware is left untouched.
 func identityMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {

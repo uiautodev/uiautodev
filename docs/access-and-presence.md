@@ -25,7 +25,7 @@
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
 - 匿名浏览器首次打开网页时必须先填写昵称（`PUT /api/v1/me/nickname`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
 - 内嵌页面 `/device/<id>/embed` 默认只读（或显式 `?mode=readonly`），不弹昵称窗口；`?mode=control` 能控制设备，仍按匿名身份要求填写昵称。
-- 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认不信任任何代理。
+- 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认只信任本机回环地址（`127.0.0.1/32`、`::1/128`）。
 - 兜底会话把身份算进 hash：经同一反代或同一台机器访问的两个登录用户即使 IP 和 User-Agent 相同，也不会共用 presence 会话。
 - `require_identity=true` 时匿名的 API / 设备流请求返回 401；`/api/v1/me` 与前端静态资源不受影响，携带有效 API token 的请求视为已登录身份。
 
@@ -57,7 +57,7 @@
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `trusted_proxies` | `[]` | 可信代理 IP 或 CIDR，每项一个 |
+| `trusted_proxies` | `["127.0.0.1/32", "::1/128"]` | 可信代理 IP 或 CIDR，每项一个；显式写 `[]` 表示不信任任何代理 |
 | `require_identity` | `false` | 无身份时拒绝 API / 设备流请求 |
 | `signout_url` | `""` | 非空时导航头像菜单显示「退出登录」 |
 | `presence.enabled` | `true` | 是否启用设备占用管理（桌面端始终视为 `false`） |

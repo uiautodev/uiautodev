@@ -39,8 +39,39 @@ func TestAccessConfigDefaults(t *testing.T) {
 	if !cfg.Presence.AllowObservers {
 		t.Fatalf("expected observers allowed by default")
 	}
+	if len(cfg.Auth.TrustedProxies) != 2 || cfg.Auth.TrustedProxies[0] != "127.0.0.1/32" || cfg.Auth.TrustedProxies[1] != "::1/128" {
+		t.Fatalf("expected loopback trusted proxies by default, got %v", cfg.Auth.TrustedProxies)
+	}
+}
+
+func TestAccessConfigAuthWithoutTrustedProxiesKeepsDefault(t *testing.T) {
+	path := useTempConfig(t)
+	raw := `{"access":{"auth":{"require_identity":true}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	ResetAccessConfigCache()
+
+	cfg := getAccessConfig()
+	if len(cfg.Auth.TrustedProxies) != 2 || cfg.Auth.TrustedProxies[0] != "127.0.0.1/32" || cfg.Auth.TrustedProxies[1] != "::1/128" {
+		t.Fatalf("expected default loopback trusted proxies, got %v", cfg.Auth.TrustedProxies)
+	}
+	if !cfg.Auth.RequireIdentity {
+		t.Fatalf("require_identity not preserved")
+	}
+}
+
+func TestAccessConfigExplicitEmptyTrustedProxiesIsKept(t *testing.T) {
+	path := useTempConfig(t)
+	raw := `{"access":{"auth":{"trusted_proxies":[]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	ResetAccessConfigCache()
+
+	cfg := getAccessConfig()
 	if len(cfg.Auth.TrustedProxies) != 0 {
-		t.Fatalf("expected no trusted proxies by default")
+		t.Fatalf("explicit empty trusted_proxies must be preserved, got %v", cfg.Auth.TrustedProxies)
 	}
 }
 

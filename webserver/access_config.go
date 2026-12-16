@@ -205,9 +205,10 @@ func (a *AccessConfig) UnmarshalJSON(data []byte) error {
 	}
 	out := defaultAccessConfig()
 	if s.Auth != nil {
+		trusted := s.Auth.TrustedProxies
 		out.Auth = *s.Auth
-		if out.Auth.TrustedProxies == nil {
-			out.Auth.TrustedProxies = []string{}
+		if trusted == nil {
+			out.Auth.TrustedProxies = defaultTrustedProxies()
 		}
 	}
 	if s.Presence != nil {
@@ -225,12 +226,18 @@ const releaseGrace = 10 * time.Second
 // evictionTTL bounds how long a takeover notice is kept.
 const evictionTTL = 2 * time.Minute
 
+// defaultTrustedProxies trusts loopback so a reverse proxy on the same host
+// works out of the box without exposing X-Forwarded-* to remote callers.
+func defaultTrustedProxies() []string {
+	return []string{"127.0.0.1/32", "::1/128"}
+}
+
 // defaultAccessConfig returns the defaults used when the section is missing or
 // invalid.
 func defaultAccessConfig() AccessConfig {
 	return AccessConfig{
 		Auth: AuthAccessConfig{
-			TrustedProxies:  []string{},
+			TrustedProxies:  defaultTrustedProxies(),
 			RequireIdentity: false,
 			SignoutURL:      "",
 		},
@@ -248,7 +255,7 @@ func defaultAccessConfig() AccessConfig {
 func normalizeAccessConfig(cfg AccessConfig) AccessConfig {
 	def := defaultAccessConfig()
 	if cfg.Auth.TrustedProxies == nil {
-		cfg.Auth.TrustedProxies = []string{}
+		cfg.Auth.TrustedProxies = defaultTrustedProxies()
 	}
 	trimmed := make([]string, 0, len(cfg.Auth.TrustedProxies))
 	for _, proxy := range cfg.Auth.TrustedProxies {

@@ -33,6 +33,10 @@ test("the embed dialog offers both modes and copies the iframe code", async () =
   expect(source).toContain('size="icon"');
   expect(source).toContain('aria-label={$t("embed.open")}');
   expect(source).not.toContain(">{$t(\"embed.open\")}<");
+  // The embed entry uses the Zen ensō logo instead of a generic grid icon.
+  expect(source).toContain('import EnsoIcon from "$lib/components/icons/enso.svelte";');
+  expect(source).toContain("<EnsoIcon />");
+  expect(source).not.toContain("Frame");
   // Every visible label comes from i18n, never a hardcoded language.
   for (const key of [
     "embed.open",

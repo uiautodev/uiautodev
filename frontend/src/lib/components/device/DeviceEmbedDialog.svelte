@@ -1,7 +1,8 @@
 <script lang="ts">
   import { base } from "$app/paths";
   import { t } from "svelte-i18n";
-  import { Check, Copy, ExternalLink, Frame, X } from "lucide-svelte";
+  import { Check, Copy, ExternalLink, X } from "lucide-svelte";
+  import EnsoIcon from "$lib/components/icons/enso.svelte";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { UseClipboard } from "$lib/hooks/use-clipboard.svelte";
@@ -33,7 +34,7 @@
         aria-label={$t("embed.open")}
         title={$t("embed.open")}
         class={cn("shrink-0", className)}>
-        <Frame />
+        <EnsoIcon />
       </Button>
     {/snippet}
   </Dialog.Trigger>

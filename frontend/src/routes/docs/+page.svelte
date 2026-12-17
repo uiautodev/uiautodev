@@ -182,7 +182,7 @@
                     }}>
                     <span class="size-4 shrink-0"></span>
                     <span class="font-medium">{$t("api.title")}</span>
-                    <span class="ms-auto text-xs text-muted-foreground">{filtered.length}</span>
+                    <span class="shrink-0 text-xs text-muted-foreground">{filtered.length}</span>
                   </button>
                 </li>
                 {#each visibleNodes as row (`${row.kind}:${row.kind === "directory" ? row.node.path : row.leaf.path}`)}
@@ -219,7 +219,7 @@
                             ? "true"
                             : undefined}
                           onclick={() => select(row.node)}>
-                          <span class="min-w-0 flex-1 truncate font-mono text-xs">{row.node.name}</span>
+                          <span class="min-w-0 truncate font-mono text-xs">{row.node.name}</span>
                           {#if row.node.methods.length > 0}
                             <span class="flex shrink-0 items-center gap-1">
                               {#each row.node.methods as method (method)}
@@ -249,8 +249,7 @@
                             ? "true"
                             : undefined}
                           onclick={() => selectLeaf(row.leaf)}>
-                          <span class="min-w-0 flex-1 truncate font-mono text-xs" title={row.leaf.path}
-                            >{row.leaf.name}</span>
+                          <span class="min-w-0 truncate font-mono text-xs" title={row.leaf.path}>{row.leaf.name}</span>
                           <span class="flex shrink-0 items-center gap-1">
                             {#each row.leaf.methods as method (method)}
                               <span
@@ -275,7 +274,7 @@
                     onclick={() => (view = "schemas")}>
                     <Database class="size-4 shrink-0 text-muted-foreground" />
                     <span class="font-medium">{$t("api.schemas")}</span>
-                    <span class="ms-auto text-xs text-muted-foreground">{schemaEntries.length}</span>
+                    <span class="shrink-0 text-xs text-muted-foreground">{schemaEntries.length}</span>
                   </button>
                 </li>
               </ul>

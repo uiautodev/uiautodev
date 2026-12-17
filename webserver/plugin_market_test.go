@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -77,6 +78,49 @@ func TestResolveMarketSource(t *testing.T) {
 	source, err = resolveMarketSource()
 	assert.NoError(t, err)
 	assert.Equal(t, "https://mirror.example.com", source)
+}
+
+func TestPreserveMarketAuthOnRedirect(t *testing.T) {
+	orig, err := http.NewRequest(http.MethodGet, "https://get.uiauto.dev/api/auth/me", nil)
+	require.NoError(t, err)
+	orig.Header.Set("Authorization", "Bearer uat_test")
+
+	target, err := http.NewRequest(
+		http.MethodGet, "https://download.devsleep.com/api/auth/me", nil,
+	)
+	require.NoError(t, err)
+	require.NoError(t, preserveMarketAuth(target, []*http.Request{orig}))
+	assert.Equal(t, "Bearer uat_test", target.Header.Get("Authorization"))
+
+	// *.uiauto.dev controls its redirects, so changing the destination domain
+	// later must keep working without updating the client.
+	other, err := http.NewRequest(http.MethodGet, "https://next.example.com/api/auth/me", nil)
+	require.NoError(t, err)
+	require.NoError(t, preserveMarketAuth(other, []*http.Request{orig}))
+	assert.Equal(t, "Bearer uat_test", other.Header.Get("Authorization"))
+
+	// Redirects started from an untrusted origin never get the credential.
+	customOrig, err := http.NewRequest(http.MethodGet, "https://mirror.example.com/api", nil)
+	require.NoError(t, err)
+	customOrig.Header.Set("Authorization", "Bearer custom")
+	customTarget, err := http.NewRequest(http.MethodGet, "https://other.example.com/api", nil)
+	require.NoError(t, err)
+	require.NoError(t, preserveMarketAuth(customTarget, []*http.Request{customOrig}))
+	assert.Empty(t, customTarget.Header.Get("Authorization"))
+}
+
+func TestIsOfficialMarketHost(t *testing.T) {
+	parse := func(raw string) *url.URL {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		return u
+	}
+	assert.True(t, isOfficialMarketHost(parse("https://uiauto.dev")))
+	assert.True(t, isOfficialMarketHost(parse("https://get.uiauto.dev")))
+	assert.True(t, isOfficialMarketHost(parse("https://download.uiauto.dev")))
+	assert.False(t, isOfficialMarketHost(parse("http://get.uiauto.dev")))
+	assert.False(t, isOfficialMarketHost(parse("https://download.devsleep.com")))
+	assert.False(t, isOfficialMarketHost(parse("https://notuiauto.dev")))
 }
 
 func TestMergeMarketItems(t *testing.T) {

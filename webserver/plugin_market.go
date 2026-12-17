@@ -139,8 +139,42 @@ func newMarketClient(baseURL, token string) *marketClient {
 	return &marketClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		http:    &http.Client{Timeout: marketHTTPTimeout},
+		http:    newMarketHTTPClient(marketHTTPTimeout),
 	}
+}
+
+// isOfficialMarketHost reports whether u belongs to the trusted uiauto.dev
+// domain tree. Redirects issued by this domain are trusted to any destination,
+// so the registry can move its canonical origin without hardcoded targets.
+func isOfficialMarketHost(u *url.URL) bool {
+	if u == nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "uiauto.dev" || strings.HasSuffix(host, ".uiauto.dev")
+}
+
+// preserveMarketAuth re-attaches the Authorization header when a *.uiauto.dev
+// host redirects elsewhere. net/http drops sensitive headers on cross-host
+// redirects by default, which would turn authenticated requests into
+// anonymous ones.
+func preserveMarketAuth(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	orig := via[0]
+	auth := orig.Header.Get("Authorization")
+	if auth != "" && isOfficialMarketHost(orig.URL) {
+		req.Header.Set("Authorization", auth)
+	}
+	return nil
+}
+
+func newMarketHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: preserveMarketAuth}
 }
 
 func (c *marketClient) endpoint(path string) string {
@@ -182,6 +216,7 @@ func (c *marketClient) doJSON(ctx context.Context, method, rawURL string, out an
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
 	// A download URL may point at a CDN. Never forward the account credential
 	// to another origin: a malicious or misconfigured index could exfiltrate it.
+	officialRequest := isOfficialMarketHost(req.URL)
 	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
 		c.applyAuth(req)
 	}
@@ -191,6 +226,14 @@ func (c *marketClient) doJSON(ctx context.Context, method, rawURL string, out an
 		return err
 	}
 	defer resp.Body.Close()
+	if officialRequest && resp.Request != nil && resp.Request.URL != nil {
+		// Remember the destination *.uiauto.dev redirected to so subsequent
+		// requests (purchase, download) talk to it directly with credentials.
+		origin := resp.Request.URL.Scheme + "://" + resp.Request.URL.Host
+		if origin != "" {
+			c.baseURL = origin
+		}
+	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
@@ -632,7 +675,7 @@ func marketInstallHandler() echo.HandlerFunc {
 		// Only the registry itself validates our credential; a CDN 401 must
 		// not clear the account. Retrying anonymously keeps free downloads
 		// working when the stored token was revoked.
-		if err != nil && sameOrigin(pv.DownloadURL, source) && clearRejectedCredential(client, err) {
+		if err != nil && sameOrigin(pv.DownloadURL, client.baseURL) && clearRejectedCredential(client, err) {
 			zipPath, _, sha, err = client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
 		}
 		if err != nil {

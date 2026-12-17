@@ -155,7 +155,7 @@ func registryRequest(ctx context.Context, method, target string, body any, token
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	client := &http.Client{Timeout: accountHTTPTimeout}
+	client := newMarketHTTPClient(accountHTTPTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

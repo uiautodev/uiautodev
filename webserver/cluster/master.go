@@ -767,7 +767,7 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		// the cluster inventory endpoint.
 	}
 
-	for _, platform := range []string{"android", "ios", "harmony", "demo"} {
+	for _, platform := range []string{"android", "ios", "harmony", "demo", "myt"} {
 		var devices []Device
 		err := m.getJSON(ctx, slaveID, "/api/v1/devices?platform="+platform+querySuffix, &devices)
 		if err != nil {

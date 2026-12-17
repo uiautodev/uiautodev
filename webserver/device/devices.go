@@ -273,6 +273,8 @@ func NewDeviceManager(deviceType DeviceType) DeviceManager {
 		return &HarmonyOSDeviceManager{}
 	case Demo:
 		return &DemoDeviceManager{}
+	case MyT:
+		return &MYTDeviceManager{}
 	}
 	return nil
 }

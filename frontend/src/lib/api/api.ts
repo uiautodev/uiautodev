@@ -9,6 +9,8 @@ import type {
   PluginDisplay,
   OpenAIConfig,
   JevConfig,
+  MYTConfig,
+  DeviceFileList,
   MarketList,
   MarketSource,
   MarketAccount,
@@ -774,6 +776,77 @@ function getWSURL() {
 }
 
 export const baseWSURL = getWSURL();
+// --- MYT cloud-phone config ---
+export async function getMYTConfig(token: string): Promise<MYTConfig> {
+  const res = await api.get<MYTConfig>("/api/v1/myt/config", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function setMYTConfig(token: string, config: MYTConfig): Promise<MYTConfig> {
+  const res = await api.put<MYTConfig>("/api/v1/myt/config", config, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+// --- Device file management ---
+function encodeDeviceFilePath(deviceId: string, remotePath: string): string {
+  const trimmed = remotePath.replace(/^\/+/, "");
+  const encoded = trimmed
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map(encodeURIComponent)
+    .join("/");
+  return `/api/v1/devices/${encodeURIComponent(deviceId)}/files${encoded ? `/${encoded}` : ""}`;
+}
+
+export async function listDeviceFiles(deviceId: string, remotePath = "/"): Promise<DeviceFileList> {
+  const res = await api.get<DeviceFileList>(encodeDeviceFilePath(deviceId, remotePath));
+  return res.data;
+}
+
+export async function downloadDeviceFile(deviceId: string, remotePath: string): Promise<Blob> {
+  const response = await fetch(`${baseURL}${encodeDeviceFilePath(deviceId, remotePath)}`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(text || `download failed (HTTP ${response.status})`);
+  }
+  return response.blob();
+}
+
+export async function uploadDeviceFile(
+  deviceId: string,
+  remotePath: string,
+  file: File,
+  onUploadProgress?: (percent: number) => void,
+): Promise<void> {
+  await api.put(encodeDeviceFilePath(deviceId, remotePath), file, {
+    headers: { "Content-Type": "application/octet-stream" },
+    onUploadProgress: (event) => {
+      if (!onUploadProgress || !event.total) return;
+      onUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+    },
+  });
+}
+
+export async function deleteDeviceFile(deviceId: string, remotePath: string): Promise<void> {
+  await api.delete(encodeDeviceFilePath(deviceId, remotePath));
+}
+
+export async function createDeviceDirectory(deviceId: string, remotePath: string): Promise<void> {
+  const trimmed = remotePath.replace(/^\/+/, "");
+  const encoded = trimmed
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map(encodeURIComponent)
+    .join("/");
+  await api.put(`/api/v1/devices/${encodeURIComponent(deviceId)}/directories/${encoded}`, {});
+}
+
 export const api = axios.create({
   baseURL,
 });

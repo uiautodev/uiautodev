@@ -118,6 +118,17 @@ type DeviceMeta struct {
 	WDABundleID string `json:"wda_bundle_id,omitempty" example:"com.example.WebDriverAgentRunner"`
 }
 
+// MYTHost is one MYT (魔云腾) device host address.
+type MYTHost struct {
+	IP string `json:"ip" example:"192.168.10.200"`
+}
+
+// MYTConfig holds the MYT cloud-phone host configuration.
+type MYTConfig struct {
+	Hosts        []MYTHost `json:"hosts"`
+	AutoDiscover bool      `json:"auto_discover" example:"true"`
+}
+
 // VersionCheckRecord caches the last upstream version check so the app queries
 // the release service at most once per day (across restarts). LastCheckAt is
 // the time of the last attempt, recorded even when the refresh failed, so an
@@ -203,6 +214,8 @@ type appConfig struct {
 	Cluster *ClusterConfig `json:"cluster,omitempty"`
 	// Access holds the identity and device presence settings.
 	Access *AccessConfig `json:"access,omitempty"`
+	// MyT holds the MYT cloud-phone host configuration.
+	MyT *MYTConfig `json:"myt,omitempty"`
 }
 
 // ClusterConfig is the persisted master-side cluster configuration.

@@ -11,6 +11,7 @@
   import AndroidIcon from "$lib/components/icons/android.svelte";
   import AppleIcon from "$lib/components/icons/apple.svelte";
   import HarmonyIcon from "$lib/components/icons/harmony.svelte";
+  import MytIcon from "$lib/components/icons/myt.svelte";
   import DemoIcon from "$lib/components/icons/demo.svelte";
   import { t } from "svelte-i18n";
   import AppHeader from "$lib/components/AppHeader.svelte";
@@ -39,7 +40,7 @@
   let error = $state<string | null>(null);
   let inFlight = false;
   const PLATFORM_STORAGE_KEY = "uiautodev-device-platform";
-  const PLATFORMS = ["android", "ios", "harmony", "demo"] as const;
+  const PLATFORMS = ["android", "ios", "harmony", "myt", "demo"] as const;
 
   function getStoredPlatform(): string {
     if (typeof window === "undefined") return "android";
@@ -81,6 +82,7 @@
     android: "home.platform.android",
     ios: "home.platform.ios",
     harmony: "home.platform.harmony",
+    myt: "home.platform.myt",
     demo: "home.platform.demo",
   };
 
@@ -439,6 +441,10 @@
             <UnderlineTabs.Trigger value="harmony">
               <HarmonyIcon size={32} active={platformFilter === "harmony"} />
               {$t("home.platform.harmony")}
+            </UnderlineTabs.Trigger>
+            <UnderlineTabs.Trigger value="myt">
+              <MytIcon size={32} active={platformFilter === "myt"} />
+              {$t("home.platform.myt")}
             </UnderlineTabs.Trigger>
             <UnderlineTabs.Trigger value="demo">
               <DemoIcon size={32} active={platformFilter === "demo"} />

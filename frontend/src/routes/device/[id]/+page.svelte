@@ -22,6 +22,7 @@
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenIos from "$lib/components/scrcpy/screen-ios.svelte";
   import ScreenHarmony from "$lib/components/scrcpy/screen-harmony.svelte";
+  import ScreenMyT from "$lib/components/scrcpy/screen-myt.svelte";
   import ScreenDemo from "$lib/components/scrcpy/screen-demo.svelte";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
@@ -107,6 +108,8 @@
               <span class="truncate max-sm:hidden"
                 >{$t("device.platform.harmony")}:{device?.props.model}
                 {$t("home.table.product")}:{device?.props.product}</span>
+            {:else if device?.platform === "myt"}
+              <span class="truncate max-sm:hidden">{$t("device.platform.myt")}</span>
             {:else if device?.platform === "demo"}
               <span class="truncate max-sm:hidden"
                 >{$t("device.platform.demo")}:{device?.props.model}
@@ -206,6 +209,9 @@
             {/if}
             {#if device?.platform === "harmony"}
               <ScreenHarmony {deviceId} control={!readOnly} class="h-full flex-1" />
+            {/if}
+            {#if device?.platform === "myt"}
+              <ScreenMyT {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
             {#if device?.platform === "demo"}
               <ScreenDemo {deviceId} control={!readOnly} class="h-full flex-1" />

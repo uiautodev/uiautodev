@@ -249,6 +249,54 @@
         ],
         "type": "object"
       },
+      "DeviceFile": {
+        "description": "DeviceFile is one entry in a device directory listing.",
+        "properties": {
+          "name": {
+            "example": "photo.jpg",
+            "type": "string"
+          },
+          "path": {
+            "example": "/sdcard/photo.jpg",
+            "type": "string"
+          },
+          "size": {
+            "example": 2048,
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "#/components/schemas/FileType",
+            "example": "file"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "type",
+          "size"
+        ],
+        "type": "object"
+      },
+      "DeviceFileList": {
+        "description": "DeviceFileList is the directory listing payload returned by the files API.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceFile"
+            },
+            "type": "array"
+          },
+          "path": {
+            "example": "/sdcard",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "files"
+        ],
+        "type": "object"
+      },
       "DeviceLocation": {
         "description": "DeviceLocation is a geographic coordinate in degrees.",
         "properties": {
@@ -352,6 +400,14 @@
           "vendor"
         ],
         "type": "object"
+      },
+      "FileType": {
+        "description": "FileType distinguishes entries returned by the device file API.",
+        "enum": [
+          "file",
+          "directory"
+        ],
+        "type": "string"
       },
       "IdleTimeout": {
         "description": "IdleTimeout is the configurable period after which an idle device session is released.",
@@ -500,6 +556,39 @@
           "at"
         ],
         "type": "string"
+      },
+      "MYTConfig": {
+        "description": "MYTConfig holds the MYT cloud-phone host configuration.",
+        "properties": {
+          "auto_discover": {
+            "example": true,
+            "type": "boolean"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/MYTHost"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hosts",
+          "auto_discover"
+        ],
+        "type": "object"
+      },
+      "MYTHost": {
+        "description": "MYTHost is one MYT (魔云腾) device host address.",
+        "properties": {
+          "ip": {
+            "example": "192.168.10.200",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip"
+        ],
+        "type": "object"
       },
       "MarketAccountInfo": {
         "description": "MarketAccountInfo is the account state returned to the frontend (the token itself is never included).",
@@ -3199,7 +3288,9 @@
               "enum": [
                 "android",
                 "ios",
-                "harmony"
+                "harmony",
+                "demo",
+                "myt"
               ],
               "type": "string"
             }
@@ -4494,6 +4585,94 @@
         ]
       }
     },
+    "/api/v1/devices/{device_id}/directories/*": {
+      "put": {
+        "operationId": "putApiV1DevicesDeviceIdDirectories*",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Creates a device directory.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/devices/{device_id}/encoders": {
       "get": {
         "operationId": "getApiV1DevicesDeviceIdEncoders",
@@ -4599,6 +4778,331 @@
           }
         },
         "summary": "Lists the video and audio encoders an Android device supports.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/files": {
+      "get": {
+        "description": "A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.",
+        "operationId": "getApiV1DevicesDeviceIdFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DeviceFileList"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "Lists a device directory or downloads a device file.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/files/*": {
+      "delete": {
+        "operationId": "deleteApiV1DevicesDeviceIdFiles*",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Deletes a device file or directory.",
+        "tags": [
+          "devices"
+        ]
+      },
+      "get": {
+        "description": "A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.",
+        "operationId": "getApiV1DevicesDeviceIdFiles*",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DeviceFileList"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "Lists a device directory or downloads a device file.",
+        "tags": [
+          "devices"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1DevicesDeviceIdFiles*",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "raw file bytes in the request body",
+              "schema": {
+                "description": "raw file bytes in the request body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Uploads a file to the device.",
         "tags": [
           "devices"
         ]
@@ -7003,6 +7507,156 @@
         "summary": "Sets the display name of the anonymous caller.",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/v1/myt/config": {
+      "get": {
+        "operationId": "getApiV1MytConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MYTConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the MYT host configuration.",
+        "tags": [
+          "myt"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1MytConfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MYTConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MYTConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Saves the MYT host configuration. Hosts must be IPv4 addresses.",
+        "tags": [
+          "myt"
         ]
       }
     },
@@ -10072,6 +10726,9 @@
     },
     {
       "name": "me"
+    },
+    {
+      "name": "myt"
     },
     {
       "name": "openai"

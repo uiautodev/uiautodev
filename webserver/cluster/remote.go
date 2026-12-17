@@ -115,6 +115,8 @@ func platformFromID(localID string) string {
 		return "harmony"
 	case "d-":
 		return "demo"
+	case "m-":
+		return "myt"
 	default:
 		return ""
 	}

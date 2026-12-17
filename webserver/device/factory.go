@@ -12,6 +12,7 @@ const (
 	IOS
 	HarmonyOS
 	Demo
+	MyT
 )
 
 // String returns the string representation of DeviceType
@@ -25,6 +26,8 @@ func (dt DeviceType) String() string {
 		return "harmony"
 	case Demo:
 		return "demo"
+	case MyT:
+		return "myt"
 	default:
 		return "unknown"
 	}
@@ -51,6 +54,8 @@ func ParseDeviceID(deviceId string) (*DeviceIDInfo, error) {
 		deviceType = HarmonyOS
 	case "d-":
 		deviceType = Demo
+	case "m-":
+		deviceType = MyT
 	default:
 		return nil, fmt.Errorf("unknown device platform: %s", prefix)
 	}
@@ -100,6 +105,12 @@ func NewDevice(deviceId string) (*DeviceWrapper, error) {
 		device = NewHarmonyOSDevice(idInfo.Serial)
 	case Demo:
 		device = NewDemoDevice(idInfo.Serial)
+	case MyT:
+		mytDevice, err := NewMYTDevice(idInfo.Serial)
+		if err != nil {
+			return nil, err
+		}
+		device = mytDevice
 	default:
 		return nil, fmt.Errorf("unknown device type")
 	}

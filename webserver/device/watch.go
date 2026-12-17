@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/codeskyblue/go-adbkit/adb"
@@ -24,6 +25,8 @@ func StartDeviceWatcher(deviceType DeviceType, onChange func()) {
 		go watchIOSDevices(onChange)
 	case HarmonyOS:
 		go watchHarmonyDevices(onChange)
+	case MyT:
+		go watchMYTDevices(onChange)
 	}
 }
 
@@ -58,6 +61,20 @@ func watchIOSDevices(onChange func()) {
 			}
 		}
 		_ = closeListener()
+		time.Sleep(deviceWatchRetryDelay)
+	}
+}
+
+// watchMYTDevices watches the cached MYT inventory for cloud phone changes.
+func watchMYTDevices(onChange func()) {
+	last := ""
+	for {
+		mytRegistryGlobal.ensureLoaded()
+		current := strings.Join(mytRegistryGlobal.listSerials(), "\n")
+		if current != last {
+			last = current
+			onChange()
+		}
 		time.Sleep(deviceWatchRetryDelay)
 	}
 }

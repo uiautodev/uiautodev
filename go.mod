@@ -3,6 +3,7 @@ module github.com/uiautodev/uiautodev
 go 1.26.0
 
 require (
+	cnb.cool/openmyt/myt-sdk-golang v1.12.0
 	github.com/Masterminds/semver v1.5.0
 	github.com/MatusOllah/slogcolor v1.7.0
 	github.com/adrg/xdg v0.5.3

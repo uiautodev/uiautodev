@@ -106,8 +106,8 @@ type wsControlReleaser interface {
 // Response: WebSocket carrying frame metadata and encoded frames
 func WSScreenFramesHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	if !strings.HasPrefix(deviceId, "h-") && !strings.HasPrefix(deviceId, "d-") && !strings.HasPrefix(deviceId, "i-") {
-		return errors.New("only harmony, demo and ios devices support screen frames")
+	if !strings.HasPrefix(deviceId, "h-") && !strings.HasPrefix(deviceId, "d-") && !strings.HasPrefix(deviceId, "i-") && !strings.HasPrefix(deviceId, "m-") {
+		return errors.New("only harmony, demo, ios and myt devices support screen frames")
 	}
 
 	ws, err := upgrader.Upgrade(c.Response(), c.Request(), nil)

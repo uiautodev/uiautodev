@@ -55,7 +55,7 @@ func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[s
 // allDeviceTypes returns every supported platform type, used as the default
 // when the list_devices tool is called without a platforms argument.
 func allDeviceTypes() []device.DeviceType {
-	return []device.DeviceType{device.Android, device.IOS, device.HarmonyOS, device.Demo}
+	return []device.DeviceType{device.Android, device.IOS, device.HarmonyOS, device.Demo, device.MyT}
 }
 
 // serialID prefixes a platform serial with its device ID prefix.
@@ -69,6 +69,8 @@ func serialID(deviceType device.DeviceType, serial string) string {
 		return "h-" + serial
 	case device.Demo:
 		return "d-" + serial
+	case device.MyT:
+		return "m-" + serial
 	default:
 		return serial
 	}

@@ -59,8 +59,8 @@
   // With presence.allow_observers=false the server rejects every read-only
   // session (423) even when the device is idle, so "in use by someone else"
   // would be wrong: name the disabled observer policy instead. `mine` is true
-  // when the device info request already auto-acquired a control session for
-  // this page, which is not another controller either.
+  // when this page already acquired a control session for the device, which
+  // is not another controller either.
   const observersDisabled = $derived(blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine));
 
   function emit(next: Occupancy | null) {

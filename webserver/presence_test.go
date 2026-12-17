@@ -989,6 +989,13 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		t.Fatalf("metadata edit must not claim the device, got %s", occ.State)
 	}
 
+	// Reading device info is passive too: the device list fetches it in the
+	// background for every local device and must not occupy them.
+	request(http.MethodGet, "/api/v1/devices/a-1", bob, "")
+	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyBusy {
+		t.Fatalf("device info read must not claim the device, got %s", occ.State)
+	}
+
 	// Reading device content makes bob an observer.
 	request(http.MethodGet, "/api/v1/devices/a-1/apps", bob, "")
 	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyReadOnly {
@@ -1083,9 +1090,8 @@ func TestPresencePutRejectsUnknownDevice(t *testing.T) {
 		t.Fatalf("demo device should be acquirable: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Opening the device page fires getDeviceInfo first. The middleware must
-	// reject that request instead of silently creating a session that makes the
-	// following PUT look successful.
+	// Device list and device page fire getDeviceInfo first. The passive path
+	// must still reject unknown devices with 404 without creating a session.
 	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-missing", nil)
 	getReq.RemoteAddr = "198.51.100.9:4321"
 	getReq.Header.Set("User-Agent", "unknown-device")
@@ -1126,6 +1132,21 @@ func TestPresencePutReportsInventoryFailure(t *testing.T) {
 	}
 	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-demo"]; ok {
 		t.Fatal("an inventory failure must not acquire the device")
+	}
+
+	// Passive device-info reads must report the same inventory failure instead
+	// of bypassing validation and returning stale data.
+	infoReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/d-demo", nil)
+	infoReq.RemoteAddr = "198.51.100.9:4321"
+	infoReq.Header.Set("User-Agent", "inventory-failure-info")
+	infoReq.AddCookie(nicknameCookie("inventory-failure-info"))
+	infoRec := httptest.NewRecorder()
+	e.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a passive info read during an inventory failure must report 503, got %d %s", infoRec.Code, infoRec.Body.String())
+	}
+	if _, ok := presenceManagerInstance.Snapshot(nil, "")["d-demo"]; ok {
+		t.Fatal("a failed passive info read must not acquire the device")
 	}
 }
 
@@ -1504,6 +1525,36 @@ func TestPresenceStreamReadOnlyForReadOnlySession(t *testing.T) {
 	}
 	if StreamReadOnly(context.Background()) {
 		t.Fatalf("requests without a presence session are not read-only")
+	}
+}
+
+func TestIsPassiveRequest(t *testing.T) {
+	e := echo.New()
+	cases := []struct {
+		method string
+		path   string
+		route  string
+		id     string
+		want   bool
+	}{
+		{http.MethodGet, "/api/v1/devices/a-1", "/api/v1/devices/:device_id", "a-1", true},
+		{http.MethodGet, "/api/v1/devices/m-host%3A5555", "/api/v1/devices/:device_id", "m-host%3A5555", true},
+		{http.MethodGet, "/api/v1/devices/a-1/apps", "/api/v1/devices/:device_id/apps", "a-1", false},
+		{http.MethodGet, "/api/v1/devices/a-1/uitree", "/api/v1/devices/:device_id/uitree", "a-1", false},
+		{http.MethodPost, "/api/v1/devices/a-1", "/api/v1/devices/:device_id", "a-1", false},
+		{http.MethodPut, "/api/v1/devices/a-1/meta", "/api/v1/devices/:device_id/meta", "a-1", true},
+		{http.MethodGet, "/api/v1/devices/a-1/meta", "/api/v1/devices/:device_id/meta", "a-1", true},
+		{http.MethodDelete, "/api/v1/devices/a-1/meta", "/api/v1/devices/:device_id/meta", "a-1", true},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		c := e.NewContext(req, httptest.NewRecorder())
+		c.SetPath(tc.route)
+		c.SetParamNames("device_id")
+		c.SetParamValues(tc.id)
+		if got := isPassiveRequest(c); got != tc.want {
+			t.Errorf("%s %s: got %v want %v", tc.method, tc.path, got, tc.want)
+		}
 	}
 }
 

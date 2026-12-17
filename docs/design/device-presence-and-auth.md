@@ -447,6 +447,8 @@ CI 不新增端点，复用显式占用接口：
 | 控制接口（已填昵称） | 自动建立 control 会话（兼容旧行为） | 423；抢占必须在占用弹窗里显式确认后再带 `takeover=true`，列表按钮不会隐式抢占 |
 | 读/控制接口（未填昵称的匿名） | 只读观察会话 | 只读观察会话（允许观察时） |
 
+普通 `GET /api/v1/devices/:id` 和 `/meta` 属于被动请求：不会自动建立会话（只续期已有会话）。其中 `GET /api/v1/devices/:id` 仍会校验设备是否存在以及集群设备是否可用；`/meta` 跳过这项校验。
+
 ## 9. 接口清单
 
 ### 9.1 Presence
@@ -672,7 +674,7 @@ type Notice struct {
 ## 16. 实现备注
 
 - 所有新接口沿用现有 `{"code","message","data"}` 响应包裹，`data` 内才是本文档描述的结构。
-- `/api/v1/devices/:id/meta` 属于被动请求：只在已有会话时续期，不会因为修改备注而占用设备。
+- `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只在已有会话时续期，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
 - 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 10 秒宽限期。
 - MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，`acquire_device` 可带 `ttl` 建立与 HTTP API 相同的显式租约，其他设备工具在读/控制两类上自动申请会话（不带 `ttl`，沿用当前租约），语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。

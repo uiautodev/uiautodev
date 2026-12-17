@@ -77,6 +77,8 @@ export interface OpenAPIEndpoint extends OpenAPIOperation {
 
 export interface ApiTreeLeaf {
   name: string;
+  /** HTTP methods of the endpoint(s) sharing this path segment, in display order. */
+  methods: string[];
   method: string;
   path: string;
   endpoint: OpenAPIEndpoint;
@@ -91,6 +93,8 @@ export interface ApiTreeNode {
   endpoints: OpenAPIEndpoint[];
   /** Endpoints whose final segment sits directly in this directory. */
   leaves: ApiTreeLeaf[];
+  /** HTTP methods of endpoints whose path equals this node, shown on the folder row. */
+  methods: string[];
 }
 
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -103,19 +107,65 @@ export function iterateEndpoints(document: OpenAPIDocument): OpenAPIEndpoint[] {
       if (operation) endpoints.push({ ...operation, method, path });
     }
   }
-  return endpoints.sort(
-    (a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
-  );
+  return endpoints.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+}
+
+/**
+ * Matches an endpoint against a docs search query. Query strings copied from a
+ * request (`?platform=android`), and multiple tokens separated by whitespace or
+ * `?&=`, match against the path, method, summary, tags and parameters (names,
+ * descriptions and enum values).
+ */
+export function matchesEndpointQuery(endpoint: OpenAPIEndpoint, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term) return true;
+  const tokens = term.split(/[\s?&=]+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const haystack = endpointSearchText(endpoint);
+  return tokens.every((token) => haystack.includes(token));
+}
+
+function endpointSearchText(endpoint: OpenAPIEndpoint): string {
+  const parts = [
+    endpoint.path,
+    endpoint.method,
+    endpoint.summary ?? "",
+    endpoint.description ?? "",
+    ...(endpoint.tags ?? []),
+  ];
+  for (const parameter of endpoint.parameters ?? []) {
+    parts.push(parameter.name, parameter.in, parameter.description ?? "");
+    for (const value of parameter.schema?.enum ?? []) {
+      parts.push(String(value));
+    }
+  }
+  return parts.join("\n").toLowerCase();
 }
 
 /**
  * Builds the path-prefix tree shown in the API browser. Every endpoint becomes
  * a leaf in its parent directory, while intermediate segments become folders.
- * A path that is both a route and a prefix of longer routes therefore keeps its
- * folder and also appears as a leaf next to it.
+ * A path that is both a route and a prefix of longer routes is rendered as one
+ * folder row carrying the methods, instead of also duplicating it as a leaf.
  */
 export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
-  const root: ApiTreeNode = { name: "/", path: "/", children: [], endpoints: [], leaves: [] };
+  const directoryPaths = new Set<string>();
+  for (const endpoint of endpoints) {
+    const segments = endpoint.path.split("/").filter(Boolean);
+    let prefix = "";
+    for (const segment of segments.slice(0, -1)) {
+      prefix += "/" + segment;
+      directoryPaths.add(prefix);
+    }
+  }
+  const root: ApiTreeNode = {
+    name: "/",
+    path: "/",
+    children: [],
+    endpoints: [],
+    leaves: [],
+    methods: [],
+  };
   for (const endpoint of endpoints) {
     root.endpoints.push(endpoint);
     const segments = endpoint.path.split("/").filter(Boolean);
@@ -125,36 +175,82 @@ export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
       prefix += "/" + segment;
       let child = node.children.find((candidate) => candidate.path === prefix);
       if (!child) {
-        child = { name: segment, path: prefix, children: [], endpoints: [], leaves: [] };
+        child = { name: segment, path: prefix, children: [], endpoints: [], leaves: [], methods: [] };
         node.children.push(child);
       }
       child.endpoints.push(endpoint);
       node = child;
     }
+    if (directoryPaths.has(endpoint.path)) continue;
     node.leaves.push({
       name: segments[segments.length - 1] ?? endpoint.path,
+      methods: [endpoint.method],
       method: endpoint.method,
       path: endpoint.path,
       endpoint,
     });
   }
-  // A path can be both an endpoint and the prefix of longer routes. The folder
-  // still lists its own endpoint when selected, in addition to the leaf row
-  // rendered next to it.
+  // A path can be both an endpoint and the prefix of longer routes. Its folder
+  // row carries the endpoint methods and its click still lists the endpoint.
   for (const endpoint of endpoints) {
     const self = findTreeNode(root, endpoint.path);
-    if (self && self !== root) self.endpoints.push(endpoint);
+    if (self && self !== root) {
+      self.endpoints.push(endpoint);
+      self.methods.push(endpoint.method);
+    }
   }
   sortTree(root);
   return root;
 }
 
+function methodRank(method: string): number {
+  const index = HTTP_METHODS.indexOf(method.toLowerCase() as (typeof HTTP_METHODS)[number]);
+  return index === -1 ? HTTP_METHODS.length : index;
+}
+
+function sortMethods(methods: string[]): string[] {
+  return [...methods].sort((a, b) => methodRank(a) - methodRank(b) || a.localeCompare(b));
+}
+
 function sortTree(node: ApiTreeNode) {
   node.children.sort((a, b) => a.name.localeCompare(b.name));
-  node.leaves.sort(
-    (a, b) => a.name.localeCompare(b.name) || a.method.localeCompare(b.method),
-  );
+  node.leaves.sort((a, b) => a.name.localeCompare(b.name) || a.method.localeCompare(b.method));
+  groupLeafMethods(node);
   for (const child of node.children) sortTree(child);
+}
+
+/**
+ * Merges the leaves of one directory that share a path into a single row so
+ * "GET apps / POST apps" renders as "apps" with GET and POST badges instead of
+ * two rows that only differ by method. The merged row keeps the first endpoint
+ * (GET preferred); selecting it shows that endpoint.
+ */
+function groupLeafMethods(node: ApiTreeNode) {
+  node.methods = sortMethods(node.methods);
+  if (node.leaves.length < 2) {
+    for (const leaf of node.leaves) leaf.methods = sortMethods(leaf.methods);
+    return;
+  }
+  const leavesByPath = new Map<string, ApiTreeLeaf[]>();
+  for (const leaf of node.leaves) {
+    const group = leavesByPath.get(leaf.path);
+    if (group) group.push(leaf);
+    else leavesByPath.set(leaf.path, [leaf]);
+  }
+  node.leaves = [...leavesByPath.values()].map((group) => {
+    if (group.length === 1) {
+      const leaf = group[0];
+      return { ...leaf, methods: sortMethods(leaf.methods) };
+    }
+    const ordered = [...group].sort(
+      (a, b) => methodRank(a.method) - methodRank(b.method) || a.method.localeCompare(b.method),
+    );
+    const first = ordered[0];
+    return {
+      ...first,
+      methods: sortMethods(group.flatMap((leaf) => leaf.methods)),
+    };
+  });
 }
 
 export function findTreeNode(node: ApiTreeNode, path: string): ApiTreeNode | undefined {
@@ -267,12 +363,7 @@ export function buildExample(
   if (schema.$ref) {
     const name = decodeRef(schema.$ref);
     if (seen.has(name)) return null;
-    return buildExample(
-      document,
-      document.components?.schemas?.[name],
-      depth + 1,
-      new Set([...seen, name]),
-    );
+    return buildExample(document, document.components?.schemas?.[name], depth + 1, new Set([...seen, name]));
   }
   if (schema.oneOf?.length) return buildExample(document, schema.oneOf[0], depth + 1, seen);
   if (schema.anyOf?.length) return buildExample(document, schema.anyOf[0], depth + 1, seen);
@@ -311,25 +402,17 @@ export function buildExample(
   }
 }
 
-export function primaryResponse(
-  responses: Record<string, OpenAPIResponse> | undefined,
-): [string, OpenAPIResponse] {
+export function primaryResponse(responses: Record<string, OpenAPIResponse> | undefined): [string, OpenAPIResponse] {
   const entries = Object.entries(responses ?? {});
-  const success = entries
-    .filter(([code]) => code.startsWith("2"))
-    .sort(([a], [b]) => Number(a) - Number(b));
+  const success = entries.filter(([code]) => code.startsWith("2")).sort(([a], [b]) => Number(a) - Number(b));
   return success[0] ?? entries[0] ?? ["200", {}];
 }
 
-export function otherResponses(
-  responses: Record<string, OpenAPIResponse> | undefined,
-): [string, OpenAPIResponse][] {
+export function otherResponses(responses: Record<string, OpenAPIResponse> | undefined): [string, OpenAPIResponse][] {
   const [primary] = primaryResponse(responses);
   return Object.entries(responses ?? {}).filter(([code]) => code !== primary);
 }
 
-export function responseContents(
-  response: OpenAPIResponse | undefined,
-): [string, OpenAPIMediaType][] {
+export function responseContents(response: OpenAPIResponse | undefined): [string, OpenAPIMediaType][] {
   return Object.entries(response?.content ?? {});
 }

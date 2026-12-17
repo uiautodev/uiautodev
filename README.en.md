@@ -147,6 +147,7 @@ stop / IPA install, and accessibility UI trees.
 | `-disable-device-listing` | | Disable the device listing API (security hardening) |
 | `-whitelist-file <file>` | | Device whitelist file, one ID per line (`#` comments and blank lines ignored); empty means all devices |
 | `-blacklist-file <file>` | | Device blacklist file, one ID per line; a blacklisted device is invisible to the list, details, operations, MCP and cluster aggregation |
+| `-allow-remote` | | List Android devices connected over the network (`adb connect ip:port`); hidden by default, including details, operations, MCP and cluster aggregation |
 | `-verbose` | | Enable debug logging |
 | `-version` | | Print the version and exit |
 

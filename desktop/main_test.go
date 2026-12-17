@@ -34,3 +34,7 @@ func TestFilterPattern(t *testing.T) {
 func TestFilterDisplayName(t *testing.T) {
 	assert.Equal(t, "MP4, ZIP Files", filterDisplayName([]string{".mp4", "zip"}))
 }
+
+func TestDesktopAllowsRemoteAndroidDevices(t *testing.T) {
+	assert.True(t, NewApp().GetServerConfig().AllowRemote)
+}

@@ -434,6 +434,7 @@ type ServerConfig struct {
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
+	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port)
 }
 
 var defaultServerConfig = ServerConfig{
@@ -538,11 +539,13 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		}
 		config.DeviceAccess = filter
 	}
+	config.DeviceAccess.allowRemote = config.AllowRemote
 	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
 		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}
 
 	configureUpdateClient(config)
+	device.SetAllowRemoteAndroid(config.AllowRemote)
 	if config.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(context.Background(), 0)
 	}

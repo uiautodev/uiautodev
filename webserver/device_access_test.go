@@ -48,6 +48,58 @@ func TestDeviceAccessFilterAllowed(t *testing.T) {
 	assert.False(t, nilFilter.Restricted())
 }
 
+func TestDeviceAccessFilterHidesRemoteAndroidByDefault(t *testing.T) {
+	filter := newDeviceAccessFilter(nil, nil)
+	for _, id := range []string{
+		"a-192.168.1.2:5555",
+		"a-host.local:5555",
+		"r-slave-a-10.0.0.1:5555",
+	} {
+		assert.False(t, filter.Allowed(id), "%s should be hidden by default", id)
+	}
+	for _, id := range []string{"a-R58M12345", "a-emulator-5554", "i-192.168.1.2:5555", "d-demo"} {
+		assert.True(t, filter.Allowed(id), "%s should remain visible", id)
+	}
+
+	allowed := newDeviceAccessFilter([]string{"a-192.168.1.2:5555"}, nil)
+	assert.False(t, allowed.Allowed("a-192.168.1.2:5555"), "whitelist must not bypass remote hiding")
+
+	filter.allowRemote = true
+	for _, id := range []string{"a-192.168.1.2:5555", "a-host.local:5555", "r-slave-a-10.0.0.1:5555"} {
+		assert.True(t, filter.Allowed(id), "%s should be allowed with allowRemote", id)
+	}
+}
+
+func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {
+	e := newDeviceAccessTestServer(t, newDeviceAccessFilter(nil, nil))
+	for _, path := range []string{
+		"/api/v1/devices/a-192.168.1.2:5555",
+		"/api/v1/devices/a-host.local:5555",
+	} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusForbidden, rec.Code, path)
+	}
+}
+
+func TestDeviceAccessMiddlewarePublishesDefaultFilter(t *testing.T) {
+	e := echo.New()
+	e.Use(deviceAccessMiddleware(newDeviceAccessFilter(nil, nil)))
+	e.GET("/check", func(c echo.Context) error {
+		filter := deviceFilterFromContext(c.Request().Context())
+		if filter == nil {
+			return c.String(http.StatusInternalServerError, "missing filter")
+		}
+		if filter.Allowed("a-192.168.1.2:5555") {
+			return c.String(http.StatusInternalServerError, "remote device allowed")
+		}
+		return c.String(http.StatusOK, "ok")
+	})
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/check", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
 func TestLoadDeviceAccessFilter(t *testing.T) {
 	dir := t.TempDir()
 	whitelistPath := filepath.Join(dir, "whitelist.txt")
@@ -156,6 +208,15 @@ func TestMCPDeviceAccessFilter(t *testing.T) {
 	}}
 	_, err := getDeviceFromArgs(deniedCtx, request)
 	require.Error(t, err, "MCP must refuse a device hidden by the filter")
+
+	remoteCtx := context.WithValue(context.Background(), deviceAccessFilterContextKey{},
+		newDeviceAccessFilter(nil, nil))
+	remoteRequest := mcp.CallToolRequest{Params: mcp.CallToolParams{
+		Name:      "get_device_info",
+		Arguments: map[string]any{argDeviceID: "a-192.168.1.2:5555"},
+	}}
+	_, err = getDeviceFromArgs(remoteCtx, remoteRequest)
+	require.Error(t, err, "MCP must refuse a remote Android device by default")
 
 	allowedCtx := context.WithValue(context.Background(), deviceAccessFilterContextKey{},
 		newDeviceAccessFilter([]string{"d-demo"}, nil))

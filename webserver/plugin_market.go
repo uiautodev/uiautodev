@@ -139,8 +139,63 @@ func newMarketClient(baseURL, token string) *marketClient {
 	return &marketClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		http:    &http.Client{Timeout: marketHTTPTimeout},
+		http:    newMarketHTTPClient(marketHTTPTimeout),
 	}
+}
+
+// officialMarketDomains are the operator's trusted domains. Credentials may
+// be kept when following a redirect within these domains (for example from the
+// get.uiauto.dev alias to download.devsleep.com).
+var officialMarketDomains = []string{"uiauto.dev", "devsleep.com"}
+
+func isOfficialMarketHost(u *url.URL) bool {
+	if u == nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, domain := range officialMarketDomains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
+
+// preserveMarketAuth re-attaches the Authorization header when the official
+// alias redirects to the canonical registry origin. net/http drops sensitive
+// headers on cross-host redirects by default, which would turn the app's
+// authenticated requests into anonymous ones.
+func preserveMarketAuth(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	orig := via[0]
+	auth := orig.Header.Get("Authorization")
+	if auth != "" && isOfficialMarketHost(orig.URL) && isOfficialMarketHost(req.URL) {
+		req.Header.Set("Authorization", auth)
+	}
+	return nil
+}
+
+func newMarketHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: preserveMarketAuth}
+}
+
+// sameMarketOrigin reports whether two URLs belong to the same registry,
+// treating the official alias and its canonical origin as one service.
+func sameMarketOrigin(a, b string) bool {
+	if sameOrigin(a, b) {
+		return true
+	}
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return isOfficialMarketHost(ua) && isOfficialMarketHost(ub)
 }
 
 func (c *marketClient) endpoint(path string) string {
@@ -182,7 +237,7 @@ func (c *marketClient) doJSON(ctx context.Context, method, rawURL string, out an
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
 	// A download URL may point at a CDN. Never forward the account credential
 	// to another origin: a malicious or misconfigured index could exfiltrate it.
-	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+	if c.token != "" && sameMarketOrigin(rawURL, c.baseURL) {
 		c.applyAuth(req)
 	}
 
@@ -267,7 +322,7 @@ func (c *marketClient) downloadToTemp(ctx context.Context, rawURL string, maxSiz
 	req.Header.Set("User-Agent", "uiautodev/"+version.Version)
 	// A download URL may point at a CDN. Never forward the account credential
 	// to another origin: a malicious or misconfigured index could exfiltrate it.
-	if c.token != "" && sameOrigin(rawURL, c.baseURL) {
+	if c.token != "" && sameMarketOrigin(rawURL, c.baseURL) {
 		c.applyAuth(req)
 	}
 
@@ -632,7 +687,7 @@ func marketInstallHandler() echo.HandlerFunc {
 		// Only the registry itself validates our credential; a CDN 401 must
 		// not clear the account. Retrying anonymously keeps free downloads
 		// working when the stored token was revoked.
-		if err != nil && sameOrigin(pv.DownloadURL, source) && clearRejectedCredential(client, err) {
+		if err != nil && sameMarketOrigin(pv.DownloadURL, source) && clearRejectedCredential(client, err) {
 			zipPath, _, sha, err = client.downloadToTemp(ctx, pv.DownloadURL, pluginZipMaxSize)
 		}
 		if err != nil {

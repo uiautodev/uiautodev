@@ -147,7 +147,7 @@ curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
   -H 'Content-Type: application/json' \
   -d '{"mode":"control","ttl":"2h"}'
 
-# 2. 取 adb 地址；占用期间同一身份重复调用会返回同一个端口
+# 2. 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit）；占用期间同一身份重复调用会返回同一个端口
 curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
   -H "Authorization: Bearer $TOKEN"
 
@@ -237,7 +237,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
-| GET | `/api/v1/devices/:id/connect` | 取 adb 地址（占用期间同一身份不变） |
+| GET | `/api/v1/devices/:id/connect` | 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit，占用期间同一身份不变） |
 | DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
 
 ### 集群中的远端设备

@@ -176,11 +176,12 @@ func TestDirectSlaveConnectAndRelay(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	endpoint, err := master.slaveConnect(ctx, "cdir", "d-demo")
+	info, err := master.slaveConnect(ctx, "cdir", "d-demo")
 	require.NoError(t, err)
-	assert.Equal(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(adbPort)), endpoint)
+	assert.Equal(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(adbPort)), info.Endpoint)
+	assert.Equal(t, "adb", info.Transport)
 
-	r, err := master.relays.GetOrCreate("r-cdir-d-demo", "cdir", "d-demo", endpoint, net.ParseIP("127.0.0.1"), false)
+	r, err := master.relays.GetOrCreate("r-cdir-d-demo", "cdir", "d-demo", info.Endpoint, net.ParseIP("127.0.0.1"), false)
 	require.NoError(t, err)
 	defer master.relays.CloseDevice(r.deviceID)
 
@@ -228,9 +229,9 @@ func TestRelayTTLSliding(t *testing.T) {
 	})
 	defer master.Close()
 
-	endpoint, err := master.slaveConnect(context.Background(), "cdir", "d-demo")
+	connectInfo, err := master.slaveConnect(context.Background(), "cdir", "d-demo")
 	require.NoError(t, err)
-	r, err := master.relays.GetOrCreate("r-cdir-d-demo", "cdir", "d-demo", endpoint, net.ParseIP("127.0.0.1"), false)
+	r, err := master.relays.GetOrCreate("r-cdir-d-demo", "cdir", "d-demo", connectInfo.Endpoint, net.ParseIP("127.0.0.1"), false)
 	require.NoError(t, err)
 	defer master.relays.CloseDevice(r.deviceID)
 

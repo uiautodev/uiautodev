@@ -105,6 +105,8 @@ Master 上调用 `GET /api/v1/devices/<remote-id>/connect` 会返回：
 }
 ```
 
+`transport` 沿用 Slave 返回的值：Android 设备为 `adb`，iOS 真机为 `wda`、模拟器为 `devicekit`；Slave 未返回时回退为 `adb`。
+
 直接连接 Master 返回的地址即可：
 
 ```sh

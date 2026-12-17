@@ -257,14 +257,14 @@ func (m *relayManager) janitor() {
 func (m *relayManager) refresh(r *relay) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	endpoint, err := m.master.slaveConnect(ctx, r.slaveID, r.localID)
+	info, err := m.master.slaveConnect(ctx, r.slaveID, r.localID)
 	if err != nil {
 		slog.Warn("cluster: failed to refresh adb relay lease", "device", r.deviceID, "error", err)
 		m.CloseDevice(r.deviceID)
 		return
 	}
 	r.mu.Lock()
-	r.slaveAddr = endpoint
+	r.slaveAddr = info.Endpoint
 	r.refreshedAt = time.Now()
 	r.expiresAt = time.Now().Add(r.manager.cfg.TTL.value())
 	r.mu.Unlock()
@@ -454,7 +454,7 @@ func parseCIDRs(values []string) ([]*net.IPNet, error) {
 func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) error {
 	deviceID := GlobalDeviceID(slaveID, localID)
 	ctx := c.Request().Context()
-	endpoint, err := m.slaveConnect(ctx, slaveID, localID)
+	connectInfo, err := m.slaveConnect(ctx, slaveID, localID)
 	if err != nil {
 		var responseErr *slaveResponseError
 		if errors.As(err, &responseErr) && responseErr.Status >= 400 && responseErr.Status < 500 {
@@ -474,7 +474,7 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 		return writeAPI(c, http.StatusBadGateway, 502, "failed to connect slave device: "+err.Error(), nil)
 	}
 	requesterIP := requestIP(c)
-	r, err := m.relays.GetOrCreate(deviceID, slaveID, localID, endpoint, requesterIP, IsTunnelRequest(ctx))
+	r, err := m.relays.GetOrCreate(deviceID, slaveID, localID, connectInfo.Endpoint, requesterIP, IsTunnelRequest(ctx))
 	if err != nil {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = m.slaveDisconnect(releaseCtx, slaveID, localID)
@@ -485,9 +485,13 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 	if publicHost == "" {
 		publicHost = hostWithoutPort(c.Request().Host)
 	}
+	transport := connectInfo.Transport
+	if transport == "" {
+		transport = "adb"
+	}
 	info := map[string]any{
 		"type":      "tcp",
-		"transport": "adb",
+		"transport": transport,
 		"endpoint":  net.JoinHostPort(publicHost, strconv.Itoa(r.port)),
 	}
 	return writeAPI(c, http.StatusOK, 0, "ok", info)
@@ -506,28 +510,33 @@ func (m *Master) releaseRemoteConnect(slaveID, localID string) {
 	}
 }
 
-func (m *Master) slaveConnect(ctx context.Context, slaveID, localID string) (string, error) {
+func (m *Master) slaveConnect(ctx context.Context, slaveID, localID string) (device.DeviceConnectInfo, error) {
 	var data device.DeviceConnectInfo
 	if err := m.getJSON(ctx, slaveID, "/api/v1/devices/"+localID+"/connect", &data); err != nil {
-		return "", err
+		return device.DeviceConnectInfo{}, err
 	}
 	if data.Endpoint == "" {
-		return "", fmt.Errorf("slave returned an empty endpoint")
+		return device.DeviceConnectInfo{}, fmt.Errorf("slave returned an empty endpoint")
 	}
 	_, port, err := net.SplitHostPort(data.Endpoint)
 	if err != nil {
-		return "", fmt.Errorf("invalid slave endpoint %q: %w", data.Endpoint, err)
+		return device.DeviceConnectInfo{}, fmt.Errorf("invalid slave endpoint %q: %w", data.Endpoint, err)
 	}
-	// Push mode reaches the slave's adbkit through the tunnel's loopback host.
-	// Direct mode dials the slave's public host instead.
+	if data.Transport == "" {
+		data.Transport = "adb"
+	}
+	// Push mode reaches the slave's forwarding listener through the tunnel's
+	// loopback host. Direct mode dials the slave's public host instead.
 	if base, direct := m.slaveBaseURL(slaveID); direct != nil {
 		u, err := url.Parse(base)
 		if err != nil || u.Hostname() == "" {
-			return "", fmt.Errorf("invalid direct slave URL %q", base)
+			return device.DeviceConnectInfo{}, fmt.Errorf("invalid direct slave URL %q", base)
 		}
-		return net.JoinHostPort(u.Hostname(), port), nil
+		data.Endpoint = net.JoinHostPort(u.Hostname(), port)
+		return data, nil
 	}
-	return net.JoinHostPort("127.0.0.1", port), nil
+	data.Endpoint = net.JoinHostPort("127.0.0.1", port)
+	return data, nil
 }
 
 func (m *Master) slaveDisconnect(ctx context.Context, slaveID, localID string) error {

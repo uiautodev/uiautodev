@@ -105,6 +105,8 @@ Calling `GET /api/v1/devices/<remote-id>/connect` on the master returns:
 }
 ```
 
+`transport` follows the value returned by the slave: `adb` for Android devices, `wda` for physical iOS devices and `devicekit` for simulators; it falls back to `adb` when the slave omits it.
+
 Just connect to the address returned by the master:
 
 ```sh

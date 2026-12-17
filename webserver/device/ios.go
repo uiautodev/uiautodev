@@ -309,6 +309,10 @@ type IOSDevice struct {
 	connectMu       sync.Mutex
 	connectListener net.Listener
 	connectClients  map[net.Conn]struct{}
+	// connectBackendPort snapshots wdaPort when the listener is created so
+	// forwarding goroutines never read a port concurrently reassigned by
+	// ensureSimulatorRunner.
+	connectBackendPort int
 }
 
 func NewIOSDevice(udid string) *IOSDevice {
@@ -1032,18 +1036,25 @@ func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	if d.vphone {
 		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for vphone devices: no WebDriverAgent or devicekit endpoint")
 	}
-	if err := d.EnsureWDA(); err != nil {
-		return nil, err
+	// Hold the same per-device lock as EnsureWDA so the backend port snapshot
+	// cannot race with a simulator port reassignment in ensureSimulatorRunner.
+	ensureMu := d.ensureWDALock()
+	ensureMu.Lock()
+	ensureErr := d.ensureWDA()
+	backendPort := d.wdaPort
+	ensureMu.Unlock()
+	if ensureErr != nil {
+		return nil, ensureErr
 	}
 	d.connectMu.Lock()
 	defer d.connectMu.Unlock()
-	return d.acquireDeviceConnectLocked()
+	return d.acquireDeviceConnectLocked(backendPort)
 }
 
 // acquireDeviceConnectLocked starts a local TCP forwarding listener once per
 // device. Caller holds connectMu so a concurrent release cannot close the new
 // port.
-func (d *IOSDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error) {
+func (d *IOSDevice) acquireDeviceConnectLocked(backendPort int) (*DeviceConnectInfo, error) {
 	if d.connectListener != nil {
 		return d.genDeviceConnectInfoLocked(), nil
 	}
@@ -1053,6 +1064,7 @@ func (d *IOSDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error) {
 	}
 	d.connectListener = listener
 	d.connectClients = make(map[net.Conn]struct{})
+	d.connectBackendPort = backendPort
 	go d.acceptConnectClients(listener)
 	slog.Info("acquired iOS connect bridge", "device", d.udid, "transport", d.connectTransport(), "port", d.connectPortLocked())
 	return d.genDeviceConnectInfoLocked(), nil
@@ -1103,7 +1115,10 @@ func (d *IOSDevice) acceptConnectClients(listener net.Listener) {
 // devices) or loopback (devicekit simulators) and proxies both directions so
 // HTTP keep-alive and long-lived connections work through the endpoint.
 func (d *IOSDevice) forwardConnectClient(client net.Conn) {
-	backend, err := d.newConnection(uint16(d.wdaPort))
+	d.connectMu.Lock()
+	backendPort := d.connectBackendPort
+	d.connectMu.Unlock()
+	backend, err := d.newConnection(uint16(backendPort))
 	if err != nil {
 		slog.Debug("failed to dial iOS device for connect bridge", "device", d.udid, "error", err)
 		d.dropConnectConn(client)
@@ -1158,6 +1173,7 @@ func (d *IOSDevice) ReleaseDeviceConnect() (bool, error) {
 	conns := d.connectClients
 	d.connectListener = nil
 	d.connectClients = nil
+	d.connectBackendPort = 0
 	closeErr := listener.Close()
 	for conn := range conns {
 		conn.Close()

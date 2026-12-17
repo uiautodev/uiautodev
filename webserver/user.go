@@ -57,6 +57,13 @@ type UserRecord struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
+// presentUserRecord overlays a custom uploaded avatar on the stored fallback
+// avatar so management responses match /api/v1/me and presence.
+func presentUserRecord(record UserRecord) UserRecord {
+	record.AvatarURL = resolveAvatarURL(record.ID, record.AvatarURL)
+	return record
+}
+
 // userFile is the persisted layout of user.json. The envelope version and the
 // id-keyed map keep the file extensible: new top-level sections or per-user
 // fields can be added without breaking older files.
@@ -254,7 +261,7 @@ func listUsers(query string) ([]UserRecord, error) {
 				continue
 			}
 		}
-		users = append(users, record)
+		users = append(users, presentUserRecord(record))
 	}
 	sort.Slice(users, func(i, j int) bool {
 		if strings.EqualFold(users[i].Name, users[j].Name) {
@@ -407,7 +414,7 @@ func usersPatchHandler(c echo.Context) error {
 	case err != nil:
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
 	}
-	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: updated}, "  ")
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: presentUserRecord(updated)}, "  ")
 }
 
 // Resets the token of an authenticated user to a freshly generated value.
@@ -425,5 +432,5 @@ func usersResetTokenHandler(c echo.Context) error {
 			Message: "failed to reset user token: " + err.Error(),
 		}, "  ")
 	}
-	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: updated}, "  ")
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: presentUserRecord(updated)}, "  ")
 }

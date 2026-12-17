@@ -216,6 +216,100 @@ func TestAvatarKeepsIdentitiesIsolated(t *testing.T) {
 	}
 }
 
+func TestAvatarUploadShowsInUserList(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32"}
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	e := newAvatarProbe()
+	e.GET("/api/v1/users", usersListHandler)
+
+	proxyReq := func(method, target string, body io.Reader, contentType string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, body)
+		req.RemoteAddr = "127.0.0.1:5555"
+		req.Header.Set("X-Forwarded-User", "alice")
+		req.Header.Set("X-Forwarded-Preferred-Username", "Alice")
+		req.Header.Set("X-Forwarded-Avatar", "https://example.com/alice.png")
+		if contentType != "" {
+			req.Header.Set(echo.HeaderContentType, contentType)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	listUsersViaHTTP := func() []UserRecord {
+		rec := proxyReq(http.MethodGet, "/api/v1/users", nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list users failed: %d %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Data []UserRecord `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode users: %v", err)
+		}
+		for _, user := range payload.Data {
+			if user.ID == "proxy:alice" {
+				return []UserRecord{user}
+			}
+		}
+		t.Fatalf("proxy:alice missing from user list: %+v", payload.Data)
+		return nil
+	}
+
+	// The first /me call persists the user record with the proxy avatar.
+	meRec := proxyReq(http.MethodGet, "/api/v1/me", nil, "")
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("me failed: %d %s", meRec.Code, meRec.Body.String())
+	}
+	before := listUsersViaHTTP()
+	if before[0].AvatarURL != "https://example.com/alice.png" {
+		t.Fatalf("expected proxy avatar in user list, got %q", before[0].AvatarURL)
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "avatar.png")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := part.Write(testAvatarPNG(t, 4, 4)); err != nil {
+		t.Fatalf("write form file: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+	uploadRec := proxyReq(http.MethodPut, "/api/v1/me/avatar", &body, writer.FormDataContentType())
+	if uploadRec.Code != http.StatusOK {
+		t.Fatalf("proxy avatar upload failed: %d %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	var uploaded struct {
+		Data MeResponse `json:"data"`
+	}
+	if err := json.Unmarshal(uploadRec.Body.Bytes(), &uploaded); err != nil {
+		t.Fatalf("decode upload: %v", err)
+	}
+	if !strings.HasPrefix(uploaded.Data.AvatarURL, "/avatars/") {
+		t.Fatalf("uploaded avatar must override proxy url, got %q", uploaded.Data.AvatarURL)
+	}
+
+	after := listUsersViaHTTP()
+	if after[0].AvatarURL != uploaded.Data.AvatarURL {
+		t.Fatalf("user list must show uploaded avatar %q, got %q", uploaded.Data.AvatarURL, after[0].AvatarURL)
+	}
+
+	delRec := proxyReq(http.MethodDelete, "/api/v1/me/avatar", nil, "")
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+	restored := listUsersViaHTTP()
+	if restored[0].AvatarURL != "https://example.com/alice.png" {
+		t.Fatalf("deleted avatar must fall back to proxy url, got %q", restored[0].AvatarURL)
+	}
+}
+
 func TestAvatarOverridesProxyAvatarAndOccupantShowsUploaded(t *testing.T) {
 	useTempConfig(t)
 	cfg := defaultAccessConfig()

@@ -59,7 +59,8 @@
       "token": "Token",
       "cluster": "远程节点",
       "update": "更新",
-      "access": "访问与占用"
+      "access": "访问与占用",
+      "myt": "魔云腾"
     },
     "update": {
       "title": "应用更新",
@@ -416,7 +417,8 @@
       "ios": "iOS (Beta)",
       "harmony": "HarmonyOS",
       "demo": "演示",
-      "unknown": "未知"
+      "unknown": "未知",
+      "myt": "魔云腾"
     },
     "nested": "级联"
   },
@@ -440,7 +442,8 @@
       "common": "常用",
       "plugin": "插件",
       "pluginBadge": "插件",
-      "terminal": "终端"
+      "terminal": "终端",
+      "files": "文件"
     },
     "inspect": {
       "refresh": "刷新",
@@ -526,7 +529,8 @@
       "android": "Android 型号",
       "ios": "iOS",
       "harmony": "HarmonyOS 型号",
-      "demo": "演示"
+      "demo": "演示",
+      "myt": "魔云腾"
     },
     "terminal": {
       "tabTitle": "终端 {index}",
@@ -535,6 +539,25 @@
       "empty": "没有打开的终端",
       "exited": "进程已退出，退出码 {code}",
       "disconnected": "连接已断开"
+    },
+    "files": {
+      "up": "上级",
+      "upload": "上传",
+      "uploading": "上传中 {percent}%",
+      "folderNamePlaceholder": "新文件夹名称",
+      "newFolder": "新建文件夹",
+      "empty": "文件夹为空",
+      "download": "下载",
+      "delete": "删除",
+      "downloadStarted": "正在下载 {name}",
+      "downloadFailed": "下载失败：{error}",
+      "uploadSuccess": "已上传 {name}",
+      "uploadFailed": "上传失败：{error}",
+      "mkdirSuccess": "已创建文件夹 {name}",
+      "mkdirFailed": "创建文件夹失败：{error}",
+      "deleteSuccess": "已删除 {name}",
+      "deleteFailed": "删除失败：{error}",
+      "deleteConfirm": "确定删除 {name}？"
     }
   },
   "screen": {
@@ -713,5 +736,15 @@
     "allowObservers": "允许观察者",
     "allowObserversHint": "其他用户可以只读查看画面与 UI 树。",
     "configFile": "配置文件："
+  },
+  "myt": {
+    "title": "魔云腾云机",
+    "desc": "配置魔云腾（MYT）设备主机与局域网自动发现。",
+    "hostsLabel": "主机",
+    "hostsHint": "仅接受 IPv4 地址，多个主机将并发刷新。",
+    "addHost": "添加主机",
+    "removeHost": "移除主机",
+    "autoDiscoverLabel": "局域网自动发现",
+    "autoDiscoverHint": "通过 UDP 7678 广播 lgcloud 探测，并与手动 IP 合并去重。"
   }
 }

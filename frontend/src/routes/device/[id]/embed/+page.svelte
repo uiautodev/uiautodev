@@ -8,6 +8,7 @@
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenIos from "$lib/components/scrcpy/screen-ios.svelte";
   import ScreenHarmony from "$lib/components/scrcpy/screen-harmony.svelte";
+  import ScreenMyT from "$lib/components/scrcpy/screen-myt.svelte";
   import ScreenDemo from "$lib/components/scrcpy/screen-demo.svelte";
   import { deviceStore } from "$lib/stores/device.svelte";
   import { parseEmbedParams } from "$lib/utils/embed";
@@ -66,6 +67,8 @@
             class="h-full w-full" />
         {:else if device.platform === "harmony"}
           <ScreenHarmony {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
+        {:else if device.platform === "myt"}
+          <ScreenMyT {deviceId} {control} class="h-full w-full" />
         {:else if device.platform === "demo"}
           <ScreenDemo {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
         {/if}

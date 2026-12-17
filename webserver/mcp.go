@@ -500,8 +500,10 @@ func parsePlatformName(name string) (device.DeviceType, error) {
 		return device.HarmonyOS, nil
 	case device.Demo.String():
 		return device.Demo, nil
+	case device.MyT.String():
+		return device.MyT, nil
 	default:
-		return 0, fmt.Errorf("unknown platform %q, valid platforms: android, ios, harmony, huawei, demo", name)
+		return 0, fmt.Errorf("unknown platform %q, valid platforms: android, ios, harmony, huawei, demo, myt", name)
 	}
 }
 
@@ -548,7 +550,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 			mcp.WithDescription("Lists the IDs of all connected devices grouped by platform. Returns an object mapping each platform to its device IDs, e.g. {\"android\": [\"a-xxx\"], \"ios\": [], \"harmony\": []}"),
 			mcp.WithArray("platforms",
 				mcp.WithStringItems(),
-				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony)."),
+				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt."),
 			),
 		), mcpListDevicesHandler)
 	}

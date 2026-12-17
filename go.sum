@@ -1,3 +1,5 @@
+cnb.cool/openmyt/myt-sdk-golang v1.12.0 h1:xMZtqTaQIUWGf6WmYA3UI13+cz5GsHuByDLB3mwoaJc=
+cnb.cool/openmyt/myt-sdk-golang v1.12.0/go.mod h1:YWy3bMgQZHPrW28eNZwH/5jzl0riM/NJbG//WC5ukGI=
 github.com/Masterminds/semver v1.5.0 h1:H65muMkzWKEuNDnfl9d70GUjFniHKHRbFPGBuZ3QEww=
 github.com/Masterminds/semver v1.5.0/go.mod h1:MB6lktGJrhw8PrUyiEoblNEGEQ+RzHPF078ddwwvV3Y=
 github.com/MatusOllah/slogcolor v1.7.0 h1:Nrd7yBPv2EBEEBEwl7WEPRmMd1ozZzw2jm8SLMYDbKs=

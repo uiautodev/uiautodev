@@ -59,7 +59,8 @@
       "token": "Tokens",
       "cluster": "Remote Nodes",
       "update": "Update",
-      "access": "Access & Presence"
+      "access": "Access & Presence",
+      "myt": "MYT"
     },
     "update": {
       "title": "Application Update",
@@ -416,7 +417,8 @@
       "ios": "iOS (Beta)",
       "harmony": "HarmonyOS",
       "demo": "Demo",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "myt": "MYT"
     },
     "nested": "Nested"
   },
@@ -440,7 +442,8 @@
       "common": "Common",
       "plugin": "Plugins",
       "pluginBadge": "Plugin",
-      "terminal": "Terminal"
+      "terminal": "Terminal",
+      "files": "Files"
     },
     "inspect": {
       "refresh": "Refresh",
@@ -526,7 +529,8 @@
       "android": "Android model",
       "ios": "iOS",
       "harmony": "HarmonyOS model",
-      "demo": "Demo model"
+      "demo": "Demo model",
+      "myt": "MYT"
     },
     "terminal": {
       "tabTitle": "Terminal {index}",
@@ -535,6 +539,25 @@
       "empty": "No open terminal",
       "exited": "Process exited with code {code}",
       "disconnected": "Connection lost"
+    },
+    "files": {
+      "up": "Up",
+      "upload": "Upload",
+      "uploading": "Uploading {percent}%",
+      "folderNamePlaceholder": "New folder name",
+      "newFolder": "New folder",
+      "empty": "This folder is empty",
+      "download": "Download",
+      "delete": "Delete",
+      "downloadStarted": "Downloading {name}",
+      "downloadFailed": "Download failed: {error}",
+      "uploadSuccess": "Uploaded {name}",
+      "uploadFailed": "Upload failed: {error}",
+      "mkdirSuccess": "Created folder {name}",
+      "mkdirFailed": "Failed to create folder: {error}",
+      "deleteSuccess": "Deleted {name}",
+      "deleteFailed": "Delete failed: {error}",
+      "deleteConfirm": "Delete {name}?"
     }
   },
   "screen": {
@@ -713,5 +736,15 @@
     "allowObservers": "Allow observers",
     "allowObserversHint": "Other users can watch the screen and read the UI tree in read-only mode.",
     "configFile": "Config file:"
+  },
+  "myt": {
+    "title": "MYT Cloud Phones",
+    "desc": "Configure 魔云腾 (MYT) device hosts and LAN auto-discovery.",
+    "hostsLabel": "Hosts",
+    "hostsHint": "Only IPv4 addresses are accepted. Multiple hosts are queried concurrently.",
+    "addHost": "Add host",
+    "removeHost": "Remove host",
+    "autoDiscoverLabel": "LAN auto-discovery",
+    "autoDiscoverHint": "Broadcast the lgcloud probe on UDP 7678 and merge discovered IPv4 hosts with the manual list."
   }
 }

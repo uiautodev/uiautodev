@@ -53,7 +53,12 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
 | GET | `/api/v1/devices/:device_id/connect` | Returns the adb forwarding endpoint for a device. |
+| PUT | `/api/v1/devices/:device_id/directories/*` | Creates a device directory. |
 | GET | `/api/v1/devices/:device_id/encoders` | Lists the video and audio encoders an Android device supports. |
+| GET | `/api/v1/devices/:device_id/files` | Lists a device directory or downloads a device file. |
+| DELETE | `/api/v1/devices/:device_id/files/*` | Deletes a device file or directory. |
+| GET | `/api/v1/devices/:device_id/files/*` | Lists a device directory or downloads a device file. |
+| PUT | `/api/v1/devices/:device_id/files/*` | Uploads a file to the device. |
 | DELETE | `/api/v1/devices/:device_id/location` | Clears the device's simulated location. |
 | PUT | `/api/v1/devices/:device_id/location` | Sets the device's simulated location. |
 | DELETE | `/api/v1/devices/:device_id/meta` | Removes the stored metadata of a device. |
@@ -81,6 +86,8 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | DELETE | `/api/v1/me/avatar` | Removes the caller's uploaded avatar, restoring the default or proxy avatar. |
 | PUT | `/api/v1/me/avatar` | Uploads or replaces the caller's avatar image. |
 | PUT | `/api/v1/me/nickname` | Sets the display name of the anonymous caller. |
+| GET | `/api/v1/myt/config` | Returns the MYT host configuration. |
+| PUT | `/api/v1/myt/config` | Saves the MYT host configuration. Hosts must be IPv4 addresses. |
 | POST | `/api/v1/openai/chat/completions` | Forwards an OpenAI-compatible chat completion request to the configured provider. |
 | GET | `/api/v1/openai/config` | Returns the OpenAI provider settings with the API key masked. |
 | PUT | `/api/v1/openai/config` | Saves the OpenAI provider settings. |
@@ -263,9 +270,9 @@ Returns the server configuration and version metadata.
 Lists connected devices, optionally filtered by platform.
 
 Parameters:
-- `platform` (query): string (one of android, ios, harmony) — Optional platform filter.
+- `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
 
-- Request: query `platform`: `android`, `ios` or `harmony`
+- Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
 - Response: APIResponse{data: []APIDevice}
 
 #### `GET /api/v1/devices/:device_id`
@@ -422,6 +429,16 @@ Parameters:
 - Request: none
 - Response: APIResponse<device.DeviceConnectInfo>
 
+#### `PUT /api/v1/devices/:device_id/directories/*`
+
+Creates a device directory.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse{code, message}
+
 #### `GET /api/v1/devices/:device_id/encoders`
 
 Lists the video and audio encoders an Android device supports.
@@ -431,6 +448,48 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{data: {video: []EncoderInfo, audio: []EncoderInfo}}
+
+#### `GET /api/v1/devices/:device_id/files`
+
+Lists a device directory or downloads a device file.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse<device.DeviceFileList>
+- Notes: A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.
+
+#### `DELETE /api/v1/devices/:device_id/files/*`
+
+Deletes a device file or directory.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse{code, message}
+
+#### `GET /api/v1/devices/:device_id/files/*`
+
+Lists a device directory or downloads a device file.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse<device.DeviceFileList>
+- Notes: A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.
+
+#### `PUT /api/v1/devices/:device_id/files/*`
+
+Uploads a file to the device.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: raw file bytes in the request body
+- Response: APIResponse{code, message}
 
 #### `DELETE /api/v1/devices/:device_id/location`
 
@@ -698,6 +757,22 @@ Sets the display name of the anonymous caller.
 
 - Request: JSON {nickname: string}
 - Response: APIResponse<MeResponse>
+
+### `myt`
+
+#### `GET /api/v1/myt/config`
+
+Returns the MYT host configuration.
+
+- Request: none
+- Response: APIResponse<MYTConfig>
+
+#### `PUT /api/v1/myt/config`
+
+Saves the MYT host configuration. Hosts must be IPv4 addresses.
+
+- Request: JSON MYTConfig
+- Response: APIResponse<MYTConfig>
 
 ### `openai`
 
@@ -1180,6 +1255,26 @@ DeviceAccessMode is the role a session holds on a device.
 | `transport` | string | yes |  |
 | `type` | string | yes |  |
 
+### `DeviceFile`
+
+DeviceFile is one entry in a device directory listing.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | yes |  |
+| `path` | string | yes |  |
+| `size` | integer | yes |  |
+| `type` | [FileType](#filetype) | yes |  |
+
+### `DeviceFileList`
+
+DeviceFileList is the directory listing payload returned by the files API.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `files` | [][DeviceFile](#devicefile) | yes |  |
+| `path` | string | yes |  |
+
 ### `DeviceLocation`
 
 DeviceLocation is a geographic coordinate in degrees.
@@ -1235,6 +1330,21 @@ DisplayMode represents how a plugin is displayed in the UI
 | `name` | string | yes |  |
 | `type` | string | yes |  |
 | `vendor` | boolean | yes |  |
+
+### `FileType`
+
+FileType distinguishes entries returned by the device file API.
+
+```json
+{
+  "description": "FileType distinguishes entries returned by the device file API.",
+  "enum": [
+    "file",
+    "directory"
+  ],
+  "type": "string"
+}
+```
 
 ### `IdleTimeout`
 
@@ -1338,6 +1448,23 @@ KeyName is a logical key that can be pressed on a device.
   "type": "string"
 }
 ```
+
+### `MYTConfig`
+
+MYTConfig holds the MYT cloud-phone host configuration.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `auto_discover` | boolean | yes |  |
+| `hosts` | [][MYTHost](#mythost) | yes |  |
+
+### `MYTHost`
+
+MYTHost is one MYT (魔云腾) device host address.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ip` | string | yes |  |
 
 ### `MarketAccountInfo`
 

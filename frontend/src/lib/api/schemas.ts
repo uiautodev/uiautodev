@@ -102,6 +102,30 @@ export interface Plugin {
     source?: PluginSource;
 }
 
+export interface MYTHost {
+    ip: string;
+}
+
+export interface MYTConfig {
+    hosts: MYTHost[];
+    auto_discover: boolean;
+}
+
+export const FILE_TYPE_LIST = ["file", "directory"] as const;
+export type DeviceFileType = (typeof FILE_TYPE_LIST)[number];
+
+export interface DeviceFile {
+    name: string;
+    path: string;
+    type: DeviceFileType;
+    size: number;
+}
+
+export interface DeviceFileList {
+    path: string;
+    files: DeviceFile[];
+}
+
 export interface OpenAIConfig {
     base_url: string;
     api_key: string;
@@ -278,6 +302,7 @@ export const APP_PACKAGE_EXTENSION = {
     android: ".apk",
     ios: ".ipa",
     harmony: ".hap",
+    myt: ".apk",
 } as const;
 export type AppPackagePlatform = keyof typeof APP_PACKAGE_EXTENSION;
 

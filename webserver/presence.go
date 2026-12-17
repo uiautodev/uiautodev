@@ -1140,6 +1140,16 @@ func StreamReadOnly(ctx context.Context) bool {
 	return ok && mode == AccessModeReadOnly
 }
 
+// isDeviceFileWrite reports whether the method/path is a device file write
+// (PUT/DELETE under /files or PUT /directories). GET file listing/download is
+// read-only.
+func isDeviceFileWrite(method, path string) bool {
+	if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
+		return false
+	}
+	return strings.Contains(path, "/files") || strings.Contains(path, "/directories")
+}
+
 // isControlRequest reports whether the request mutates or controls a device.
 func isControlRequest(c echo.Context) bool {
 	method := c.Request().Method
@@ -1166,6 +1176,10 @@ func isControlRequest(c echo.Context) bool {
 	case method == http.MethodPost && strings.HasSuffix(path, "/apps"):
 		// Installing a package changes the device, while GET .../apps only
 		// lists packages and stays readable for observers.
+		return true
+	case isDeviceFileWrite(method, path):
+		// File and directory writes mutate the device; GET file listing and
+		// download remain readable.
 		return true
 	}
 	return false

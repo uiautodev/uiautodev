@@ -43,6 +43,12 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 			case strings.HasSuffix(path, "/connect"):
 				switch c.Request().Method {
 				case http.MethodGet:
+					// MYT devices expose a direct external host:adbPort endpoint;
+					// proxy the slave response unchanged instead of building a
+					// relay on the master/slave host.
+					if dev, found := m.Device(deviceID); found && dev.Platform == "myt" {
+						return m.proxy(c, slaveID, localID, deviceID)
+					}
 					return m.handleRemoteConnect(c, slaveID, localID)
 				case http.MethodDelete:
 					// Release the slave's endpoint, then run the master's

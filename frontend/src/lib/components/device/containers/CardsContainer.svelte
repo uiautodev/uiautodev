@@ -13,6 +13,7 @@
   import Inspect from "../cards/inspect/Inspect.svelte";
   import MCP from "$lib/components/mcp/MCP.svelte";
   import Terminal from "../cards/Terminal.svelte";
+  import Files from "../cards/Files.svelte";
   import TabContent from "./TabContent.svelte";
   import { api } from "$lib/api/api.js";
   import type { Plugin as PluginData } from "$lib/api/schemas.js";
@@ -26,7 +27,7 @@
   // The interactive terminal is implemented for local Android (adb shell v2)
   // and local HarmonyOS (hdc shell); remote cluster devices would need a
   // tunnel.
-  const terminalEnabled = $derived((platform === "android" || platform === "harmony") && !remote);
+  const terminalEnabled = $derived((platform === "android" || platform === "harmony" || platform === "myt") && !remote);
 
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
@@ -36,6 +37,7 @@
   function cardsFor(platform: string, locationSupported: boolean) {
     if (platform === "ios") return locationSupported ? [AppInstall, Location] : [AppInstall];
     if (platform === "demo") return [];
+    if (platform === "myt") return [AppInstall, CurrentApp, Clipboard];
     const cards = [AppInstall, CurrentApp, Clipboard];
     if (locationSupported) cards.push(Location);
     return cards;
@@ -99,6 +101,9 @@
       <Tabs.Trigger value="inspect" class="w-30">{$t("device.tabs.inspect")}</Tabs.Trigger>
       <Tabs.Trigger disabled={!terminalEnabled} value="terminal" class="w-30"
         >{$t("device.tabs.terminal")}</Tabs.Trigger>
+      {#if platform === "myt"}
+        <Tabs.Trigger value="files" class="w-30">{$t("device.tabs.files")}</Tabs.Trigger>
+      {/if}
       <Tabs.Trigger value="mcp" class="w-30">{$t("device.tabs.mcp")}</Tabs.Trigger>
       <Tabs.Trigger value="plugin" class="w-30">{$t("device.tabs.plugin")}</Tabs.Trigger>
       {#each tabPlugins as plugin}
@@ -128,6 +133,11 @@
     <TabContent value="terminal">
       <Terminal {deviceId} active={tabValue.current === "terminal"} class="h-full" />
     </TabContent>
+    {#if platform === "myt"}
+      <TabContent value="files">
+        <Files {deviceId} active={tabValue.current === "files"} class="h-full" />
+      </TabContent>
+    {/if}
     <TabContent value="mcp">
       <MCP />
     </TabContent>

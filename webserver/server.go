@@ -66,6 +66,8 @@ func deviceTypeForPlatform(platform string) (device.DeviceType, bool) {
 		return device.HarmonyOS, true
 	case "demo":
 		return device.Demo, true
+	case "myt":
+		return device.MyT, true
 	default:
 		return device.Android, false
 	}
@@ -104,12 +106,26 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 				prefix = "h-"
 			case device.Demo:
 				prefix = "d-"
+			case device.MyT:
+				prefix = "m-"
 			}
 			id := prefix + serial
 			if !filter.Allowed(id) {
 				continue
 			}
-			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: false}
+			disabled := false
+			if deviceType == device.MyT {
+				// MYT device IDs use the full container hash; props.serial and
+				// cloud_id come from the cached cloud-phone inventory.
+				if fullDev, newErr := device.NewDevice(id); newErr == nil {
+					info := fullDev.Info()
+					if info.Props != nil {
+						props = info.Props
+					}
+					disabled = info.Disabled
+				}
+			}
+			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: disabled}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
 			}
@@ -166,8 +182,8 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 
 // Lists connected devices, optionally filtered by platform.
 //
-// Request: query `platform`: `android`, `ios` or `harmony`
-// Params: query platform: string enum(android,ios,harmony) "Optional platform filter."
+// Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
+// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
@@ -224,6 +240,16 @@ func deviceConnectHandler(c echo.Context) error {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
 			Code:    500,
 			Message: "failed to connect device: " + err.Error(),
+		}, "  ")
+	}
+	// MYT devices expose the cloud phone's external host IP and mapped ADB
+	// port directly; rewriting it to this server's Host (or a cluster relay
+	// host) would make the endpoint unreachable.
+	if parsed, parseErr := device.ParseDeviceID(deviceId); parseErr == nil && parsed.Type == device.MyT {
+		return c.JSONPretty(http.StatusOK, APIResponse{
+			Code:    0,
+			Message: "ok",
+			Data:    connectInfo,
 		}, "  ")
 	}
 	host := c.Request().Host
@@ -546,6 +572,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if err := migrateLegacyMCPToken(); err != nil {
 		slog.Error("failed to migrate legacy MCP token", "error", err)
 	}
+	applyMYTConfigFromDisk()
 
 	e := echo.New()
 	e.HideBanner = true
@@ -631,6 +658,11 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)
 	e.GET("/api/v1/devices/:device_id/connect", deviceConnectHandler)
 	e.DELETE("/api/v1/devices/:device_id/connect", deviceDeleteHandler)
+	e.GET("/api/v1/devices/:device_id/files", deviceFilesGetHandler)
+	e.GET("/api/v1/devices/:device_id/files/*", deviceFilesGetHandler)
+	e.PUT("/api/v1/devices/:device_id/files/*", deviceFilesPutHandler)
+	e.DELETE("/api/v1/devices/:device_id/files/*", deviceFilesDeleteHandler)
+	e.PUT("/api/v1/devices/:device_id/directories/*", deviceDirectoriesPutHandler)
 	e.POST("/api/v1/devices/:device_id/shell", deviceShellHandler)
 	e.POST("/api/v1/devices/:device_id/actions/tap", deviceTapHandler)
 	e.POST("/api/v1/devices/:device_id/actions/swipe", deviceSwipeHandler)
@@ -685,6 +717,9 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// Jev provider config routes (guarded by the same management auth)
 	e.GET("/api/v1/jev/config", jevConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/jev/config", jevConfigPutHandler, managementAuthMiddleware(config))
+	// MYT cloud-phone host config (guarded by the same management auth)
+	e.GET("/api/v1/myt/config", mytConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/myt/config", mytConfigPutHandler, managementAuthMiddleware(config))
 	// Jev decision proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/jev/decisions", jevDecisionsHandler)
 

@@ -222,7 +222,8 @@ func deviceCacheOwner(c echo.Context) string {
 	return ""
 }
 
-// Returns the adb forwarding endpoint for a device.
+// Returns the forwarding endpoint for a device: an adb endpoint for Android or
+// a WDA/devicekit endpoint for iOS.
 //
 // Request: none
 // Response: APIResponse<device.DeviceConnectInfo>

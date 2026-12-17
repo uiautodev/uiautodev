@@ -1,7 +1,15 @@
 package device
 
 import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -215,5 +223,155 @@ func TestIOSScreenshot(t *testing.T) {
 
 	if bounds.Dx() == 0 || bounds.Dy() == 0 {
 		t.Error("Screenshot has invalid dimensions")
+	}
+}
+
+// newTestDevicekitBackend serves the devicekit health check and a small echo
+// endpoint that reports the request path and a probe header.
+func newTestDevicekitBackend(t *testing.T) int {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		w.Header().Set("X-Backend", "devicekit")
+		_, _ = fmt.Fprintf(w, "%s %s %s", r.Method, r.URL.Path, r.Header.Get("X-Probe"))
+	}))
+	t.Cleanup(srv.Close)
+	_, portStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("parse backend address: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse backend port: %v", err)
+	}
+	return port
+}
+
+func TestIOSAcquireConnectForwardsToDevicekit(t *testing.T) {
+	backendPort := newTestDevicekitBackend(t)
+	const udid = "sim-connect-forward"
+	simulatorRunnerConfirmations.Store(udid, backendPort)
+	t.Cleanup(func() { simulatorRunnerConfirmations.Delete(udid) })
+	dev := &IOSDevice{udid: udid, simulator: true, wdaPort: backendPort, mjpegPort: backendPort}
+
+	info, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		t.Fatalf("AcquireDeviceConnect failed: %v", err)
+	}
+	if info.Type != "tcp" || info.Transport != "devicekit" {
+		t.Fatalf("unexpected connect info: %+v", info)
+	}
+	if !strings.HasPrefix(info.Endpoint, "localhost:") {
+		t.Fatalf("endpoint = %q, want localhost:<port>", info.Endpoint)
+	}
+	if info.Endpoint == fmt.Sprintf("localhost:%d", backendPort) {
+		t.Fatalf("endpoint must expose a forwarding port, got backend port %d", backendPort)
+	}
+
+	again, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		t.Fatalf("second AcquireDeviceConnect failed: %v", err)
+	}
+	if again.Endpoint != info.Endpoint || again.Transport != info.Transport {
+		t.Fatalf("second acquire changed endpoint: %+v vs %+v", again, info)
+	}
+
+	// A plain HTTP request goes through the forwarding endpoint to devicekit.
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	req, err := http.NewRequest(http.MethodGet, "http://"+info.Endpoint+"/probe", nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("X-Probe", "http")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("request through endpoint failed: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.Header.Get("X-Backend") != "devicekit" || string(body) != "GET /probe http" {
+		t.Fatalf("unexpected backend response: header=%q body=%q", resp.Header.Get("X-Backend"), body)
+	}
+
+	// Two requests over one client connection verify keep-alive forwarding.
+	conn, err := net.DialTimeout("tcp", info.Endpoint, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial endpoint: %v", err)
+	}
+	reader := bufio.NewReader(conn)
+	for i, path := range []string{"/one", "/two"} {
+		connection := "keep-alive"
+		if i == 1 {
+			connection = "close"
+		}
+		if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: test\r\nX-Probe: %d\r\nConnection: %s\r\n\r\n", path, i, connection); err != nil {
+			t.Fatalf("write request %d: %v", i, err)
+		}
+		resp, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("read response %d: %v", i, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body %d: %v", i, err)
+		}
+		if want := fmt.Sprintf("GET %s %d", path, i); string(body) != want {
+			t.Fatalf("response %d = %q, want %q", i, body, want)
+		}
+	}
+	conn.Close()
+
+	// Keep one idle client open so release must close established connections
+	// as well as the listener.
+	held, err := net.DialTimeout("tcp", info.Endpoint, 2*time.Second)
+	if err != nil {
+		t.Fatalf("hold endpoint connection: %v", err)
+	}
+	released, err := dev.ReleaseDeviceConnect()
+	if err != nil || !released {
+		t.Fatalf("ReleaseDeviceConnect = %v, %v; want true, nil", released, err)
+	}
+	if released, err := dev.ReleaseDeviceConnect(); err != nil || released {
+		t.Fatalf("second ReleaseDeviceConnect = %v, %v; want false, nil", released, err)
+	}
+
+	held.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 1)
+	if _, err := held.Read(buf); err == nil {
+		t.Fatal("held connection should be closed by release")
+	} else if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+		t.Fatal("held connection was not closed by release")
+	}
+	held.Close()
+
+	if conn, err := net.DialTimeout("tcp", info.Endpoint, 200*time.Millisecond); err == nil {
+		conn.Close()
+		t.Fatalf("endpoint %s should be closed after release", info.Endpoint)
+	}
+}
+
+func TestIOSConnectTransport(t *testing.T) {
+	if got := (&IOSDevice{}).connectTransport(); got != "wda" {
+		t.Fatalf("physical device transport = %q, want wda", got)
+	}
+	if got := (&IOSDevice{simulator: true}).connectTransport(); got != "devicekit" {
+		t.Fatalf("simulator transport = %q, want devicekit", got)
+	}
+}
+
+func TestIOSAcquireConnectRejectsVPhone(t *testing.T) {
+	dev := &IOSDevice{udid: "vphone-connect", vphone: true}
+	if _, err := dev.AcquireDeviceConnect(); err == nil || !strings.Contains(err.Error(), "vphone") {
+		t.Fatalf("AcquireDeviceConnect for vphone = %v, want explicit vphone error", err)
+	}
+	if released, err := dev.ReleaseDeviceConnect(); err != nil || released {
+		t.Fatalf("ReleaseDeviceConnect for vphone = %v, %v; want false, nil", released, err)
 	}
 }

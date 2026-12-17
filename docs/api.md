@@ -52,7 +52,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/clipboard` | Returns the device clipboard. |
 | PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
-| GET | `/api/v1/devices/:device_id/connect` | Returns the adb forwarding endpoint for a device. |
+| GET | `/api/v1/devices/:device_id/connect` | Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS. |
 | PUT | `/api/v1/devices/:device_id/directories/*` | Creates a device directory. |
 | GET | `/api/v1/devices/:device_id/encoders` | Lists the video and audio encoders an Android device supports. |
 | GET | `/api/v1/devices/:device_id/files` | Lists a device directory or downloads a device file. |
@@ -421,7 +421,7 @@ Parameters:
 
 #### `GET /api/v1/devices/:device_id/connect`
 
-Returns the adb forwarding endpoint for a device.
+Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS.
 
 Parameters:
 - `device_id` (path): string

@@ -303,6 +303,12 @@ type IOSDevice struct {
 	wdaBundle     string
 	wdaClient     *WDAClient
 	devicekit     *devicekitClient
+
+	// connectMu guards the local forwarding listener created for /connect and
+	// the client/backend connections it proxies.
+	connectMu       sync.Mutex
+	connectListener net.Listener
+	connectClients  map[net.Conn]struct{}
 }
 
 func NewIOSDevice(udid string) *IOSDevice {
@@ -1013,12 +1019,155 @@ func (d *IOSDevice) newConnection(port uint16) (conn net.Conn, err error) {
 	return deviceConn.Conn(), nil
 }
 
+// connectTransport reports which automation protocol the device exposes:
+// physical devices use WebDriverAgent, simulators use the devicekit runner.
+func (d *IOSDevice) connectTransport() string {
+	if d.simulator {
+		return "devicekit"
+	}
+	return "wda"
+}
+
 func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
-	return nil, fmt.Errorf("AcquireDeviceConnect is not implemented for iOS devices")
+	if d.vphone {
+		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for vphone devices: no WebDriverAgent or devicekit endpoint")
+	}
+	if err := d.EnsureWDA(); err != nil {
+		return nil, err
+	}
+	d.connectMu.Lock()
+	defer d.connectMu.Unlock()
+	return d.acquireDeviceConnectLocked()
+}
+
+// acquireDeviceConnectLocked starts a local TCP forwarding listener once per
+// device. Caller holds connectMu so a concurrent release cannot close the new
+// port.
+func (d *IOSDevice) acquireDeviceConnectLocked() (*DeviceConnectInfo, error) {
+	if d.connectListener != nil {
+		return d.genDeviceConnectInfoLocked(), nil
+	}
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to listen for iOS connect forwarding")
+	}
+	d.connectListener = listener
+	d.connectClients = make(map[net.Conn]struct{})
+	go d.acceptConnectClients(listener)
+	slog.Info("acquired iOS connect bridge", "device", d.udid, "transport", d.connectTransport(), "port", d.connectPortLocked())
+	return d.genDeviceConnectInfoLocked(), nil
+}
+
+// genDeviceConnectInfoLocked builds the endpoint from the listener. Caller
+// holds connectMu.
+func (d *IOSDevice) genDeviceConnectInfoLocked() *DeviceConnectInfo {
+	return &DeviceConnectInfo{
+		Type:      "tcp",
+		Transport: d.connectTransport(),
+		Endpoint:  fmt.Sprintf("localhost:%d", d.connectPortLocked()),
+	}
+}
+
+// connectPortLocked returns the listener port. Caller holds connectMu.
+func (d *IOSDevice) connectPortLocked() int {
+	if addr, ok := d.connectListener.Addr().(*net.TCPAddr); ok {
+		return addr.Port
+	}
+	_, portStr, err := net.SplitHostPort(d.connectListener.Addr().String())
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(portStr)
+	return port
+}
+
+func (d *IOSDevice) acceptConnectClients(listener net.Listener) {
+	for {
+		client, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		d.connectMu.Lock()
+		if d.connectListener != listener || d.connectClients == nil {
+			d.connectMu.Unlock()
+			client.Close()
+			return
+		}
+		d.connectClients[client] = struct{}{}
+		d.connectMu.Unlock()
+		go d.forwardConnectClient(client)
+	}
+}
+
+// forwardConnectClient dials the device automation port over usbmux (physical
+// devices) or loopback (devicekit simulators) and proxies both directions so
+// HTTP keep-alive and long-lived connections work through the endpoint.
+func (d *IOSDevice) forwardConnectClient(client net.Conn) {
+	backend, err := d.newConnection(uint16(d.wdaPort))
+	if err != nil {
+		slog.Debug("failed to dial iOS device for connect bridge", "device", d.udid, "error", err)
+		d.dropConnectConn(client)
+		return
+	}
+	d.connectMu.Lock()
+	if d.connectClients == nil {
+		d.connectMu.Unlock()
+		backend.Close()
+		client.Close()
+		return
+	}
+	if _, ok := d.connectClients[client]; !ok {
+		d.connectMu.Unlock()
+		backend.Close()
+		client.Close()
+		return
+	}
+	d.connectClients[backend] = struct{}{}
+	d.connectMu.Unlock()
+
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(backend, client)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(client, backend)
+		done <- struct{}{}
+	}()
+	<-done
+	d.dropConnectConn(client)
+	d.dropConnectConn(backend)
+}
+
+// dropConnectConn closes conn and removes it from the tracked connection set.
+func (d *IOSDevice) dropConnectConn(conn net.Conn) {
+	d.connectMu.Lock()
+	delete(d.connectClients, conn)
+	d.connectMu.Unlock()
+	conn.Close()
 }
 
 func (d *IOSDevice) ReleaseDeviceConnect() (bool, error) {
-	return false, nil
+	d.connectMu.Lock()
+	defer d.connectMu.Unlock()
+	if d.connectListener == nil {
+		return false, nil
+	}
+	port := d.connectPortLocked()
+	listener := d.connectListener
+	conns := d.connectClients
+	d.connectListener = nil
+	d.connectClients = nil
+	closeErr := listener.Close()
+	for conn := range conns {
+		conn.Close()
+	}
+	if closeErr != nil {
+		slog.Error("failed to close iOS connect bridge", "device", d.udid, "port", port, "error", closeErr)
+		return false, errors.Wrap(closeErr, "failed to close iOS connect bridge")
+	}
+	slog.Debug("released iOS connect bridge", "device", d.udid, "port", port)
+	return true, nil
 }
 
 func (d *IOSDevice) Connect(socketAddr string) (net.Conn, error) {

@@ -4579,7 +4579,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Returns the adb forwarding endpoint for a device.",
+        "summary": "Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS.",
         "tags": [
           "devices"
         ]

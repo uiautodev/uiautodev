@@ -2,24 +2,30 @@ export const DEVICE_TYPE_LIST = ["vphone", "simulator", "emulator", "physical", 
 export type DeviceType = (typeof DEVICE_TYPE_LIST)[number];
 
 /**
- * Derives the concrete device kind from the platform and device props.
- * Platforms without subtype markers return null so the list can fall back to
- * the platform name.
+ * Derives the concrete device kind from the platform, device props and device
+ * id. The list endpoint only returns the serial, so iOS and Android fall back
+ * to null until the detailed props confirm a type; platforms without subtype
+ * markers also return null so the list can fall back to the platform name.
  */
 export function deviceType(
   platform: string | undefined,
   props: Record<string, any> | undefined,
+  deviceId = "",
 ): DeviceType | null {
   if (!platform) return null;
   if (platform === "demo") return "demo";
   if (platform === "ios") {
     if (props?.vphone === true) return "vphone";
     if (props?.simulator === true) return "simulator";
-    return "physical";
+    // iOS info props always include the UDID, while the list only has serial.
+    return typeof props?.udid === "string" && props.udid !== "" ? "physical" : null;
   }
   if (platform === "android") {
     if (props?.emulator === true) return "emulator";
-    return "physical";
+    const serial = typeof props?.serial === "string" ? props.serial : "";
+    if (serial.startsWith("emulator-") || deviceId.includes("emulator-")) return "emulator";
+    // Android info props always include the emulator boolean once loaded.
+    return props?.emulator === false ? "physical" : null;
   }
   return null;
 }

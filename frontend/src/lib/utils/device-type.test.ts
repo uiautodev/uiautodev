@@ -6,17 +6,33 @@ import { deviceType, deviceTypeLabelKey } from "./device-type";
 test("iOS distinguishes vphone, simulator and physical devices", () => {
   expect(deviceType("ios", { vphone: true })).toBe("vphone");
   expect(deviceType("ios", { simulator: true })).toBe("simulator");
-  expect(deviceType("ios", {})).toBe("physical");
+  expect(deviceType("ios", { udid: "00008110-000A", serial: "00008110-000A" })).toBe("physical");
 });
 
 test("iOS prefers vphone when both flags are present", () => {
   expect(deviceType("ios", { vphone: true, simulator: true })).toBe("vphone");
 });
 
+test("iOS does not assume physical before props are loaded", () => {
+  expect(deviceType("ios", { serial: "VPHONE-0001" })).toBeNull();
+  expect(deviceType("ios", {})).toBeNull();
+  expect(deviceType("ios", undefined)).toBeNull();
+});
+
 test("Android distinguishes emulator and physical devices", () => {
   expect(deviceType("android", { emulator: true })).toBe("emulator");
-  expect(deviceType("android", {})).toBe("physical");
   expect(deviceType("android", { emulator: false })).toBe("physical");
+});
+
+test("Android detects emulators from the serial and device id", () => {
+  expect(deviceType("android", { serial: "emulator-5554" })).toBe("emulator");
+  expect(deviceType("android", { serial: "R58M123" }, "a-emulator-5556")).toBe("emulator");
+});
+
+test("Android does not assume physical before props are loaded", () => {
+  expect(deviceType("android", { serial: "R58M123" })).toBeNull();
+  expect(deviceType("android", {})).toBeNull();
+  expect(deviceType("android", undefined)).toBeNull();
 });
 
 test("demo devices keep the demo type", () => {

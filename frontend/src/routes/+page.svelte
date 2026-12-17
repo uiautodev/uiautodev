@@ -93,9 +93,9 @@
     return key ? $t(key) : platform;
   }
 
-  function deviceTypeLabel(platform: string | undefined, props: Record<string, any>): string {
-    const type = deviceType(platform, props);
-    return type ? $t(deviceTypeLabelKey(type)) : platformLabel(platform);
+  function deviceTypeLabel(device: APIDevice): string {
+    const type = deviceType(device.platform, deviceProps(device), device.id);
+    return type ? $t(deviceTypeLabelKey(type)) : platformLabel(device.platform);
   }
 
   function applyIncremental(next: APIDevice[]): APIDevice[] {
@@ -296,7 +296,7 @@
                   <div class="flex items-center gap-1.5">
                     <span
                       class="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200">
-                      {deviceTypeLabel(device.platform, deviceProps(device))}
+                      {deviceTypeLabel(device)}
                     </span>
                     {#if device.slave_id}
                       <span

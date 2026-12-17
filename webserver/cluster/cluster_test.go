@@ -438,12 +438,14 @@ func TestADBRelay(t *testing.T) {
 	var envelope struct {
 		Code int `json:"code"`
 		Data struct {
-			Endpoint string `json:"endpoint"`
+			Endpoint  string `json:"endpoint"`
+			Transport string `json:"transport"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	require.Equal(t, 0, envelope.Code)
 	require.NotEmpty(t, envelope.Data.Endpoint)
+	require.Equal(t, "adb", envelope.Data.Transport)
 
 	relayConn, err := net.DialTimeout("tcp", envelope.Data.Endpoint, 5*time.Second)
 	require.NoError(t, err)
@@ -1032,4 +1034,99 @@ func TestDeviceUnavailableUsesCachedSnapshot(t *testing.T) {
 	// A device whose slave was deleted can no longer be reached either.
 	master.closeSlave("s1")
 	assert.True(t, master.DeviceUnavailable(onlineID))
+}
+
+func TestIOSSlaveConnectPreservesTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		transport string
+	}{
+		{"wda", "wda"},
+		{"devicekit", "devicekit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const localID = "i-test"
+			slaveID := "iosslave" + tc.name
+			secret := "ios-secret-" + tc.name // pragma: allowlist secret
+			store := newMemoryStore()
+			require.NoError(t, store.SaveSlave(SlaveRecord{
+				ID:        slaveID,
+				Name:      "ios-slave",
+				TokenHash: HashSecret(secret),
+				CreatedAt: time.Now(),
+			}))
+			master := NewMaster(store, MasterConfig{
+				Version: "test",
+				Relay:   ADBRelayConfig{Bind: "127.0.0.1", AllowSameIPOnly: true},
+			})
+			defer master.Close()
+
+			masterEcho := echo.New()
+			master.RegisterRoutes(masterEcho, nil)
+			masterEcho.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+				return c.NoContent(http.StatusNotImplemented)
+			})
+			masterEcho.DELETE("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+				return c.NoContent(http.StatusOK)
+			})
+			masterEcho.Use(master.DeviceRouteMiddleware())
+			masterServer := httptest.NewServer(masterEcho)
+			defer masterServer.Close()
+
+			slaveHandler := http.NewServeMux()
+			slaveHandler.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 0,
+					"data": Snapshot{Devices: []Device{{ID: localID, Platform: "ios"}}},
+				})
+			})
+			slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/connect", func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 0,
+					"data": map[string]any{
+						"type":      "tcp",
+						"transport": tc.transport,
+						"endpoint":  "127.0.0.1:51234",
+					},
+				})
+			})
+			agent, err := NewAgent(AgentConfig{
+				MasterURL: masterServer.URL,
+				Token:     NewToken(slaveID, secret),
+				Name:      "ios-slave",
+			}, slaveHandler)
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agent.Start(ctx)
+			defer agent.Stop()
+
+			waitFor(t, 5*time.Second, func() bool {
+				return master.currentSession(slaveID, SessionControl) != nil
+			})
+
+			resp, err := http.Get(masterServer.URL + "/api/v1/devices/" + GlobalDeviceID(slaveID, localID) + "/connect")
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			var envelope struct {
+				Code int `json:"code"`
+				Data struct {
+					Type      string `json:"type"`
+					Transport string `json:"transport"`
+					Endpoint  string `json:"endpoint"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+			require.Equal(t, 0, envelope.Code)
+			assert.Equal(t, "tcp", envelope.Data.Type)
+			assert.Equal(t, tc.transport, envelope.Data.Transport)
+			assert.NotEmpty(t, envelope.Data.Endpoint)
+			assert.NotEqual(t, "127.0.0.1:51234", envelope.Data.Endpoint, "master must expose its own relay port")
+		})
+	}
 }

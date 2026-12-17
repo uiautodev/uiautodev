@@ -6,6 +6,7 @@
   import Input from "$lib/components/ui/input/input.svelte";
   import EndpointCard from "$lib/components/api-docs/EndpointCard.svelte";
   import SchemaTable from "$lib/components/api-docs/SchemaTable.svelte";
+  import { methodBadgeClass } from "$lib/components/api-docs/method";
   import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
   import { isWailsEnv, openExternalURL } from "$lib/compat";
   import { buildTree, findTreeNode, iterateEndpoints, matchesEndpointQuery } from "$lib/api/openapi.js";
@@ -184,7 +185,7 @@
                     <span class="ms-auto text-xs text-muted-foreground">{filtered.length}</span>
                   </button>
                 </li>
-                {#each visibleNodes as row (`${row.kind}:${row.kind === "directory" ? row.node.path : `${row.leaf.method} ${row.leaf.path}`}`)}
+                {#each visibleNodes as row (`${row.kind}:${row.kind === "directory" ? row.node.path : row.leaf.path}`)}
                   <li>
                     {#if row.kind === "directory"}
                       <div
@@ -218,9 +219,18 @@
                             ? "true"
                             : undefined}
                           onclick={() => select(row.node)}>
-                          <span class="truncate font-mono text-xs">{row.node.name}</span>
-                          <span class="ms-auto shrink-0 text-xs text-muted-foreground"
-                            >{row.node.endpoints.length}</span>
+                          <span class="min-w-0 flex-1 truncate font-mono text-xs">{row.node.name}</span>
+                          {#if row.node.methods.length > 0}
+                            <span class="flex shrink-0 items-center gap-1">
+                              {#each row.node.methods as method (method)}
+                                <span
+                                  class="rounded px-1.5 py-0 text-center font-mono text-[9px] leading-4 font-semibold {methodBadgeClass(
+                                    method,
+                                  )}">{method.toUpperCase()}</span>
+                              {/each}
+                            </span>
+                          {/if}
+                          <span class="shrink-0 text-xs text-muted-foreground">{row.node.endpoints.length}</span>
                         </button>
                       </div>
                     {:else}
@@ -241,6 +251,14 @@
                           onclick={() => selectLeaf(row.leaf)}>
                           <span class="min-w-0 flex-1 truncate font-mono text-xs" title={row.leaf.path}
                             >{row.leaf.name}</span>
+                          <span class="flex shrink-0 items-center gap-1">
+                            {#each row.leaf.methods as method (method)}
+                              <span
+                                class="rounded px-1.5 py-0 text-center font-mono text-[9px] leading-4 font-semibold {methodBadgeClass(
+                                  method,
+                                )}">{method.toUpperCase()}</span>
+                            {/each}
+                          </span>
                         </button>
                       </div>
                     {/if}

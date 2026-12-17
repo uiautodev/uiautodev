@@ -77,6 +77,8 @@ export interface OpenAPIEndpoint extends OpenAPIOperation {
 
 export interface ApiTreeLeaf {
   name: string;
+  /** HTTP methods of the endpoint(s) sharing this path segment, in display order. */
+  methods: string[];
   method: string;
   path: string;
   endpoint: OpenAPIEndpoint;
@@ -91,6 +93,8 @@ export interface ApiTreeNode {
   endpoints: OpenAPIEndpoint[];
   /** Endpoints whose final segment sits directly in this directory. */
   leaves: ApiTreeLeaf[];
+  /** HTTP methods of endpoints whose path equals this node, shown on the folder row. */
+  methods: string[];
 }
 
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -141,11 +145,27 @@ function endpointSearchText(endpoint: OpenAPIEndpoint): string {
 /**
  * Builds the path-prefix tree shown in the API browser. Every endpoint becomes
  * a leaf in its parent directory, while intermediate segments become folders.
- * A path that is both a route and a prefix of longer routes therefore keeps its
- * folder and also appears as a leaf next to it.
+ * A path that is both a route and a prefix of longer routes is rendered as one
+ * folder row carrying the methods, instead of also duplicating it as a leaf.
  */
 export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
-  const root: ApiTreeNode = { name: "/", path: "/", children: [], endpoints: [], leaves: [] };
+  const directoryPaths = new Set<string>();
+  for (const endpoint of endpoints) {
+    const segments = endpoint.path.split("/").filter(Boolean);
+    let prefix = "";
+    for (const segment of segments.slice(0, -1)) {
+      prefix += "/" + segment;
+      directoryPaths.add(prefix);
+    }
+  }
+  const root: ApiTreeNode = {
+    name: "/",
+    path: "/",
+    children: [],
+    endpoints: [],
+    leaves: [],
+    methods: [],
+  };
   for (const endpoint of endpoints) {
     root.endpoints.push(endpoint);
     const segments = endpoint.path.split("/").filter(Boolean);
@@ -155,28 +175,41 @@ export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
       prefix += "/" + segment;
       let child = node.children.find((candidate) => candidate.path === prefix);
       if (!child) {
-        child = { name: segment, path: prefix, children: [], endpoints: [], leaves: [] };
+        child = { name: segment, path: prefix, children: [], endpoints: [], leaves: [], methods: [] };
         node.children.push(child);
       }
       child.endpoints.push(endpoint);
       node = child;
     }
+    if (directoryPaths.has(endpoint.path)) continue;
     node.leaves.push({
       name: segments[segments.length - 1] ?? endpoint.path,
+      methods: [endpoint.method],
       method: endpoint.method,
       path: endpoint.path,
       endpoint,
     });
   }
-  // A path can be both an endpoint and the prefix of longer routes. The folder
-  // still lists its own endpoint when selected, in addition to the leaf row
-  // rendered next to it.
+  // A path can be both an endpoint and the prefix of longer routes. Its folder
+  // row carries the endpoint methods and its click still lists the endpoint.
   for (const endpoint of endpoints) {
     const self = findTreeNode(root, endpoint.path);
-    if (self && self !== root) self.endpoints.push(endpoint);
+    if (self && self !== root) {
+      self.endpoints.push(endpoint);
+      self.methods.push(endpoint.method);
+    }
   }
   sortTree(root);
   return root;
+}
+
+function methodRank(method: string): number {
+  const index = HTTP_METHODS.indexOf(method.toLowerCase() as (typeof HTTP_METHODS)[number]);
+  return index === -1 ? HTTP_METHODS.length : index;
+}
+
+function sortMethods(methods: string[]): string[] {
+  return [...methods].sort((a, b) => methodRank(a) - methodRank(b) || a.localeCompare(b));
 }
 
 function sortTree(node: ApiTreeNode) {
@@ -187,25 +220,35 @@ function sortTree(node: ApiTreeNode) {
 }
 
 /**
- * Merges the leaves of one directory that share a segment into a single row so
- * "GET apps / POST apps" renders as "apps GET POST" instead of two rows that
- * only differ by method. The merged row keeps the first endpoint; selecting it
- * shows that endpoint, the same as picking one of the separate rows before.
+ * Merges the leaves of one directory that share a path into a single row so
+ * "GET apps / POST apps" renders as "apps" with GET and POST badges instead of
+ * two rows that only differ by method. The merged row keeps the first endpoint
+ * (GET preferred); selecting it shows that endpoint.
  */
 function groupLeafMethods(node: ApiTreeNode) {
-  if (node.leaves.length < 2) return;
-  const leavesBySegment = new Map<string, ApiTreeLeaf[]>();
-  for (const leaf of node.leaves) {
-    const group = leavesBySegment.get(leaf.name);
-    if (group) group.push(leaf);
-    else leavesBySegment.set(leaf.name, [leaf]);
+  node.methods = sortMethods(node.methods);
+  if (node.leaves.length < 2) {
+    for (const leaf of node.leaves) leaf.methods = sortMethods(leaf.methods);
+    return;
   }
-  node.leaves = [...leavesBySegment.values()].map((group) => {
-    const first = group[0];
-    if (group.length === 1) return first;
+  const leavesByPath = new Map<string, ApiTreeLeaf[]>();
+  for (const leaf of node.leaves) {
+    const group = leavesByPath.get(leaf.path);
+    if (group) group.push(leaf);
+    else leavesByPath.set(leaf.path, [leaf]);
+  }
+  node.leaves = [...leavesByPath.values()].map((group) => {
+    if (group.length === 1) {
+      const leaf = group[0];
+      return { ...leaf, methods: sortMethods(leaf.methods) };
+    }
+    const ordered = [...group].sort(
+      (a, b) => methodRank(a.method) - methodRank(b.method) || a.method.localeCompare(b.method),
+    );
+    const first = ordered[0];
     return {
       ...first,
-      name: [first.name, ...group.map((leaf) => leaf.method.toUpperCase())].join(" "),
+      methods: sortMethods(group.flatMap((leaf) => leaf.methods)),
     };
   });
 }

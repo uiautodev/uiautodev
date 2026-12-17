@@ -200,7 +200,7 @@ The desktop app is a single-user client and always runs without device presence;
 
 ## Embedding a device view
 
-A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed` (each device in the device list also has an "Embed" entry that copies the iframe code):
+A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed` (the device control page header also has an "Embed" entry that copies the iframe code):
 
 ```html
 <iframe

@@ -26,7 +26,7 @@
 <Dialog.Root bind:open>
   <Dialog.Trigger>
     {#snippet child({ props })}
-      <Button {...props} variant="outline" size="sm" class={cn("text-xs", className)}>
+      <Button {...props} variant="outline" size="sm" class={cn("shrink-0 text-xs", className)}>
         <Frame />
         {$t("embed.open")}
       </Button>

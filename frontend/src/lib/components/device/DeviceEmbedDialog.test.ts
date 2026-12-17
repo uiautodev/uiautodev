@@ -3,13 +3,16 @@
 import { expect, test } from "bun:test";
 
 const homePage = new URL("../../../routes/+page.svelte", import.meta.url);
+const devicePage = new URL("../../../routes/device/[id]/+page.svelte", import.meta.url);
 const embedPage = new URL("../../../routes/device/[id]/embed/+page.svelte", import.meta.url);
 const screen = new URL("../scrcpy/screen.svelte", import.meta.url);
 
-test("the device list offers an embed entry for every device", async () => {
-  const source = await Bun.file(homePage).text();
+test("the device control page offers an embed entry without changing the device list", async () => {
+  const source = await Bun.file(devicePage).text();
   expect(source).toContain('import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";');
-  expect(source).toContain("<DeviceEmbedDialog deviceId={device.id} />");
+  expect(source).toContain("<DeviceEmbedDialog {deviceId} />");
+  const list = await Bun.file(homePage).text();
+  expect(list).not.toContain("DeviceEmbedDialog");
 });
 
 test("the embed dialog offers both modes and copies the iframe code", async () => {

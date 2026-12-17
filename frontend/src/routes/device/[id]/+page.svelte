@@ -18,6 +18,7 @@
   import UpdateButton from "$lib/components/ui/update-button/update-button.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";
   import type { DeviceMeta } from "$lib/api/schemas.js";
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenIos from "$lib/components/scrcpy/screen-ios.svelte";
@@ -146,6 +147,7 @@
       </NavigationMenu.List>
     </NavigationMenu.Root>
     <div class="ml-auto pr-2 flex shrink-0 items-center gap-1">
+      <DeviceEmbedDialog {deviceId} />
       <UserMenu compact />
       <div class="hidden items-center gap-1 sm:flex">
         <UpdateButton />

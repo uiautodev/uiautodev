@@ -184,7 +184,7 @@ i-00008101-000A1B2C # iPhone
 
 ## 嵌入设备画面
 
-设备画面可以用 iframe 嵌到其它页面，路由是 `/device/<设备ID>/embed`（设备列表里每台设备也有「嵌入」入口，可直接复制 iframe 代码）：
+设备画面可以用 iframe 嵌到其它页面，路由是 `/device/<设备ID>/embed`（设备控制页顶部也有「嵌入」入口，可直接复制 iframe 代码）：
 
 ```html
 <iframe

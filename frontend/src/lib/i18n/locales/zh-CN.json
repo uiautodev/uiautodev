@@ -637,7 +637,21 @@
     }
   },
   "embed": {
-    "loadFailed": "设备信息加载失败"
+    "loadFailed": "设备信息加载失败",
+    "open": "嵌入",
+    "dialogTitle": "嵌入设备",
+    "dialogDescription": "通过 iframe 将设备画面嵌入到其他页面，嵌入页只显示设备画面。",
+    "mode": "访问模式",
+    "modeReadonly": "只读",
+    "modeReadonlyDesc": "只能查看画面，不能操作设备",
+    "modeControl": "可操作",
+    "modeControlDesc": "可以直接在嵌入页里操作设备",
+    "code": "iframe 代码",
+    "copy": "复制代码",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
+    "preview": "预览",
+    "close": "关闭"
   },
   "presence": {
     "state": {

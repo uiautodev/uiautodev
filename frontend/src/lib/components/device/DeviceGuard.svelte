@@ -23,7 +23,7 @@
   }: {
     deviceId: string;
     initialMode?: DeviceAccessMode;
-    /** Inside an iframe: no navigation back to the device list, no read-only banner. */
+    /** Inside an iframe: no navigation back to the device list, no read-only banner or chrome. */
     embedded?: boolean;
     /** Whether a read-only session may ask for control of a busy device. */
     allowTakeover?: boolean;
@@ -241,7 +241,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  {#if mode === "readonly" && ready && (!embedded || allowTakeover)}
+  {#if mode === "readonly" && ready && !embedded}
     <div
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
       <Eye class="size-4" />

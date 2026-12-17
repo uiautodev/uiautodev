@@ -17,6 +17,7 @@
   import AppHeader from "$lib/components/AppHeader.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
@@ -348,6 +349,7 @@
                     {#if device.platform === "ios"}
                       <DeviceIosSettings deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />
                     {/if}
+                    <DeviceEmbedDialog deviceId={device.id} />
                     {#if device.occupancy?.can_observe && device.occupancy?.in_use && !device.occupancy?.mine}
                       <Button
                         href={`/device/${device.id}?mode=readonly`}

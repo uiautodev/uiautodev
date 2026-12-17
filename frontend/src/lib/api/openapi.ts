@@ -103,9 +103,7 @@ export function iterateEndpoints(document: OpenAPIDocument): OpenAPIEndpoint[] {
       if (operation) endpoints.push({ ...operation, method, path });
     }
   }
-  return endpoints.sort(
-    (a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
-  );
+  return endpoints.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 }
 
 /**
@@ -183,10 +181,33 @@ export function buildTree(endpoints: OpenAPIEndpoint[]): ApiTreeNode {
 
 function sortTree(node: ApiTreeNode) {
   node.children.sort((a, b) => a.name.localeCompare(b.name));
-  node.leaves.sort(
-    (a, b) => a.name.localeCompare(b.name) || a.method.localeCompare(b.method),
-  );
+  node.leaves.sort((a, b) => a.name.localeCompare(b.name) || a.method.localeCompare(b.method));
+  groupLeafMethods(node);
   for (const child of node.children) sortTree(child);
+}
+
+/**
+ * Merges the leaves of one directory that share a segment into a single row so
+ * "GET apps / POST apps" renders as "apps GET POST" instead of two rows that
+ * only differ by method. The merged row keeps the first endpoint; selecting it
+ * shows that endpoint, the same as picking one of the separate rows before.
+ */
+function groupLeafMethods(node: ApiTreeNode) {
+  if (node.leaves.length < 2) return;
+  const leavesBySegment = new Map<string, ApiTreeLeaf[]>();
+  for (const leaf of node.leaves) {
+    const group = leavesBySegment.get(leaf.name);
+    if (group) group.push(leaf);
+    else leavesBySegment.set(leaf.name, [leaf]);
+  }
+  node.leaves = [...leavesBySegment.values()].map((group) => {
+    const first = group[0];
+    if (group.length === 1) return first;
+    return {
+      ...first,
+      name: [first.name, ...group.map((leaf) => leaf.method.toUpperCase())].join(" "),
+    };
+  });
 }
 
 export function findTreeNode(node: ApiTreeNode, path: string): ApiTreeNode | undefined {
@@ -299,12 +320,7 @@ export function buildExample(
   if (schema.$ref) {
     const name = decodeRef(schema.$ref);
     if (seen.has(name)) return null;
-    return buildExample(
-      document,
-      document.components?.schemas?.[name],
-      depth + 1,
-      new Set([...seen, name]),
-    );
+    return buildExample(document, document.components?.schemas?.[name], depth + 1, new Set([...seen, name]));
   }
   if (schema.oneOf?.length) return buildExample(document, schema.oneOf[0], depth + 1, seen);
   if (schema.anyOf?.length) return buildExample(document, schema.anyOf[0], depth + 1, seen);
@@ -343,25 +359,17 @@ export function buildExample(
   }
 }
 
-export function primaryResponse(
-  responses: Record<string, OpenAPIResponse> | undefined,
-): [string, OpenAPIResponse] {
+export function primaryResponse(responses: Record<string, OpenAPIResponse> | undefined): [string, OpenAPIResponse] {
   const entries = Object.entries(responses ?? {});
-  const success = entries
-    .filter(([code]) => code.startsWith("2"))
-    .sort(([a], [b]) => Number(a) - Number(b));
+  const success = entries.filter(([code]) => code.startsWith("2")).sort(([a], [b]) => Number(a) - Number(b));
   return success[0] ?? entries[0] ?? ["200", {}];
 }
 
-export function otherResponses(
-  responses: Record<string, OpenAPIResponse> | undefined,
-): [string, OpenAPIResponse][] {
+export function otherResponses(responses: Record<string, OpenAPIResponse> | undefined): [string, OpenAPIResponse][] {
   const [primary] = primaryResponse(responses);
   return Object.entries(responses ?? {}).filter(([code]) => code !== primary);
 }
 
-export function responseContents(
-  response: OpenAPIResponse | undefined,
-): [string, OpenAPIMediaType][] {
+export function responseContents(response: OpenAPIResponse | undefined): [string, OpenAPIMediaType][] {
   return Object.entries(response?.content ?? {});
 }

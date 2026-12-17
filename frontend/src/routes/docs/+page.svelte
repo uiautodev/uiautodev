@@ -6,16 +6,10 @@
   import Input from "$lib/components/ui/input/input.svelte";
   import EndpointCard from "$lib/components/api-docs/EndpointCard.svelte";
   import SchemaTable from "$lib/components/api-docs/SchemaTable.svelte";
-  import { methodBadgeClass } from "$lib/components/api-docs/method";
   import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
   import { isWailsEnv, openExternalURL } from "$lib/compat";
   import { buildTree, findTreeNode, iterateEndpoints, matchesEndpointQuery } from "$lib/api/openapi.js";
-  import type {
-    ApiTreeLeaf,
-    ApiTreeNode,
-    OpenAPIDocument,
-    OpenAPIEndpoint,
-  } from "$lib/api/openapi.js";
+  import type { ApiTreeLeaf, ApiTreeNode, OpenAPIDocument, OpenAPIEndpoint } from "$lib/api/openapi.js";
 
   interface VisibleDirectory {
     kind: "directory";
@@ -63,11 +57,7 @@
   // A search is global: keep the selected directory highlighted in the tree,
   // but list every match instead of only the matches under that directory.
   const selectedEndpoints = $derived(
-    filtering
-      ? filtered
-      : selectedLeaf
-        ? [selectedLeaf]
-        : (selectedNode?.endpoints ?? filtered),
+    filtering ? filtered : selectedLeaf ? [selectedLeaf] : (selectedNode?.endpoints ?? filtered),
   );
 
   const schemaEntries = $derived.by(() => {
@@ -75,22 +65,14 @@
     return Object.entries(apiDoc?.components?.schemas ?? {})
       .filter(([name, schema]) => {
         if (!term) return true;
-        return (
-          name.toLowerCase().includes(term) ||
-          (schema.description ?? "").toLowerCase().includes(term)
-        );
+        return name.toLowerCase().includes(term) || (schema.description ?? "").toLowerCase().includes(term);
       })
       .sort(([a], [b]) => a.localeCompare(b));
   });
 
   const rawSpecURL = `${baseURL}/openapi.json`;
 
-  function flatten(
-    node: ApiTreeNode,
-    depth: number,
-    out: VisibleRow[],
-    forceOpen: boolean,
-  ) {
+  function flatten(node: ApiTreeNode, depth: number, out: VisibleRow[], forceOpen: boolean) {
     for (const child of node.children) {
       out.push({ kind: "directory", node: child, depth });
       if (forceOpen || expanded.has(child.path)) flatten(child, depth + 1, out, forceOpen);
@@ -166,8 +148,7 @@
                 event.preventDefault();
                 void openExternalURL(rawSpecURL);
               }
-            }}
-          >
+            }}>
             <ExternalLink class="size-3.5" />
             {$t("api.rawSpec")}
           </a>
@@ -180,27 +161,24 @@
         <p class="mt-8 text-sm text-destructive">{$t("api.error")}: {error}</p>
       {:else if apiDoc}
         <div class="mt-6 grid gap-6 md:grid-cols-[minmax(13rem,17rem)_minmax(0,1fr)]">
-          <aside
-            class="md:sticky md:top-4 md:max-h-[calc(100dvh-8rem)] md:self-start md:overflow-y-auto"
-          >
+          <aside class="md:sticky md:top-4 md:max-h-[calc(100dvh-8rem)] md:self-start md:overflow-y-auto">
             <nav class="rounded-lg border border-border bg-card p-2" aria-label={$t("api.title")}>
               <ul role="tree" class="text-sm">
                 <li>
                   <button
                     type="button"
                     class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-muted {view ===
-                      'endpoints' && !selectedLeaf && selected === '/'
+                      'endpoints' &&
+                    !selectedLeaf &&
+                    selected === '/'
                       ? 'bg-secondary text-secondary-foreground'
                       : ''}"
-                    aria-current={view === "endpoints" && !selectedLeaf && selected === "/"
-                      ? "true"
-                      : undefined}
+                    aria-current={view === "endpoints" && !selectedLeaf && selected === "/" ? "true" : undefined}
                     onclick={() => {
                       selected = "/";
                       selectedLeaf = null;
                       view = "endpoints";
-                    }}
-                  >
+                    }}>
                     <span class="size-4 shrink-0"></span>
                     <span class="font-medium">{$t("api.title")}</span>
                     <span class="ms-auto text-xs text-muted-foreground">{filtered.length}</span>
@@ -224,46 +202,33 @@
                             aria-label={filtering || expanded.has(row.node.path)
                               ? $t("api.collapse")
                               : $t("api.expand")}
-                            onclick={() => toggle(row.node.path)}
-                          >
+                            onclick={() => toggle(row.node.path)}>
                             <ChevronRight
-                              class="size-3.5 transition-transform {filtering ||
-                              expanded.has(row.node.path)
+                              class="size-3.5 transition-transform {filtering || expanded.has(row.node.path)
                                 ? 'rotate-90'
-                                : ''}"
-                            />
+                                : ''}" />
                           </button>
                         {:else}
-                          <span
-                            class="size-7 shrink-0"
-                            style="margin-inline-start: {row.depth * 0.75}rem"
-                          ></span>
+                          <span class="size-7 shrink-0" style="margin-inline-start: {row.depth * 0.75}rem"></span>
                         {/if}
                         <button
                           type="button"
                           class="flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-start"
-                          aria-current={view === "endpoints" &&
-                          !selectedLeaf &&
-                          selected === row.node.path
+                          aria-current={view === "endpoints" && !selectedLeaf && selected === row.node.path
                             ? "true"
                             : undefined}
-                          onclick={() => select(row.node)}
-                        >
+                          onclick={() => select(row.node)}>
                           <span class="truncate font-mono text-xs">{row.node.name}</span>
                           <span class="ms-auto shrink-0 text-xs text-muted-foreground"
-                            >{row.node.endpoints.length}</span
-                          >
+                            >{row.node.endpoints.length}</span>
                         </button>
                       </div>
                     {:else}
-                      <div
-                        class="flex min-w-0"
-                        style="padding-inline-start: calc({row.depth * 0.75}rem + 1.75rem)"
-                      >
+                      <div class="flex min-w-0" style="padding-inline-start: calc({row.depth * 0.75}rem + 1.75rem)">
                         <button
                           type="button"
                           class="flex min-w-0 flex-1 items-center gap-2 rounded py-0.5 pe-1 text-start {view ===
-                          'endpoints' &&
+                            'endpoints' &&
                           selectedLeaf?.method === row.leaf.method &&
                           selectedLeaf?.path === row.leaf.path
                             ? 'bg-secondary text-secondary-foreground'
@@ -273,16 +238,9 @@
                           selectedLeaf?.path === row.leaf.path
                             ? "true"
                             : undefined}
-                          onclick={() => selectLeaf(row.leaf)}
-                        >
-                          <span
-                            class="w-12 shrink-0 rounded px-1 py-0 text-center font-mono text-[9px] leading-4 font-semibold {methodBadgeClass(
-                              row.leaf.method,
-                            )}">{row.leaf.method.toUpperCase()}</span
-                          >
-                          <span class="min-w-0 flex-1 truncate font-mono text-xs"
-                            >{row.leaf.name}</span
-                          >
+                          onclick={() => selectLeaf(row.leaf)}>
+                          <span class="min-w-0 flex-1 truncate font-mono text-xs" title={row.leaf.path}
+                            >{row.leaf.name}</span>
                         </button>
                       </div>
                     {/if}
@@ -296,8 +254,7 @@
                       ? 'bg-secondary text-secondary-foreground'
                       : ''}"
                     aria-current={view === "schemas" ? "true" : undefined}
-                    onclick={() => (view = "schemas")}
-                  >
+                    onclick={() => (view = "schemas")}>
                     <Database class="size-4 shrink-0 text-muted-foreground" />
                     <span class="font-medium">{$t("api.schemas")}</span>
                     <span class="ms-auto text-xs text-muted-foreground">{schemaEntries.length}</span>
@@ -312,8 +269,7 @@
               <div class="flex flex-wrap items-baseline gap-2">
                 <h2 class="font-mono text-sm font-semibold">{$t("api.schemas")}</h2>
                 <span class="text-xs text-muted-foreground"
-                  >{$t("api.schemasCount", { values: { count: schemaEntries.length } })}</span
-                >
+                  >{$t("api.schemasCount", { values: { count: schemaEntries.length } })}</span>
               </div>
               {#if schemaEntries.length === 0}
                 <p class="mt-4 text-sm text-muted-foreground">{$t("api.noSchemas")}</p>
@@ -329,7 +285,7 @@
                         <p class="mt-1 text-xs text-muted-foreground">{schema.description}</p>
                       {/if}
                       <div class="mt-3">
-                        <SchemaTable schema={schema} doc={apiDoc} rootName={name} />
+                        <SchemaTable {schema} doc={apiDoc} rootName={name} />
                       </div>
                     </article>
                   {/each}
@@ -337,16 +293,15 @@
               {/if}
             {:else}
               <div class="flex flex-wrap items-baseline gap-2">
-                <h2 class="font-mono text-sm font-semibold"
-                  >{filtering
+                <h2 class="font-mono text-sm font-semibold">
+                  {filtering
                     ? $t("api.searchResults")
                     : selectedLeaf
                       ? `${selectedLeaf.method.toUpperCase()} ${selectedLeaf.path}`
-                      : (selectedNode?.path ?? "/")}</h2
-                >
+                      : (selectedNode?.path ?? "/")}
+                </h2>
                 <span class="text-xs text-muted-foreground"
-                  >{$t("api.endpointCount", { values: { count: selectedEndpoints.length } })}</span
-                >
+                  >{$t("api.endpointCount", { values: { count: selectedEndpoints.length } })}</span>
               </div>
 
               {#if selectedEndpoints.length === 0}

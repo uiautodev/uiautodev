@@ -10,7 +10,13 @@ const screen = new URL("../scrcpy/screen.svelte", import.meta.url);
 test("the device control page offers an embed entry without changing the device list", async () => {
   const source = await Bun.file(devicePage).text();
   expect(source).toContain('import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";');
-  expect(source).toContain("<DeviceEmbedDialog {deviceId} />");
+  // The entry sits between the serial copy button and the remark editor.
+  const copyButton = source.indexOf("<CopyButton class=\"shrink-0\" text={device?.props.serial ?? \"\"} />");
+  const embedEntry = source.indexOf("<DeviceEmbedDialog {deviceId} />");
+  const remark = source.indexOf("<DeviceRemark {deviceId} meta={device?.meta} onsaved={handleMetaSaved} />");
+  expect(copyButton).toBeGreaterThanOrEqual(0);
+  expect(embedEntry).toBeGreaterThan(copyButton);
+  expect(embedEntry).toBeLessThan(remark);
   const list = await Bun.file(homePage).text();
   expect(list).not.toContain("DeviceEmbedDialog");
 });
@@ -22,6 +28,11 @@ test("the embed dialog offers both modes and copies the iframe code", async () =
   expect(source).toContain("clipboard.copy(iframeCode)");
   expect(source).toContain('value: "readonly"');
   expect(source).toContain('value: "control"');
+  // The entry is an icon-only header button; its accessible label comes from i18n.
+  expect(source).toContain('variant="ghost"');
+  expect(source).toContain('size="icon"');
+  expect(source).toContain('aria-label={$t("embed.open")}');
+  expect(source).not.toContain(">{$t(\"embed.open\")}<");
   // Every visible label comes from i18n, never a hardcoded language.
   for (const key of [
     "embed.open",

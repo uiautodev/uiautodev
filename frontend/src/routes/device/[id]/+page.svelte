@@ -120,6 +120,7 @@
               {device?.props.serial}
               <CopyButton class="shrink-0" text={device?.props.serial ?? ""} />
             </span>
+            <DeviceEmbedDialog {deviceId} />
             <div class="shrink-0 max-sm:hidden">
               <DeviceRemark {deviceId} meta={device?.meta} onsaved={handleMetaSaved} />
             </div>
@@ -147,7 +148,6 @@
       </NavigationMenu.List>
     </NavigationMenu.Root>
     <div class="ml-auto pr-2 flex shrink-0 items-center gap-1">
-      <DeviceEmbedDialog {deviceId} />
       <UserMenu compact />
       <div class="hidden items-center gap-1 sm:flex">
         <UpdateButton />

@@ -6,12 +6,11 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
-  import { deleteDevicePresence, deleteDevicePresenceKeepalive, putDevicePresence } from "$lib/api/api";
+  import { deleteDevicePresenceKeepalive, putDevicePresence } from "$lib/api/api";
   import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas";
   import { Eye, Lock, ShieldAlert } from "lucide-svelte";
-  import { canStopUsing, stopUsingSession } from "./device-stop-using";
 
   let {
     deviceId,
@@ -39,9 +38,6 @@
   let blocked = $state<Occupancy | null>(null);
   let error = $state("");
   let pending = $state(false);
-  let stopping = $state(false);
-  let stopped = $state(false);
-  let alive = true;
 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let heartbeatInFlight: Promise<void> | undefined;
@@ -134,15 +130,13 @@
   }
 
   function heartbeatOnce(): Promise<void> {
-    if (!ready || stopped) return Promise.resolve();
+    if (!ready) return Promise.resolve();
     if (heartbeatInFlight) return heartbeatInFlight;
     const current = (async () => {
       try {
         const next = await putDevicePresence(deviceId, mode);
-        if (stopped) return;
         emit(next);
       } catch (e) {
-        if (stopped) return;
         handleError(e);
       }
     })();
@@ -193,30 +187,6 @@
     }, heartbeatIntervalMs);
   }
 
-  // Manual stop: mark stopped and halt renewals first, wait for an in-flight
-  // heartbeat so its PUT cannot land after the DELETE, then clear occupancy.
-  export async function stopUsing(): Promise<boolean> {
-    if (stopping || !canStopUsing(occupancy)) return false;
-    stopping = true;
-    try {
-      await stopUsingSession({
-        stopHeartbeat,
-        startHeartbeat,
-        waitForHeartbeat: () => heartbeatInFlight ?? Promise.resolve(),
-        release: () => deleteDevicePresence(deviceId),
-        setStopped: (value) => {
-          stopped = value;
-        },
-        isReady: () => ready && alive,
-      });
-      blocked = null;
-      emit(null);
-      return true;
-    } finally {
-      stopping = false;
-    }
-  }
-
   function onVisibilityChange() {
     if (!document.hidden && ready) void heartbeatOnce();
   }
@@ -232,7 +202,6 @@
   });
 
   onDestroy(() => {
-    alive = false;
     stopHeartbeat();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);

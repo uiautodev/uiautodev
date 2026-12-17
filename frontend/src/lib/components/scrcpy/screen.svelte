@@ -72,6 +72,8 @@
     // Group-control thumbnails share a device with the focused screen; only the
     // focused one shows the toolbar, so a thumb keeps its whole area for video.
     showToolbar?: boolean;
+    // The embed route is iframed into third-party pages and only shows video.
+    showHeader?: boolean;
     supportedKeys?: AndroidKeyCode[];
     status?: ScreenConnectionStatus;
     retrySeconds?: number;
@@ -121,6 +123,7 @@
     cropValue = $bindable(""),
     wsURL = "",
     showToolbar = true,
+    showHeader = true,
     status = "connected",
     retrySeconds = 0,
     statusDetail = "",
@@ -1277,6 +1280,7 @@
   aria-label="scrcpy-phone"
   style={wrapperStyle}
   {...restProps}>
+  {#if showHeader}
   <header
     class="relative flex min-w-0 items-center justify-center gap-1 h-8 overflow-hidden border-b border-slate-200 bg-slate-100 text-sm dark:border-slate-700 dark:bg-slate-800">
     {#if deviceName}
@@ -1404,6 +1408,7 @@
       </Tooltip.Root>
     </div>
   </header>
+  {/if}
   <main class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-gray-200 dark:bg-slate-900">
     <!-- The height chain stays definite so WebKit (the macOS desktop webview)
          constrains the canvas the same way Chromium does; with an auto-height

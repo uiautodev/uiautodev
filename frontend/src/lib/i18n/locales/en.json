@@ -637,7 +637,21 @@
     }
   },
   "embed": {
-    "loadFailed": "Failed to load device"
+    "loadFailed": "Failed to load device",
+    "open": "Embed",
+    "dialogTitle": "Embed device",
+    "dialogDescription": "Embed the device screen in another page with an iframe. The embed page shows the screen only.",
+    "mode": "Access mode",
+    "modeReadonly": "Read-only",
+    "modeReadonlyDesc": "Watch the screen without controlling the device",
+    "modeControl": "Control",
+    "modeControlDesc": "Operate the device directly inside the embed",
+    "code": "iframe code",
+    "copy": "Copy code",
+    "copied": "Copied",
+    "copyFailed": "Copy failed",
+    "preview": "Preview",
+    "close": "Close"
   },
   "presence": {
     "state": {

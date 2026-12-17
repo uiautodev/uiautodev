@@ -40,3 +40,18 @@ export function parseEmbedParams(params: URLSearchParams): EmbedParams {
   const mode = isEmbedMode(modeValue) ? modeValue : DEFAULT_EMBED_MODE;
   return { mode, accessMode: accessModeFor(mode) };
 }
+
+/** Path of the single-device embed route, with the explicit mode query. */
+export function embedPath(deviceId: string, mode: EmbedMode = DEFAULT_EMBED_MODE): string {
+  return `/device/${encodeURIComponent(deviceId)}/embed?mode=${mode}`;
+}
+
+/** Absolute embed URL for an iframe `src`, keeping a SvelteKit base path. */
+export function embedUrl(origin: string, base: string, deviceId: string, mode: EmbedMode): string {
+  return `${origin}${base}${embedPath(deviceId, mode)}`;
+}
+
+/** Ready-to-paste iframe snippet for third-party pages. */
+export function embedIframeCode(url: string): string {
+  return `<iframe src="${url}" style="width: 360px; height: 640px; border: 0" allowfullscreen></iframe>`;
+}

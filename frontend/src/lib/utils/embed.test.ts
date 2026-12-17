@@ -1,7 +1,7 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
 import { expect, test } from "bun:test";
-import { accessModeFor, isEmbedPath, parseEmbedParams } from "./embed";
+import { accessModeFor, embedIframeCode, embedPath, embedUrl, isEmbedPath, parseEmbedParams } from "./embed";
 
 test("embed defaults to read-only mode", () => {
   expect(parseEmbedParams(new URLSearchParams())).toEqual({
@@ -43,4 +43,27 @@ test("isEmbedPath ignores the SvelteKit base path", () => {
   expect(isEmbedPath("/ui/device/a-1/embed", "/ui")).toBe(true);
   expect(isEmbedPath("/ui/device/a-1", "/ui")).toBe(false);
   expect(isEmbedPath("/device/a-1/embed", "/ui")).toBe(true);
+});
+
+test("embedPath builds the single-device route with an explicit mode", () => {
+  expect(embedPath("a-1")).toBe("/device/a-1/embed?mode=readonly");
+  expect(embedPath("a-1", "control")).toBe("/device/a-1/embed?mode=control");
+  expect(embedPath("d-a b", "readonly")).toBe("/device/d-a%20b/embed?mode=readonly");
+});
+
+test("embedUrl keeps the origin and base path", () => {
+  expect(embedUrl("https://uiauto.dev", "", "a-1", "readonly")).toBe(
+    "https://uiauto.dev/device/a-1/embed?mode=readonly",
+  );
+  expect(embedUrl("https://uiauto.dev", "/ui", "a-1", "control")).toBe(
+    "https://uiauto.dev/ui/device/a-1/embed?mode=control",
+  );
+});
+
+test("embedIframeCode returns a pasteable iframe with the url", () => {
+  const url = "https://uiauto.dev/device/a-1/embed?mode=readonly";
+  const code = embedIframeCode(url);
+  expect(code).toContain(`src="${url}"`);
+  expect(code.startsWith("<iframe ")).toBe(true);
+  expect(code).toContain("border: 0");
 });

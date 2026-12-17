@@ -18,6 +18,7 @@
   import UpdateButton from "$lib/components/ui/update-button/update-button.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";
   import type { DeviceMeta } from "$lib/api/schemas.js";
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenIos from "$lib/components/scrcpy/screen-ios.svelte";
@@ -121,6 +122,7 @@
               {device?.props.serial}
               <CopyButton class="shrink-0" text={device?.props.serial ?? ""} />
             </span>
+            <DeviceEmbedDialog {deviceId} />
             <div class="shrink-0 max-sm:hidden">
               <DeviceRemark {deviceId} meta={device?.meta} onsaved={handleMetaSaved} />
             </div>

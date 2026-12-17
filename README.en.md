@@ -200,7 +200,7 @@ The desktop app is a single-user client and always runs without device presence;
 
 ## Embedding a device view
 
-A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed`:
+A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed` (the embed icon in the device control page header also copies the iframe code):
 
 ```html
 <iframe
@@ -210,7 +210,8 @@ A device screen can be embedded into another page with an iframe at `/device/<de
 ```
 
 The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `h-` HarmonyOS,
-`d-` demo). The embedded page has no navigation bar or footer and fits the iframe size.
+`d-` demo). The embedded page shows the screen only, with no navigation bar, footer, header or left
+toolbar, and fits the iframe size.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|

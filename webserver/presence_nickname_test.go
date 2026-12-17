@@ -116,7 +116,7 @@ func TestPresenceUnnamedAnonymousAutoObserves(t *testing.T) {
 	const deviceID = "d-demo"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/screenshot", nil)
 	req.RemoteAddr = "198.51.100.7:4321"
 	req.Header.Set("User-Agent", "unnamed-observer")
 	rec := httptest.NewRecorder()

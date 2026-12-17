@@ -1212,11 +1212,22 @@ func isClusterPeerRequest(c echo.Context) bool {
 	return cluster.IsTunnelRequest(c.Request().Context())
 }
 
-// isPassiveRequest reports device requests that must not claim a device by
-// themselves, such as editing metadata from the device list. They still refresh
-// an existing session.
-func isPassiveRequest(c echo.Context) bool {
+// isDeviceInfoRequest reports a plain GET of one device's metadata, used by
+// the device list to fetch model/product in the background. Match the route
+// pattern rather than the decoded path so percent-encoded IDs stay passive.
+func isDeviceInfoRequest(c echo.Context) bool {
+	return c.Request().Method == http.MethodGet && c.Path() == "/api/v1/devices/:device_id"
+}
+
+func isMetaRequest(c echo.Context) bool {
 	return strings.HasSuffix(c.Request().URL.Path, "/meta")
+}
+
+// isPassiveRequest reports device requests that must not claim a device by
+// themselves, such as editing metadata or reading device info from the device
+// list. They still refresh an existing session.
+func isPassiveRequest(c echo.Context) bool {
+	return isMetaRequest(c) || isDeviceInfoRequest(c)
 }
 
 func writePresenceError(c echo.Context, err *PresenceError) error {
@@ -1281,7 +1292,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// offline. Reject and drop that session here as well as in the
 			// offline callback, otherwise a request racing the callback could
 			// recreate it and hold the device until its idle timeout.
-			if !isPassiveRequest(c) && clusterDeviceUnavailable(deviceID) {
+			if !isMetaRequest(c) && clusterDeviceUnavailable(deviceID) {
 				if manager.HasDeviceSessions(deviceID) {
 					manager.ReleaseOfflineDevice(deviceID)
 				}
@@ -1341,6 +1352,11 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			}
 
 			if isPassiveRequest(c) {
+				if !hasSession && isDeviceInfoRequest(c) {
+					if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+						return writePresenceError(c, perr)
+					}
+				}
 				if hasSession {
 					manager.Touch(deviceID, identity.SessionID)
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}

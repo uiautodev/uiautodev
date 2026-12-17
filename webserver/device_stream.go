@@ -43,7 +43,7 @@ func deviceListStreamHandler(c echo.Context) error {
 	if !ok {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
-			Message: "invalid platform filter",
+			Message: invalidPlatformFilterMessage(platform),
 		}, "  ")
 	}
 

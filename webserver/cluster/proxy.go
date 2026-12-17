@@ -193,11 +193,7 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			if direct != nil {
 				setDirectAuth(pr.Out, direct)
 				if strings.TrimSpace(direct.Token) != "" {
-					mode := PresenceModeControl
-					if readOnly {
-						mode = PresenceModeReadOnly
-					}
-					pr.Out.Header.Set(PresenceModeHeader, mode)
+					pr.Out.Header.Set(PresenceModeHeader, presenceModeForContext(pr.In.Context()))
 				}
 			}
 			if readOnly {

@@ -396,3 +396,113 @@ func TestClusterDirectModeWithoutAuth(t *testing.T) {
 	assert.True(t, found.Remote)
 	assert.True(t, found.SlaveOnline)
 }
+
+// TestClusterDirectInternalRequestsCarryPresenceMode exercises the master's own
+// device calls (/connect and its DELETE release) against a direct slave. They
+// must authenticate with the API token and carry the control mode header, or a
+// presence-enabled slave would reject them with 423/403.
+func TestClusterDirectInternalRequestsCarryPresenceMode(t *testing.T) {
+	SetConfigFile(filepath.Join(t.TempDir(), "config.json"))
+	defer SetConfigFile("")
+	defer func() { managementAuthDisabled = false }()
+
+	const (
+		slaveID = "cdirectmode"
+		token   = "ua-direct-presence-token" // pragma: allowlist secret
+	)
+	seen := make(chan string, 8)
+	slaveServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		write := func(data any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+		}
+		switch r.URL.Path {
+		case "/api/v1/cluster/info":
+			write(map[string]any{"node_id": "node-direct-slave", "version": "1.0.0"})
+		case "/api/v1/config":
+			write(map[string]any{"version": "1.0.0"})
+		case "/api/v1/devices":
+			if r.URL.Query().Get("platform") == "demo" {
+				write([]map[string]any{{
+					"platform": "demo",
+					"id":       "d-demo",
+					"props":    map[string]any{"serial": "demo", "model": "Direct Demo"},
+				}})
+				return
+			}
+			write([]any{})
+		case "/api/v1/devices/d-demo/connect":
+			seen <- r.Method + " " + r.Header.Get(cluster.PresenceModeHeader)
+			if r.Method == http.MethodDelete {
+				write(nil)
+				return
+			}
+			write(map[string]any{"type": "tcp", "transport": "adb", "endpoint": "127.0.0.1:5555"})
+		default:
+			write(map[string]any{})
+		}
+	}))
+	defer slaveServer.Close()
+
+	store := newClusterStore()
+	require.NoError(t, store.SaveSlave(cluster.SlaveRecord{
+		ID:        slaveID,
+		Name:      "Direct Mode",
+		Mode:      cluster.SlaveModeDirect,
+		Direct:    &cluster.DirectConfig{URL: slaveServer.URL, Token: token},
+		CreatedAt: time.Now(),
+	}))
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisablePluginAuth: true,
+		Audience:          AudienceServer,
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+	defer func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	}()
+
+	globalID := cluster.GlobalDeviceID(slaveID, "d-demo")
+	waitForCondition(t, 5*time.Second, func() bool {
+		master := getActiveClusterMaster()
+		if master == nil {
+			return false
+		}
+		for _, dev := range master.RemoteDevices("demo") {
+			if dev.ID == globalID {
+				return true
+			}
+		}
+		return false
+	})
+
+	do := func(method string) *http.Response {
+		req, err := http.NewRequest(method, server.URL+"/api/v1/devices/"+globalID+"/connect", nil)
+		require.NoError(t, err)
+		req.AddCookie(nicknameCookie("direct-mode-test"))
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	resp := do(http.MethodGet)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+	resp = do(http.MethodDelete)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	for _, want := range []string{"GET " + cluster.PresenceModeControl, "DELETE " + cluster.PresenceModeControl} {
+		select {
+		case got := <-seen:
+			assert.Equal(t, want, got)
+		case <-time.After(time.Second):
+			t.Fatalf("slave did not receive %q", want)
+		}
+	}
+}

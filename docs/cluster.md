@@ -86,7 +86,7 @@ Master 在 Web 设置页「远程节点」中选择「Master 直连」，填写�
 注意事项：
 
 - 直连模式的 Slave 按普通服务启动即可，不需要 `-master-url` 或任何集群参数。Master 使用 `Authorization: Bearer <token>` 调用 Slave；旧的 Basic Auth 用户名 / 密码字段仅用于兼容旧版 Slave，配置了 API Token 时优先使用 Token。
-- Master 会清理客户端伪造的 `Authorization`、`Cookie` 和占用模式头，并为带 Token 的直连转发请求附带 `X-Uiautodev-Presence-Mode: control|readonly`；Slave 只对 API Token 认证且带该标记的请求跳过本地占用检查，同时保持只读流的输入屏蔽。
+- Master 会清理客户端伪造的 `Authorization`、`Cookie` 和占用模式头，并为带 Token 的直连转发请求以及自身的 `/connect`、MCP、剪贴板、定位等内部设备请求附带 `X-Uiautodev-Presence-Mode: control|readonly`（内部请求默认 `control`，只读上下文为 `readonly`）。Slave 只对允许控制设备的 API Token（admin / user）且带合法标记的请求跳过本地占用检查；observer token、匿名或登录请求伪造该头不生效。`readonly` 模式对非流式控制请求同样返回 403，并继续屏蔽只读流的输入。
 - Master 需要能访问 Slave 的 `33299` 端口；Slave 防火墙只需放行 Master IP。
 - 直连模式下所有设备流量（设备列表、操作、截图、屏幕流、终端、`/proxy/devices/...`、`adb connect`）都由 Master 转发；远端设备的交互式终端对 Android、HarmonyOS 和 MYT 开放，Master 转发前会把全局设备 ID 改写为 Slave 的本地设备 ID。
 - 直连 ADB 时，Master 会用 Slave URL 的 host 加上 adbkit 端口去连接，因此 Slave 防火墙需要对 Master IP 放行 adbkit 端口范围（adbkit 监听 `:<port>`）。如果 Slave URL 经过反向代理，请确保该 host 的 adbkit 端口同样可达，或改用能直达 Slave 的地址。

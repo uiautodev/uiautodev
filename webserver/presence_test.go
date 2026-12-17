@@ -1621,6 +1621,10 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
+	observerToken, err := createAPIToken("observer-direct", TokenRoleObserver)
+	if err != nil {
+		t.Fatalf("create observer token: %v", err)
+	}
 	const deviceID = "a-direct-peer"
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
@@ -1649,13 +1653,15 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 	})
 	e.Use(presenceMiddleware(presenceManagerInstance))
 	readOnlyStates := make(chan bool, 1)
-	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+	handler := func(c echo.Context) error {
 		readOnlyStates <- StreamReadOnly(c.Request().Context())
 		return c.NoContent(http.StatusOK)
-	})
+	}
+	e.GET("/api/v1/devices/:device_id/connect", handler)
+	e.GET("/stream/devices/:device_id/screen/frames", handler)
 
-	request := func(bearer, mode, login string) int {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
+	requestPath := func(bearer, mode, login, path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.RemoteAddr = "127.0.0.1:41000"
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)
@@ -1669,6 +1675,11 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec.Code
+	}
+	connectPath := "/api/v1/devices/" + deviceID + "/connect"
+	streamPath := "/stream/devices/" + deviceID + "/screen/frames"
+	request := func(bearer, mode, login string) int {
+		return requestPath(bearer, mode, login, connectPath)
 	}
 	drainState := func() bool {
 		t.Helper()
@@ -1693,11 +1704,27 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 		t.Fatal("a control peer stream must stay writable")
 	}
 
-	if code := request(token.Token, cluster.PresenceModeReadOnly, ""); code != http.StatusOK {
-		t.Fatalf("token peer with readonly mode must skip slave presence, got %d", code)
+	if code := requestPath(token.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusOK {
+		t.Fatalf("token peer with readonly mode must skip slave presence on a stream, got %d", code)
 	}
 	if readOnly := drainState(); !readOnly {
 		t.Fatal("a readonly peer stream must stay read-only")
+	}
+	// A read-only forwarded mode must also block non-streaming control calls.
+	if code := request(token.Token, cluster.PresenceModeReadOnly, ""); code != http.StatusForbidden {
+		t.Fatalf("readonly peer must not control the device, got %d", code)
+	}
+
+	// Observer tokens never qualify as cluster peers: a forged control header
+	// cannot bypass the observer role and take control of a busy device.
+	if code := request(observerToken.Token, cluster.PresenceModeControl, ""); code != http.StatusForbidden {
+		t.Fatalf("observer token with control header must stay read-only, got %d", code)
+	}
+	if code := requestPath(observerToken.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusOK {
+		t.Fatalf("observer token must still be able to observe, got %d", code)
+	}
+	if readOnly := drainState(); !readOnly {
+		t.Fatal("observer token stream must stay read-only even with a forged mode header")
 	}
 
 	// Anonymous and login callers cannot fabricate the mode header.

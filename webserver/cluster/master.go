@@ -541,6 +541,16 @@ func setDirectAuth(req *http.Request, direct *DirectConfig) {
 	}
 }
 
+// presenceModeForContext returns the occupancy mode an upstream request acts
+// with. Master-originated requests default to control because the master has
+// already enforced its own users' presence rules.
+func presenceModeForContext(ctx context.Context) string {
+	if PresenceReadOnly(ctx) {
+		return PresenceModeReadOnly
+	}
+	return PresenceModeControl
+}
+
 func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path string, body io.Reader) (*http.Request, error) {
 	base, direct := m.slaveBaseURL(slaveID)
 	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
@@ -548,6 +558,12 @@ func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path stri
 		return nil, err
 	}
 	setDirectAuth(req, direct)
+	if direct != nil && strings.TrimSpace(direct.Token) != "" {
+		// Master-initiated device calls (/connect, MCP, clipboard, location...)
+		// must also carry the peer mode, otherwise the slave treats them as an
+		// ordinary shared-token caller and may reject them with 423/403.
+		req.Header.Set(PresenceModeHeader, presenceModeForContext(ctx))
+	}
 	return req, nil
 }
 

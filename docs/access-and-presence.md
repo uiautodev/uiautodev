@@ -245,8 +245,8 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 远端设备（ID 形如 `r-<slave>-<local>`）的占用由 master 负责，slave 只执行 API：
 
 - `PUT/DELETE .../presence`、`GET/DELETE .../connect` 命中远端设备时，占用会话始终记录在 master 上，不再转发给 slave。因此 `DELETE .../presence` 会立即释放 master 侧会话，不会像以前那样被转发到 slave 而让占用一直悬挂到 `idle_timeout`。
-- slave 只信任经过鉴权隧道的转发请求（push 模式），或使用有效 API Token（`Authorization: Bearer <token>`）且带有 `X-Uiautodev-Presence-Mode: control|readonly` 的 direct 模式转发请求；这类请求会跳过 slave 自身的占用检查，因为 master 已经按真实用户判定过占用。匿名、登录用户或伪造该头的请求不会跳过检查。
-- 为了让远端观察者仍然只读，master 会为转发请求带 `X-Uiautodev-Presence-Mode: readonly`，slave 的流处理器据此丢弃输入；控制者的流带 `control` 且保持可写。direct 模式下 Master 清除客户端伪造的认证头与 Cookie，并只使用配置的 API Token（Token 优先于兼容用的 Basic Auth）。
+- slave 只信任经过鉴权隧道的转发请求（push 模式），或使用允许控制设备的 API Token（admin / user，`Authorization: Bearer <token>`）且带有 `X-Uiautodev-Presence-Mode: control|readonly` 的 direct 模式请求（包括 Master 自身的 `/connect`、MCP、剪贴板、定位等内部设备请求）；这类请求会跳过 slave 自身的占用检查，因为 master 已经按真实用户判定过占用。observer token、匿名、登录用户或伪造该头的请求不会跳过检查。
+- 为了让远端观察者仍然只读，master 会为转发请求带 `X-Uiautodev-Presence-Mode: readonly`，slave 的流处理器据此丢弃输入，且非流式控制请求会直接返回 403 `readonly`；控制者的请求带 `control` 且保持可写。direct 模式下 Master 清除客户端伪造的认证头与 Cookie，并只使用配置的 API Token（Token 优先于兼容用的 Basic Auth）。
 - slave 返回的 4xx 会原样透传（例如 423 `device_busy` 带 Occupancy），只有真正的 404 才会变成 `device not found`，避免把占用冲突误报成"设备不存在"。
 - direct 模式复用 slave 已有的 API Token，不再需要关闭 `presence.enabled`；如果旧节点只配置了 Basic Auth 且 slave 没有其他身份来源，仍会按本地匿名身份执行占用检查。
 

@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -449,8 +450,67 @@ func TestVPhoneEmptyScreenshotIsError(t *testing.T) {
 func TestVPhoneUITreeToNode(t *testing.T) {
 	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
 		assert.Equal(t, "ui.tree", req["method"])
+		params := req["params"].(map[string]any)
+		assert.Equal(t, true, params["nested"])
+		return `{"ok":true,"result":{"format":"nested","status":"partial","roots":[` +
+			`{"id":"ax-0","role":"UIApplication","label":"App","identifier":"app","frame":{"x":0,"y":0,"width":393,"height":852},"depth":0,"children":[` +
+			`{"id":"ax-1","role":"button","label":"Settings","identifier":"btn-1","value":"on","enabled":false,"clickable":true,"frame":{"x":16,"y":100,"width":133,"height":40},"depth":1,"children":[` +
+			`{"id":"ax-2","role":"label","label":"Wi-Fi","frame":{"x":16,"y":150,"width":50,"height":20},"depth":2,"children":[]}` +
+			`]},` +
+			`{"ref":"ax-1","cycle":false},` +
+			`{"id":"ax-3","role":"view","frame":null,"depth":1,"children":[]}` +
+			`]}` +
+			`]}}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	root, err := client.UITree(ctx, 0)
+	require.NoError(t, err)
+	assert.Equal(t, defaultRootTagName, root.TagName)
+	assert.Equal(t, "partial", root.Props["status"])
+	require.Len(t, root.Children, 1)
+	app := root.Children[0]
+	assert.Equal(t, "UIApplication", app.TagName)
+	assert.Equal(t, "App", app.Props["label"])
+	assert.Equal(t, "app", app.Props["rawIdentifier"])
+	assert.Equal(t, 393, app.Rect.Width)
+	require.Len(t, app.Children, 3)
+	button := app.Children[0]
+	assert.Equal(t, "button", button.TagName)
+	assert.Equal(t, "Settings", button.Props["label"])
+	assert.Equal(t, "btn-1", button.Props["rawIdentifier"])
+	assert.Equal(t, "on", button.Props["value"])
+	assert.Equal(t, "0", button.Props["enabled"])
+	assert.Equal(t, "true", button.Props["clickable"])
+	assert.NotContains(t, app.Props, "enabled")
+	assert.Equal(t, 16, button.Rect.X)
+	require.Len(t, button.Children, 1)
+	assert.Equal(t, "Wi-Fi", button.Children[0].Props["label"])
+	// Repeated nodes stay as ref leaves instead of recursing.
+	ref := app.Children[1]
+	assert.Equal(t, "ref", ref.TagName)
+	assert.Equal(t, "ax-1", ref.Props["ref"])
+	assert.Equal(t, "0", ref.Props["cycle"])
+	assert.Empty(t, ref.Children)
+	// A missing frame yields a zero rect.
+	assert.Equal(t, Rect{}, app.Children[2].Rect)
+	// The root frame unions the child roots.
+	assert.Equal(t, 393, root.Rect.Width)
+	assert.Equal(t, 852, root.Rect.Height)
+}
+
+func TestVPhoneUITreeLegacyFlatFallback(t *testing.T) {
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		assert.Equal(t, "ui.tree", req["method"])
+		params := req["params"].(map[string]any)
+		assert.Equal(t, true, params["nested"])
 		return `{"ok":true,"result":{"truncated":false,"elements":[` +
-			`{"label":"Settings","role":"button","identifier":"btn-1","enabled":true,"clickable":true,"frame":{"x":16,"y":100,"width":133,"height":40}},` +
+			`{"label":"Settings","value":"on","role":"button","identifier":"btn-1","enabled":true,"clickable":true,"frame":{"x":16,"y":100,"width":133,"height":40}},` +
 			`{"label":"NoEnabledField","role":"button","frame":{"x":16,"y":150,"width":133,"height":40}},` +
 			`{"label":"Disabled","role":"button","enabled":false,"frame":{"x":16,"y":200,"width":133,"height":40}},` +
 			`{"label":"","role":"element","enabled":true,"frame":null}]}}` + "\n"
@@ -469,8 +529,10 @@ func TestVPhoneUITreeToNode(t *testing.T) {
 	child := root.Children[0]
 	assert.Equal(t, "button", child.TagName)
 	assert.Equal(t, "Settings", child.Props["label"])
+	assert.Equal(t, "on", child.Props["value"])
 	assert.Equal(t, "btn-1", child.Props["rawIdentifier"])
 	assert.Equal(t, "1", child.Props["enabled"])
+	assert.Equal(t, "true", child.Props["clickable"])
 	assert.Equal(t, 16, child.Rect.X)
 	// An element without an enabled field must not be reported disabled, and
 	// an explicit false must be.
@@ -478,6 +540,61 @@ func TestVPhoneUITreeToNode(t *testing.T) {
 	assert.Equal(t, "0", root.Children[2].Props["enabled"])
 	// The root frame unions the children.
 	assert.Equal(t, 16+133, root.Rect.Width)
+}
+
+func TestVPhoneUITreeRejectsUnknownResponse(t *testing.T) {
+	for name, result := range map[string]string{
+		"empty":         `{}`,
+		"unknownFormat": `{"format":"flat","elements":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+				return `{"ok":true,"result":` + result + `}` + "\n"
+			})
+			vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+			client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err = client.UITree(ctx, 0)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unsupported vphone ui.tree response")
+		})
+	}
+}
+
+func TestVPhoneHomeScreenTreeErrorMapping(t *testing.T) {
+	cases := []struct {
+		name     string
+		message  string
+		wantHome bool
+	}{
+		{"legacyForeground", "Cannot verify the foreground application", true},
+		{"nestedForeground", "Cannot verify foreground application and PID", true},
+		{"otherCannotVerify", "Cannot verify certificate chain", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+				switch req["method"] {
+				case "device.screen":
+					return `{"ok":true,"result":{"width":393,"height":852,"scale":3,"locked":false,"screen_off":false}}` + "\n"
+				case "ui.tree":
+					return `{"ok":false,"error":"` + tc.message + `"}` + "\n"
+				}
+				t.Errorf("unexpected request %v", req)
+				return `{"ok":false,"error":"unexpected"}` + "\n"
+			})
+			vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+			_, err := vphoneUITreeDump("0000FE01-9F706D2A0802C953")
+			require.Error(t, err)
+			if tc.wantHome {
+				assert.ErrorIs(t, err, errVPhoneHomeScreenTree)
+			} else {
+				assert.False(t, errors.Is(err, errVPhoneHomeScreenTree))
+			}
+		})
+	}
 }
 
 func TestVPhoneScreenshot(t *testing.T) {
@@ -556,7 +673,7 @@ func TestVPhoneUITreeAndScreenshotSettleAfterWake(t *testing.T) {
 					case "screen.unlock":
 						return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
 					case "ui.tree":
-						return `{"ok":true,"result":{"elements":[]}}` + "\n"
+						return `{"ok":true,"result":{"format":"nested","roots":[]}}` + "\n"
 					case "screen.screenshot":
 						data := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 						return `{"ok":true,"result":{"data":"` + data + `"}}` + "\n"

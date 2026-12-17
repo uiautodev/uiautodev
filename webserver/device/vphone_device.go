@@ -103,6 +103,17 @@ func vphoneScreenSize(udid string) (int, int, error) {
 // cannot be verified.
 var errVPhoneHomeScreenTree = errors.New("vphone cannot dump the UI tree on the Home Screen; open an app first")
 
+// isVPhoneHomeScreenTreeError matches only vphoned's verified-foreground
+// failures, not every error mentioning "Cannot verify".
+func isVPhoneHomeScreenTreeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "Cannot verify the foreground application") ||
+		strings.Contains(message, "Cannot verify foreground application and PID")
+}
+
 // vphoneScreenshot captures one JPEG frame and decodes it into an image.
 func vphoneScreenshot(udid string, maxDimension int) (image.Image, error) {
 	var img image.Image
@@ -145,7 +156,7 @@ func vphoneUITreeDump(udid string) (*Node, error) {
 			return err
 		}
 		tree, err := client.UITree(ctx, 0)
-		if err != nil && strings.Contains(err.Error(), "Cannot verify the foreground application") {
+		if err != nil && isVPhoneHomeScreenTreeError(err) {
 			return errVPhoneHomeScreenTree
 		}
 		if err != nil {

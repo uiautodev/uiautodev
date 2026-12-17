@@ -1212,16 +1212,17 @@ func tokenRoleAllowsControl(role TokenRole) bool {
 // must not apply a second check: it sees only the master's transport (no caller
 // cookie) and would treat every master user as a different, read-only identity.
 //
-// Push traffic is authenticated by the tunnel marker. Direct traffic is
-// authenticated by a control-capable slave API token plus the occupancy mode
-// header the master adds; anonymous, login and observer-token requests carrying
-// the same header are not trusted.
+// Push traffic is authenticated by the tunnel marker. Direct traffic must use
+// a named API token created on the slave plus the occupancy mode header the
+// master adds. Persisted user tokens belong to login users (who can read them
+// from /api/v1/me), so anonymous, login, user-token and observer-token requests
+// carrying the same header are not trusted.
 func isClusterPeerRequest(c echo.Context) bool {
 	if cluster.IsTunnelRequest(c.Request().Context()) {
 		return true
 	}
 	identity, ok := identityFrom(c)
-	if !ok || identity.Source != AuthSourceToken || !tokenRoleAllowsControl(identity.TokenRole) {
+	if !ok || identity.Source != AuthSourceToken || identity.UserToken != "" || !tokenRoleAllowsControl(identity.TokenRole) {
 		return false
 	}
 	return cluster.ValidPresenceMode(c.Request().Header.Get(cluster.PresenceModeHeader))

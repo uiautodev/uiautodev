@@ -1612,8 +1612,9 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 }
 
 // TestPresenceMiddlewareTrustsTokenClusterPeerMode covers direct-mode slaves:
-// an API token plus the forwarded occupancy mode skips the slave's own presence
-// check, while spoofing the header as an anonymous or login caller does not.
+// a control-capable named API token plus the forwarded occupancy mode skips
+// the slave's own presence check, while spoofing the header as an anonymous,
+// login or persisted user-token caller does not.
 func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 	useTempConfig(t)
 	useSyntheticDevices(t)
@@ -1633,19 +1634,36 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 		t.Fatalf("acquire failed: %+v", perr)
 	}
 
+	// A persisted user token authenticates as its owner's identity with a user
+	// role. The middleware marks it with UserToken, exactly like the real
+	// apiTokenAuthMiddleware does for tokens issued through /api/v1/me.
+	userToken := requestIdentity{
+		Identity:  Identity{ID: "login:alice", Name: "alice", TokenRole: TokenRoleUser},
+		SessionID: "sess-user-token",
+		Source:    AuthSourceToken,
+		UserToken: "ua-alice-user-token", // pragma: allowlist secret
+	}
+
 	e := echo.New()
 	e.Use(apiTokenAuthMiddleware())
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			if _, ok := identityFrom(c); !ok {
-				identity := testIdentity("anon:spoof", "sess-spoof")
-				if c.Request().Header.Get("X-Test-Login") != "" {
-					identity = requestIdentity{
+				switch c.Request().Header.Get("X-Test-Identity") {
+				case "user-token":
+					clone := userToken
+					c.Set(identityContextKey, &clone)
+					return next(c)
+				case "login":
+					identity := requestIdentity{
 						Identity:  Identity{ID: "login:master", Name: "master"},
 						SessionID: "sess-login",
 						Source:    AuthSourceLogin,
 					}
+					c.Set(identityContextKey, &identity)
+					return next(c)
 				}
+				identity := testIdentity("anon:spoof", "sess-spoof")
 				c.Set(identityContextKey, &identity)
 			}
 			return next(c)
@@ -1660,7 +1678,7 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 	e.GET("/api/v1/devices/:device_id/connect", handler)
 	e.GET("/stream/devices/:device_id/screen/frames", handler)
 
-	requestPath := func(bearer, mode, login, path string) int {
+	requestPath := func(bearer, mode, fakeIdentity, path string) int {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.RemoteAddr = "127.0.0.1:41000"
 		if bearer != "" {
@@ -1669,8 +1687,8 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 		if mode != "" {
 			req.Header.Set(cluster.PresenceModeHeader, mode)
 		}
-		if login != "" {
-			req.Header.Set("X-Test-Login", login)
+		if fakeIdentity != "" {
+			req.Header.Set("X-Test-Identity", fakeIdentity)
 		}
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
@@ -1727,13 +1745,20 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 		t.Fatal("observer token stream must stay read-only even with a forged mode header")
 	}
 
-	// Anonymous and login callers cannot fabricate the mode header.
+	// Anonymous, login and persisted user-token callers cannot fabricate the
+	// mode header: a user token is readable through /api/v1/me by its owner.
 	for _, mode := range []string{cluster.PresenceModeControl, cluster.PresenceModeReadOnly} {
 		if code := request("", mode, ""); code != http.StatusLocked {
 			t.Fatalf("anonymous caller with %q header must be rejected, got %d", mode, code)
 		}
-		if code := request("", mode, "1"); code != http.StatusLocked {
+		if code := request("", mode, "login"); code != http.StatusLocked {
 			t.Fatalf("login caller with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request("", mode, "user-token"); code != http.StatusLocked {
+			t.Fatalf("user token with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request(userToken.UserToken, mode, ""); code != http.StatusLocked {
+			t.Fatalf("real user token bearer with %q header must be rejected, got %d", mode, code)
 		}
 	}
 	select {

@@ -50,7 +50,9 @@
   const mineId = $derived(identityStore.me?.id ?? "");
 
   function goBack() {
-    goto("/");
+    // Full page navigation instead of SPA routing, and without replace() so
+    // the device page stays in the browser history.
+    window.location.href = "/";
   }
 
   async function stopUsing() {

@@ -82,11 +82,14 @@ const (
 	SlaveModeDirect SlaveMode = "direct"
 )
 
-// DirectConfig holds the master-side connection settings for direct mode.
+// DirectConfig holds the master-side connection settings for direct
+// mode. The API token of the slave is the primary credential; the Basic Auth
+// fields remain for older slaves and are ignored when Token is set.
 type DirectConfig struct {
 	URL         string `json:"url" example:"https://slave.example.com:8443"`
-	Username    string `json:"username" example:"admin"`
-	Password    string `json:"password" example:"secret"`
+	Token       string `json:"token" example:"ua-demo-token"`
+	Username    string `json:"username,omitempty" example:"admin"`
+	Password    string `json:"password,omitempty" example:"secret"`
 	InsecureTLS bool   `json:"insecure_tls,omitempty"`
 }
 
@@ -122,6 +125,7 @@ type SlaveView struct {
 	Mode          SlaveMode `json:"mode"`
 	URL           string    `json:"url,omitempty" example:"https://slave.example.com:8443"`
 	Username      string    `json:"username,omitempty" example:"admin"`
+	HasToken      bool      `json:"has_token" example:"true"`
 	InsecureTLS   bool      `json:"insecure_tls,omitempty"`
 	Online        bool      `json:"online"`
 	Disabled      bool      `json:"disabled"`

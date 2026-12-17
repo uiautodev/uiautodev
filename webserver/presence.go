@@ -1200,16 +1200,23 @@ func isPresenceEndpoint(c echo.Context) bool {
 	return strings.HasSuffix(c.Request().URL.Path, "/presence")
 }
 
-// isClusterPeerRequest reports whether an upstream master forwarded the request
-// over the authenticated cluster tunnel. The master enforces device presence for
-// its own users, so the slave must not apply a second check: it sees only the
-// master's transport (no caller cookie) and would treat every master user as a
-// different, read-only identity.
+// isClusterPeerRequest reports whether an upstream master forwarded the
+// request and already enforced device presence for its own users. The slave
+// must not apply a second check: it sees only the master's transport (no caller
+// cookie) and would treat every master user as a different, read-only identity.
 //
-// Only the tunnel marker is trusted. A plain HTTP header cannot be authenticated
-// on a direct-mode slave, and reverse proxies commonly forward client headers.
+// Push traffic is authenticated by the tunnel marker. Direct traffic is
+// authenticated by a slave API token plus the occupancy mode header the master
+// adds; anonymous or login requests carrying the same header are not trusted.
 func isClusterPeerRequest(c echo.Context) bool {
-	return cluster.IsTunnelRequest(c.Request().Context())
+	if cluster.IsTunnelRequest(c.Request().Context()) {
+		return true
+	}
+	identity, ok := identityFrom(c)
+	if !ok || identity.Source != AuthSourceToken {
+		return false
+	}
+	return cluster.ValidPresenceMode(c.Request().Header.Get(cluster.PresenceModeHeader))
 }
 
 // isPassiveRequest reports device requests that must not claim a device by

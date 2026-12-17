@@ -1611,6 +1611,111 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 	}
 }
 
+// TestPresenceMiddlewareTrustsTokenClusterPeerMode covers direct-mode slaves:
+// an API token plus the forwarded occupancy mode skips the slave's own presence
+// check, while spoofing the header as an anonymous or login caller does not.
+func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	token, err := createAPIToken("master-direct", TokenRoleUser)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	const deviceID = "a-direct-peer"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	owner := testIdentity("anon:owner", "sess-owner")
+	if _, perr := presenceManagerInstance.Acquire(deviceID, owner, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("acquire failed: %+v", perr)
+	}
+
+	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if _, ok := identityFrom(c); !ok {
+				identity := testIdentity("anon:spoof", "sess-spoof")
+				if c.Request().Header.Get("X-Test-Login") != "" {
+					identity = requestIdentity{
+						Identity:  Identity{ID: "login:master", Name: "master"},
+						SessionID: "sess-login",
+						Source:    AuthSourceLogin,
+					}
+				}
+				c.Set(identityContextKey, &identity)
+			}
+			return next(c)
+		}
+	})
+	e.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 1)
+	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
+		return c.NoContent(http.StatusOK)
+	})
+
+	request := func(bearer, mode, login string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
+		req.RemoteAddr = "127.0.0.1:41000"
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if mode != "" {
+			req.Header.Set(cluster.PresenceModeHeader, mode)
+		}
+		if login != "" {
+			req.Header.Set("X-Test-Login", login)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	drainState := func() bool {
+		t.Helper()
+		select {
+		case state := <-readOnlyStates:
+			return state
+		case <-time.After(time.Second):
+			t.Fatal("handler was not called")
+			return false
+		}
+	}
+
+	// The API token alone must keep the slave's presence check.
+	if code := request(token.Token, "", ""); code != http.StatusLocked {
+		t.Fatalf("token without a presence mode must still be checked, got %d", code)
+	}
+
+	if code := request(token.Token, cluster.PresenceModeControl, ""); code != http.StatusOK {
+		t.Fatalf("token peer with control mode must skip slave presence, got %d", code)
+	}
+	if readOnly := drainState(); readOnly {
+		t.Fatal("a control peer stream must stay writable")
+	}
+
+	if code := request(token.Token, cluster.PresenceModeReadOnly, ""); code != http.StatusOK {
+		t.Fatalf("token peer with readonly mode must skip slave presence, got %d", code)
+	}
+	if readOnly := drainState(); !readOnly {
+		t.Fatal("a readonly peer stream must stay read-only")
+	}
+
+	// Anonymous and login callers cannot fabricate the mode header.
+	for _, mode := range []string{cluster.PresenceModeControl, cluster.PresenceModeReadOnly} {
+		if code := request("", mode, ""); code != http.StatusLocked {
+			t.Fatalf("anonymous caller with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request("", mode, "1"); code != http.StatusLocked {
+			t.Fatalf("login caller with %q header must be rejected, got %d", mode, code)
+		}
+	}
+	select {
+	case <-readOnlyStates:
+		t.Fatal("rejected requests must not reach the handler")
+	default:
+	}
+}
+
 // TestStreamReadOnlyHonorsClusterFlag covers the flag the master forwards for
 // remote observers, since the slave cannot resolve the master's session.
 func TestStreamReadOnlyHonorsClusterFlag(t *testing.T) {

@@ -3,6 +3,7 @@ package webserver
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -198,27 +199,58 @@ func TestClusterDirectCreateAndEdit(t *testing.T) {
 		}
 	}()
 
-	body := fmt.Sprintf(
-		`{"name":"Created Direct","mode":"direct","direct":{"url":%q,"username":"user","password":"pass"}}`,
+	// A direct node must provide the slave's API token.
+	missingToken := fmt.Sprintf(
+		`{"name":"No Token","mode":"direct","direct":{"url":%q}}`,
 		slaveServer.URL,
 	)
-	resp, err := http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(body))
+	resp, err := http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(missingToken))
 	require.NoError(t, err)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	const slaveToken = "ua-direct-slave-token" // pragma: allowlist secret
+	body := fmt.Sprintf(
+		`{"name":"Created Direct","mode":"direct","direct":{"url":%q,"token":%q,"username":"user","password":"pass"}}`,
+		slaveServer.URL,
+		slaveToken,
+	)
+	resp, err = http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(body))
+	require.NoError(t, err)
+	createBody := new(strings.Builder)
+	_, _ = io.Copy(createBody, resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode, createBody.String())
+	assert.NotContains(t, createBody.String(), slaveToken, "the plaintext token must not be returned")
 	var created struct {
 		Data struct {
 			Slave cluster.SlaveView `json:"slave"`
 			Token string            `json:"token"`
 		} `json:"data"`
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	require.NoError(t, json.Unmarshal([]byte(createBody.String()), &created))
 	assert.Equal(t, cluster.SlaveModeDirect, created.Data.Slave.Mode)
 	assert.Equal(t, slaveServer.URL, created.Data.Slave.URL)
+	assert.True(t, created.Data.Slave.HasToken)
 	assert.Empty(t, created.Data.Token)
 
-	patch := fmt.Sprintf(`{"direct":{"url":%q,"username":"user","password":""}}`, slaveServer.URL)
+	// An explicit empty token is rejected, while omitting it keeps the stored
+	// one so the edit form can leave the field blank.
+	emptyToken := fmt.Sprintf(`{"direct":{"url":%q,"token":""}}`, slaveServer.URL)
 	req, err := http.NewRequest(
+		http.MethodPatch,
+		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID,
+		strings.NewReader(emptyToken),
+	)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	patch := fmt.Sprintf(`{"direct":{"url":%q,"username":"user","password":""}}`, slaveServer.URL)
+	req, err = http.NewRequest(
 		http.MethodPatch,
 		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID,
 		strings.NewReader(patch),
@@ -235,6 +267,7 @@ func TestClusterDirectCreateAndEdit(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
 	assert.Equal(t, slaveServer.URL, updated.Data.URL)
 	assert.Equal(t, "user", updated.Data.Username)
+	assert.True(t, updated.Data.HasToken)
 
 	resp, err = http.Post(
 		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID+"/rotate-token",

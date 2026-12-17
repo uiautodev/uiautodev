@@ -342,13 +342,17 @@
         "type": "object"
       },
       "DirectConfig": {
-        "description": "DirectConfig holds the master-side connection settings for direct mode.",
+        "description": "DirectConfig holds the master-side connection settings for direct mode. The API token of the slave is the primary credential; the Basic Auth fields remain for older slaves and are ignored when Token is set.",
         "properties": {
           "insecure_tls": {
             "type": "boolean"
           },
           "password": {
             "example": "secret",
+            "type": "string"
+          },
+          "token": {
+            "example": "ua-demo-token",
             "type": "string"
           },
           "url": {
@@ -362,8 +366,7 @@
         },
         "required": [
           "url",
-          "username",
-          "password"
+          "token"
         ],
         "type": "object"
       },
@@ -1402,6 +1405,10 @@
           "disabled": {
             "type": "boolean"
           },
+          "has_token": {
+            "example": true,
+            "type": "boolean"
+          },
           "id": {
             "example": "slave-1",
             "type": "string"
@@ -1447,6 +1454,7 @@
           "id",
           "name",
           "mode",
+          "has_token",
           "online",
           "disabled",
           "include_nested",
@@ -2949,6 +2957,10 @@
                       },
                       "password": {
                         "example": "secret",
+                        "type": "string"
+                      },
+                      "token": {
+                        "example": "ua-demo-token",
                         "type": "string"
                       },
                       "url": {

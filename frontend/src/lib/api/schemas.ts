@@ -256,6 +256,7 @@ export interface ClusterSlave {
     mode: ClusterSlaveMode;
     url?: string;
     username?: string;
+    has_token: boolean;
     insecure_tls?: boolean;
     online: boolean;
     disabled: boolean;
@@ -269,8 +270,9 @@ export interface ClusterSlave {
 
 export interface ClusterSlaveDirectConfig {
     url: string;
-    username: string;
-    password: string;
+    token?: string;
+    username?: string;
+    password?: string;
     insecure_tls?: boolean;
 }
 

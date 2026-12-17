@@ -16,7 +16,12 @@
     rotateClusterSlaveToken,
     updateClusterSlave,
   } from "$lib/api/api.js";
-  import type { ClusterSlave, ClusterSlaveMode, ClusterSlaveTokenResult } from "$lib/api/schemas.js";
+  import type {
+    ClusterSlave,
+    ClusterSlaveDirectConfig,
+    ClusterSlaveMode,
+    ClusterSlaveTokenResult,
+  } from "$lib/api/schemas.js";
   import { isWailsEnv } from "$lib/compat.js";
   import { t } from "svelte-i18n";
 
@@ -37,6 +42,7 @@
   const desktop = isWailsEnv();
   let mode = $state<ClusterSlaveMode>(desktop ? "direct" : "push");
   let url = $state("");
+  let apiToken = $state("");
   let username = $state("");
   let password = $state("");
   let insecureTls = $state(false);
@@ -49,6 +55,7 @@
   let editOpen = $state(false);
   let editSlave = $state<ClusterSlave | null>(null);
   let editUrl = $state("");
+  let editToken = $state("");
   let editUsername = $state("");
   let editPassword = $state("");
   let editInsecureTls = $state(false);
@@ -58,7 +65,12 @@
   // slaves should dial is the API origin (baseURL), not window.location.origin.
   const masterOrigin = baseURL || (typeof window !== "undefined" ? window.location.origin : "");
 
-  const canAdd = $derived(!loading && !!name.trim() && (mode === "push" || !!url.trim()));
+  const canAdd = $derived(
+    !loading && !!name.trim() && (mode === "push" || (!!url.trim() && !!apiToken.trim())),
+  );
+  const canSaveEdit = $derived(
+    !!editUrl.trim() && (!!editSlave?.has_token || !!editToken.trim()),
+  );
 
   function isUnauthorized(e: unknown): boolean {
     return (e as { response?: { status?: number } })?.response?.status === 401;
@@ -96,7 +108,12 @@
 
   async function add() {
     const trimmed = name.trim();
-    if (!trimmed || !canAdd) return;
+    if (!trimmed) return;
+    if (mode === "direct" && (!url.trim() || !apiToken.trim())) {
+      error = $t("cluster.directFieldsRequired");
+      return;
+    }
+    if (!canAdd) return;
     if (slaves.some((slave) => slave.name.toLowerCase() === trimmed.toLowerCase())) {
       error = $t("cluster.duplicateName");
       return;
@@ -111,6 +128,7 @@
               mode: "direct",
               direct: {
                 url: url.trim(),
+                token: apiToken.trim(),
                 username: username.trim(),
                 password,
                 insecure_tls: insecureTls,
@@ -122,6 +140,7 @@
       tokenDialogOpen = true;
       name = "";
       url = "";
+      apiToken = "";
       username = "";
       password = "";
       insecureTls = false;
@@ -194,6 +213,7 @@
   function openEdit(slave: ClusterSlave) {
     editSlave = slave;
     editUrl = slave.url ?? "";
+    editToken = "";
     editUsername = slave.username ?? "";
     editPassword = "";
     editInsecureTls = slave.insecure_tls === true;
@@ -206,17 +226,21 @@
       error = $t("cluster.directFieldsRequired");
       return;
     }
+    if (!editToken.trim() && !editSlave.has_token) {
+      error = $t("cluster.apiTokenRequired");
+      return;
+    }
+    const direct: Partial<ClusterSlaveDirectConfig> = {
+      url: editUrl.trim(),
+      username: editUsername.trim(),
+      password: editPassword,
+      insecure_tls: editInsecureTls,
+    };
+    if (editToken.trim()) direct.token = editToken.trim();
     savingEdit = true;
     error = "";
     try {
-      await updateClusterSlave(token, editSlave.id, {
-        direct: {
-          url: editUrl.trim(),
-          username: editUsername.trim(),
-          password: editPassword,
-          insecure_tls: editInsecureTls,
-        },
-      });
+      await updateClusterSlave(token, editSlave.id, { direct });
       editOpen = false;
       await load(true);
     } catch (e) {
@@ -306,6 +330,19 @@
               placeholder={$t("cluster.urlPlaceholder")}
               disabled={creating}
               spellcheck="false" />
+          </div>
+          <div>
+            <label for="cluster-token" class="text-sm font-medium text-foreground block mb-1"
+              >{$t("cluster.apiTokenLabel")}</label>
+            <Input
+              id="cluster-token"
+              type="password"
+              bind:value={apiToken}
+              placeholder={$t("cluster.apiTokenPlaceholder")}
+              disabled={creating}
+              autocomplete="off"
+              spellcheck="false" />
+            <p class="mt-1 text-xs text-muted-foreground">{$t("cluster.apiTokenHint")}</p>
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
             <div>
@@ -487,7 +524,10 @@
     <AlertDialog.Root
       bind:open={editOpen}
       onOpenChange={(open) => {
-        if (!open) editPassword = "";
+        if (!open) {
+          editToken = "";
+          editPassword = "";
+        }
       }}>
       <AlertDialog.Content>
         <AlertDialog.Header>
@@ -499,6 +539,19 @@
             <label for="cluster-edit-url" class="text-sm font-medium text-foreground block mb-1"
               >{$t("cluster.urlLabel")}</label>
             <Input id="cluster-edit-url" bind:value={editUrl} spellcheck="false" />
+          </div>
+          <div>
+            <label for="cluster-edit-token" class="text-sm font-medium text-foreground block mb-1"
+              >{$t("cluster.apiTokenLabel")}</label>
+            <Input
+              id="cluster-edit-token"
+              type="password"
+              bind:value={editToken}
+              placeholder={editSlave?.has_token
+                ? $t("cluster.apiTokenKeepHint")
+                : $t("cluster.apiTokenPlaceholder")}
+              autocomplete="off"
+              spellcheck="false" />
           </div>
           <div class="grid gap-3 sm:grid-cols-2">
             <div>
@@ -524,7 +577,7 @@
         </div>
         <AlertDialog.Footer>
           <AlertDialog.Cancel>{$t("cluster.cancel")}</AlertDialog.Cancel>
-          <Button onclick={saveEdit} disabled={savingEdit || !editUrl.trim()}>
+          <Button onclick={saveEdit} disabled={savingEdit || !canSaveEdit}>
             {$t("cluster.save")}
           </Button>
         </AlertDialog.Footer>

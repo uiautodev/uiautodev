@@ -182,16 +182,26 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 			}
 			pr.Out.URL.Path = targetPath
 			pr.Out.URL.RawPath = ""
+			readOnly := PresenceReadOnly(pr.In.Context())
 			pr.Out.Header.Del(PresenceModeHeader)
-			if PresenceReadOnly(pr.In.Context()) {
-				pr.Out.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
-			}
+			// Cookie and any client supplied credentials never cross to the
+			// slave: the master authenticates itself and owns device presence.
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Real-IP")
 			pr.Out.Header.Del("X-Forwarded-For")
 			if direct != nil {
-				pr.Out.SetBasicAuth(direct.Username, direct.Password)
+				setDirectAuth(pr.Out, direct)
+				if strings.TrimSpace(direct.Token) != "" {
+					mode := PresenceModeControl
+					if readOnly {
+						mode = PresenceModeReadOnly
+					}
+					pr.Out.Header.Set(PresenceModeHeader, mode)
+				}
+			}
+			if readOnly {
+				pr.Out.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {

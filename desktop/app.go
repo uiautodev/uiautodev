@@ -66,6 +66,7 @@ func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) er
 		DisablePluginAuth:  true,
 		Audience:           webserver.AudienceDesktop,
 		APIToken:           a.apiToken,
+		AllowRemote:        true,
 		StartIOSWDAWatcher: true,
 		Quit: func() {
 			if a.app != nil {
@@ -107,6 +108,7 @@ func (a *App) GetServerConfig() webserver.ServerConfig {
 	config := webserver.ServerConfig{}
 	config.DisableDeviceListing = false
 	config.Audience = webserver.AudienceDesktop
+	config.AllowRemote = true
 	config.Version = version.Version
 	config.BuildTime = version.BuildTime
 	config.GitCommit = version.GitCommit

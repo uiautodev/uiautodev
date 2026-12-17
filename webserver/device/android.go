@@ -46,14 +46,15 @@ func AllowRemoteAndroid() bool {
 	return allowRemoteAndroid.Load()
 }
 
-// isNetworkAndroidSerial reports whether an adb serial is an ip:port endpoint
-// created by `adb connect`, as opposed to a USB serial or emulator serial.
-func isNetworkAndroidSerial(serial string) bool {
+// IsNetworkAndroidSerial reports whether an adb serial is a host:port endpoint
+// created by `adb connect` (an IP address or hostname), as opposed to a USB or
+// emulator serial.
+func IsNetworkAndroidSerial(serial string) bool {
 	host, port, err := net.SplitHostPort(serial)
 	if err != nil {
 		return false
 	}
-	if net.ParseIP(host) == nil {
+	if host == "" {
 		return false
 	}
 	p, err := strconv.Atoi(port)
@@ -67,7 +68,7 @@ func filterAndroidSerials(serials []string, allowRemote bool) []string {
 	}
 	filtered := make([]string, 0, len(serials))
 	for _, serial := range serials {
-		if isNetworkAndroidSerial(serial) {
+		if IsNetworkAndroidSerial(serial) {
 			continue
 		}
 		filtered = append(filtered, serial)

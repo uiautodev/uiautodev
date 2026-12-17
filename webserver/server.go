@@ -538,6 +538,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		}
 		config.DeviceAccess = filter
 	}
+	config.DeviceAccess.allowRemote = config.AllowRemote
 	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
 		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}

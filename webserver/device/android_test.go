@@ -213,13 +213,14 @@ func TestIsNetworkAndroidSerial(t *testing.T) {
 		{"emulator-5554", false},
 		{"R58M12345", false},
 		{"192.168.1.2", false},
-		{"host.local:5555", false},
+		{"host.local:5555", true},
+		{":5555", false},
 		{"192.168.1.2:notaport", false},
 		{"192.168.1.2:70000", false},
 	}
 	for _, tt := range tests {
-		if got := isNetworkAndroidSerial(tt.serial); got != tt.want {
-			t.Errorf("isNetworkAndroidSerial(%q) = %v, want %v", tt.serial, got, tt.want)
+		if got := IsNetworkAndroidSerial(tt.serial); got != tt.want {
+			t.Errorf("IsNetworkAndroidSerial(%q) = %v, want %v", tt.serial, got, tt.want)
 		}
 	}
 }

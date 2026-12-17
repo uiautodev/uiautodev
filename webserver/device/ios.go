@@ -1056,6 +1056,9 @@ func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 // port.
 func (d *IOSDevice) acquireDeviceConnectLocked(backendPort int) (*DeviceConnectInfo, error) {
 	if d.connectListener != nil {
+		// A simulator runner can be restarted on a new port; keep serving the
+		// same endpoint but point new connections at the current backend.
+		d.connectBackendPort = backendPort
 		return d.genDeviceConnectInfoLocked(), nil
 	}
 	listener, err := net.Listen("tcp", ":0")
@@ -1141,14 +1144,18 @@ func (d *IOSDevice) forwardConnectClient(client net.Conn) {
 	d.connectMu.Unlock()
 
 	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(backend, client)
+	copyOne := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		// Propagate a half-close so the peer can still send its response before
+		// both directions finish.
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
 		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(client, backend)
-		done <- struct{}{}
-	}()
+	}
+	go copyOne(backend, client)
+	go copyOne(client, backend)
+	<-done
 	<-done
 	d.dropConnectConn(client)
 	d.dropConnectConn(backend)

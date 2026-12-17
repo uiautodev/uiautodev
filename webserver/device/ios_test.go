@@ -375,3 +375,143 @@ func TestIOSAcquireConnectRejectsVPhone(t *testing.T) {
 		t.Fatalf("ReleaseDeviceConnect for vphone = %v, %v; want false, nil", released, err)
 	}
 }
+
+func TestIOSAcquireConnectUsesUpdatedBackendPort(t *testing.T) {
+	oldPort := newTestDevicekitBackend(t)
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		_, _ = w.Write([]byte("moved-backend"))
+	}))
+	t.Cleanup(moved.Close)
+	_, portStr, err := net.SplitHostPort(strings.TrimPrefix(moved.URL, "http://"))
+	if err != nil {
+		t.Fatalf("parse moved backend address: %v", err)
+	}
+	movedPort, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse moved backend port: %v", err)
+	}
+
+	const udid = "sim-connect-port-change"
+	simulatorRunnerConfirmations.Store(udid, oldPort)
+	t.Cleanup(func() { simulatorRunnerConfirmations.Delete(udid) })
+	dev := &IOSDevice{udid: udid, simulator: true, wdaPort: oldPort, mjpegPort: oldPort}
+	t.Cleanup(func() { _, _ = dev.ReleaseDeviceConnect() })
+
+	info, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		t.Fatalf("AcquireDeviceConnect failed: %v", err)
+	}
+
+	// Simulate a devicekit runner restart on another port; the existing bridge
+	// must keep the same public endpoint but dial the new backend port.
+	dev.wdaPort = movedPort
+	dev.mjpegPort = movedPort
+	simulatorRunnerConfirmations.Store(udid, movedPort)
+	again, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		t.Fatalf("second AcquireDeviceConnect failed: %v", err)
+	}
+	if again.Endpoint != info.Endpoint {
+		t.Fatalf("endpoint changed after backend port move: %q vs %q", again.Endpoint, info.Endpoint)
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get("http://" + info.Endpoint + "/probe")
+	if err != nil {
+		t.Fatalf("request through stable endpoint failed: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if string(body) != "moved-backend" {
+		t.Fatalf("response = %q, want moved-backend", body)
+	}
+}
+
+// newTestHalfCloseBackend answers the devicekit health probe over HTTP and,
+// for any other connection, waits for the peer EOF before replying.
+func newTestHalfCloseBackend(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen half-close backend: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				reader := bufio.NewReader(conn)
+				first, err := reader.Peek(1)
+				if err != nil {
+					return
+				}
+				if len(first) == 1 && first[0] == 'G' {
+					for {
+						line, err := reader.ReadString('\n')
+						if err != nil {
+							return
+						}
+						if line == "\r\n" || line == "\n" {
+							break
+						}
+					}
+					_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"))
+					return
+				}
+				_, _ = io.Copy(io.Discard, reader)
+				_, _ = conn.Write([]byte("late-response"))
+			}(conn)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestIOSConnectForwardHalfCloseResponse(t *testing.T) {
+	backendPort := newTestHalfCloseBackend(t)
+	const udid = "sim-connect-half-close"
+	simulatorRunnerConfirmations.Store(udid, backendPort)
+	t.Cleanup(func() { simulatorRunnerConfirmations.Delete(udid) })
+	dev := &IOSDevice{udid: udid, simulator: true, wdaPort: backendPort, mjpegPort: backendPort}
+	t.Cleanup(func() { _, _ = dev.ReleaseDeviceConnect() })
+
+	info, err := dev.AcquireDeviceConnect()
+	if err != nil {
+		t.Fatalf("AcquireDeviceConnect failed: %v", err)
+	}
+	conn, err := net.DialTimeout("tcp", info.Endpoint, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial endpoint: %v", err)
+	}
+	defer conn.Close()
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		t.Fatalf("endpoint connection type = %T, want *net.TCPConn", conn)
+	}
+	if _, err := tcpConn.Write([]byte("ping")); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	if err := tcpConn.CloseWrite(); err != nil {
+		t.Fatalf("half-close write side: %v", err)
+	}
+	if err := tcpConn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	body, err := io.ReadAll(tcpConn)
+	if err != nil {
+		t.Fatalf("read half-close response: %v", err)
+	}
+	if string(body) != "late-response" {
+		t.Fatalf("half-close response = %q, want late-response", body)
+	}
+}

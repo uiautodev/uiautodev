@@ -1147,7 +1147,16 @@ func isDeviceFileWrite(method, path string) bool {
 	if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
 		return false
 	}
-	return strings.Contains(path, "/files") || strings.Contains(path, "/directories")
+	const prefix = "/api/v1/devices/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	_, subpath, ok := strings.Cut(strings.TrimPrefix(path, prefix), "/")
+	if !ok {
+		return false
+	}
+	return subpath == "files" || strings.HasPrefix(subpath, "files/") ||
+		subpath == "directories" || strings.HasPrefix(subpath, "directories/")
 }
 
 // isControlRequest reports whether the request mutates or controls a device.

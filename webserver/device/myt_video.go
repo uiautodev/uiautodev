@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -52,6 +53,9 @@ type mytVideoHub struct {
 var (
 	mytVideoHubsMu sync.Mutex
 	mytVideoHubs   = make(map[string]*mytVideoHub)
+	// mytVideoWatchInterval is how often a running stream is checked for a
+	// disconnected RPA client.
+	mytVideoWatchInterval = 2 * time.Second
 )
 
 func newMYTVideoHub(device *MYTDevice) *mytVideoHub {
@@ -65,39 +69,48 @@ func newMYTVideoHub(device *MYTDevice) *mytVideoHub {
 
 func subscribeMYTVideo(device *MYTDevice) (*mytVideoHub, *mytVideoSubscriber, error) {
 	key := device.deviceID()
-	mytVideoHubsMu.Lock()
-	hub := mytVideoHubs[key]
-	if hub == nil {
-		hub = newMYTVideoHub(device)
-		mytVideoHubs[key] = hub
-	}
-	mytVideoHubsMu.Unlock()
-
 	sub := &mytVideoSubscriber{
 		ch:                 make(chan mytVideoMessage, 128),
 		waitingForKeyframe: true,
 		done:               make(chan struct{}),
 	}
 
-	hub.mu.Lock()
-	if hub.closed {
-		hub.mu.Unlock()
-		return nil, nil, fmt.Errorf("myt video hub is closing")
-	}
-	hub.subs[sub] = struct{}{}
-	if hub.hasMetadata {
-		if !trySendVideoMessage(sub, mytVideoMessage{text: true, data: hub.metadata}) {
-			hub.removeSubLocked(sub)
+	// Hold the registry lock while adding the subscriber so removeSubscriber
+	// cannot detach and close the hub between lookup and join.
+	mytVideoHubsMu.Lock()
+	var hub *mytVideoHub
+	for {
+		hub = mytVideoHubs[key]
+		if hub == nil {
+			hub = newMYTVideoHub(device)
+			mytVideoHubs[key] = hub
+		}
+		hub.mu.Lock()
+		if hub.closed {
 			hub.mu.Unlock()
-			return nil, nil, fmt.Errorf("myt subscriber queue is full")
+			if mytVideoHubs[key] == hub {
+				delete(mytVideoHubs, key)
+			}
+			continue
 		}
-	}
-	if len(hub.cachedIDR) > 0 {
-		if trySendVideoMessage(sub, mytVideoMessage{data: hub.cachedIDR}) {
-			sub.waitingForKeyframe = false
+		hub.subs[sub] = struct{}{}
+		if hub.hasMetadata {
+			if !trySendVideoMessage(sub, mytVideoMessage{text: true, data: hub.metadata}) {
+				delete(hub.subs, sub)
+				hub.mu.Unlock()
+				mytVideoHubsMu.Unlock()
+				return nil, nil, fmt.Errorf("myt subscriber queue is full")
+			}
 		}
+		if len(hub.cachedIDR) > 0 {
+			if trySendVideoMessage(sub, mytVideoMessage{data: hub.cachedIDR}) {
+				sub.waitingForKeyframe = false
+			}
+		}
+		hub.mu.Unlock()
+		break
 	}
-	hub.mu.Unlock()
+	mytVideoHubsMu.Unlock()
 
 	if err := hub.ensureStarted(); err != nil {
 		hub.removeSubscriber(sub)
@@ -120,6 +133,9 @@ func (h *mytVideoHub) ensureStarted() error {
 	}
 	h.mu.Unlock()
 
+	if h.machine.RPAPort <= 0 {
+		return errors.New("myt cloud phone has no RPA port mapping")
+	}
 	client, err := rpa.New(h.machine.HostIP, h.machine.RPAPort)
 	if err != nil {
 		return fmt.Errorf("connect myt RPA %s:%d: %w", h.machine.HostIP, h.machine.RPAPort, err)
@@ -144,7 +160,74 @@ func (h *mytVideoHub) ensureStarted() error {
 	h.client = client
 	h.running = true
 	h.mu.Unlock()
+	go h.watchStream(client)
 	return nil
+}
+
+// watchStream detects a silently dropped RPA connection and tears down the hub
+// so subscribers close and reconnect with a fresh stream.
+func (h *mytVideoHub) watchStream(client rpa.RPA) {
+	ticker := time.NewTicker(mytVideoWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-h.done:
+			return
+		case <-ticker.C:
+			if !mytVideoClientAlive(client) {
+				h.streamFailed(client)
+				return
+			}
+		}
+	}
+}
+
+func mytVideoClientAlive(client rpa.RPA) bool {
+	if checker, ok := client.(interface{ IsClosed() bool }); ok && checker.IsClosed() {
+		return false
+	}
+	return client.CheckLive(context.Background()) == nil
+}
+
+func (h *mytVideoHub) closeLocked() rpa.RPA {
+	if h.closed {
+		return nil
+	}
+	h.closed = true
+	client := h.client
+	h.client = nil
+	h.running = false
+	h.subs = make(map[*mytVideoSubscriber]struct{})
+	close(h.done)
+	return client
+}
+
+func closeMYTVideoClient(client rpa.RPA) {
+	if client == nil {
+		return
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = client.StopVideoStream(stopCtx)
+	_ = client.Close()
+}
+
+// streamFailed resets the hub after the RPA connection or video stream dies.
+func (h *mytVideoHub) streamFailed(client rpa.RPA) {
+	mytVideoHubsMu.Lock()
+	h.mu.Lock()
+	if h.closed || h.client != client {
+		h.mu.Unlock()
+		mytVideoHubsMu.Unlock()
+		return
+	}
+	if mytVideoHubs[h.deviceID] == h {
+		delete(mytVideoHubs, h.deviceID)
+	}
+	dead := h.closeLocked()
+	h.mu.Unlock()
+	mytVideoHubsMu.Unlock()
+	closeMYTVideoClient(dead)
 }
 
 func trySendVideoMessage(sub *mytVideoSubscriber, msg mytVideoMessage) bool {
@@ -232,16 +315,16 @@ func (h *mytVideoHub) handleFrame(frame rpa.VideoFrame) {
 			}
 		}
 		avccChanged := len(h.avcc) == 0 || !bytes.Equal(avcc, h.avcc)
-		orientationChanged := h.hasMetadata && mytRotationPortrait(rotation) != mytRotationPortrait(h.rotation)
+		rotationChanged := h.hasMetadata && rotation != h.rotation
 		dimsChanged := h.hasMetadata && (logicalWidth != h.width || logicalHeight != h.height)
-		if !h.hasMetadata || avccChanged || configChanged || orientationChanged || dimsChanged {
+		if !h.hasMetadata || avccChanged || configChanged || rotationChanged || dimsChanged {
 			h.avcc = avcc
 			h.width = logicalWidth
 			h.height = logicalHeight
 			h.rotation = rotation
 			h.metadata = mytMetadataJSON(avcc, logicalWidth, logicalHeight, rotation)
 			h.hasMetadata = true
-			if avccChanged || configChanged || orientationChanged || dimsChanged {
+			if avccChanged || configChanged || rotationChanged || dimsChanged {
 				h.cachedIDR = nil
 				for sub := range h.subs {
 					// A new configuration/rotation invalidates queued frames.
@@ -291,39 +374,24 @@ func (h *mytVideoHub) removeSubscriber(sub *mytVideoSubscriber) {
 		}
 	}
 	delete(h.subs, sub)
-	remaining := len(h.subs)
 	h.mu.Unlock()
-	if remaining == 0 {
-		stopMYTVideoHub(h)
-	}
-}
 
-func stopMYTVideoHub(h *mytVideoHub) {
+	// Re-check emptiness under the registry lock so a concurrent subscribe
+	// either joins this hub before it is closed or creates a fresh one.
 	mytVideoHubsMu.Lock()
+	h.mu.Lock()
+	if h.closed || len(h.subs) > 0 {
+		h.mu.Unlock()
+		mytVideoHubsMu.Unlock()
+		return
+	}
 	if mytVideoHubs[h.deviceID] == h {
 		delete(mytVideoHubs, h.deviceID)
 	}
-	mytVideoHubsMu.Unlock()
-
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return
-	}
-	h.closed = true
-	client := h.client
-	h.client = nil
-	h.running = false
-	h.subs = make(map[*mytVideoSubscriber]struct{})
-	close(h.done)
+	client := h.closeLocked()
 	h.mu.Unlock()
-
-	if client != nil {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = client.StopVideoStream(stopCtx)
-		_ = client.Close()
-	}
+	mytVideoHubsMu.Unlock()
+	closeMYTVideoClient(client)
 }
 
 // StartWebsocketStream sends video metadata (text JSON with base64 avcC) and

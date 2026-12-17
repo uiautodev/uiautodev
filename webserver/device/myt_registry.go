@@ -76,8 +76,14 @@ type mytRegistry struct {
 	hosts        map[string]*mytHostState
 	lastRefresh  time.Time
 	loopStarted  bool
+	loopCancel   context.CancelFunc
+	loopDone     chan struct{}
 	refreshMu    sync.Mutex
 }
+
+// mytLoopDisabled prevents ConfigureMYT from starting the background refresh
+// loop in tests that only exercise configuration storage.
+var mytLoopDisabled bool
 
 func newMYTRegistry() *mytRegistry {
 	return &mytRegistry{hosts: make(map[string]*mytHostState)}
@@ -139,20 +145,61 @@ func ConfigureMYT(hosts []string, autoDiscover bool) error {
 
 func (r *mytRegistry) ensureLoop() {
 	r.mu.Lock()
-	if r.loopStarted {
+	if r.loopStarted || mytLoopDisabled {
 		r.mu.Unlock()
 		return
 	}
 	r.loopStarted = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	r.loopCancel = cancel
+	r.loopDone = done
 	r.mu.Unlock()
 	go func() {
-		r.Refresh(context.Background())
+		defer close(done)
+		r.Refresh(ctx)
 		ticker := time.NewTicker(mytRefreshInterval)
 		defer ticker.Stop()
-		for range ticker.C {
-			r.Refresh(context.Background())
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				r.Refresh(ctx)
+			}
 		}
 	}()
+}
+
+func (r *mytRegistry) stopLoop() {
+	r.mu.Lock()
+	cancel := r.loopCancel
+	done := r.loopDone
+	r.loopStarted = false
+	r.loopCancel = nil
+	r.loopDone = nil
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+// SetMYTLoopDisabledForTest disables the background refresh loop so tests
+// outside this package can configure hosts without real network discovery.
+func SetMYTLoopDisabledForTest(disabled bool) (restore func()) {
+	r := mytRegistryGlobal
+	r.mu.Lock()
+	previous := mytLoopDisabled
+	mytLoopDisabled = disabled
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		mytLoopDisabled = previous
+		r.mu.Unlock()
+	}
 }
 
 // RefreshMYT refreshes every configured/discovered MYT host once. Hosts are
@@ -162,10 +209,12 @@ func RefreshMYT(ctx context.Context) {
 	mytRegistryGlobal.Refresh(ctx)
 }
 
-// ResetMYTForTest clears the shared MYT registry state. Tests use it to keep
-// one test's host cache from leaking into another.
+// ResetMYTForTest clears the shared MYT registry state and stops the
+// background refresh loop. Tests use it to keep one test's host cache and
+// goroutines from leaking into another.
 func ResetMYTForTest() {
 	reg := mytRegistryGlobal
+	reg.stopLoop()
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 	reg.configured = false

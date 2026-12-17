@@ -1531,6 +1531,7 @@ func TestIsControlRequest(t *testing.T) {
 		{http.MethodPut, "/api/v1/devices/a-1/files/sdcard/a.txt", true},
 		{http.MethodDelete, "/api/v1/devices/a-1/files/sdcard/a.txt", true},
 		{http.MethodPut, "/api/v1/devices/a-1/directories/sdcard/dir", true},
+		{http.MethodPut, "/api/v1/files/x", false},
 		{http.MethodPut, "/api/v1/devices/a-1/meta", false},
 		{http.MethodDelete, "/api/v1/devices/a-1/meta", false},
 		{"ANY", "/proxy/devices/a-1/tcp:8100/status", true},

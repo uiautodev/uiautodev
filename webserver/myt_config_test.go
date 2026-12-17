@@ -16,6 +16,8 @@ import (
 
 func TestMYTConfigGetSetHandlers(t *testing.T) {
 	useTempConfig(t)
+	restoreLoop := device.SetMYTLoopDisabledForTest(true)
+	t.Cleanup(restoreLoop)
 	device.ResetMYTForTest()
 	t.Cleanup(device.ResetMYTForTest)
 

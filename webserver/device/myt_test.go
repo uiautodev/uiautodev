@@ -344,6 +344,24 @@ func TestMYTVideoHubMetadataRotationAndSlowSubscriberGate(t *testing.T) {
 		t.Fatalf("P frame after rotation change must not be delivered before new IDR")
 	}
 
+	// Same orientation group but rotated 180 degrees: metadata must still be
+	// re-sent so the client draws the frame upright.
+	hub.handleFrame(rpa.VideoFrame{Rotation: 180, Data: annexBConcat(sps, pps, []byte{0x41, 0x02})})
+	metaMsg = <-sub.ch
+	if !metaMsg.text {
+		t.Fatalf("180 degree rotation change should re-send metadata")
+	}
+	var flipped mytVideoMetadata
+	if err := json.Unmarshal(metaMsg.data, &flipped); err != nil {
+		t.Fatal(err)
+	}
+	if flipped.Rotation != 180 || flipped.Width != 1280 || flipped.Height != 720 {
+		t.Fatalf("180 degree metadata mismatch: %+v", flipped)
+	}
+	if hub.rotation != 180 {
+		t.Fatalf("hub rotation = %d, want 180", hub.rotation)
+	}
+
 	// Slow subscriber gate: when the queue is full, only an IDR actually
 	// enqueued may clear waitingForKeyframe.
 	slow := &mytVideoSubscriber{ch: make(chan mytVideoMessage, 1), waitingForKeyframe: false}
@@ -361,6 +379,110 @@ func TestMYTVideoHubMetadataRotationAndSlowSubscriberGate(t *testing.T) {
 	hub.handleFrame(rpa.VideoFrame{Rotation: 0, Data: idr})
 	if slow.waitingForKeyframe {
 		t.Fatalf("IDR enqueued after draining should clear the gate")
+	}
+}
+
+func TestMYTVideoEnsureStartedRejectsMissingRPAPort(t *testing.T) {
+	hub := &mytVideoHub{
+		deviceID: "m-192.0.2.1:cloud",
+		machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 0},
+		subs:     map[*mytVideoSubscriber]struct{}{},
+		done:     make(chan struct{}),
+	}
+	err := hub.ensureStarted()
+	if err == nil || !strings.Contains(err.Error(), "no RPA port mapping") {
+		t.Fatalf("ensureStarted error = %v, want missing RPA port mapping", err)
+	}
+	if hub.running || hub.client != nil {
+		t.Fatalf("hub should not be running after RPAPort rejection")
+	}
+}
+
+type fakeMYTStreamClient struct {
+	rpa.RPA
+	closed    bool
+	liveErr   error
+	closeSeen chan struct{}
+}
+
+func (f *fakeMYTStreamClient) IsClosed() bool { return f.closed }
+
+func (f *fakeMYTStreamClient) CheckLive(context.Context) error { return f.liveErr }
+
+func (f *fakeMYTStreamClient) StopVideoStream(context.Context) error { return nil }
+
+func (f *fakeMYTStreamClient) Close() error {
+	if f.closeSeen != nil {
+		select {
+		case <-f.closeSeen:
+		default:
+			close(f.closeSeen)
+		}
+	}
+	f.closed = true
+	return nil
+}
+
+func TestMYTVideoHubResetsWhenClientDies(t *testing.T) {
+	oldInterval := mytVideoWatchInterval
+	mytVideoWatchInterval = 10 * time.Millisecond
+	t.Cleanup(func() { mytVideoWatchInterval = oldInterval })
+
+	for _, tc := range []struct {
+		name    string
+		closed  bool
+		liveErr error
+	}{
+		{name: "closed connection", closed: true},
+		{name: "failed live check", liveErr: errors.New("disconnected")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := "m-192.0.2.1:cloud-" + tc.name
+			client := &fakeMYTStreamClient{closed: tc.closed, liveErr: tc.liveErr, closeSeen: make(chan struct{})}
+			hub := &mytVideoHub{
+				deviceID: key,
+				machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
+				client:   client,
+				running:  true,
+				subs:     map[*mytVideoSubscriber]struct{}{},
+				done:     make(chan struct{}),
+			}
+			sub := &mytVideoSubscriber{ch: make(chan mytVideoMessage, 1), done: make(chan struct{})}
+			hub.subs[sub] = struct{}{}
+			mytVideoHubsMu.Lock()
+			mytVideoHubs[key] = hub
+			mytVideoHubsMu.Unlock()
+			t.Cleanup(func() {
+				mytVideoHubsMu.Lock()
+				delete(mytVideoHubs, key)
+				mytVideoHubsMu.Unlock()
+			})
+
+			go hub.watchStream(client)
+			select {
+			case <-hub.done:
+			case <-time.After(time.Second):
+				t.Fatal("hub was not closed after stream failure")
+			}
+			select {
+			case <-client.closeSeen:
+			case <-time.After(time.Second):
+				t.Fatal("dead client was not closed")
+			}
+
+			hub.mu.Lock()
+			closed, running, stored := hub.closed, hub.running, hub.client != nil
+			hub.mu.Unlock()
+			if !closed || running || stored {
+				t.Fatalf("hub state after failure: closed=%v running=%v client!=nil=%v", closed, running, stored)
+			}
+			mytVideoHubsMu.Lock()
+			_, stillRegistered := mytVideoHubs[key]
+			mytVideoHubsMu.Unlock()
+			if stillRegistered {
+				t.Fatal("failed hub should be removed from registry")
+			}
+		})
 	}
 }
 

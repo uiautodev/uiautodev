@@ -145,7 +145,7 @@ func vphoneUITreeDump(udid string) (*Node, error) {
 			return err
 		}
 		tree, err := client.UITree(ctx, 0)
-		if err != nil && strings.Contains(err.Error(), "Cannot verify the foreground application") {
+		if err != nil && strings.Contains(err.Error(), "Cannot verify") {
 			return errVPhoneHomeScreenTree
 		}
 		if err != nil {

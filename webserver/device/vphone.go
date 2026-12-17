@@ -708,19 +708,7 @@ func (c *VPhoneClient) Screenshot(ctx context.Context, maxDimension int, quality
 	return data, nil
 }
 
-// vphoneUIElement is one accessibility element of the flat ui.tree result.
-type vphoneUIElement struct {
-	Label      string      `json:"label"`
-	Value      string      `json:"value"`
-	Identifier string      `json:"identifier"`
-	Role       string      `json:"role"`
-	Frame      *vphoneRect `json:"frame"`
-	// Enabled is a pointer so elements that omit the field are not reported
-	// as disabled; only a present "enabled": false marks a disabled element.
-	Enabled   *bool `json:"enabled"`
-	Clickable bool  `json:"clickable"`
-}
-
+// vphoneRect is a frame in screen points.
 type vphoneRect struct {
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
@@ -728,15 +716,32 @@ type vphoneRect struct {
 	Height float64 `json:"height"`
 }
 
-type vphoneUITree struct {
-	Elements []vphoneUIElement `json:"elements"`
+// vphoneUITreeElement is one node of the nested ui.tree result. Repeated nodes
+// carry only ref (and cycle) and omit the element fields.
+type vphoneUITreeElement struct {
+	ID             string                `json:"id"`
+	Label          string                `json:"label"`
+	Identifier     string                `json:"identifier"`
+	Role           string                `json:"role"`
+	Frame          *vphoneRect           `json:"frame"`
+	Children       []vphoneUITreeElement `json:"children"`
+	ChildrenStatus string                `json:"children_status"`
+	ParentVerified *bool                 `json:"parent_verified"`
+	Ref            string                `json:"ref"`
+	Cycle          *bool                 `json:"cycle"`
 }
 
-// UITree returns the accessibility elements of the frontmost app. vphoned
-// serves a flat element list (the nested form needs opt-in params), so it is
-// wrapped in a synthetic hierarchy root to fit the uiautodev Node shape.
+type vphoneUITree struct {
+	Format string                `json:"format"`
+	Status string                `json:"status"`
+	Roots  []vphoneUITreeElement `json:"roots"`
+}
+
+// UITree returns the accessibility hierarchy of the frontmost app. vphoned
+// serves a flat element list by default and only preserves nesting when the
+// request opts in with nested=true.
 func (c *VPhoneClient) UITree(ctx context.Context, maxElements int) (*Node, error) {
-	params := map[string]any{}
+	params := map[string]any{"nested": true}
 	if maxElements > 0 {
 		params["max_elements"] = maxElements
 	}
@@ -747,9 +752,10 @@ func (c *VPhoneClient) UITree(ctx context.Context, maxElements int) (*Node, erro
 	return vphoneTreeToNode(&tree), nil
 }
 
-// vphoneTreeToNode converts the flat element list into a Node tree. The root
-// mirrors parseDevicekitUI: a synthetic hierarchy root carrying the union of
-// the element frames.
+// vphoneTreeToNode converts the nested accessibility tree into a Node tree.
+// The vphoned roots are wrapped in a synthetic hierarchy root, mirroring
+// parseDevicekitUI, and repeated ref nodes are kept as leaves so the tree
+// stays finite.
 func vphoneTreeToNode(tree *vphoneUITree) *Node {
 	root := Node{
 		ID:       "n-1",
@@ -757,11 +763,29 @@ func vphoneTreeToNode(tree *vphoneUITree) *Node {
 		Props:    map[string]string{"class": defaultRootTagName},
 		Children: []Node{},
 	}
-	for i, element := range tree.Elements {
-		if element.Frame == nil {
-			continue
+	if tree.Status != "" {
+		root.Props["status"] = tree.Status
+	}
+
+	nextID := 1
+	var convert func(element vphoneUITreeElement) Node
+	convert = func(element vphoneUITreeElement) Node {
+		nextID++
+		id := fmt.Sprintf("n-%d", nextID)
+		if element.Ref != "" {
+			props := map[string]string{
+				"class": "ref",
+				"ref":   element.Ref,
+			}
+			if element.Cycle != nil {
+				props["cycle"] = boolProp(*element.Cycle)
+			}
+			return Node{
+				ID:      id,
+				TagName: "ref",
+				Props:   props,
+			}
 		}
-		id := fmt.Sprintf("n-%d", i+2)
 		tag := element.Role
 		if tag == "" {
 			tag = "element"
@@ -770,32 +794,34 @@ func vphoneTreeToNode(tree *vphoneUITree) *Node {
 			"class": tag,
 			"type":  tag,
 		}
-		if element.Label != "" {
-			props["label"] = element.Label
+		addStringProp(props, "label", element.Label)
+		addStringProp(props, "rawIdentifier", element.Identifier)
+		if element.ParentVerified != nil {
+			props["parentVerified"] = boolProp(*element.ParentVerified)
 		}
-		if element.Value != "" {
-			props["value"] = element.Value
+		addStringProp(props, "childrenStatus", element.ChildrenStatus)
+		node := Node{
+			ID:       id,
+			TagName:  tag,
+			Props:    props,
+			Children: []Node{},
 		}
-		if element.Identifier != "" {
-			props["rawIdentifier"] = element.Identifier
-		}
-		if element.Enabled != nil {
-			props["enabled"] = boolProp(*element.Enabled)
-		}
-		if element.Clickable {
-			props["clickable"] = "true"
-		}
-		root.Children = append(root.Children, Node{
-			ID:      id,
-			TagName: tag,
-			Rect: Rect{
+		if element.Frame != nil {
+			node.Rect = Rect{
 				X:      int(element.Frame.X),
 				Y:      int(element.Frame.Y),
 				Width:  int(element.Frame.Width),
 				Height: int(element.Frame.Height),
-			},
-			Props: props,
-		})
+			}
+		}
+		for _, child := range element.Children {
+			node.Children = append(node.Children, convert(child))
+		}
+		return node
+	}
+
+	for _, element := range tree.Roots {
+		root.Children = append(root.Children, convert(element))
 	}
 	// The root frame is the union of the children so the XML _size matches
 	// what the tree view draws.

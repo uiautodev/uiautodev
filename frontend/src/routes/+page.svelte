@@ -33,6 +33,7 @@
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
+  import { deviceType, deviceTypeLabelKey } from "$lib/utils/device-type";
 
   let stoppingIds = $state<Record<string, boolean>>({});
   let devices = $state<APIDevice[]>([]);
@@ -90,6 +91,11 @@
     if (!platform) return $t("home.platform.unknown");
     const key = PLATFORM_LABEL_KEYS[platform];
     return key ? $t(key) : platform;
+  }
+
+  function deviceTypeLabel(platform: string | undefined, props: Record<string, any>): string {
+    const type = deviceType(platform, props);
+    return type ? $t(deviceTypeLabelKey(type)) : platformLabel(platform);
   }
 
   function applyIncremental(next: APIDevice[]): APIDevice[] {
@@ -243,7 +249,7 @@
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                {$t("home.table.platform")}
+                {$t("home.table.type")}
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -290,7 +296,7 @@
                   <div class="flex items-center gap-1.5">
                     <span
                       class="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200">
-                      {platformLabel(device.platform)}
+                      {deviceTypeLabel(device.platform, deviceProps(device))}
                     </span>
                     {#if device.slave_id}
                       <span

@@ -1,0 +1,39 @@
+// Bun's test runner types are not part of the SvelteKit tsconfig.
+// @ts-nocheck
+import { expect, test } from "bun:test";
+import { deviceType, deviceTypeLabelKey } from "./device-type";
+
+test("iOS distinguishes vphone, simulator and physical devices", () => {
+  expect(deviceType("ios", { vphone: true })).toBe("vphone");
+  expect(deviceType("ios", { simulator: true })).toBe("simulator");
+  expect(deviceType("ios", {})).toBe("physical");
+});
+
+test("iOS prefers vphone when both flags are present", () => {
+  expect(deviceType("ios", { vphone: true, simulator: true })).toBe("vphone");
+});
+
+test("Android distinguishes emulator and physical devices", () => {
+  expect(deviceType("android", { emulator: true })).toBe("emulator");
+  expect(deviceType("android", {})).toBe("physical");
+  expect(deviceType("android", { emulator: false })).toBe("physical");
+});
+
+test("demo devices keep the demo type", () => {
+  expect(deviceType("demo", {})).toBe("demo");
+});
+
+test("platforms without subtype markers fall back to the platform name", () => {
+  expect(deviceType("harmony", {})).toBeNull();
+  expect(deviceType("myt", {})).toBeNull();
+  expect(deviceType("unknown", {})).toBeNull();
+  expect(deviceType(undefined, {})).toBeNull();
+});
+
+test("each device type maps to its i18n label key", () => {
+  expect(deviceTypeLabelKey("vphone")).toBe("home.deviceType.vphone");
+  expect(deviceTypeLabelKey("simulator")).toBe("home.deviceType.simulator");
+  expect(deviceTypeLabelKey("emulator")).toBe("home.deviceType.emulator");
+  expect(deviceTypeLabelKey("physical")).toBe("home.deviceType.physical");
+  expect(deviceTypeLabelKey("demo")).toBe("home.deviceType.demo");
+});

@@ -57,20 +57,23 @@ type APIDevice struct {
 }
 
 func deviceTypeForPlatform(platform string) (device.DeviceType, bool) {
-	switch platform {
-	case "android":
-		return device.Android, true
-	case "ios":
-		return device.IOS, true
-	case "harmony":
-		return device.HarmonyOS, true
-	case "demo":
-		return device.Demo, true
-	case "myt":
-		return device.MyT, true
-	default:
-		return device.Android, false
+	for _, deviceType := range allDeviceTypes() {
+		if deviceType.String() == platform {
+			return deviceType, true
+		}
 	}
+	return device.Android, false
+}
+
+// invalidPlatformFilterMessage explains why a platform filter was rejected
+// and lists the accepted values so API consumers and AI agents can retry.
+func invalidPlatformFilterMessage(platform string) string {
+	types := allDeviceTypes()
+	names := make([]string, len(types))
+	for i, deviceType := range types {
+		names[i] = deviceType.String()
+	}
+	return fmt.Sprintf("invalid platform filter %q: valid platforms are %s", platform, strings.Join(names, ", "))
 }
 
 // buildDeviceList returns the devices of one platform, including the devices
@@ -191,7 +194,7 @@ func devicesHandler(c echo.Context) error {
 	if !ok {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
-			Message: "invalid platform filter",
+			Message: invalidPlatformFilterMessage(platformFilter),
 		}, "  ")
 	}
 

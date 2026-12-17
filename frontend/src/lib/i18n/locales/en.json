@@ -346,7 +346,7 @@
     "title": "API Documentation",
     "subtitle": "Generated from the server routes and handler comments, rendered from OpenAPI 3.1.",
     "nav": "API",
-    "searchPlaceholder": "Filter by path or description",
+    "searchPlaceholder": "Filter by path, parameter or description",
     "searchResults": "Search results",
     "noResults": "No endpoints match the filter.",
     "loading": "Loading API documentation...",

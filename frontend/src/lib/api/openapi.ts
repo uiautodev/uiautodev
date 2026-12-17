@@ -109,6 +109,38 @@ export function iterateEndpoints(document: OpenAPIDocument): OpenAPIEndpoint[] {
 }
 
 /**
+ * Matches an endpoint against a docs search query. Query strings copied from a
+ * request (`?platform=android`), and multiple tokens separated by whitespace or
+ * `?&=`, match against the path, method, summary, tags and parameters (names,
+ * descriptions and enum values).
+ */
+export function matchesEndpointQuery(endpoint: OpenAPIEndpoint, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term) return true;
+  const tokens = term.split(/[\s?&=]+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const haystack = endpointSearchText(endpoint);
+  return tokens.every((token) => haystack.includes(token));
+}
+
+function endpointSearchText(endpoint: OpenAPIEndpoint): string {
+  const parts = [
+    endpoint.path,
+    endpoint.method,
+    endpoint.summary ?? "",
+    endpoint.description ?? "",
+    ...(endpoint.tags ?? []),
+  ];
+  for (const parameter of endpoint.parameters ?? []) {
+    parts.push(parameter.name, parameter.in, parameter.description ?? "");
+    for (const value of parameter.schema?.enum ?? []) {
+      parts.push(String(value));
+    }
+  }
+  return parts.join("\n").toLowerCase();
+}
+
+/**
  * Builds the path-prefix tree shown in the API browser. Every endpoint becomes
  * a leaf in its parent directory, while intermediate segments become folders.
  * A path that is both a route and a prefix of longer routes therefore keeps its

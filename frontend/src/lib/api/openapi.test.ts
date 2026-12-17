@@ -6,6 +6,7 @@ import {
   buildTree,
   decodeRef,
   findTreeNode,
+  matchesEndpointQuery,
   primaryResponse,
   resolveSchema,
   responseContents,
@@ -159,6 +160,53 @@ function countLeaves(node: ReturnType<typeof buildTree>): number {
     node.leaves.length + node.children.reduce((total, child) => total + countLeaves(child), 0)
   );
 }
+
+test("matchesEndpointQuery matches a request URL with query parameters", () => {
+  const devices = {
+    method: "get",
+    path: "/api/v1/devices",
+    summary: "Lists connected devices, optionally filtered by platform.",
+    parameters: [
+      {
+        name: "platform",
+        in: "query",
+        description: "Optional platform filter.",
+        schema: { type: "string", enum: ["android", "ios", "harmony", "demo", "myt"] },
+      },
+    ],
+  };
+  const deviceInfo = {
+    method: "get",
+    path: "/api/v1/devices/:device_id",
+    summary: "Returns one device with metadata and occupancy.",
+    parameters: [{ name: "device_id", in: "path", schema: { type: "string" } }],
+  };
+  const endpoints = [devices, deviceInfo];
+
+  expect(
+    endpoints
+      .filter((endpoint) => matchesEndpointQuery(endpoint, "/api/v1/devices?platform=android"))
+      .map((endpoint) => endpoint.path),
+  ).toEqual(["/api/v1/devices"]);
+  expect(matchesEndpointQuery(devices, "platform=android")).toBe(true);
+  expect(matchesEndpointQuery(devices, "android")).toBe(true);
+  expect(matchesEndpointQuery(devices, "platform=windows")).toBe(false);
+  expect(matchesEndpointQuery(deviceInfo, "/api/v1/devices?platform=android")).toBe(false);
+});
+
+test("matchesEndpointQuery keeps method, summary and tag matching", () => {
+  const endpoint = {
+    method: "post",
+    path: "/api/v1/market/plugins/:id/install",
+    summary: "Installs a plugin from the configured market.",
+    tags: ["market"],
+  };
+  expect(matchesEndpointQuery(endpoint, "POST /api/v1/market/plugins")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "installs")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "market")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "?")).toBe(false);
+});
 
 test("responseContents returns every media type of a response", () => {
   const contents = responseContents({

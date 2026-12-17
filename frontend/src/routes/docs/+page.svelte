@@ -9,7 +9,7 @@
   import { methodBadgeClass } from "$lib/components/api-docs/method";
   import { baseURL, getOpenAPIDocument } from "$lib/api/api.js";
   import { isWailsEnv, openExternalURL } from "$lib/compat";
-  import { buildTree, findTreeNode, iterateEndpoints } from "$lib/api/openapi.js";
+  import { buildTree, findTreeNode, iterateEndpoints, matchesEndpointQuery } from "$lib/api/openapi.js";
   import type {
     ApiTreeLeaf,
     ApiTreeNode,
@@ -44,15 +44,9 @@
   const filtering = $derived(query.trim().length > 0);
 
   const filtered = $derived.by(() => {
-    const term = query.trim().toLowerCase();
+    const term = query.trim();
     if (!term) return endpoints;
-    return endpoints.filter(
-      (endpoint) =>
-        endpoint.path.toLowerCase().includes(term) ||
-        endpoint.method.toLowerCase().includes(term) ||
-        (endpoint.summary ?? "").toLowerCase().includes(term) ||
-        (endpoint.tags ?? []).some((tag) => tag.toLowerCase().includes(term)),
-    );
+    return endpoints.filter((endpoint) => matchesEndpointQuery(endpoint, term));
   });
 
   const tree = $derived(buildTree(filtered));

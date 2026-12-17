@@ -20,6 +20,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/uiautodev/uiautodev/internal/pluginsign"
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 //go:embed plugin_runtime.js
@@ -61,9 +62,11 @@ func GetUserConfigDir() string {
 func SetUserConfigDir(dir string) {
 	if dir == "" {
 		userConfigDirOverride = ""
+		device.SetVPhoneConfigDir("")
 		return
 	}
 	userConfigDirOverride = filepath.Clean(dir)
+	device.SetVPhoneConfigDir(userConfigDirOverride)
 }
 
 // GetUserPluginDir returns the directory where user-installed plugins live. It

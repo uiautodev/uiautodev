@@ -97,12 +97,21 @@ stop / IPA install, and accessibility UI trees.
 - Taps, swipes and key presses use host-level HID (the machine socket's `tap` / `swipe` /
   `key` verbs), so they do not depend on the guest accessibility service; text input uses
   keyboard events.
-- A virtual iPhone auto-locks and turns its screen off after about a minute of idle time;
-  opening the device page, taking a screenshot, dumping the UI tree or sending tap / swipe /
-  key / text input calls `screen.unlock` to wake it first and waits for the lock screen to
-  dismiss before acting. While the live view is open the screen state is re-checked every
-  30 seconds and the device is woken again automatically, so the stream never settles on a
-  black frame.
+- The live view prefers a host-side H.264 video stream. uiautodev assigns every machine its own
+  loopback port (starting at `41873`, picking a free one), persisted in `vphone-api.json` under
+  the config directory, so multiple machines never collide. Managed listeners bind `127.0.0.1`
+  only and use the fixed local token `uiautodev-vphone-api`. When it
+  detects that a running machine was started without `--api-listen`, opening the live view
+  restarts that machine once with `vphone-cli` (`--api-listen 127.0.0.1:<port>` and its token)
+  and then switches to H264; if the restart fails or the browser lacks WebCodecs it falls back
+  to guest screenshots. Restarting interrupts that VM's current runtime state. Setting
+  `VPHONE_API_URL` and `VPHONE_API_TOKEN` also overrides this automatic management for a
+  single machine started manually with `--api-listen` (and disables automatic restarts).
+- Opening the live view calls vphoned's `display.auto_lock.set` to set the guest's Auto-Lock to
+  Never, so it no longer locks or turns its display off while idle. Older vphoned versions
+  without that method keep the fallback 30-second screen-state check. Opening the device page,
+  taking a screenshot, dumping the UI tree or sending tap / swipe / key / text input still calls
+  `screen.unlock` to wake and unlock a machine that is on the Lock Screen.
 - UI trees need vphoned to verify the foreground app, which it cannot do on the Home Screen
   (SpringBoard); open an app on the device first. The live view and input are unaffected.
 - The machine library defaults to `~/.vphone/machines` and honours `VPHONE_LIBRARY_ROOT`; the

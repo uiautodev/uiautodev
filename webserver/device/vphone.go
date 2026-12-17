@@ -816,6 +816,26 @@ func (c *VPhoneClient) Wake(ctx context.Context) error {
 	return c.rpc(ctx, "screen.unlock", map[string]any{}, nil)
 }
 
+// EnsureAutoLockNever turns off the guest's idle Auto-Lock and reports whether
+// the guest now stays awake by itself. Older vphoned versions without the
+// display.auto_lock methods return an error so callers can keep their periodic
+// wake check as a fallback.
+func (c *VPhoneClient) EnsureAutoLockNever(ctx context.Context) (bool, error) {
+	var state struct {
+		Never bool `json:"never"`
+	}
+	if err := c.rpc(ctx, "display.auto_lock", map[string]any{}, &state); err != nil {
+		return false, err
+	}
+	if state.Never {
+		return true, nil
+	}
+	if err := c.rpc(ctx, "display.auto_lock.set", map[string]any{"seconds": 0}, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SetLocation simulates a GPS location through vphoned.
 func (c *VPhoneClient) SetLocation(ctx context.Context, location DeviceLocation) error {
 	params := map[string]any{

@@ -637,6 +637,10 @@ func TestVPhoneScreenshotStreamRewakesLockedScreen(t *testing.T) {
 				screen.Locked = false
 				mu.Unlock()
 				return `{"ok":true,"result":{"locked":false,"screen_off":false}}` + "\n"
+			case "display.auto_lock":
+				// Simulate an older vphoned without the auto-lock methods so
+				// the stream keeps its periodic wake fallback.
+				return `{"ok":false,"error":"unknown method"}` + "\n"
 			case "screen.screenshot":
 				mu.Lock()
 				if relock.CompareAndSwap(1, 0) {

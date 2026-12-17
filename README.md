@@ -89,9 +89,17 @@ iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `
 - 先从 vphone-launchpad 启动机器；uiautodev 只连接已经在运行的机器，不会启动或停止 VM。
 - 点击、滑动、按键走宿主侧 HID（machine socket 的 `tap` / `swipe` / `key`），不依赖客户机
   无障碍服务；文本输入走键盘事件。
-- 虚拟 iPhone 空闲约一分钟后会自动锁屏熄屏；打开设备页、截图、取 UI 树或执行点击 / 滑动 /
-  按键 / 输入时会自动调用 `screen.unlock` 唤醒，等锁屏退场后再执行操作。实时画面打开期间
-  每隔 30 秒检查一次屏幕状态，息屏时自动重新唤醒，不会一直停留在黑帧。
+- 实时画面优先使用宿主侧 H.264 视频流：uiautodev 会为每台机器在配置目录的
+  `vphone-api.json` 里持久化分配一个独立的本地回环端口（从 `41873` 起找空闲端口），只监听
+  `127.0.0.1`，并使用固定的本地 token `uiautodev-vphone-api`。如果检测到正在运行的机器没有带 `--api-listen`，打开实时画面时会自动用 `vphone-cli`
+  重启这台机器（带 `--api-listen 127.0.0.1:<port>` 和对应 token）再切换 H264；重启失败或
+  浏览器不支持 WebCodecs 时自动回退到客户机截图流。重启会中断这台 VM 当前的运行状态。
+  显式设置 `VPHONE_API_URL` 和 `VPHONE_API_TOKEN` 可以覆盖自动管理，适用于只需要接一台
+  已经手动带 `--api-listen` 启动的机器（此时不会自动重启）。
+- 打开实时画面时会通过 vphoned 的 `display.auto_lock.set` 把客户机的自动锁定设为「永不」，
+  避免空闲锁屏/息屏；旧版 vphoned 不支持该接口时保留每 30 秒检查一次屏幕状态的兜底唤醒。
+  打开设备页、截图、取 UI 树或执行点击 / 滑动 / 按键 / 输入时仍会调用 `screen.unlock`
+  唤醒并解锁当前处于锁屏页的机器。
 - UI 树依赖 vphoned 校验前台应用，在主屏幕（SpringBoard）上无法取树，需要先在设备上打开
   一个应用；实时画面、点击等操作不受影响。
 - 机器库默认在 `~/.vphone/machines`，可用 `VPHONE_LIBRARY_ROOT` 覆盖；`vphone-cli` 取

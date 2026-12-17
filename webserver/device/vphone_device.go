@@ -133,7 +133,7 @@ func vphoneScreenshot(udid string, maxDimension int) (image.Image, error) {
 func vphoneUITreeDump(udid string) (*Node, error) {
 	var root *Node
 	err := withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
-		_, woke, err := vphoneAwakeScreen(ctx, client)
+		screen, woke, err := vphoneAwakeScreen(ctx, client)
 		if err != nil {
 			return err
 		}
@@ -150,30 +150,30 @@ func vphoneUITreeDump(udid string) (*Node, error) {
 		if err != nil {
 			return err
 		}
+		// Element frames are in screen points. The synthetic root must span the
+		// whole screen instead of the bounding box of the elements, because the
+		// overlay scales element frames by the root rect; a margin-trimmed root
+		// stretches the boxes away from the underlying screenshot.
+		if screen.Width > 0 && screen.Height > 0 {
+			tree.Rect = Rect{X: 0, Y: 0, Width: screen.Width, Height: screen.Height}
+		}
 		root = tree
 		return nil
 	})
 	return root, err
 }
 
-// vphoneStreamFrameInterval paces the live view. A scaled screenshot round
-// trip on the machine socket takes about 30-40 ms while the screen animates, so
-// this targets roughly 25-30 fps.
-const vphoneStreamFrameInterval = 33 * time.Millisecond
+// vphoneStreamFrameInterval only keeps the capture loop from spinning faster
+// than the guest can animate. Native full-resolution captures take about
+// 30-40 ms, so this is effectively a 60 fps ceiling rather than a target.
+const vphoneStreamFrameInterval = 16 * time.Millisecond
 
-// vphoneStreamMaxDimension matches the device page canvas: it is about 300 CSS
-// pixels wide, so 640 px covers a 2x display without paying for a full-size
-// re-encode on every frame. Screenshots and recordings use the full resolution
-// through Screenshot() instead.
-const vphoneStreamMaxDimension = 640
-
-// vphoneStreamWakeInterval re-checks the screen state while the live view runs.
-// The guest auto-locks after about a minute of idle time and an off display
+// vphoneStreamWakeInterval re-checks the screen state while the live view runs
+// when the guest could not be switched to Auto-Lock Never. An off display
 // captures as pure black, so a stream open longer than the idle timeout would
-// otherwise freeze on a black frame: the frame dedup only sends the first black
-// frame and the page stays dark until the user touches the device. One
-// device.screen round trip per wake check is cheap next to the capture loop.
-// It is a variable so tests can shrink it.
+// otherwise freeze on a black frame. One device.screen round trip per wake
+// check is cheap next to the capture loop. It is a variable so tests can shrink
+// it.
 var vphoneStreamWakeInterval = 30 * time.Second
 
 // vphoneScreenshotStream serves the websocket screen stream by capturing
@@ -185,10 +185,15 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 	if err != nil {
 		return err
 	}
+	autoLockCtx, autoLockCancel := context.WithTimeout(ctx, 5*time.Second)
+	autoLockDisabled, err := client.EnsureAutoLockNever(autoLockCtx)
+	autoLockCancel()
+	if err != nil && ctx.Err() == nil {
+		slog.Debug("vphone auto-lock setup failed", "udid", udid, "error", err)
+	}
 	// A vphone guest auto-locks and turns its display off when idle, and an
 	// off display captures as a pure black frame. Wake it when the live view
-	// opens, and again later: a stream open past the idle timeout re-wakes on
-	// the periodic check below instead of staying black.
+	// opens, and again later only when Auto-Lock Never could not be set.
 	wakeCtx, wakeCancel := context.WithTimeout(ctx, 15*time.Second)
 	if err := client.Wake(wakeCtx); err != nil && ctx.Err() == nil {
 		slog.Debug("vphone wake failed", "udid", udid, "error", err)
@@ -196,14 +201,17 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 	wakeCancel()
 
 	var lastFrame []byte
-	nextWakeCheck := time.Now().Add(vphoneStreamWakeInterval)
+	var nextWakeCheck time.Time
+	if !autoLockDisabled {
+		nextWakeCheck = time.Now().Add(vphoneStreamWakeInterval)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
 		frameStart := time.Now()
 		frameCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if !frameStart.Before(nextWakeCheck) {
+		if !nextWakeCheck.IsZero() && !frameStart.Before(nextWakeCheck) {
 			nextWakeCheck = frameStart.Add(vphoneStreamWakeInterval)
 			// An off display captures as pure black, so re-wake before the
 			// frame. A failed check must not kill the stream; the next
@@ -212,7 +220,10 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 				slog.Debug("vphone stream wake check failed", "udid", udid, "error", err)
 			}
 		}
-		data, err := client.Screenshot(frameCtx, vphoneStreamMaxDimension, 0.6)
+		// Ask for the native screenshot: passing max_dimension or quality makes
+		// the guest decode and re-encode every frame, which is both slower and
+		// much blurrier than its already encoded full-resolution JPEG.
+		data, err := client.Screenshot(frameCtx, 0, 0)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {

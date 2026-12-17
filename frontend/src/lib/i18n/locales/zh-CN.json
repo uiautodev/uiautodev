@@ -399,6 +399,7 @@
     "table": {
       "index": "#",
       "platform": "平台",
+      "type": "类型",
       "serial": "序列号",
       "model": "型号",
       "osVersion": "系统版本",
@@ -419,6 +420,13 @@
       "demo": "演示",
       "unknown": "未知",
       "myt": "魔云腾"
+    },
+    "deviceType": {
+      "vphone": "vphone",
+      "simulator": "模拟器",
+      "emulator": "模拟器",
+      "physical": "真机",
+      "demo": "演示"
     },
     "nested": "级联"
   },

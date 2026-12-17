@@ -399,6 +399,7 @@
     "table": {
       "index": "#",
       "platform": "Platform",
+      "type": "Type",
       "serial": "Serial",
       "model": "Model",
       "osVersion": "OS Version",
@@ -419,6 +420,13 @@
       "demo": "Demo",
       "unknown": "Unknown",
       "myt": "MYT"
+    },
+    "deviceType": {
+      "vphone": "vphone",
+      "simulator": "Simulator",
+      "emulator": "Emulator",
+      "physical": "Physical",
+      "demo": "Demo"
     },
     "nested": "Nested"
   },

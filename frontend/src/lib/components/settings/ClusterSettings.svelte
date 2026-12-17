@@ -65,11 +65,15 @@
   // slaves should dial is the API origin (baseURL), not window.location.origin.
   const masterOrigin = baseURL || (typeof window !== "undefined" ? window.location.origin : "");
 
+  const hasBasicAuth = $derived(!!username.trim() && !!password.trim());
   const canAdd = $derived(
-    !loading && !!name.trim() && (mode === "push" || (!!url.trim() && !!apiToken.trim())),
+    !loading &&
+      !!name.trim() &&
+      (mode === "push" || (!!url.trim() && (!!apiToken.trim() || hasBasicAuth))),
   );
   const canSaveEdit = $derived(
-    !!editUrl.trim() && (!!editSlave?.has_token || !!editToken.trim()),
+    !!editUrl.trim() &&
+      (!!editSlave?.has_token || !!editToken.trim() || !!editUsername.trim()),
   );
 
   function isUnauthorized(e: unknown): boolean {
@@ -109,7 +113,7 @@
   async function add() {
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (mode === "direct" && (!url.trim() || !apiToken.trim())) {
+    if (mode === "direct" && (!url.trim() || (!apiToken.trim() && !hasBasicAuth))) {
       error = $t("cluster.directFieldsRequired");
       return;
     }
@@ -226,7 +230,7 @@
       error = $t("cluster.directFieldsRequired");
       return;
     }
-    if (!editToken.trim() && !editSlave.has_token) {
+    if (!editToken.trim() && !editSlave.has_token && !editUsername.trim()) {
       error = $t("cluster.apiTokenRequired");
       return;
     }

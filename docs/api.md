@@ -221,7 +221,7 @@ Lists registered cluster slaves with their online state.
 
 Registers a push or direct cluster slave.
 
-- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token, username?, password?, insecure_tls?}, include_nested?}
+- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 
 #### `DELETE /api/v1/cluster/slaves/:slave_id`
@@ -1299,13 +1299,13 @@ DeviceMeta holds user-defined metadata for a device, keyed by device id in appCo
 
 ### `DirectConfig`
 
-DirectConfig holds the master-side connection settings for direct mode. The API token of the slave is the primary credential; the Basic Auth fields remain for older slaves and are ignored when Token is set.
+DirectConfig holds the master-side connection settings for direct mode. Either an API token or Basic Auth credentials are supported; Token takes precedence when both are set.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `insecure_tls` | boolean | no |  |
 | `password` | string | no |  |
-| `token` | string | yes |  |
+| `token` | string | no |  |
 | `url` | string | yes |  |
 | `username` | string | no |  |
 

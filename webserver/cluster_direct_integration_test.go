@@ -199,24 +199,50 @@ func TestClusterDirectCreateAndEdit(t *testing.T) {
 		}
 	}()
 
-	// A direct node must provide the slave's API token.
-	missingToken := fmt.Sprintf(
-		`{"name":"No Token","mode":"direct","direct":{"url":%q}}`,
+	postSlave := func(body string) *http.Response {
+		resp, err := http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		return resp
+	}
+	patchSlave := func(id, body string) *http.Response {
+		req, err := http.NewRequest(
+			http.MethodPatch,
+			server.URL+"/api/v1/cluster/slaves/"+id,
+			strings.NewReader(body),
+		)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	readView := func(resp *http.Response) cluster.SlaveView {
+		t.Helper()
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var body struct {
+			Data cluster.SlaveView `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		return body.Data
+	}
+
+	// A direct node still needs either an API token or Basic Auth credentials.
+	noAuth := fmt.Sprintf(
+		`{"name":"No Auth","mode":"direct","direct":{"url":%q}}`,
 		slaveServer.URL,
 	)
-	resp, err := http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(missingToken))
-	require.NoError(t, err)
+	resp := postSlave(noAuth)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 
 	const slaveToken = "ua-direct-slave-token" // pragma: allowlist secret
-	body := fmt.Sprintf(
-		`{"name":"Created Direct","mode":"direct","direct":{"url":%q,"token":%q,"username":"user","password":"pass"}}`,
+	tokenBody := fmt.Sprintf(
+		`{"name":"Created Direct","mode":"direct","direct":{"url":%q,"token":%q}}`,
 		slaveServer.URL,
 		slaveToken,
 	)
-	resp, err = http.Post(server.URL+"/api/v1/cluster/slaves", "application/json", strings.NewReader(body))
-	require.NoError(t, err)
+	resp = postSlave(tokenBody)
 	createBody := new(strings.Builder)
 	_, _ = io.Copy(createBody, resp.Body)
 	_ = resp.Body.Close()
@@ -234,40 +260,46 @@ func TestClusterDirectCreateAndEdit(t *testing.T) {
 	assert.True(t, created.Data.Slave.HasToken)
 	assert.Empty(t, created.Data.Token)
 
-	// An explicit empty token is rejected, while omitting it keeps the stored
-	// one so the edit form can leave the field blank.
-	emptyToken := fmt.Sprintf(`{"direct":{"url":%q,"token":""}}`, slaveServer.URL)
-	req, err := http.NewRequest(
-		http.MethodPatch,
-		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID,
-		strings.NewReader(emptyToken),
+	// Omitting the token keeps the stored one for edits that leave it blank.
+	updated := readView(patchSlave(created.Data.Slave.ID, fmt.Sprintf(`{"direct":{"url":%q}}`, slaveServer.URL)))
+	assert.True(t, updated.HasToken)
+
+	// Clearing the token without providing Basic Auth leaves no credential.
+	resp = patchSlave(created.Data.Slave.ID, `{"direct":{"token":""}}`)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	// Basic Auth alone is a supported alternative to an API token.
+	basicBody := fmt.Sprintf(
+		`{"name":"Basic Direct","mode":"direct","direct":{"url":%q,"username":"user","password":"pass"}}`,
+		slaveServer.URL,
 	)
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
+	resp = postSlave(basicBody)
+	basicRespBody, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-
-	patch := fmt.Sprintf(`{"direct":{"url":%q,"username":"user","password":""}}`, slaveServer.URL)
-	req, err = http.NewRequest(
-		http.MethodPatch,
-		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID,
-		strings.NewReader(patch),
-	)
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var updated struct {
-		Data cluster.SlaveView `json:"data"`
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(basicRespBody))
+	var basicCreated struct {
+		Data struct {
+			Slave cluster.SlaveView `json:"slave"`
+		} `json:"data"`
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-	assert.Equal(t, slaveServer.URL, updated.Data.URL)
-	assert.Equal(t, "user", updated.Data.Username)
-	assert.True(t, updated.Data.HasToken)
+	require.NoError(t, json.Unmarshal(basicRespBody, &basicCreated))
+	assert.False(t, basicCreated.Data.Slave.HasToken)
+	assert.Equal(t, "user", basicCreated.Data.Slave.Username)
+	assert.NotContains(t, string(basicRespBody), "pass", "Basic Auth passwords must not be returned")
+
+	// Editing a Basic Auth node without a token keeps working, and omitting
+	// the password preserves the stored one.
+	updated = readView(patchSlave(basicCreated.Data.Slave.ID, fmt.Sprintf(`{"direct":{"url":%q,"username":"user","password":""}}`, slaveServer.URL)))
+	assert.Equal(t, slaveServer.URL, updated.URL)
+	assert.Equal(t, "user", updated.Username)
+	assert.False(t, updated.HasToken)
+
+	// A token node can also switch to Basic Auth by clearing the token.
+	updated = readView(patchSlave(created.Data.Slave.ID, `{"direct":{"token":"","username":"user","password":"pass"}}`))
+	assert.False(t, updated.HasToken)
+	assert.Equal(t, "user", updated.Username)
 
 	resp, err = http.Post(
 		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID+"/rotate-token",

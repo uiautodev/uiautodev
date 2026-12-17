@@ -1098,7 +1098,7 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 
 // Registers a push or direct cluster slave.
 //
-// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token, username?, password?, insecure_tls?}, include_nested?}
+// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 // Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
@@ -1128,15 +1128,13 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 				return writeAPI(c, http.StatusBadRequest, 400, err.Error(), nil)
 			}
 			token := strings.TrimSpace(req.Direct.Token)
-			if token == "" {
-				return writeAPI(c, http.StatusBadRequest, 400, "direct API token is required", nil)
-			}
 			username := strings.TrimSpace(req.Direct.Username)
 			password := req.Direct.Password
 			if username == "" {
-				// Basic Auth is only kept as a compatibility path for older
-				// slaves and is skipped when no username is configured.
 				password = ""
+			}
+			if token == "" && (username == "" || password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			directCfg = &DirectConfig{
 				URL:         url,
@@ -1262,17 +1260,10 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 				direct.URL = url
 			}
 			if req.Direct.Token != nil {
-				// An explicitly empty token is a validation error, while an
-				// omitted token keeps the stored one (the edit form never
-				// receives the plaintext token).
-				token := strings.TrimSpace(*req.Direct.Token)
-				if token == "" {
-					return writeAPI(c, http.StatusBadRequest, 400, "direct API token is required", nil)
-				}
-				direct.Token = token
-			}
-			if strings.TrimSpace(direct.Token) == "" {
-				return writeAPI(c, http.StatusBadRequest, 400, "direct API token is required", nil)
+				// An omitted token keeps the stored one (the edit form never
+				// receives the plaintext token); an explicit empty value
+				// clears it so the node can switch to Basic Auth.
+				direct.Token = strings.TrimSpace(*req.Direct.Token)
 			}
 			if req.Direct.Username != nil {
 				direct.Username = strings.TrimSpace(*req.Direct.Username)
@@ -1282,6 +1273,10 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 			}
 			if req.Direct.Password != nil && *req.Direct.Password != "" {
 				direct.Password = *req.Direct.Password
+			}
+			if strings.TrimSpace(direct.Token) == "" &&
+				(strings.TrimSpace(direct.Username) == "" || direct.Password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			if req.Direct.InsecureTLS != nil {
 				direct.InsecureTLS = *req.Direct.InsecureTLS

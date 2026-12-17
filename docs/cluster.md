@@ -7,7 +7,7 @@
 支持两种连接方式：
 
 - **传统模式**：Slave 主动出站连接 Master，适合 Slave 在内网、Master 有公网地址的场景。
-- **直连模式**：Master 主动通过 HTTP(S) + API Token 连接公网 Slave，适合 Slave 有公网地址、Master 在内网的场景。直连模式复用 Slave 已有的 API Token，不需要给 Slave 增加任何启动参数；旧版本 Slave 仍可用 Basic Auth 兼容接入。
+- **直连模式**：Master 主动通过 HTTP(S) 连接公网 Slave，适合 Slave 有公网地址、Master 在内网的场景。直连模式支持 Slave 已有的 API Token 或 Basic Auth 二选一，不需要给 Slave 增加任何启动参数；Token 优先。
 
 ## Master
 
@@ -71,7 +71,7 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 
 ## 直连模式（Master 主动连接公网 Slave）
 
-Slave 按普通服务方式启动，暴露默认 `33299` 端口，并在 Slave 的设置页「Token」中创建 API Token 供 Master 使用：
+Slave 按普通服务方式启动，暴露默认 `33299` 端口，并在 Slave 的设置页「Token」中创建 API Token，或使用 `-auth` 开启 Basic Auth 供 Master 使用：
 
 ```sh
 uiautodev-server -addr 0.0.0.0:33299
@@ -80,12 +80,12 @@ uiautodev-server -addr 0.0.0.0:33299
 Master 在 Web 设置页「远程节点」中选择「Master 直连」，填写：
 
 - Slave 地址，例如 `https://slave.example.com:33299`
-- API Token：Slave 上已有的 API Token（创建时必填；编辑已有带 Token 的节点时留空表示保留原 Token）
+- API Token 或 Basic Auth 用户名 / 密码二选一：使用 API Token 时填写 Slave 上已有的 Token（编辑已有带 Token 的节点时留空表示保留原 Token）；使用 Basic Auth 时填写用户名和密码；两者都填时优先使用 API Token
 - 自签名证书时可勾选「跳过 TLS 证书校验」
 
 注意事项：
 
-- 直连模式的 Slave 按普通服务启动即可，不需要 `-master-url` 或任何集群参数。Master 使用 `Authorization: Bearer <token>` 调用 Slave；旧的 Basic Auth 用户名 / 密码字段仅用于兼容旧版 Slave，配置了 API Token 时优先使用 Token。
+- 直连模式的 Slave 按普通服务启动即可，不需要 `-master-url` 或任何集群参数。Master 配置了 API Token 时使用 `Authorization: Bearer <token>` 调用 Slave，否则使用配置的 Basic Auth 用户名 / 密码；两者都配置时 Token 优先。
 - Master 会清理客户端伪造的 `Authorization`、`Cookie` 和占用模式头，并为带 Token 的直连转发请求以及自身的 `/connect`、MCP、剪贴板、定位等内部设备请求附带 `X-Uiautodev-Presence-Mode: control|readonly`（内部请求默认 `control`，只读上下文为 `readonly`）。Slave 只对管理端创建的具名 API Token（admin / user 角色）且带合法标记的请求跳过本地占用检查；登录用户的 user Token、observer token、匿名或登录请求伪造该头不生效。`readonly` 模式对非流式控制请求同样返回 403，并继续屏蔽只读流的输入。
 - Master 需要能访问 Slave 的 `33299` 端口；Slave 防火墙只需放行 Master IP。
 - 直连模式下所有设备流量（设备列表、操作、截图、屏幕流、终端、`/proxy/devices/...`、`adb connect`）都由 Master 转发；远端设备的交互式终端对 Android、HarmonyOS 和 MYT 开放，Master 转发前会把全局设备 ID 改写为 Slave 的本地设备 ID。

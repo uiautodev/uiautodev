@@ -83,11 +83,11 @@ const (
 )
 
 // DirectConfig holds the master-side connection settings for direct
-// mode. The API token of the slave is the primary credential; the Basic Auth
-// fields remain for older slaves and are ignored when Token is set.
+// mode. Either an API token or Basic Auth credentials are supported; Token
+// takes precedence when both are set.
 type DirectConfig struct {
 	URL         string `json:"url" example:"https://slave.example.com:8443"`
-	Token       string `json:"token" example:"ua-demo-token"`
+	Token       string `json:"token,omitempty" example:"ua-demo-token"`
 	Username    string `json:"username,omitempty" example:"admin"`
 	Password    string `json:"password,omitempty" example:"secret"`
 	InsecureTLS bool   `json:"insecure_tls,omitempty"`

@@ -7,7 +7,7 @@ Every node (`uiautodev-server` and the desktop app) is a master by default. It a
 Two connection modes are supported:
 
 - **Classic mode**: the slave connects out to the master. Best when the slave is on a private network and the master has a public address.
-- **Direct mode**: the master connects to a public slave over HTTP(S) + API token. Best when the slave has a public address and the master is on a private network. Direct mode reuses the slave's existing API token and needs no extra startup flags on the slave; older slaves can still join with Basic Auth compatibility.
+- **Direct mode**: the master connects to a public slave over HTTP(S) using either the slave's existing API token or Basic Auth. Best when the slave has a public address and the master is on a private network. Direct mode needs no extra startup flags on the slave; the API token takes precedence when both are configured.
 
 ## Master
 
@@ -71,7 +71,7 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 
 ## Direct mode (master connects to a public slave)
 
-Start the slave as an ordinary service, exposing the default `33299` port, and create an API token on the slave's Tokens page for the master:
+Start the slave as an ordinary service, exposing the default `33299` port, and create an API token on the slave's Tokens page or enable Basic Auth with `-auth` for the master:
 
 ```sh
 uiautodev-server -addr 0.0.0.0:33299
@@ -80,12 +80,12 @@ uiautodev-server -addr 0.0.0.0:33299
 On the master, choose "Master direct" under "Remote nodes" in the Web settings page and fill in:
 
 - The slave address, e.g. `https://slave.example.com:33299`
-- API token: an existing API token on the slave (required when creating; leave empty when editing a node that already has one to keep it)
+- Either an API token or Basic Auth username / password: for a token, enter an existing API token on the slave (leave empty when editing a node that already has one to keep it); for Basic Auth, fill in the username and password. When both are set, the API token takes precedence.
 - "Skip TLS certificate verification" when using a self-signed certificate
 
 Notes:
 
-- A slave in direct mode just runs as an ordinary service; no `-master-url` or any cluster flag is needed. The master calls it with `Authorization: Bearer <token>`; the legacy Basic Auth username / password fields are only kept for older slaves and Token takes precedence.
+- A slave in direct mode just runs as an ordinary service; no `-master-url` or any cluster flag is needed. When an API token is configured the master calls it with `Authorization: Bearer <token>`; otherwise it uses the configured Basic Auth username / password. The API token takes precedence when both are set.
 - The master strips client-supplied `Authorization`, `Cookie` and occupancy mode headers, and sends `X-Uiautodev-Presence-Mode: control|readonly` with token-authenticated forwarded requests and its own internal device calls (`/connect`, MCP, clipboard, location; internal calls default to `control`, read-only contexts use `readonly`). The slave only skips its own presence check for named API tokens created in the management UI (admin / user role) carrying a valid mode header; persisted user tokens (readable via `/api/v1/me`), observer tokens, anonymous and login callers cannot spoof it. In `readonly` mode non-streaming control requests are rejected with 403 and read-only stream input stays blocked.
 - The master must be able to reach the slave's `33299` port; the slave firewall only needs to allow the master IP.
 - In direct mode all device traffic (device list, operations, screenshots, screen streams, terminal, `/proxy/devices/...`, `adb connect`) is proxied by the master. Remote terminals are available for Android, HarmonyOS and MYT devices; the master rewrites the global device ID to the slave-local ID before forwarding.

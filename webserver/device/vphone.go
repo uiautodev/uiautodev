@@ -816,6 +816,49 @@ func (c *VPhoneClient) Wake(ctx context.Context) error {
 	return c.rpc(ctx, "screen.unlock", map[string]any{}, nil)
 }
 
+// vphoneAutoLockLease records how to undo a live-view Auto-Lock override.
+// changed is false when the guest was already set to Never, so releasing the
+// stream must not alter a setting the user configured themselves.
+type vphoneAutoLockLease struct {
+	changed bool
+	seconds int
+}
+
+// DisableAutoLock turns off the guest's idle Auto-Lock and returns a lease that
+// restores the previous timeout. Older vphoned versions without the
+// display.auto_lock methods return an error so callers can keep their periodic
+// wake check as a fallback.
+func (c *VPhoneClient) DisableAutoLock(ctx context.Context) (vphoneAutoLockLease, error) {
+	var state struct {
+		Never   bool `json:"never"`
+		Seconds int  `json:"seconds"`
+	}
+	if err := c.rpc(ctx, "display.auto_lock", map[string]any{}, &state); err != nil {
+		return vphoneAutoLockLease{}, err
+	}
+	if state.Never {
+		return vphoneAutoLockLease{}, nil
+	}
+	// Older vphoned replies may omit the current timeout; fall back to the
+	// usual one-minute iOS Auto-Lock instead of leaving the device on Never.
+	seconds := state.Seconds
+	if seconds <= 0 {
+		seconds = 60
+	}
+	if err := c.rpc(ctx, "display.auto_lock.set", map[string]any{"seconds": 0}, nil); err != nil {
+		return vphoneAutoLockLease{}, err
+	}
+	return vphoneAutoLockLease{changed: true, seconds: seconds}, nil
+}
+
+// RestoreAutoLock puts the timeout remembered by DisableAutoLock back.
+func (c *VPhoneClient) RestoreAutoLock(ctx context.Context, lease vphoneAutoLockLease) error {
+	if !lease.changed {
+		return nil
+	}
+	return c.rpc(ctx, "display.auto_lock.set", map[string]any{"seconds": lease.seconds}, nil)
+}
+
 // SetLocation simulates a GPS location through vphoned.
 func (c *VPhoneClient) SetLocation(ctx context.Context, location DeviceLocation) error {
 	params := map[string]any{

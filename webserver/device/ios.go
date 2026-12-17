@@ -865,7 +865,7 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 		if err := d.EnsureWDA(); err != nil {
 			return err
 		}
-		return vphoneScreenshotStream(ctx, d.udid, conn)
+		return vphoneScreenStream(ctx, d.udid, conn)
 	}
 	if err := d.EnsureWDA(); err != nil {
 		return err

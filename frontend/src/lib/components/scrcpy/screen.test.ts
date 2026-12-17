@@ -280,3 +280,16 @@ test("screen opens the quick-action menu on right click", async () => {
   expect(menu).not.toContain("ContextMenu.Label");
   expect(menu).not.toContain("screen.contextMenu");
 });
+
+// VideoDecoder output frames must be closed even when the page is backgrounded:
+// deferring draw/close to requestAnimationFrame stalls in hidden tabs and leaks
+// decoder frames. Resizing the canvas must apply synchronously and always close.
+test("ios video frames are closed synchronously", async () => {
+  const ios = await Bun.file(new URL("./screen-ios.svelte", import.meta.url)).text();
+  expect(ios).toContain('import { flushSync } from "svelte";');
+  const draw = ios.slice(ios.indexOf("function drawVideoFrame"), ios.indexOf("const controller"));
+  expect(draw).toContain("flushSync()");
+  expect(draw).toContain("finally");
+  expect(draw).toContain("frame.close()");
+  expect(draw).not.toContain("requestAnimationFrame(");
+});

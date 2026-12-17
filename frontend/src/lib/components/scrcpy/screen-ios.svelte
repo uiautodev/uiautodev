@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from "svelte";
   import { api, baseWSURL, getScreenshot, pressKey, inputText } from "$lib/api/api";
   import {
     ConnectionController,
@@ -9,6 +10,7 @@
   import Screen from "./screen.svelte";
   import { getKeyName } from "./keymap";
   import type { ScreenHandler } from "./types";
+  import { isWebCodecsUsable } from "./webcodecs";
   import {
     AndroidKeyCode,
     AndroidKeyEventAction,
@@ -28,6 +30,15 @@
   });
 
   const framesURL = `${baseWSURL}/stream/devices/${deviceId}/screen/frames`;
+
+  function decodeBase64(value: string): Uint8Array {
+    return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+  }
+
+  function h264CodecString(avcC: Uint8Array): string {
+    const hex = (n: number) => n.toString(16).padStart(2, "0");
+    return avcC.length < 4 ? "avc1.42E01E" : `avc1.${hex(avcC[1])}${hex(avcC[2])}${hex(avcC[3])}`;
+  }
 
   // Control commands are sent over the same websocket that carries screen
   // frames, matching the harmony live view. Only vphone backends handle them.
@@ -95,15 +106,52 @@
 
   function mount(canvas: HTMLCanvasElement): () => void {
     const ctx = canvas.getContext("2d");
+    let videoDecoder: VideoDecoder | undefined;
+    let frameTimestamp = 0;
+    let forceJpeg = false;
+
+    function closeVideoDecoder() {
+      try {
+        videoDecoder?.close();
+      } catch {
+        // The decoder is already closed after an error.
+      }
+      videoDecoder = undefined;
+      frameTimestamp = 0;
+    }
+
+    function drawVideoFrame(frame: VideoFrame) {
+      try {
+        const width = frame.displayWidth;
+        const height = frame.displayHeight;
+        if (canvas.width !== width || canvas.height !== height) {
+          screenWidth = width;
+          screenHeight = height;
+          // Apply the bound canvas dimensions synchronously; deferring to
+          // requestAnimationFrame stalls when the tab is backgrounded and
+          // keeps the decoder frame open.
+          flushSync();
+        }
+        ctx?.drawImage(frame, 0, 0);
+      } finally {
+        frame.close();
+      }
+    }
 
     const controller = new ConnectionController({
       onChange: (state) => (connection = state),
       connect: (onDisconnect) =>
         new Promise<ConnectHandle>((resolve, reject) => {
-          const socket = new WebSocket(framesURL);
+          const codec = forceJpeg || !isWebCodecsUsable() ? "jpeg" : "h264";
+          const socket = new WebSocket(`${framesURL}?codec=${codec}`);
           socket.binaryType = "arraybuffer";
           let opened = false;
 
+          const fallbackToJpeg = (message: string, err: unknown) => {
+            console.error(message, err);
+            forceJpeg = true;
+            socket.close();
+          };
           socket.onopen = () => {
             opened = true;
             controlSocket = socket;
@@ -111,7 +159,53 @@
             resolve({ dispose: () => socket.close() });
           };
           socket.onmessage = async (event: MessageEvent) => {
+            if (typeof event.data === "string") {
+              let config: { type?: string; codec?: string; width?: number; height?: number; description?: string };
+              try {
+                config = JSON.parse(event.data);
+              } catch {
+                return;
+              }
+              if (config.type !== "video" || config.codec !== "h264" || !config.description) return;
+              try {
+                const description = decodeBase64(config.description);
+                closeVideoDecoder();
+                videoDecoder = new VideoDecoder({
+                  output: drawVideoFrame,
+                  error: (err) => fallbackToJpeg("[iOS] Video decode error:", err),
+                });
+                if (config.width && config.height) {
+                  screenWidth = config.width;
+                  screenHeight = config.height;
+                }
+                videoDecoder.configure({
+                  codec: h264CodecString(description),
+                  description,
+                  optimizeForLatency: true,
+                });
+              } catch (err) {
+                fallbackToJpeg("[iOS] Video configure error:", err);
+              }
+              return;
+            }
             if (!(event.data instanceof ArrayBuffer)) return;
+            if (videoDecoder) {
+              if (videoDecoder.state !== "configured") return;
+              try {
+                const bytes = new Uint8Array(event.data);
+                if (bytes.length < 2) return;
+                videoDecoder.decode(
+                  new EncodedVideoChunk({
+                    type: (bytes[0] & 1) !== 0 ? "key" : "delta",
+                    timestamp: frameTimestamp++ * 1000,
+                    data: bytes.subarray(1),
+                  }),
+                );
+              } catch (err) {
+                fallbackToJpeg("[iOS] Video decode submit error:", err);
+              }
+              return;
+            }
             try {
               const blob = new Blob([event.data], { type: "image/jpeg" });
               const bitmap = await createImageBitmap(blob);
@@ -133,6 +227,7 @@
             socket.close();
           };
           socket.onclose = () => {
+            closeVideoDecoder();
             if (controlSocket === socket) {
               controlSocket = undefined;
               touchSent = false;
@@ -148,6 +243,7 @@
 
     return () => {
       controller.dispose();
+      closeVideoDecoder();
       connectFn = undefined;
       controlSocket = undefined;
       touchSent = false;

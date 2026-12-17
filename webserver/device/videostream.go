@@ -81,6 +81,24 @@ func MJPEGHandler(c echo.Context) error {
 	}
 }
 
+// ScreenStreamCodec selects the frame encoding requested by a screen stream
+// client. Clients that cannot decode video ask for jpeg frames; an empty value
+// keeps the historical JPEG stream for older clients.
+type ScreenStreamCodec string
+
+const ScreenStreamCodecH264 ScreenStreamCodec = "h264"
+
+type screenStreamCodecKey struct{}
+
+func withScreenStreamCodec(ctx context.Context, codec ScreenStreamCodec) context.Context {
+	return context.WithValue(ctx, screenStreamCodecKey{}, codec)
+}
+
+func screenStreamCodecFromContext(ctx context.Context) ScreenStreamCodec {
+	codec, _ := ctx.Value(screenStreamCodecKey{}).(ScreenStreamCodec)
+	return codec
+}
+
 // screenFramesStreamer is implemented by devices that can push raw screen
 // frames over a websocket.
 type screenFramesStreamer interface {
@@ -135,7 +153,8 @@ func WSScreenFramesHandler(c echo.Context) error {
 		onMessage = controlMessageHandler(dev.Device)
 		defer releaseControlSession(dev.Device)()
 	}
-	ctx, cancel := startWebsocketReader(c.Request().Context(), ws, onMessage)
+	baseCtx := withScreenStreamCodec(c.Request().Context(), ScreenStreamCodec(c.QueryParam("codec")))
+	ctx, cancel := startWebsocketReader(baseCtx, ws, onMessage)
 	defer cancel()
 
 	err = streamer.StartWebsocketStream(ctx, ws)

@@ -93,16 +93,31 @@ keys, text input, screenshots and the live screen stream, text clipboard, app li
 stop / IPA install, and accessibility UI trees.
 
 - Start the machine from vphone-launchpad first; uiautodev only connects to machines that are
-  already running and never starts or stops a VM itself.
+  already running and never starts or stops a VM itself unless `VPHONE_API_AUTO_RESTART=1` is
+  set and the host API is not listening.
 - Taps, swipes and key presses use host-level HID (the machine socket's `tap` / `swipe` /
   `key` verbs), so they do not depend on the guest accessibility service; text input uses
   keyboard events.
-- A virtual iPhone auto-locks and turns its screen off after about a minute of idle time;
-  opening the device page, taking a screenshot, dumping the UI tree or sending tap / swipe /
-  key / text input calls `screen.unlock` to wake it first and waits for the lock screen to
-  dismiss before acting. While the live view is open the screen state is re-checked every
-  30 seconds and the device is woken again automatically, so the stream never settles on a
-  black frame.
+- The live view prefers a host-side H.264 video stream. uiautodev assigns every machine its own
+  loopback port (starting at `41873`, picking a free one), persisted in `vphone-api.json` under
+  the config directory, so multiple machines never collide. Managed listeners bind `127.0.0.1`
+  only and use the fixed local token `uiautodev-vphone-api`. When a running machine was
+  started without `--api-listen` (the connection is refused), the live view does not restart
+  it by default and falls back to guest screenshots; setting `VPHONE_API_AUTO_RESTART=1` opts
+  in to restarting that machine once with `vphone-cli` (`--api-listen 127.0.0.1:<port>` and
+  its token) and then switching to H264. If launching with the API fails, the machine is
+  relaunched with its plain launch arguments instead of being left stopped. Restarting
+  interrupts that VM's current runtime state and drops custom launch arguments; if the
+  restart fails or the browser lacks WebCodecs it falls back to guest screenshots. Setting
+  `VPHONE_API_URL` and `VPHONE_API_TOKEN` also overrides this management for a single machine
+  started manually with `--api-listen` (and disables automatic restarts).
+- Opening the live view calls vphoned's `display.auto_lock.set` to set the guest's Auto-Lock to
+  Never while a stream is open, so it no longer locks or turns its display off while idle; the
+  previous timeout is remembered and restored when the last live view for the device closes.
+  Older vphoned versions without that method keep the fallback 30-second screen-state check.
+  Opening the device page, taking a screenshot, dumping the UI tree or sending tap / swipe /
+  key / text input still calls `screen.unlock` to wake and unlock a machine that is on the
+  Lock Screen.
 - UI trees need vphoned to verify the foreground app, which it cannot do on the Home Screen
   (SpringBoard); open an app on the device first. The live view and input are unaffected.
 - The machine library defaults to `~/.vphone/machines` and honours `VPHONE_LIBRARY_ROOT`; the

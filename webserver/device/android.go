@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/utils"
@@ -31,10 +32,54 @@ func getAdbClient() *adb.Client {
 	})
 }
 
+// allowRemoteAndroid controls whether Android devices connected over the
+// network (adb connect ip:port) are listed. They are hidden by default.
+var allowRemoteAndroid atomic.Bool
+
+// SetAllowRemoteAndroid configures whether network Android devices are listed.
+func SetAllowRemoteAndroid(allow bool) {
+	allowRemoteAndroid.Store(allow)
+}
+
+// AllowRemoteAndroid reports whether network Android devices are listed.
+func AllowRemoteAndroid() bool {
+	return allowRemoteAndroid.Load()
+}
+
+// isNetworkAndroidSerial reports whether an adb serial is an ip:port endpoint
+// created by `adb connect`, as opposed to a USB serial or emulator serial.
+func isNetworkAndroidSerial(serial string) bool {
+	host, port, err := net.SplitHostPort(serial)
+	if err != nil {
+		return false
+	}
+	if net.ParseIP(host) == nil {
+		return false
+	}
+	p, err := strconv.Atoi(port)
+	return err == nil && p > 0 && p <= 65535
+}
+
+// filterAndroidSerials removes network serials unless allowRemote is set.
+func filterAndroidSerials(serials []string, allowRemote bool) []string {
+	if allowRemote {
+		return serials
+	}
+	filtered := make([]string, 0, len(serials))
+	for _, serial := range serials {
+		if isNetworkAndroidSerial(serial) {
+			continue
+		}
+		filtered = append(filtered, serial)
+	}
+	return filtered
+}
+
 // AndroidDeviceManager implements DeviceEnumerator for Android devices
 type AndroidDeviceManager struct{}
 
-// ListSerials returns a list of Android device serial numbers
+// ListSerials returns a list of Android device serial numbers. Network devices
+// (ip:port) are skipped unless SetAllowRemoteAndroid(true) was called.
 func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 	client := getAdbClient()
 	infos, err := client.ListDevices()
@@ -48,7 +93,7 @@ func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 		}
 		serials = append(serials, info.Serial)
 	}
-	return serials, nil
+	return filterAndroidSerials(serials, AllowRemoteAndroid()), nil
 }
 
 // AndroidDevice implements Android-specific device operations.

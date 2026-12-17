@@ -201,3 +201,62 @@ func TestAndroidDeviceAcquireReleaseConnect(t *testing.T) {
 		t.Errorf("final ReleaseDeviceConnect failed: released=%v err=%v", released, err)
 	}
 }
+
+func TestIsNetworkAndroidSerial(t *testing.T) {
+	tests := []struct {
+		serial string
+		want   bool
+	}{
+		{"192.168.1.2:5555", true},
+		{"10.0.0.1:5555", true},
+		{"[::1]:5555", true},
+		{"emulator-5554", false},
+		{"R58M12345", false},
+		{"192.168.1.2", false},
+		{"host.local:5555", false},
+		{"192.168.1.2:notaport", false},
+		{"192.168.1.2:70000", false},
+	}
+	for _, tt := range tests {
+		if got := isNetworkAndroidSerial(tt.serial); got != tt.want {
+			t.Errorf("isNetworkAndroidSerial(%q) = %v, want %v", tt.serial, got, tt.want)
+		}
+	}
+}
+
+func TestFilterAndroidSerials(t *testing.T) {
+	serials := []string{"R58M12345", "emulator-5554", "192.168.1.2:5555", "10.0.0.1:5555"}
+
+	got := filterAndroidSerials(serials, false)
+	want := []string{"R58M12345", "emulator-5554"}
+	if len(got) != len(want) {
+		t.Fatalf("filterAndroidSerials(allowRemote=false) = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("filterAndroidSerials(allowRemote=false)[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	got = filterAndroidSerials(serials, true)
+	if len(got) != len(serials) {
+		t.Fatalf("filterAndroidSerials(allowRemote=true) = %v, want %v", got, serials)
+	}
+	for i := range serials {
+		if got[i] != serials[i] {
+			t.Errorf("filterAndroidSerials(allowRemote=true)[%d] = %q, want %q", i, got[i], serials[i])
+		}
+	}
+}
+
+func TestSetAllowRemoteAndroid(t *testing.T) {
+	t.Cleanup(func() { SetAllowRemoteAndroid(false) })
+	SetAllowRemoteAndroid(true)
+	if !AllowRemoteAndroid() {
+		t.Fatal("AllowRemoteAndroid() = false after SetAllowRemoteAndroid(true)")
+	}
+	SetAllowRemoteAndroid(false)
+	if AllowRemoteAndroid() {
+		t.Fatal("AllowRemoteAndroid() = true after SetAllowRemoteAndroid(false)")
+	}
+}

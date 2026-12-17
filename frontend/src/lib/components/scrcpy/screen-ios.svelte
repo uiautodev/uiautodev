@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from "svelte";
   import { api, baseWSURL, getScreenshot, pressKey, inputText } from "$lib/api/api";
   import {
     ConnectionController,
@@ -120,19 +121,21 @@
     }
 
     function drawVideoFrame(frame: VideoFrame) {
-      const width = frame.displayWidth;
-      const height = frame.displayHeight;
-      if (canvas.width !== width || canvas.height !== height) {
-        screenWidth = width;
-        screenHeight = height;
-        requestAnimationFrame(() => {
-          ctx?.drawImage(frame, 0, 0);
-          frame.close();
-        });
-        return;
+      try {
+        const width = frame.displayWidth;
+        const height = frame.displayHeight;
+        if (canvas.width !== width || canvas.height !== height) {
+          screenWidth = width;
+          screenHeight = height;
+          // Apply the bound canvas dimensions synchronously; deferring to
+          // requestAnimationFrame stalls when the tab is backgrounded and
+          // keeps the decoder frame open.
+          flushSync();
+        }
+        ctx?.drawImage(frame, 0, 0);
+      } finally {
+        frame.close();
       }
-      ctx?.drawImage(frame, 0, 0);
-      frame.close();
     }
 
     const controller = new ConnectionController({

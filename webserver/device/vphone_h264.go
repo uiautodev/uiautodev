@@ -32,6 +32,12 @@ const (
 // screenshot stream on the same websocket.
 var errVPhoneH264NotStarted = errors.New("vphone host screen stream did not start")
 
+// errVPhoneH264APINotListening narrows the pre-start failure to a host API port
+// that refused the connection. Only this case can mean the machine was started
+// without --api-listen; protocol errors after connecting must never restart a
+// running VM.
+var errVPhoneH264APINotListening = fmt.Errorf("%w: host API is not listening", errVPhoneH264NotStarted)
+
 type vphoneHostScreenRequest struct {
 	ID      uint64 `json:"id"`
 	Codec   string `json:"codec"`
@@ -97,7 +103,10 @@ func vphoneH264ForDevice(ctx context.Context, udid string, conn *websocket.Conn)
 
 // vphoneManagedH264Stream handles machines managed by uiautodev itself: each
 // machine gets a persistent port, and a running machine launched without
-// --api-listen is restarted once with the flag before retrying.
+// --api-listen can be restarted with the flag before retrying. Restarting
+// interrupts the running VM and drops launch arguments supplied outside
+// uiautodev, so it only happens after a connection refused and only when
+// VPHONE_API_AUTO_RESTART is enabled.
 func vphoneManagedH264Stream(ctx context.Context, udid string, conn *websocket.Conn) error {
 	machine, err := vphoneMachineName(udid)
 	if err != nil {
@@ -111,13 +120,18 @@ func vphoneManagedH264Stream(ctx context.Context, udid string, conn *websocket.C
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, errVPhoneH264NotStarted) {
+	if !errors.Is(err, errVPhoneH264APINotListening) {
+		return err
+	}
+	if !vphoneAPIRestartEnabled() {
+		slog.Debug("vphone host screen API not listening; automatic restart disabled", "machine", machine,
+			"hint", "set VPHONE_API_AUTO_RESTART=1 to allow restarting the VM with --api-listen")
 		return err
 	}
 	if ctx.Err() != nil {
 		return nil
 	}
-	slog.Debug("vphone host screen unavailable; checking whether to restart", "machine", machine, "error", err)
+	slog.Debug("vphone host screen API not listening; restarting with --api-listen", "machine", machine, "error", err)
 	if restartErr := vphoneRestartWithAPI(ctx, udid, machine, endpoint); restartErr != nil {
 		return fmt.Errorf("%w: %v", errVPhoneH264NotStarted, restartErr)
 	}
@@ -125,6 +139,17 @@ func vphoneManagedH264Stream(ctx context.Context, udid string, conn *websocket.C
 		return nil
 	}
 	return vphoneH264Stream(ctx, udid, conn, endpoint.wsURL(), vphoneManagedAPIToken)
+}
+
+// vphoneAPIRestartEnabled reports whether VPHONE_API_AUTO_RESTART opted in to
+// stopping and relaunching a running VM that lacks --api-listen.
+func vphoneAPIRestartEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("VPHONE_API_AUTO_RESTART"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // vphoneH264Endpoint resolves an explicit host screen WebSocket override from
@@ -208,6 +233,17 @@ func parseVPhoneHostScreenResponse(message []byte) (vphoneHostScreenHeader, []by
 	return header, message[4+headerLen:], nil
 }
 
+// vphoneDialNotListening recognizes a refused loopback connection, the only
+// dial failure that means the host API listener is absent rather than busy or
+// unreachable for another reason.
+func vphoneDialNotListening(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")
+}
+
 func vphoneH264Stream(ctx context.Context, udid string, conn *websocket.Conn, wsURL string, token string) error {
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
@@ -217,6 +253,9 @@ func vphoneH264Stream(ctx context.Context, udid string, conn *websocket.Conn, ws
 	if err != nil {
 		if resp != nil && resp.Body != nil {
 			resp.Body.Close()
+		}
+		if vphoneDialNotListening(err) {
+			return fmt.Errorf("%w: %v", errVPhoneH264APINotListening, err)
 		}
 		return fmt.Errorf("%w: %v", errVPhoneH264NotStarted, err)
 	}
@@ -229,10 +268,11 @@ func vphoneH264Stream(ctx context.Context, udid string, conn *websocket.Conn, ws
 		return fmt.Errorf("%w: %v", errVPhoneH264NotStarted, err)
 	}
 	autoLockCtx, autoLockCancel := context.WithTimeout(ctx, 5*time.Second)
-	autoLockDisabled, autoLockErr := client.EnsureAutoLockNever(autoLockCtx)
+	autoLockDisabled, releaseAutoLock := vphoneHoldAutoLockNever(autoLockCtx, udid, client)
 	autoLockCancel()
-	if autoLockErr != nil && ctx.Err() == nil {
-		slog.Debug("vphone auto-lock setup failed", "udid", udid, "error", autoLockErr)
+	defer releaseAutoLock()
+	if !autoLockDisabled && ctx.Err() == nil {
+		slog.Debug("vphone auto-lock unavailable", "udid", udid)
 	}
 	wakeCtx, wakeCancel := context.WithTimeout(ctx, 15*time.Second)
 	screen, _, err := vphoneAwakeScreen(wakeCtx, client)

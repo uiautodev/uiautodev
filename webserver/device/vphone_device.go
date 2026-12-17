@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -164,9 +165,15 @@ func vphoneUITreeDump(udid string) (*Node, error) {
 }
 
 // vphoneStreamFrameInterval only keeps the capture loop from spinning faster
-// than the guest can animate. Native full-resolution captures take about
-// 30-40 ms, so this is effectively a 60 fps ceiling rather than a target.
-const vphoneStreamFrameInterval = 16 * time.Millisecond
+// than the guest can animate. Scaled captures still take about 30-40 ms, so
+// this is effectively a 30 fps ceiling rather than a target.
+const vphoneStreamFrameInterval = 33 * time.Millisecond
+
+// vphoneStreamMaxDimension bounds every base64 JPEG sent over the machine
+// socket and screen websocket. Full-resolution frames are several times larger
+// per frame and overwhelm remote or slow live-view clients; 960 px stays sharp
+// on the device page canvas while keeping the host and browser cost bounded.
+const vphoneStreamMaxDimension = 960
 
 // vphoneStreamWakeInterval re-checks the screen state while the live view runs
 // when the guest could not be switched to Auto-Lock Never. An off display
@@ -175,6 +182,78 @@ const vphoneStreamFrameInterval = 16 * time.Millisecond
 // check is cheap next to the capture loop. It is a variable so tests can shrink
 // it.
 var vphoneStreamWakeInterval = 30 * time.Second
+
+type vphoneAutoLockSession struct {
+	mu    sync.Mutex
+	refs  int
+	lease vphoneAutoLockLease
+}
+
+var (
+	vphoneAutoLockSessionsMu sync.Mutex
+	vphoneAutoLockSessions   = map[string]*vphoneAutoLockSession{}
+)
+
+func vphoneAutoLockSessionFor(udid string) *vphoneAutoLockSession {
+	vphoneAutoLockSessionsMu.Lock()
+	defer vphoneAutoLockSessionsMu.Unlock()
+	session, ok := vphoneAutoLockSessions[udid]
+	if !ok {
+		session = &vphoneAutoLockSession{}
+		vphoneAutoLockSessions[udid] = session
+	}
+	return session
+}
+
+// vphoneHoldAutoLockNever disables the guest's idle auto-lock for one live
+// view stream. Concurrent streams on the same machine share one lease, and the
+// previous timeout is restored when the last stream ends so merely opening the
+// live view does not permanently change the guest.
+func vphoneHoldAutoLockNever(ctx context.Context, udid string, client *VPhoneClient) (bool, func()) {
+	session := vphoneAutoLockSessionFor(udid)
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.refs > 0 {
+		session.refs++
+		return true, func() { vphoneReleaseAutoLock(udid, client) }
+	}
+	lease, err := client.DisableAutoLock(ctx)
+	if err != nil {
+		return false, func() {}
+	}
+	if !lease.changed {
+		// Already set to Never by the user; never restore over it.
+		return true, func() {}
+	}
+	session.lease = lease
+	session.refs = 1
+	return true, func() { vphoneReleaseAutoLock(udid, client) }
+}
+
+func vphoneReleaseAutoLock(udid string, client *VPhoneClient) {
+	session := vphoneAutoLockSessionFor(udid)
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.refs <= 0 {
+		return
+	}
+	session.refs--
+	if session.refs > 0 {
+		return
+	}
+	lease := session.lease
+	session.lease = vphoneAutoLockLease{}
+	if !lease.changed {
+		return
+	}
+	// The stream context is normally canceled by the time the websocket ends,
+	// so restore with a fresh deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.RestoreAutoLock(ctx, lease); err != nil {
+		slog.Debug("vphone auto-lock restore failed", "udid", udid, "error", err)
+	}
+}
 
 // vphoneScreenshotStream serves the websocket screen stream by capturing
 // screenshots back to back. vphoned has no video server on the machine socket;
@@ -186,10 +265,11 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 		return err
 	}
 	autoLockCtx, autoLockCancel := context.WithTimeout(ctx, 5*time.Second)
-	autoLockDisabled, err := client.EnsureAutoLockNever(autoLockCtx)
+	autoLockDisabled, releaseAutoLock := vphoneHoldAutoLockNever(autoLockCtx, udid, client)
 	autoLockCancel()
-	if err != nil && ctx.Err() == nil {
-		slog.Debug("vphone auto-lock setup failed", "udid", udid, "error", err)
+	defer releaseAutoLock()
+	if !autoLockDisabled && ctx.Err() == nil {
+		slog.Debug("vphone auto-lock unavailable", "udid", udid)
 	}
 	// A vphone guest auto-locks and turns its display off when idle, and an
 	// off display captures as a pure black frame. Wake it when the live view
@@ -220,10 +300,7 @@ func vphoneScreenshotStream(ctx context.Context, udid string, conn *websocket.Co
 				slog.Debug("vphone stream wake check failed", "udid", udid, "error", err)
 			}
 		}
-		// Ask for the native screenshot: passing max_dimension or quality makes
-		// the guest decode and re-encode every frame, which is both slower and
-		// much blurrier than its already encoded full-resolution JPEG.
-		data, err := client.Screenshot(frameCtx, 0, 0)
+		data, err := client.Screenshot(frameCtx, vphoneStreamMaxDimension, 0.6)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {

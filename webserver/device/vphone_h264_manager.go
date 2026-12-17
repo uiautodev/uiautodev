@@ -180,6 +180,42 @@ type vphoneRestartState struct {
 	mu          sync.Mutex
 	lastAttempt time.Time
 	lastErr     string
+	// needsLaunch is set after a successful stop until the machine is running
+	// again, so a failed launch can still be retried instead of being rejected
+	// as "not running".
+	needsLaunch bool
+}
+
+var (
+	errVPhoneStopFailed          = errors.New("stop vphone machine failed")
+	errVPhoneLaunchWithAPIFailed = errors.New("launch vphone machine with API failed")
+	errVPhoneRollbackFailed      = errors.New("restore vphone machine after failed launch failed")
+	vphoneHostScreenReachableFn  = vphoneHostScreenReachable
+	vphoneSocketAliveFn          = vphoneSocketAlive
+	vphoneCLIPathFn              = VPhoneCLIPath
+	vphoneLibraryRootFn          = VPhoneLibraryRoot
+	vphoneNow                    = time.Now
+	vphoneRunCLIFn               = defaultVPhoneRunCLI
+)
+
+// defaultVPhoneRunCLI runs one vphone-cli command and returns its stderr on
+// failure. Keeping the command runner behind a variable lets tests exercise
+// stop, launch and rollback paths without touching a real VM.
+func defaultVPhoneRunCLI(ctx context.Context, cli string, extraEnv []string, args ...string) (string, error) {
+	cmd := NewCommandContext(ctx, cli, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return msg, err
+	}
+	return "", nil
 }
 
 var (
@@ -219,7 +255,8 @@ func vphoneHostScreenReachable(ctx context.Context, wsURL, token string) bool {
 // vphoneRestartWithAPI restarts a running machine without the host API
 // listener using its managed port. The restart is serialized per machine and
 // kept independent of the request context so a browser leaving the page cannot
-// leave a half-started VM behind.
+// leave a half-started VM behind. If the API launch fails after a successful
+// stop, the machine is rolled back with its plain launch arguments.
 func vphoneRestartWithAPI(ctx context.Context, udid, machine string, endpoint vphoneManagedEndpoint) error {
 	state := vphoneRestartStateFor(machine)
 	state.mu.Lock()
@@ -228,52 +265,80 @@ func vphoneRestartWithAPI(ctx context.Context, udid, machine string, endpoint vp
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if vphoneHostScreenReachable(ctx, endpoint.wsURL(), vphoneManagedAPIToken) {
+	if vphoneHostScreenReachableFn(ctx, endpoint.wsURL(), vphoneManagedAPIToken) {
 		return nil
 	}
-	if !vphoneSocketAlive(udid) {
+	if state.needsLaunch && vphoneSocketAliveFn(udid) {
+		// The machine was started again outside uiautodev (for example from
+		// Launchpad); stop it normally before relaunching with the API.
+		state.needsLaunch = false
+	}
+	if !state.needsLaunch && !vphoneSocketAliveFn(udid) {
 		return errors.New("vphone machine is not running")
 	}
-	if !state.lastAttempt.IsZero() && time.Since(state.lastAttempt) < vphoneRestartCooldown {
+	now := vphoneNow()
+	if !state.lastAttempt.IsZero() && now.Sub(state.lastAttempt) < vphoneRestartCooldown {
 		if state.lastErr != "" {
 			return fmt.Errorf("vphone API restart cooling down: %s", state.lastErr)
 		}
 		return errors.New("vphone API restart cooling down")
 	}
-	cli := VPhoneCLIPath()
+	cli := vphoneCLIPathFn()
 	if cli == "" {
 		return errors.New("vphone-cli is not installed")
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	state.lastAttempt = time.Now()
+	state.lastAttempt = now
 
 	var rootArgs []string
-	if root := VPhoneLibraryRoot(); root != "" {
+	if root := vphoneLibraryRootFn(); root != "" {
 		rootArgs = []string{"--library-root", root}
 	}
 	restartCtx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	stopArgs := append([]string{"vm", "stop", machine, "--timeout", "10"}, rootArgs...)
-	if _, err := execVPhoneCLI(restartCtx, stopArgs...); err != nil {
-		state.lastErr = err.Error()
-		return errors.Wrap(err, "stop vphone machine")
+
+	if !state.needsLaunch {
+		stopArgs := append([]string{"vm", "stop", machine, "--timeout", "10"}, rootArgs...)
+		if msg, err := vphoneRunCLIFn(restartCtx, cli, nil, stopArgs...); err != nil {
+			if msg == "" {
+				msg = err.Error()
+			}
+			state.lastErr = msg
+			return fmt.Errorf("%w: %s", errVPhoneStopFailed, msg)
+		}
+		state.needsLaunch = true
 	}
+
 	slog.Info("restarting vphone machine to enable host screen stream", "machine", machine, "address", endpoint.listenAddr())
 	launchArgs := append([]string{"vm", "launch", machine, "--detach"}, rootArgs...)
 	launchArgs = append(launchArgs, "--api-listen", endpoint.listenAddr())
-	cmd := NewCommandContext(restartCtx, cli, launchArgs...)
-	cmd.Env = append(os.Environ(), "VPHONE_API_TOKEN="+vphoneManagedAPIToken)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		state.lastErr = strings.TrimSpace(stderr.String())
-		if state.lastErr == "" {
-			state.lastErr = err.Error()
+	if msg, err := vphoneRunCLIFn(restartCtx, cli, []string{"VPHONE_API_TOKEN=" + vphoneManagedAPIToken}, launchArgs...); err != nil {
+		if msg == "" {
+			msg = err.Error()
 		}
-		return fmt.Errorf("launch vphone machine with API: %w: %s", err, state.lastErr)
+		// The VM is stopped now; put it back with its plain launch arguments
+		// so viewing the screen cannot leave the machine down.
+		rollbackArgs := append([]string{"vm", "launch", machine, "--detach"}, rootArgs...)
+		// Use a fresh deadline so a launch that failed by timing out still gets
+		// a chance to bring the VM back.
+		rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		rbMsg, rbErr := vphoneRunCLIFn(rollbackCtx, cli, nil, rollbackArgs...)
+		rollbackCancel()
+		if rbErr != nil {
+			if rbMsg == "" {
+				rbMsg = rbErr.Error()
+			}
+			state.needsLaunch = true
+			state.lastErr = fmt.Sprintf("launch with API failed: %s; rollback launch failed: %s", msg, rbMsg)
+			return fmt.Errorf("%w: %s (%w: %s)", errVPhoneLaunchWithAPIFailed, msg, errVPhoneRollbackFailed, rbMsg)
+		}
+		state.needsLaunch = false
+		state.lastErr = "launch with API failed: " + msg
+		return fmt.Errorf("%w: %s; restored machine with plain launch", errVPhoneLaunchWithAPIFailed, msg)
 	}
+	state.needsLaunch = false
 	state.lastErr = ""
 	return nil
 }

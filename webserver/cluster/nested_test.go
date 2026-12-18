@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,145 @@ func TestDirectSlaveWithoutNodeIDNeverIncludesNested(t *testing.T) {
 	master.ensureState(record)
 	master.refreshSnapshot(record.ID)
 
+	devices := master.RemoteDevices("demo")
+	require.Len(t, devices, 1)
+	assert.Equal(t, GlobalDeviceID(record.ID, "d-local"), devices[0].ID)
+}
+
+func TestDirectSlavePrefersClusterInventoryForFullProps(t *testing.T) {
+	var clusterQuery url.Values
+	var devicesCalled bool
+	mux := http.NewServeMux()
+	write := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+	}
+	mux.HandleFunc("/api/v1/cluster/info", func(w http.ResponseWriter, r *http.Request) {
+		write(w, map[string]any{"node_id": "node-c", "version": "9.9.9", "is_master": true})
+	})
+	mux.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		clusterQuery = r.URL.Query()
+		write(w, Snapshot{Devices: []Device{
+			{ID: "d-local", Platform: "demo", Chain: []string{"node-c"}, Props: map[string]any{"serial": "local", "vphone": true}},
+			{ID: "r-x-d-nested", Platform: "demo", Remote: true, Chain: []string{"node-x", "node-c"}},
+		}})
+	})
+	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		devicesCalled = true
+		write(w, []Device{{ID: "d-local", Platform: "demo", Props: map[string]any{"serial": "local"}}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	record := SlaveRecord{
+		ID:        "c",
+		Name:      "C",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: srv.URL},
+		CreatedAt: time.Now(),
+	}
+
+	master := NewMaster(newMemoryStore(), MasterConfig{NodeID: "node-a"})
+	defer master.Close()
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	assert.False(t, devicesCalled, "cluster inventory must be preferred when the slave reports a node id")
+	assert.Equal(t, "node-a", clusterQuery.Get("visited"))
+	assert.Empty(t, clusterQuery.Get("scope"), "scope=all is reserved for nested requests")
+
+	devices := master.RemoteDevices("demo")
+	require.Len(t, devices, 1, "nested devices must not be mixed in when nesting is off")
+	assert.Equal(t, GlobalDeviceID(record.ID, "d-local"), devices[0].ID)
+	assert.Equal(t, map[string]any{"serial": "local", "vphone": true}, devices[0].Props)
+}
+
+func TestDirectSlaveClusterInventoryUsesScopeAllOnlyForNested(t *testing.T) {
+	var clusterQuery url.Values
+	mux := http.NewServeMux()
+	write := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+	}
+	mux.HandleFunc("/api/v1/cluster/info", func(w http.ResponseWriter, r *http.Request) {
+		write(w, map[string]any{"node_id": "node-c", "version": "9.9.9", "is_master": true})
+	})
+	mux.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		clusterQuery = r.URL.Query()
+		devices := []Device{
+			{ID: "d-local", Platform: "demo", Chain: []string{"node-c"}, Props: map[string]any{"serial": "local", "vphone": true}},
+		}
+		if r.URL.Query().Get("scope") == "all" {
+			devices = append(devices, Device{
+				ID: "r-x-d-nested", Platform: "demo", Remote: true, Chain: []string{"node-x", "node-c"}, Props: map[string]any{"serial": "nested"},
+			})
+		}
+		write(w, Snapshot{Devices: devices})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	record := SlaveRecord{
+		ID:            "c",
+		Name:          "C",
+		Mode:          SlaveModeDirect,
+		Direct:        &DirectConfig{URL: srv.URL},
+		IncludeNested: true,
+		CreatedAt:     time.Now(),
+	}
+
+	master := NewMaster(newMemoryStore(), MasterConfig{NodeID: "node-a"})
+	defer master.Close()
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	assert.Equal(t, "all", clusterQuery.Get("scope"))
+	assert.Equal(t, "node-a", clusterQuery.Get("visited"))
+	require.Len(t, master.RemoteDevices("demo"), 2)
+}
+
+func TestDirectSlaveFallsBackWhenClusterInventoryFails(t *testing.T) {
+	var devicesQuery url.Values
+	var devicesCalled bool
+	mux := http.NewServeMux()
+	write := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+	}
+	mux.HandleFunc("/api/v1/cluster/info", func(w http.ResponseWriter, r *http.Request) {
+		write(w, map[string]any{"node_id": "node-c", "version": "9.9.9", "is_master": true})
+	})
+	mux.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"code":500,"message":"unsupported"}`, http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		devicesCalled = true
+		devicesQuery = r.URL.Query()
+		platform := r.URL.Query().Get("platform")
+		if platform != "demo" {
+			write(w, []Device{})
+			return
+		}
+		write(w, []Device{{ID: "d-local", Platform: "demo", Props: map[string]any{"serial": "local"}}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	record := SlaveRecord{
+		ID:        "c",
+		Name:      "C",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: srv.URL},
+		CreatedAt: time.Now(),
+	}
+
+	master := NewMaster(newMemoryStore(), MasterConfig{NodeID: "node-a"})
+	defer master.Close()
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	assert.True(t, devicesCalled)
+	assert.Equal(t, "node-a", devicesQuery.Get("visited"))
 	devices := master.RemoteDevices("demo")
 	require.Len(t, devices, 1)
 	assert.Equal(t, GlobalDeviceID(record.ID, "d-local"), devices[0].ID)

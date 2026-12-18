@@ -457,6 +457,12 @@ func TestClusterDirectInternalRequestsCarryPresenceMode(t *testing.T) {
 			write(map[string]any{"node_id": "node-direct-slave", "version": "1.0.0"})
 		case "/api/v1/config":
 			write(map[string]any{"version": "1.0.0"})
+		case "/api/v1/cluster/devices":
+			write(cluster.Snapshot{Devices: []cluster.Device{{
+				Platform: "demo",
+				ID:       "d-demo",
+				Props:    map[string]any{"serial": "demo", "model": "Direct Demo"},
+			}}})
 		case "/api/v1/devices":
 			if r.URL.Query().Get("platform") == "demo" {
 				write([]map[string]any{{

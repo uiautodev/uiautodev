@@ -50,7 +50,9 @@ var (
 	snapshotRebuildMu sync.Mutex
 )
 
-const snapshotCacheTTL = 30 * time.Second
+// The direct-mode master refreshes slave snapshots about every 5s, so a short
+// cache keeps device attach/detach visible at the previous cadence.
+const snapshotCacheTTL = 5 * time.Second
 
 // getClusterSnapshot returns the cached inventory, rebuilding it without
 // holding snapshotCache.mu so slow device I/O does not block readers.
@@ -86,8 +88,15 @@ func getClusterSnapshot() cluster.Snapshot {
 // Request: query `visited`: comma-separated node ids used to break cycles
 // Params: query visited: string "Comma-separated node ids used to break cycles.", query scope: string enum(all) "Set to all to include nested devices."
 // Response: APIResponse<cluster.Snapshot>
-func clusterDevicesHandler() echo.HandlerFunc {
+func clusterDevicesHandler(disableDeviceListing bool) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		if disableDeviceListing {
+			return c.JSON(http.StatusOK, APIResponse{
+				Code:    0,
+				Message: "ok",
+				Data:    cluster.Snapshot{Devices: []cluster.Device{}, UpdatedAt: time.Now()},
+			})
+		}
 		snapshot := getClusterSnapshot()
 
 		master := clusterMasterFrom(c)

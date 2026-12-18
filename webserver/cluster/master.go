@@ -740,9 +740,9 @@ func (m *Master) snapshotQuery(record SlaveRecord) url.Values {
 	return query
 }
 
-// fetchDirectSnapshot aggregates devices from a slave's standard API. Direct
-// slaves run the normal uiautodev-server and therefore expose /api/v1/devices
-// rather than the cluster-specific /api/v1/cluster/devices endpoint.
+// fetchDirectSnapshot aggregates devices from a direct slave. Slaves that
+// report a node id are preferred via /api/v1/cluster/devices for full device
+// props, falling back to the per-platform /api/v1/devices endpoint on failure.
 func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includeNested bool) (Snapshot, string, string, error) {
 	var snapshot Snapshot
 	var info struct {
@@ -790,16 +790,25 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		querySuffix = "&" + encoded
 	}
 
-	// Identity-aware slaves are masters too and can serve their aggregated
-	// inventory in one call. Prefer it when nested devices are requested: unlike
-	// /api/v1/devices it keeps reporting nested devices even when the node's own
-	// device enumeration fails (e.g. no working adb), and it applies the visited
-	// filter itself.
-	if includeNested && info.NodeID != "" {
-		var nested Snapshot
-		path := "/api/v1/cluster/devices?scope=all" + querySuffix
-		if err := m.getJSON(ctx, slaveID, path, &nested); err == nil {
-			appendDirectDevices(&snapshot, nested.Devices, ownChain, true)
+	// Identity-aware slaves are masters too and report full device props (e.g.
+	// vphone/simulator) from /api/v1/cluster/devices, while /api/v1/devices only
+	// returns slim props. Prefer it whenever the slave reports a node id; only
+	// nested requests ask for scope=all.
+	if info.NodeID != "" {
+		query := url.Values{}
+		for key, values := range visited {
+			query[key] = values
+		}
+		if includeNested {
+			query.Set("scope", "all")
+		}
+		path := "/api/v1/cluster/devices"
+		if encoded := query.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
+		var inventory Snapshot
+		if err := m.getJSON(ctx, slaveID, path, &inventory); err == nil {
+			appendDirectDevices(&snapshot, inventory.Devices, ownChain, includeNested)
 			return snapshot, info.Version, info.NodeID, nil
 		}
 		// Fall back to the per-platform API below for nodes that do not support

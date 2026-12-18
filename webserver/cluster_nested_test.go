@@ -154,6 +154,34 @@ func TestClusterNestedDeviceAggregation(t *testing.T) {
 	}
 }
 
+func TestClusterDevicesRespectsDisableDeviceListing(t *testing.T) {
+	SetConfigFile(filepath.Join(t.TempDir(), "config.json"))
+	defer SetConfigFile("")
+	defer func() { managementAuthDisabled = false }()
+	resetClusterSnapshotCache()
+	t.Cleanup(resetClusterSnapshotCache)
+
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisableDeviceListing: true,
+		DisablePluginAuth:    true,
+		Audience:             AudienceServer,
+	})
+	t.Cleanup(func() {
+		if master := getActiveClusterMaster(); master != nil {
+			master.Close()
+		}
+	})
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cluster/devices?scope=all", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp struct {
+		Data cluster.Snapshot `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+	assert.Empty(t, resp.Data.Devices)
+}
+
 // memClusterStore is an in-memory cluster.Store for tests that need isolated
 // slave registries per server in the same process.
 type memClusterStore struct {
@@ -236,7 +264,7 @@ func TestCascadeAcrossTwoHops(t *testing.T) {
 	bEcho := echo.New()
 	bEcho.Use(clusterContextMiddleware(bMaster))
 	bMaster.RegisterRoutes(bEcho, nil)
-	bEcho.GET("/api/v1/cluster/devices", clusterDevicesHandler())
+	bEcho.GET("/api/v1/cluster/devices", clusterDevicesHandler(false))
 	bEcho.GET("/api/v1/cluster/info", clusterInfoHandler())
 	bServer := httptest.NewServer(bEcho)
 	defer bServer.Close()

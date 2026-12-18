@@ -132,9 +132,10 @@ func (n *iosNativeClient) deviceEntry() (ios.DeviceEntry, error) {
 }
 
 func (n *iosNativeClient) Close() error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	var errs []error
+	// Close clients without holding n.mu: helpers acquire their own child lock
+	// first and then n.mu through deviceEntry(), so holding n.mu here would
+	// invert the lock order and could deadlock with a concurrent operation.
 	n.hidMu.Lock()
 	if n.hid != nil {
 		if err := n.hid.Close(); err != nil {
@@ -167,10 +168,13 @@ func (n *iosNativeClient) Close() error {
 		n.pb = nil
 	}
 	n.pbMu.Unlock()
-	n.hasDevice = false
 	n.screenMu.Lock()
 	n.screenW, n.screenH = 0, 0
 	n.screenMu.Unlock()
+	n.mu.Lock()
+	n.hasDevice = false
+	n.device = ios.DeviceEntry{}
+	n.mu.Unlock()
 	return errors.Join(errs...)
 }
 
@@ -409,6 +413,7 @@ func buildCoreDeviceListProcessesRequest(deviceID string) map[string]interface{}
 type nativeCoreDeviceConn struct {
 	conn     *xpc.Connection
 	deviceID string
+	callMu   sync.Mutex
 }
 
 func newNativeCoreDeviceConn(device ios.DeviceEntry, service string) (*nativeCoreDeviceConn, error) {
@@ -430,6 +435,10 @@ func (c *nativeCoreDeviceConn) Close() error {
 }
 
 func (c *nativeCoreDeviceConn) call(feature string, input map[string]interface{}) (map[string]interface{}, error) {
+	// xpc.Connection has no internal write lock. CoreDevice replies carry no
+	// request id, so Send+Receive must be one atomic exchange per connection.
+	c.callMu.Lock()
+	defer c.callMu.Unlock()
 	req := coredevice.BuildRequest(c.deviceID, feature, input)
 	if err := c.conn.Send(req, xpc.HeartbeatRequestFlag); err != nil {
 		return nil, fmt.Errorf("send %s: %w", feature, err)

@@ -37,6 +37,7 @@ type nativeHIDClient struct {
 	mu        sync.Mutex
 	universal *xpc.Connection
 	indigo    *xpc.Connection
+	sendMu    sync.Mutex
 }
 
 func newNativeHIDClient(device ios.DeviceEntry) (*nativeHIDClient, error) {
@@ -157,6 +158,9 @@ func (h *nativeHIDClient) sendReport(serviceID uint64, report []byte) error {
 			},
 		},
 	}
+	// xpc.Connection.Send writes HTTP/2 frames without its own mutex.
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
 	return conn.Send(req)
 }
 
@@ -231,6 +235,8 @@ func (h *nativeHIDClient) pressIndigoButton(page, code uint16) error {
 				"state":     state,
 			},
 		}
+		h.sendMu.Lock()
+		defer h.sendMu.Unlock()
 		return conn.Send(req)
 	}
 	if err := send(1); err != nil {
@@ -396,8 +402,9 @@ type nativeClipboard interface {
 type nativePasteboardClient struct {
 	device ios.DeviceEntry
 
-	mu   sync.Mutex
-	conn *xpc.Connection
+	mu    sync.Mutex
+	conn  *xpc.Connection
+	reqMu sync.Mutex
 }
 
 func newNativePasteboardClient(device ios.DeviceEntry) (*nativePasteboardClient, error) {
@@ -433,6 +440,10 @@ func (p *nativePasteboardClient) Close() error {
 }
 
 func (p *nativePasteboardClient) request(msg map[string]interface{}) (map[string]interface{}, error) {
+	// Keep Send and its reply paired; concurrent requests on one connection
+	// would race HTTP/2 frames and swap replies.
+	p.reqMu.Lock()
+	defer p.reqMu.Unlock()
 	conn, err := p.connection()
 	if err != nil {
 		return nil, err
@@ -586,6 +597,9 @@ func inputTextWithClipboard(
 	if readBack != nil {
 		got, err := readBack()
 		if err != nil {
+			if errors.Is(err, errNativeVerificationSkipped) {
+				return nil
+			}
 			return fmt.Errorf("read back text: %w", err)
 		}
 		if !strings.Contains(got, text) {
@@ -663,8 +677,6 @@ func nativeAllowPasteLabels() map[string]bool {
 	return map[string]bool{
 		"allow paste": true,
 		"允许粘贴":        true,
-		"allow":       true,
-		"允许":          true,
 	}
 }
 
@@ -690,6 +702,10 @@ func (n *iosNativeClient) allowPasteIfPrompted() error {
 	return n.Tap(x, y)
 }
 
+// errNativeVerificationSkipped tells inputTextWithClipboard that the focused
+// field cannot be checked in plaintext (secure text entries mask their value).
+var errNativeVerificationSkipped = errors.New("native field text verification skipped")
+
 func (n *iosNativeClient) focusedText() (string, error) {
 	root, _, err := n.axSnapshot()
 	if err != nil {
@@ -700,13 +716,16 @@ func (n *iosNativeClient) focusedText() (string, error) {
 			return false
 		}
 		switch node.TagName {
-		case "TextField", "SecureTextField", "SearchField", "TextArea", "StaticText":
+		case "TextField", "SecureTextField", "SearchField", "TextArea":
 			return true
 		}
 		return false
 	})
 	if focused == nil {
 		return "", errors.New("no focused text field in accessibility tree")
+	}
+	if focused.TagName == "SecureTextField" {
+		return "", errNativeVerificationSkipped
 	}
 	if v := focused.Props["value"]; v != "" {
 		return v, nil

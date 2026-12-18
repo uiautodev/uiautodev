@@ -481,6 +481,22 @@ func TestInputTextClipboardRestoresAndVerifies(t *testing.T) {
 	}
 }
 
+func TestInputTextClipboardSkipsSecureFieldVerification(t *testing.T) {
+	clip := &fakeClipboard{snapshot: nativeClipboardSnapshot{text: "secret-safe"}}
+	err := inputTextWithClipboard("correct horse",
+		clip,
+		func() error { return nil },
+		nil,
+		func() (string, error) { return "", errNativeVerificationSkipped },
+	)
+	if err != nil {
+		t.Fatalf("secure field input should skip plaintext verification: %v", err)
+	}
+	if clip.restoreCalls != 1 || clip.restored.text != "secret-safe" {
+		t.Fatalf("restore = calls %d snapshot %+v", clip.restoreCalls, clip.restored)
+	}
+}
+
 func TestNativeAppRequestParameters(t *testing.T) {
 	launch := buildCoreDeviceLaunchInput("com.example.demo")
 	spec, ok := launch["applicationSpecifier"].(map[string]interface{})
@@ -617,8 +633,12 @@ func TestNativeHIDReports(t *testing.T) {
 	if got := normalizeNativeCoordinate(195, 390); got != 32768 {
 		t.Fatalf("normalize midpoint = %d, want 32768", got)
 	}
-	if nativeAllowPasteLabels()["allow paste"] != true || nativeAllowPasteLabels()["允许粘贴"] != true {
+	labels := nativeAllowPasteLabels()
+	if labels["allow paste"] != true || labels["允许粘贴"] != true {
 		t.Fatal("allow paste labels missing")
+	}
+	if labels["allow"] || labels["允许"] {
+		t.Fatal("generic allow labels must not be treated as paste confirmation")
 	}
 	_ = fmt.Sprintf
 }

@@ -936,6 +936,7 @@ type nativeAXSession struct {
 	pending   map[int]chan dtx.Message
 	pushCh    chan []byte
 	done      chan struct{}
+	doneOnce  sync.Once
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -956,9 +957,13 @@ func newNativeAXSession(device ios.DeviceEntry) (*nativeAXSession, error) {
 	return s, nil
 }
 
+func (s *nativeAXSession) closeDone() {
+	s.doneOnce.Do(func() { close(s.done) })
+}
+
 func (s *nativeAXSession) Close() error {
 	s.closeOnce.Do(func() {
-		close(s.done)
+		s.closeDone()
 		s.closeErr = s.conn.Close()
 	})
 	return s.closeErr
@@ -988,11 +993,7 @@ func (s *nativeAXSession) readLoop() {
 				default:
 				}
 			}
-			select {
-			case <-s.done:
-			default:
-				close(s.done)
-			}
+			s.closeDone()
 			return
 		}
 		selector := ""

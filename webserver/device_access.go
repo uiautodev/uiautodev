@@ -10,7 +10,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/uiautodev/uiautodev/webserver/cluster"
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
@@ -108,16 +107,11 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 	return whitelisted
 }
 
-// isNetworkAndroidDeviceID reports whether deviceID names an Android device
-// connected over the network (host:port), including cluster global IDs.
+// isNetworkAndroidDeviceID reports whether deviceID names a local Android
+// device connected over the network (host:port). Cluster global IDs
+// ("r-<slave>-...") name remote devices owned by another node and are not
+// affected by this node's allowRemote switch; the access lists still apply.
 func isNetworkAndroidDeviceID(deviceID string) bool {
-	for strings.HasPrefix(deviceID, "r-") {
-		_, localID, ok := cluster.ParseGlobalDeviceID(deviceID)
-		if !ok {
-			return false
-		}
-		deviceID = localID
-	}
 	serial, ok := strings.CutPrefix(deviceID, "a-")
 	if !ok {
 		return false

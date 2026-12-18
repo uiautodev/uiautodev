@@ -182,11 +182,14 @@ func (h *mytVideoHub) watchStream(client rpa.RPA) {
 	}
 }
 
+// mytVideoClientAlive checks only the local connection state. RPA CheckLive
+// times out while a video stream is active on MYT cloud phones, which tore the
+// hub down and reconnected roughly every 7 seconds.
 func mytVideoClientAlive(client rpa.RPA) bool {
-	if checker, ok := client.(interface{ IsClosed() bool }); ok && checker.IsClosed() {
-		return false
+	if checker, ok := client.(interface{ IsClosed() bool }); ok {
+		return !checker.IsClosed()
 	}
-	return client.CheckLive(context.Background()) == nil
+	return true
 }
 
 func (h *mytVideoHub) closeLocked() rpa.RPA {

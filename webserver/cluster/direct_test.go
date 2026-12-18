@@ -346,3 +346,50 @@ func TestDirectInternalRequestsCarryPresenceMode(t *testing.T) {
 	assert.Equal(t, "Bearer "+token, screenshot.auth)
 	assert.Equal(t, PresenceModeReadOnly, screenshot.mode)
 }
+
+func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
+	writeData := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code":    0,
+			"message": "ok",
+			"data":    data,
+		})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"version": "test"})
+	})
+	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		platform := r.URL.Query().Get("platform")
+		// Newer slaves return MYT devices for both the android and myt filters.
+		if platform == "android" || platform == "myt" {
+			writeData(w, []map[string]any{{
+				"platform": "myt",
+				"id":       "m-127.0.0.1:cloud1",
+				"props":    map[string]any{"serial": "MYT-Phone-1"},
+			}})
+			return
+		}
+		writeData(w, []any{})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	record := SlaveRecord{
+		ID:        "cmyt",
+		Name:      "MYT Slave",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: srv.URL},
+		CreatedAt: time.Now(),
+	}
+	master := NewMaster(newMemoryStore(), MasterConfig{NodeID: "node-a"})
+	defer master.Close()
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	devices := master.RemoteDevices("")
+	require.Len(t, devices, 1, "MYT device returned by both platform queries must not be duplicated")
+	assert.Equal(t, GlobalDeviceID(record.ID, "m-127.0.0.1:cloud1"), devices[0].ID)
+	assert.Equal(t, "myt", devices[0].Platform)
+}

@@ -433,7 +433,8 @@
       "simulator": "Simulator",
       "emulator": "Emulator",
       "physical": "Physical",
-      "demo": "Demo"
+      "demo": "Demo",
+      "myt": "MYT"
     },
     "nested": "Nested"
   },

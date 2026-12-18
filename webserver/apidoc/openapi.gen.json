@@ -3383,7 +3383,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Lists connected devices, optionally filtered by platform.",
+        "summary": "Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays \"myt\".",
         "tags": [
           "devices"
         ]
@@ -10538,7 +10538,9 @@
               "enum": [
                 "android",
                 "ios",
-                "harmony"
+                "harmony",
+                "demo",
+                "myt"
               ],
               "type": "string"
             }
@@ -10590,7 +10592,7 @@
             "description": "Bad Request"
           }
         },
-        "summary": "Streams device list changes over a WebSocket.",
+        "summary": "Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays \"myt\".",
         "tags": [
           "stream"
         ],

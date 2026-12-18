@@ -29,8 +29,10 @@
       params: { platform: "android" },
     });
     // The master keeps devices of an offline slave in the list. Group control
-    // cannot stream or acquire them, so keep them out of the selection.
-    return res.data.filter(isDeviceAvailable);
+    // cannot stream or acquire them, so keep them out of the selection. MYT
+    // cloud phones are returned by the android filter but stream over their
+    // own protocol, not scrcpy, so keep them out of group control too.
+    return res.data.filter((device: APIDevice) => isDeviceAvailable(device) && device.platform === "android");
   }
 
   async function refreshDevices() {

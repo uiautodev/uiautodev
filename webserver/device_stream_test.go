@@ -74,14 +74,14 @@ func TestDeviceListStreamPushesChanges(t *testing.T) {
 	oldBuilder := buildDeviceListForStream
 	deviceListFallbackInterval = 100 * time.Millisecond
 	calls := 0
-	buildDeviceListForStream = func(_ echo.Context, platform string, _ device.DeviceType) ([]APIDevice, error) {
+	buildDeviceListForStream = func(_ echo.Context, _ []device.DeviceType) ([]APIDevice, error) {
 		calls++
 		if calls == 1 {
-			return []APIDevice{{Platform: platform, ID: "a-one", Props: map[string]any{"serial": "one"}}}, nil
+			return []APIDevice{{Platform: "android", ID: "a-one", Props: map[string]any{"serial": "one"}}}, nil
 		}
 		return []APIDevice{
-			{Platform: platform, ID: "a-one", Props: map[string]any{"serial": "one"}},
-			{Platform: platform, ID: "a-two", Props: map[string]any{"serial": "two"}},
+			{Platform: "android", ID: "a-one", Props: map[string]any{"serial": "one"}},
+			{Platform: "android", ID: "a-two", Props: map[string]any{"serial": "two"}},
 		}, nil
 	}
 	defer func() {
@@ -121,12 +121,12 @@ func TestDeviceListStreamPushesOnChangeNotification(t *testing.T) {
 	// The ticker must not fire; only the watcher notification drives the push.
 	deviceListFallbackInterval = time.Hour
 	calls := 0
-	buildDeviceListForStream = func(_ echo.Context, platform string, _ device.DeviceType) ([]APIDevice, error) {
+	buildDeviceListForStream = func(_ echo.Context, _ []device.DeviceType) ([]APIDevice, error) {
 		calls++
 		if calls == 1 {
-			return []APIDevice{{Platform: platform, ID: "a-one"}}, nil
+			return []APIDevice{{Platform: "android", ID: "a-one"}}, nil
 		}
-		return []APIDevice{{Platform: platform, ID: "a-one"}, {Platform: platform, ID: "a-two"}}, nil
+		return []APIDevice{{Platform: "android", ID: "a-one"}, {Platform: "android", ID: "a-two"}}, nil
 	}
 	defer func() {
 		deviceListFallbackInterval = oldInterval
@@ -167,11 +167,11 @@ func TestDeviceListStreamIgnoresOtherPlatformChanges(t *testing.T) {
 	// The ticker must not fire; only an android notification may push.
 	deviceListFallbackInterval = time.Hour
 	var calls atomic.Int32
-	buildDeviceListForStream = func(_ echo.Context, platform string, _ device.DeviceType) ([]APIDevice, error) {
+	buildDeviceListForStream = func(_ echo.Context, _ []device.DeviceType) ([]APIDevice, error) {
 		if calls.Add(1) == 1 {
-			return []APIDevice{{Platform: platform, ID: "a-one"}}, nil
+			return []APIDevice{{Platform: "android", ID: "a-one"}}, nil
 		}
-		return []APIDevice{{Platform: platform, ID: "a-one"}, {Platform: platform, ID: "a-two"}}, nil
+		return []APIDevice{{Platform: "android", ID: "a-one"}, {Platform: "android", ID: "a-two"}}, nil
 	}
 	defer func() {
 		deviceListFallbackInterval = oldInterval
@@ -208,4 +208,51 @@ func TestDeviceListStreamIgnoresOtherPlatformChanges(t *testing.T) {
 	require.NoError(t, conn.ReadJSON(&second))
 	require.Len(t, second.Devices, 2)
 	require.Equal(t, int32(2), calls.Load())
+}
+
+func TestDeviceListStreamAndroidWakesOnMyTChange(t *testing.T) {
+	stubDeviceWatchers(t)
+	oldInterval := deviceListFallbackInterval
+	oldBuilder := buildDeviceListForStream
+	// The ticker must not fire; only the MYT notification may push.
+	deviceListFallbackInterval = time.Hour
+	var calls atomic.Int32
+	buildDeviceListForStream = func(_ echo.Context, _ []device.DeviceType) ([]APIDevice, error) {
+		if calls.Add(1) == 1 {
+			return []APIDevice{{Platform: "android", ID: "a-one"}}, nil
+		}
+		return []APIDevice{
+			{Platform: "android", ID: "a-one"},
+			{Platform: "myt", ID: "m-192.168.10.200:cloud1"},
+		}, nil
+	}
+	defer func() {
+		deviceListFallbackInterval = oldInterval
+		buildDeviceListForStream = oldBuilder
+	}()
+
+	e := echo.New()
+	e.GET("/stream/devices", deviceListStreamHandler)
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices?platform=android"
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	defer conn.Close()
+
+	var first deviceListMessage
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	require.NoError(t, conn.ReadJSON(&first))
+	require.Len(t, first.Devices, 1)
+
+	notifyDeviceChange("myt")
+	var second deviceListMessage
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	require.NoError(t, conn.ReadJSON(&second))
+	require.Len(t, second.Devices, 2)
+	assert.Equal(t, "myt", second.Devices[1].Platform)
 }

@@ -874,10 +874,20 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 // skipping nested ones (unless enabled) and filling in the node chain when the
 // slave did not.
 func appendDirectDevices(snapshot *Snapshot, devices []Device, ownChain string, includeNested bool) {
+	seen := make(map[string]bool, len(snapshot.Devices)+len(devices))
+	for _, dev := range snapshot.Devices {
+		seen[dev.ID] = true
+	}
 	for _, dev := range devices {
 		if dev.Remote && !includeNested {
 			continue
 		}
+		// Newer slaves return MYT cloud phones for both the android and myt
+		// platform queries, so skip IDs already collected from an earlier one.
+		if seen[dev.ID] {
+			continue
+		}
+		seen[dev.ID] = true
 		chain := dev.Chain
 		if len(chain) == 0 {
 			chain = []string{ownChain}

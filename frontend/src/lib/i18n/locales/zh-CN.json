@@ -433,7 +433,8 @@
       "simulator": "模拟器",
       "emulator": "模拟器",
       "physical": "真机",
-      "demo": "演示"
+      "demo": "演示",
+      "myt": "魔云腾"
     },
     "nested": "级联"
   },

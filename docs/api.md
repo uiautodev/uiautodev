@@ -37,7 +37,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PATCH | `/api/v1/cluster/slaves/:slave_id` | Updates a registered cluster slave. |
 | POST | `/api/v1/cluster/slaves/:slave_id/rotate-token` | Rotates a push slave token and returns the new secret once. |
 | GET | `/api/v1/config` | Returns the server configuration and version metadata. |
-| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. |
+| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt". |
 | GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
 | POST | `/api/v1/devices/:device_id/actions/clear_text` | Clears the focused text field on the device. |
 | POST | `/api/v1/devices/:device_id/actions/input_text` | Types text into the focused field. |
@@ -120,7 +120,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/users/:id/token` | Resets the token of an authenticated user to a freshly generated value. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
 | GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
-| GET | `/stream/devices` | Streams device list changes over a WebSocket. |
+| GET | `/stream/devices` | Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt". |
 | GET | `/stream/devices/:device_id/screen/frames` | Streams encoded screen frames over a WebSocket. |
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
 | GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
@@ -268,7 +268,7 @@ Returns the server configuration and version metadata.
 
 #### `GET /api/v1/devices`
 
-Lists connected devices, optionally filtered by platform.
+Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt".
 
 Parameters:
 - `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
@@ -1069,12 +1069,12 @@ Serves the generated OpenAPI 3.1 document as application/json.
 
 #### `GET /stream/devices`
 
-Streams device list changes over a WebSocket.
+Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt".
 
 Parameters:
-- `platform` (query): string (one of android, ios, harmony) — Optional platform filter.
+- `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
 
-- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
+- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
 - Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 
 #### `GET /stream/devices/:device_id/screen/frames`

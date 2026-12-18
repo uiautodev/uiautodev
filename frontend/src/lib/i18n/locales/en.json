@@ -148,6 +148,8 @@
     "modeDirect": "Master direct",
     "urlLabel": "Slave URL",
     "urlPlaceholder": "https://slave.example.com:33299",
+    "authMethodLabel": "Authentication",
+    "useBasicAuth": "Use Basic Auth",
     "apiTokenLabel": "API Token",
     "apiTokenPlaceholder": "ua-...",
     "apiTokenHint": "Reuse an API token configured on the slave (or use Basic Auth instead).",
@@ -194,7 +196,7 @@
     "rotateFailed": "Failed to rotate token",
     "deleteFailed": "Failed to delete node",
     "updateFailed": "Failed to update node",
-    "credentialsOptionalHint": "Use either an API token or Basic Auth credentials; the API token takes precedence when both are set.",
+    "credentialsOptionalHint": "Switch between API token and Basic Auth; the API token takes precedence when both are provided via the API.",
     "includeNested": "Include nested devices",
     "includeNestedHint": "Also aggregate devices from nodes this slave is connected to (off by default to avoid duplicates and cycles)",
     "modeDesktopHint": "The desktop app only listens on localhost, so remote nodes cannot dial in; only master direct mode is available"

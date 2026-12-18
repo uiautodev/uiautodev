@@ -80,7 +80,7 @@ uiautodev-server -addr 0.0.0.0:33299
 On the master, choose "Master direct" under "Remote nodes" in the Web settings page and fill in:
 
 - The slave address, e.g. `https://slave.example.com:33299`
-- Either an API token or Basic Auth username / password: for a token, enter an existing API token on the slave (leave empty when editing a node that already has one to keep it); for Basic Auth, fill in the username and password. When both are set, the API token takes precedence.
+- Use the form switch to choose API token or Basic Auth: for a token, enter an existing API token on the slave (leave empty when editing a node that already has one to keep it); for Basic Auth, fill in the username and password. When both are provided through the API, the API token takes precedence.
 - "Skip TLS certificate verification" when using a self-signed certificate
 
 Notes:

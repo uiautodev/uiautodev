@@ -80,7 +80,7 @@ uiautodev-server -addr 0.0.0.0:33299
 Master 在 Web 设置页「远程节点」中选择「Master 直连」，填写：
 
 - Slave 地址，例如 `https://slave.example.com:33299`
-- API Token 或 Basic Auth 用户名 / 密码二选一：使用 API Token 时填写 Slave 上已有的 Token（编辑已有带 Token 的节点时留空表示保留原 Token）；使用 Basic Auth 时填写用户名和密码；两者都填时优先使用 API Token
+- 通过表单开关选择 API Token 或 Basic Auth：使用 API Token 时填写 Slave 上已有的 Token（编辑已有带 Token 的节点时留空表示保留原 Token）；使用 Basic Auth 时填写用户名和密码；接口同时提供两者时优先使用 API Token
 - 自签名证书时可勾选「跳过 TLS 证书校验」
 
 注意事项：

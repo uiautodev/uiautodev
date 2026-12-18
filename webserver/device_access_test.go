@@ -20,6 +20,14 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
+// preserveAllowRemoteAndroid saves and restores the process-wide network
+// Android switch because every desktop server config turns it on.
+func preserveAllowRemoteAndroid(t *testing.T) {
+	t.Helper()
+	previous := device.AllowRemoteAndroid()
+	t.Cleanup(func() { device.SetAllowRemoteAndroid(previous) })
+}
+
 func TestDeviceAccessFilterAllowed(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -85,6 +93,40 @@ func TestDeviceAccessFilterAppliesListsToClusterRemoteDevices(t *testing.T) {
 	whitelisted := newDeviceAccessFilter([]string{"a-SERIAL", remoteID}, nil)
 	assert.True(t, whitelisted.Allowed(remoteID), "whitelist must allow a cluster remote device")
 	assert.False(t, whitelisted.Allowed("r-other-a-10.0.0.2:5555"), "whitelist still hides other remote devices")
+}
+
+func TestDesktopAudienceListsRemoteAndroidDevicesByDefault(t *testing.T) {
+	useTempConfig(t)
+	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
+
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisableDeviceListing: true,
+		DisablePluginAuth:    true,
+		Audience:             AudienceDesktop,
+	})
+	assert.True(t, device.AllowRemoteAndroid(), "desktop must list network Android devices")
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-192.168.1.2:5555/meta", nil))
+	assert.Equal(t, http.StatusOK, rec.Code, "desktop access filter must allow network Android devices")
+}
+
+func TestServerAudienceHidesRemoteAndroidDevicesByDefault(t *testing.T) {
+	useTempConfig(t)
+	useAudience(t, AudienceServer)
+	preserveAllowRemoteAndroid(t)
+
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisableDeviceListing: true,
+		DisablePluginAuth:    true,
+		Audience:             AudienceServer,
+	})
+	assert.False(t, device.AllowRemoteAndroid(), "standalone server must hide network Android devices by default")
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-192.168.1.2:5555/meta", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "server access filter must hide network Android devices by default")
 }
 
 func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {

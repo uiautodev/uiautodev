@@ -49,6 +49,7 @@ func TestDesktopAudienceDisablesPresence(t *testing.T) {
 func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	const deviceID = "a-desktop-presence-noop"
@@ -113,6 +114,7 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	body := `{"devices":{"a-desktop-batch-1":{"mode":"control"},"a-desktop-batch-2":{"mode":"readonly"}}}`
@@ -166,6 +168,7 @@ func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 
 	const deviceID = "a-desktop-presence-delete"
 	identity := testIdentity("anon:desktop-delete", "desktop-delete-session")
@@ -197,6 +200,7 @@ func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 func TestConfigEndpointReportsAudience(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	rec := httptest.NewRecorder()

@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -402,14 +403,14 @@ type fakeMYTStreamClient struct {
 	rpa.RPA
 	closed         bool
 	liveErr        error
-	checkLiveCalls int
+	checkLiveCalls atomic.Int32
 	closeSeen      chan struct{}
 }
 
 func (f *fakeMYTStreamClient) IsClosed() bool { return f.closed }
 
 func (f *fakeMYTStreamClient) CheckLive(context.Context) error {
-	f.checkLiveCalls++
+	f.checkLiveCalls.Add(1)
 	return f.liveErr
 }
 
@@ -493,11 +494,16 @@ func TestMYTVideoHubIgnoresCheckLiveTimeoutWhileStreaming(t *testing.T) {
 		subs:     map[*mytVideoSubscriber]struct{}{},
 		done:     make(chan struct{}),
 	}
-	go hub.watchStream(client)
+	watchDone := make(chan struct{})
+	go func() {
+		hub.watchStream(client)
+		close(watchDone)
+	}()
 	t.Cleanup(func() {
 		hub.mu.Lock()
 		dead := hub.closeLocked()
 		hub.mu.Unlock()
+		<-watchDone
 		closeMYTVideoClient(dead)
 	})
 
@@ -506,8 +512,8 @@ func TestMYTVideoHubIgnoresCheckLiveTimeoutWhileStreaming(t *testing.T) {
 		t.Fatal("hub closed while the video stream was still alive")
 	case <-time.After(80 * time.Millisecond):
 	}
-	if client.checkLiveCalls != 0 {
-		t.Fatalf("CheckLive called %d times, want 0 while video streaming", client.checkLiveCalls)
+	if calls := client.checkLiveCalls.Load(); calls != 0 {
+		t.Fatalf("CheckLive called %d times, want 0 while video streaming", calls)
 	}
 }
 

@@ -474,37 +474,39 @@ func mcpListDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			return nil, fmt.Errorf("invalid platforms argument: expected an array of strings")
 		}
 		types = types[:0]
+		seen := make(map[device.DeviceType]bool, len(arr))
 		for _, item := range arr {
 			name, ok := item.(string)
 			if !ok {
 				return nil, fmt.Errorf("invalid platforms argument: expected an array of strings")
 			}
-			deviceType, err := parsePlatformName(name)
+			platformTypes, err := parsePlatformName(name)
 			if err != nil {
 				return nil, err
 			}
-			types = append(types, deviceType)
+			for _, deviceType := range platformTypes {
+				if seen[deviceType] {
+					continue
+				}
+				seen[deviceType] = true
+				types = append(types, deviceType)
+			}
 		}
 	}
 	return mcp.NewToolResultJSON(listDevicesByPlatform(ctx, types))
 }
 
-// parsePlatformName maps a platform name to its DeviceType.
-func parsePlatformName(name string) (device.DeviceType, error) {
-	switch name {
-	case device.Android.String():
-		return device.Android, nil
-	case device.IOS.String():
-		return device.IOS, nil
-	case device.HarmonyOS.String(), "huawei":
-		return device.HarmonyOS, nil
-	case device.Demo.String():
-		return device.Demo, nil
-	case device.MyT.String():
-		return device.MyT, nil
-	default:
-		return 0, fmt.Errorf("unknown platform %q, valid platforms: android, ios, harmony, huawei, demo, myt", name)
+// parsePlatformName maps a platform name to the device types it covers.
+func parsePlatformName(name string) ([]device.DeviceType, error) {
+	filter := name
+	if name == "huawei" {
+		filter = device.HarmonyOS.String()
 	}
+	types, ok := deviceTypesForPlatform(filter)
+	if !ok {
+		return nil, fmt.Errorf("unknown platform %q, valid platforms: android, ios, harmony, huawei, demo, myt", name)
+	}
+	return types, nil
 }
 
 // mcpSSEHandler multiplexes a single URL between the legacy SSE transport and
@@ -550,7 +552,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 			mcp.WithDescription("Lists the IDs of all connected devices grouped by platform. Returns an object mapping each platform to its device IDs, e.g. {\"android\": [\"a-xxx\"], \"ios\": [], \"harmony\": []}"),
 			mcp.WithArray("platforms",
 				mcp.WithStringItems(),
-				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt."),
+				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt. The android filter also includes MYT cloud phones, which stay grouped under myt."),
 			),
 		), mcpListDevicesHandler)
 	}

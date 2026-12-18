@@ -32,10 +32,11 @@ type deviceListMessage struct {
 	Error   string      `json:"error,omitempty"`
 }
 
-// Streams device list changes over a WebSocket.
+// Streams device list changes over a WebSocket. The android filter also
+// streams MYT cloud phones, whose platform stays "myt".
 //
-// Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
-// Params: query platform: string enum(android,ios,harmony) "Optional platform filter."
+// Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
+// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
 // Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 func deviceListStreamHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")

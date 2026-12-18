@@ -893,6 +893,7 @@ func TestVPhoneUninstallApp(t *testing.T) {
 			return `{"ok":false,"error":"unexpected"}` + "\n"
 		}
 		assert.Equal(t, "com.example.app", params["bundle_id"])
+		assert.Equal(t, true, params["force"])
 		return `{"ok":true}` + "\n"
 	})
 	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)

@@ -27,6 +27,8 @@ func TestIsAppUninstallRequest(t *testing.T) {
 	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps"))
 	assert.False(t, isAppUninstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x"))
 	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x/start"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/files/apps/y"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices//apps/com.x"))
 	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/actions/tap"))
 }
 

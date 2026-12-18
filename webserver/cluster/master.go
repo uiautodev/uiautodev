@@ -484,18 +484,22 @@ func isAppInstallRequest(method, path string) bool {
 }
 
 // isAppUninstallRequest reports whether a device request uninstalls an app,
-// which can block up to appUninstallTimeout on the device.
+// which can block on the device for up to 60s on iOS/vphone, 30s on
+// Android/HarmonyOS or 15s on MYT.
 func isAppUninstallRequest(method, path string) bool {
 	if method != http.MethodDelete {
 		return false
 	}
-	const prefix = "/apps/"
-	i := strings.Index(path, prefix)
-	if i < 0 {
+	rest, ok := strings.CutPrefix(path, "/api/v1/devices/")
+	if !ok {
 		return false
 	}
-	rest := path[i+len(prefix):]
-	return rest != "" && !strings.Contains(rest, "/")
+	deviceID, rest, ok := strings.Cut(rest, "/")
+	if !ok || deviceID == "" {
+		return false
+	}
+	appID, ok := strings.CutPrefix(rest, "apps/")
+	return ok && appID != "" && !strings.Contains(appID, "/")
 }
 
 // appProxyTimeout returns the proxy header timeout override for long-running

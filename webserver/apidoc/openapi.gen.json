@@ -3383,7 +3383,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Lists connected devices, optionally filtered by platform.",
+        "summary": "Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays \"myt\".",
         "tags": [
           "devices"
         ]

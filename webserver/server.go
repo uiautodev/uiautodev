@@ -56,13 +56,20 @@ type APIDevice struct {
 	Occupancy *Occupancy `json:"occupancy,omitempty"`
 }
 
-func deviceTypeForPlatform(platform string) (device.DeviceType, bool) {
+// deviceTypesForPlatform resolves a platform filter to the device types it
+// covers. MYT cloud phones run Android, so the android filter includes them
+// while each returned device keeps its own platform ("myt").
+func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
 	for _, deviceType := range allDeviceTypes() {
-		if deviceType.String() == platform {
-			return deviceType, true
+		if deviceType.String() != platform {
+			continue
 		}
+		if deviceType == device.Android {
+			return []device.DeviceType{device.Android, device.MyT}, true
+		}
+		return []device.DeviceType{deviceType}, true
 	}
-	return device.Android, false
+	return nil, false
 }
 
 // invalidPlatformFilterMessage explains why a platform filter was rejected
@@ -76,15 +83,12 @@ func invalidPlatformFilterMessage(platform string) string {
 	return fmt.Sprintf("invalid platform filter %q: valid platforms are %s", platform, strings.Join(names, ", "))
 }
 
-// buildDeviceList returns the devices of one platform, including the devices
-// aggregated from the active cluster master.
-func buildDeviceList(c echo.Context, platformFilter string, deviceType device.DeviceType) ([]APIDevice, error) {
-	manager := device.NewDeviceManager(deviceType)
-	serials, err := manager.ListSerials()
-	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve devices: %w", err)
-	}
-	var out = make([]APIDevice, 0, len(serials))
+// deviceManagerForType is a test seam for enumerating local devices.
+var deviceManagerForType = device.NewDeviceManager
+
+// buildDeviceList returns the devices of the given platforms, including the
+// devices aggregated from the active cluster master.
+func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevice, error) {
 	metas, _ := getDeviceMetas()
 	filter := deviceAccessFrom(c)
 	master := clusterMasterFrom(c)
@@ -96,7 +100,19 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 	// A requester that already contains this node in its chain is this node
 	// itself (or a cycle): local devices would be duplicates.
 	localAllowed := nodeID == "" || !visited[nodeID]
-	if localAllowed {
+	var out []APIDevice
+	for _, deviceType := range deviceTypes {
+		manager := deviceManagerForType(deviceType)
+		if manager == nil {
+			continue
+		}
+		serials, err := manager.ListSerials()
+		if err != nil {
+			return nil, fmt.Errorf("failed to retrieve devices: %w", err)
+		}
+		if !localAllowed {
+			continue
+		}
 		for _, serial := range serials {
 			props := map[string]any{
 				"serial": serial,
@@ -128,7 +144,7 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 					disabled = info.Disabled
 				}
 			}
-			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: disabled}
+			dev := APIDevice{Platform: deviceType.String(), ID: id, Props: props, Disabled: disabled}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
 			}
@@ -140,8 +156,12 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 		}
 	}
 	if master != nil {
-		for _, remote := range master.RemoteDevicesFiltered(platformFilter, visited) {
-			if !filter.Allowed(remote.ID) {
+		allowedRemote := make(map[string]bool, len(deviceTypes))
+		for _, deviceType := range deviceTypes {
+			allowedRemote[deviceType.String()] = true
+		}
+		for _, remote := range master.RemoteDevicesFiltered("", visited) {
+			if !allowedRemote[remote.Platform] || !filter.Allowed(remote.ID) {
 				continue
 			}
 			props := remote.Props
@@ -183,14 +203,15 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 	dev.Occupancy = &occ
 }
 
-// Lists connected devices, optionally filtered by platform.
+// Lists connected devices, optionally filtered by platform. The android
+// filter also returns MYT cloud phones, whose platform stays "myt".
 //
 // Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
 // Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
-	deviceType, ok := deviceTypeForPlatform(platformFilter)
+	deviceTypes, ok := deviceTypesForPlatform(platformFilter)
 	if !ok {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
@@ -198,7 +219,7 @@ func devicesHandler(c echo.Context) error {
 		}, "  ")
 	}
 
-	result, err := buildDeviceList(c, platformFilter, deviceType)
+	result, err := buildDeviceList(c, deviceTypes)
 	if err != nil {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
 			Code:    500,

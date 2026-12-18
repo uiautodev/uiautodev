@@ -39,7 +39,7 @@ type deviceListMessage struct {
 // Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 func deviceListStreamHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")
-	deviceType, ok := deviceTypeForPlatform(platform)
+	deviceTypes, ok := deviceTypesForPlatform(platform)
 	if !ok {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
@@ -65,7 +65,7 @@ func deviceListStreamHandler(c echo.Context) error {
 		}
 	}()
 
-	changes, unsubscribeChanges := subscribeDeviceChanges(platform, deviceType)
+	changes, unsubscribeChanges := subscribeDeviceChanges(deviceTypes)
 	defer unsubscribeChanges()
 
 	ticker := time.NewTicker(deviceListFallbackInterval)
@@ -73,7 +73,7 @@ func deviceListStreamHandler(c echo.Context) error {
 
 	var last []byte
 	send := func() bool {
-		devices, err := buildDeviceListForStream(c, platform, deviceType)
+		devices, err := buildDeviceListForStream(c, deviceTypes)
 		message := deviceListMessage{Devices: devices}
 		if err != nil {
 			message = deviceListMessage{Error: err.Error()}

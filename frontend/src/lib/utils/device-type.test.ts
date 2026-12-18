@@ -39,9 +39,13 @@ test("demo devices keep the demo type", () => {
   expect(deviceType("demo", {})).toBe("demo");
 });
 
+test("MYT cloud phones have the myt device type", () => {
+  expect(deviceType("myt", {})).toBe("myt");
+  expect(deviceType("myt", { serial: "192.168.10.200:cloud1" })).toBe("myt");
+});
+
 test("platforms without subtype markers fall back to the platform name", () => {
   expect(deviceType("harmony", {})).toBeNull();
-  expect(deviceType("myt", {})).toBeNull();
   expect(deviceType("unknown", {})).toBeNull();
   expect(deviceType(undefined, {})).toBeNull();
 });
@@ -52,4 +56,5 @@ test("each device type maps to its i18n label key", () => {
   expect(deviceTypeLabelKey("emulator")).toBe("home.deviceType.emulator");
   expect(deviceTypeLabelKey("physical")).toBe("home.deviceType.physical");
   expect(deviceTypeLabelKey("demo")).toBe("home.deviceType.demo");
+  expect(deviceTypeLabelKey("myt")).toBe("home.deviceType.myt");
 });

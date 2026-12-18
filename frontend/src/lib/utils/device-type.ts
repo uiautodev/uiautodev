@@ -1,4 +1,4 @@
-export const DEVICE_TYPE_LIST = ["vphone", "simulator", "emulator", "physical", "demo"] as const;
+export const DEVICE_TYPE_LIST = ["vphone", "simulator", "emulator", "physical", "demo", "myt"] as const;
 export type DeviceType = (typeof DEVICE_TYPE_LIST)[number];
 
 /**
@@ -14,6 +14,7 @@ export function deviceType(
 ): DeviceType | null {
   if (!platform) return null;
   if (platform === "demo") return "demo";
+  if (platform === "myt") return "myt";
   if (platform === "ios") {
     if (props?.vphone === true) return "vphone";
     if (props?.simulator === true) return "simulator";

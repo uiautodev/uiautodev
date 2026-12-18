@@ -135,6 +135,61 @@ func TestParseAndroidCurrentApp(t *testing.T) {
 	}
 }
 
+func TestParseAndroidUninstallOutput(t *testing.T) {
+	if err := parseAndroidUninstallOutput("Success\n", "com.example.app"); err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	for _, output := range []string{
+		"Failure [DELETE_FAILED_INTERNAL_ERROR]",
+		"Failure [DELETE_FAILED_USER_RESTRICTED]",
+		"",
+	} {
+		if err := parseAndroidUninstallOutput(output, "com.example.app"); err == nil {
+			t.Fatalf("expected error for %q", output)
+		}
+	}
+}
+
+func TestAndroidUninstallApp(t *testing.T) {
+	original := uninstallAndroidApp
+	t.Cleanup(func() { uninstallAndroidApp = original })
+
+	var got string
+	uninstallAndroidApp = func(_ *AndroidDevice, appID string) (string, error) {
+		got = appID
+		return "Success\n", nil
+	}
+
+	d := &AndroidDevice{serial: "test"}
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if got != "com.example.app" {
+		t.Fatalf("uninstaller got %q", got)
+	}
+}
+
+func TestAndroidUninstallAppRejectsInvalidID(t *testing.T) {
+	d := &AndroidDevice{serial: "test"}
+	if err := d.UninstallApp("bad; rm -rf /"); err == nil {
+		t.Fatal("expected invalid app_id error")
+	}
+}
+
+func TestAndroidUninstallAppReportsFailure(t *testing.T) {
+	original := uninstallAndroidApp
+	t.Cleanup(func() { uninstallAndroidApp = original })
+	uninstallAndroidApp = func(*AndroidDevice, string) (string, error) {
+		return "Failure [DELETE_FAILED_INTERNAL_ERROR]", nil
+	}
+
+	d := &AndroidDevice{serial: "test"}
+	err := d.UninstallApp("com.example.app")
+	if err == nil || !strings.Contains(err.Error(), "DELETE_FAILED_INTERNAL_ERROR") {
+		t.Fatalf("expected failure output error, got %v", err)
+	}
+}
+
 func TestAndroidInstallApp(t *testing.T) {
 	original := installAndroidPackage
 	t.Cleanup(func() { installAndroidPackage = original })

@@ -103,6 +103,30 @@ func (d *MYTDevice) StopApp(appID string) error {
 	return nil
 }
 
+// uninstallMYTApp runs `pm uninstall` on the cloud phone and is a seam so
+// tests can observe the command without a device.
+var uninstallMYTApp = func(d *MYTDevice, appID string) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return d.runRPAShell(ctx, "pm uninstall "+mytShellQuote(appID))
+}
+
+// UninstallApp uninstalls an app on the cloud phone.
+func (d *MYTDevice) UninstallApp(appID string) error {
+	appID = strings.TrimSpace(appID)
+	if !androidAppIDPattern.MatchString(appID) {
+		return fmt.Errorf("invalid app_id %q", appID)
+	}
+	out, code, err := uninstallMYTApp(d, appID)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("uninstall app %s failed: %s", appID, strings.TrimSpace(out))
+	}
+	return parseAndroidUninstallOutput(out, appID)
+}
+
 // CurrentApp returns the foreground app and activity.
 func (d *MYTDevice) CurrentApp() (CurrentApp, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

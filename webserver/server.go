@@ -660,6 +660,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/devices/:device_id/apps/current", appCurrentHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/start", appStartHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/stop", appStopHandler)
+	e.DELETE("/api/v1/devices/:device_id/apps/:app_id", appUninstallHandler)
 	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
 	// Deprecated: use /uitree instead. Kept for backward compatibility.
 	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)

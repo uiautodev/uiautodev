@@ -1575,6 +1575,8 @@ func TestIsControlRequest(t *testing.T) {
 		{http.MethodPut, "/api/v1/devices/a-1/location", true},
 		{http.MethodDelete, "/api/v1/devices/a-1/location", true},
 		{http.MethodPost, "/api/v1/devices/a-1/apps/com.x/start", true},
+		{http.MethodPost, "/api/v1/devices/a-1/apps/com.x/stop", true},
+		{http.MethodDelete, "/api/v1/devices/a-1/apps/com.x", true},
 		{http.MethodPost, "/api/v1/devices/a-1/apps", true},
 		{http.MethodGet, "/api/v1/devices/a-1/apps", false},
 		{http.MethodGet, "/api/v1/devices/a-1/files/sdcard", false},

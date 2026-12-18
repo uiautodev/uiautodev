@@ -1044,6 +1044,11 @@ func (c *VPhoneClient) TerminateApp(ctx context.Context, bundleID string) error 
 	return c.rpc(ctx, "apps.terminate", map[string]any{"bundle_id": bundleID}, nil)
 }
 
+// UninstallApp uninstalls an app by bundle id.
+func (c *VPhoneClient) UninstallApp(ctx context.Context, bundleID string) error {
+	return c.rpc(ctx, "apps.uninstall", map[string]any{"bundle_id": bundleID}, nil)
+}
+
 // ForegroundApp returns the frontmost app.
 func (c *VPhoneClient) ForegroundApp(ctx context.Context) (vphoneApp, error) {
 	var app vphoneApp

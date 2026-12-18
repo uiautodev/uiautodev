@@ -538,3 +538,33 @@ func TestMYTShellQuote(t *testing.T) {
 		t.Fatalf("quote = %q", got)
 	}
 }
+
+func TestMYTUninstallApp(t *testing.T) {
+	original := uninstallMYTApp
+	t.Cleanup(func() { uninstallMYTApp = original })
+
+	var got string
+	uninstallMYTApp = func(_ *MYTDevice, appID string) (string, int, error) {
+		got = appID
+		return "Success\n", 0, nil
+	}
+
+	d := &MYTDevice{}
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if got != "com.example.app" {
+		t.Fatalf("uninstaller got %q", got)
+	}
+
+	if err := d.UninstallApp("bad pkg"); err == nil {
+		t.Fatal("expected invalid app_id error")
+	}
+
+	uninstallMYTApp = func(*MYTDevice, string) (string, int, error) {
+		return "Failure [DELETE_FAILED_INTERNAL_ERROR]", 0, nil
+	}
+	if err := d.UninstallApp("com.example.app"); err == nil {
+		t.Fatal("expected failure output error")
+	}
+}

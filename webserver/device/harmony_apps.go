@@ -159,6 +159,28 @@ func (d *HarmonyOSDevice) StopApp(appID string) error {
 	return nil
 }
 
+// uninstallHarmonyApp runs `bm uninstall` and is a seam so tests can observe
+// the command without a device.
+var uninstallHarmonyApp = func(d *HarmonyOSDevice, appID string) (string, error) {
+	return d.RunShell("bm uninstall -n "+appID, 30000)
+}
+
+// UninstallApp uninstalls a HarmonyOS app.
+func (d *HarmonyOSDevice) UninstallApp(appID string) error {
+	appID = strings.TrimSpace(appID)
+	if !harmonyAppIDPattern.MatchString(appID) {
+		return fmt.Errorf("invalid app_id %q", appID)
+	}
+	output, err := uninstallHarmonyApp(d, appID)
+	if err != nil {
+		return err
+	}
+	if failure := harmonyCommandFailure(output); failure != "" {
+		return fmt.Errorf("failed to uninstall %s: %s", appID, failure)
+	}
+	return nil
+}
+
 // installHarmonyPackage is a variable so tests can observe the package path
 // without a device.
 var installHarmonyPackage = func(target *hdc.Target, hapPath string) error {

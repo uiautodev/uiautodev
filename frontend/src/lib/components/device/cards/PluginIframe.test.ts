@@ -22,3 +22,17 @@ test("plugin runtime exposes appInstall and appTask", async () => {
   expect(source).toContain("appTask(taskId)");
   expect(source).toContain('_call("appTask", taskId)');
 });
+
+test("plugin iframe dispatches appUninstall", async () => {
+  const source = await Bun.file(new URL("./PluginIframe.svelte", import.meta.url)).text();
+  expect(source).toContain('case "appUninstall"');
+  expect(source).toContain("uninstallDeviceApp(deviceId, appId)");
+});
+
+test("plugin runtime exposes appUninstall", async () => {
+  const source = await Bun.file(
+    new URL("../../../../../../webserver/plugin_runtime.js", import.meta.url),
+  ).text();
+  expect(source).toContain("appUninstall(appId)");
+  expect(source).toContain('_call("appUninstall", appId)');
+});

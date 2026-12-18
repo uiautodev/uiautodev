@@ -572,6 +572,13 @@ func vphoneStopApp(udid, bundleID string) error {
 	})
 }
 
+// vphoneUninstallApp uninstalls an app by bundle id.
+func vphoneUninstallApp(udid, bundleID string) error {
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		return client.UninstallApp(ctx, bundleID)
+	})
+}
+
 // vphoneCurrentApp returns the frontmost app.
 func vphoneCurrentApp(udid string) (CurrentApp, error) {
 	var current CurrentApp

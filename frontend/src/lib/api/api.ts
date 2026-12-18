@@ -275,6 +275,10 @@ export async function stopDeviceApp(deviceId: string, appId: string): Promise<vo
   await api.post(`${deviceAppPath(deviceId, appId)}/stop`);
 }
 
+export async function uninstallDeviceApp(deviceId: string, appId: string): Promise<void> {
+  await api.delete(deviceAppPath(deviceId, appId));
+}
+
 export async function installDeviceApp(
   deviceId: string,
   file: File,

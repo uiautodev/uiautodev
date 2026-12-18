@@ -29,6 +29,9 @@ type fakeAppController struct {
 
 	installedPath    string
 	installedContent []byte
+
+	uninstalledAppID string
+	uninstallErr     error
 }
 
 func (f *fakeAppController) ListApps(device.AppScope) ([]string, error) { return nil, nil }
@@ -36,6 +39,10 @@ func (f *fakeAppController) StartApp(string, string) (device.CurrentApp, error) 
 	return device.CurrentApp{}, nil
 }
 func (f *fakeAppController) StopApp(string) error { return nil }
+func (f *fakeAppController) UninstallApp(appID string) error {
+	f.uninstalledAppID = appID
+	return f.uninstallErr
+}
 func (f *fakeAppController) CurrentApp() (device.CurrentApp, error) {
 	return device.CurrentApp{}, nil
 }

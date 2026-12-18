@@ -775,7 +775,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	}
 	master.RegisterRoutes(e, clusterAuth)
 	e.Use(master.DeviceRouteMiddleware())
-	e.GET("/api/v1/cluster/devices", clusterDevicesHandler())
+	e.GET("/api/v1/cluster/devices", clusterDevicesHandler(config.DisableDeviceListing))
 	e.GET("/api/v1/cluster/info", clusterInfoHandler())
 	return e
 }

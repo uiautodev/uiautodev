@@ -100,7 +100,7 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 	// A requester that already contains this node in its chain is this node
 	// itself (or a cycle): local devices would be duplicates.
 	localAllowed := nodeID == "" || !visited[nodeID]
-	var out []APIDevice
+	out := make([]APIDevice, 0)
 	for _, deviceType := range deviceTypes {
 		manager := deviceManagerForType(deviceType)
 		if manager == nil {

@@ -75,3 +75,24 @@ func TestBuildDeviceListClassifiesMyTUnderAndroid(t *testing.T) {
 	assert.Equal(t, "myt", devices[1].Platform)
 	assert.Equal(t, "m-192.168.10.200:cloud1", devices[1].ID)
 }
+
+func TestDevicesHandlerReturnsEmptyArrayWhenNoDevices(t *testing.T) {
+	SetConfigFile(filepath.Join(t.TempDir(), "config.json"))
+	defer SetConfigFile("")
+	previousMaster := getActiveClusterMaster()
+	setActiveClusterMaster(nil)
+	defer setActiveClusterMaster(previousMaster)
+
+	previousManager := deviceManagerForType
+	deviceManagerForType = func(device.DeviceType) device.DeviceManager {
+		return staticDeviceManager{}
+	}
+	defer func() { deviceManagerForType = previousManager }()
+
+	e := echo.New()
+	e.GET("/api/v1/devices", devicesHandler)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices?platform=android", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"data": []`)
+}

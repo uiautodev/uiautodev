@@ -53,14 +53,14 @@ func (a *App) GetAPIToken() string {
 }
 
 // desktopBaseConfig returns the config shared by the embedded server and the
-// config exposed to the frontend. The desktop app is a single-user client, so
-// Android devices connected over adb TCP (ip:port) are listed by default; the
-// standalone server keeps them hidden unless --allow-remote is enabled.
+// config exposed to the frontend. Network Android devices (adb connect
+// ip:port) stay visible because webserver enables AllowRemote for the desktop
+// audience; the standalone server keeps them hidden unless --allow-remote is
+// enabled.
 func desktopBaseConfig() webserver.ServerConfig {
 	return webserver.ServerConfig{
 		DisableDeviceListing: false,
 		Audience:             webserver.AudienceDesktop,
-		AllowRemote:          true,
 		Version:              version.Version,
 		BuildTime:            version.BuildTime,
 		GitCommit:            version.GitCommit,

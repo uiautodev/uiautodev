@@ -20,6 +20,7 @@ func TestEveryNodeExposesClusterAPI(t *testing.T) {
 	defer SetConfigFile("")
 	defer func() { managementAuthDisabled = false }()
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisablePluginAuth: true,
@@ -52,6 +53,7 @@ func TestDesktopClusterRoutesRequireAPIToken(t *testing.T) {
 	defer SetConfigFile("")
 	defer func() { managementAuthDisabled = false }()
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisablePluginAuth: true,
@@ -87,6 +89,7 @@ func TestCORSPreflightAllowsPatch(t *testing.T) {
 	defer SetConfigFile("")
 	defer func() { managementAuthDisabled = false }()
 	useAudience(t, AudienceDesktop)
+	preserveAllowRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		CORS:              true,

@@ -20,6 +20,14 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
+// preserveAllowRemoteAndroid saves and restores the process-wide network
+// Android switch because every desktop server config turns it on.
+func preserveAllowRemoteAndroid(t *testing.T) {
+	t.Helper()
+	previous := device.AllowRemoteAndroid()
+	t.Cleanup(func() { device.SetAllowRemoteAndroid(previous) })
+}
+
 func TestDeviceAccessFilterAllowed(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -90,8 +98,7 @@ func TestDeviceAccessFilterAppliesListsToClusterRemoteDevices(t *testing.T) {
 func TestDesktopAudienceListsRemoteAndroidDevicesByDefault(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	previous := device.AllowRemoteAndroid()
-	t.Cleanup(func() { device.SetAllowRemoteAndroid(previous) })
+	preserveAllowRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisableDeviceListing: true,
@@ -108,8 +115,7 @@ func TestDesktopAudienceListsRemoteAndroidDevicesByDefault(t *testing.T) {
 func TestServerAudienceHidesRemoteAndroidDevicesByDefault(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceServer)
-	previous := device.AllowRemoteAndroid()
-	t.Cleanup(func() { device.SetAllowRemoteAndroid(previous) })
+	preserveAllowRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisableDeviceListing: true,

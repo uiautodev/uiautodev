@@ -1662,6 +1662,163 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 	}
 }
 
+// TestPresenceMiddlewareTrustsTokenClusterPeerMode covers direct-mode slaves:
+// a control-capable named API token plus the forwarded occupancy mode skips
+// the slave's own presence check, while spoofing the header as an anonymous,
+// login or persisted user-token caller does not.
+func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	token, err := createAPIToken("master-direct", TokenRoleUser)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	observerToken, err := createAPIToken("observer-direct", TokenRoleObserver)
+	if err != nil {
+		t.Fatalf("create observer token: %v", err)
+	}
+	const deviceID = "a-direct-peer"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	owner := testIdentity("anon:owner", "sess-owner")
+	if _, perr := presenceManagerInstance.Acquire(deviceID, owner, AccessModeControl, false, "ip", "ua"); perr != nil {
+		t.Fatalf("acquire failed: %+v", perr)
+	}
+
+	// A persisted user token authenticates as its owner's identity with a user
+	// role. The middleware marks it with UserToken, exactly like the real
+	// apiTokenAuthMiddleware does for tokens issued through /api/v1/me.
+	userToken := requestIdentity{
+		Identity:  Identity{ID: "login:alice", Name: "alice", TokenRole: TokenRoleUser},
+		SessionID: "sess-user-token",
+		Source:    AuthSourceToken,
+		UserToken: "ua-alice-user-token", // pragma: allowlist secret
+	}
+
+	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if _, ok := identityFrom(c); !ok {
+				switch c.Request().Header.Get("X-Test-Identity") {
+				case "user-token":
+					clone := userToken
+					c.Set(identityContextKey, &clone)
+					return next(c)
+				case "login":
+					identity := requestIdentity{
+						Identity:  Identity{ID: "login:master", Name: "master"},
+						SessionID: "sess-login",
+						Source:    AuthSourceLogin,
+					}
+					c.Set(identityContextKey, &identity)
+					return next(c)
+				}
+				identity := testIdentity("anon:spoof", "sess-spoof")
+				c.Set(identityContextKey, &identity)
+			}
+			return next(c)
+		}
+	})
+	e.Use(presenceMiddleware(presenceManagerInstance))
+	readOnlyStates := make(chan bool, 1)
+	handler := func(c echo.Context) error {
+		readOnlyStates <- StreamReadOnly(c.Request().Context())
+		return c.NoContent(http.StatusOK)
+	}
+	e.GET("/api/v1/devices/:device_id/connect", handler)
+	e.GET("/stream/devices/:device_id/screen/frames", handler)
+
+	requestPath := func(bearer, mode, fakeIdentity, path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "127.0.0.1:41000"
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if mode != "" {
+			req.Header.Set(cluster.PresenceModeHeader, mode)
+		}
+		if fakeIdentity != "" {
+			req.Header.Set("X-Test-Identity", fakeIdentity)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	connectPath := "/api/v1/devices/" + deviceID + "/connect"
+	streamPath := "/stream/devices/" + deviceID + "/screen/frames"
+	request := func(bearer, mode, login string) int {
+		return requestPath(bearer, mode, login, connectPath)
+	}
+	drainState := func() bool {
+		t.Helper()
+		select {
+		case state := <-readOnlyStates:
+			return state
+		case <-time.After(time.Second):
+			t.Fatal("handler was not called")
+			return false
+		}
+	}
+
+	// The API token alone must keep the slave's presence check.
+	if code := request(token.Token, "", ""); code != http.StatusLocked {
+		t.Fatalf("token without a presence mode must still be checked, got %d", code)
+	}
+
+	if code := request(token.Token, cluster.PresenceModeControl, ""); code != http.StatusOK {
+		t.Fatalf("token peer with control mode must skip slave presence, got %d", code)
+	}
+	if readOnly := drainState(); readOnly {
+		t.Fatal("a control peer stream must stay writable")
+	}
+
+	if code := requestPath(token.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusOK {
+		t.Fatalf("token peer with readonly mode must skip slave presence on a stream, got %d", code)
+	}
+	if readOnly := drainState(); !readOnly {
+		t.Fatal("a readonly peer stream must stay read-only")
+	}
+	// A read-only forwarded mode must also block non-streaming control calls.
+	if code := request(token.Token, cluster.PresenceModeReadOnly, ""); code != http.StatusForbidden {
+		t.Fatalf("readonly peer must not control the device, got %d", code)
+	}
+
+	// Observer tokens never qualify as cluster peers: a forged control header
+	// cannot bypass the observer role and take control of a busy device.
+	if code := request(observerToken.Token, cluster.PresenceModeControl, ""); code != http.StatusForbidden {
+		t.Fatalf("observer token with control header must stay read-only, got %d", code)
+	}
+	if code := requestPath(observerToken.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusOK {
+		t.Fatalf("observer token must still be able to observe, got %d", code)
+	}
+	if readOnly := drainState(); !readOnly {
+		t.Fatal("observer token stream must stay read-only even with a forged mode header")
+	}
+
+	// Anonymous, login and persisted user-token callers cannot fabricate the
+	// mode header: a user token is readable through /api/v1/me by its owner.
+	for _, mode := range []string{cluster.PresenceModeControl, cluster.PresenceModeReadOnly} {
+		if code := request("", mode, ""); code != http.StatusLocked {
+			t.Fatalf("anonymous caller with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request("", mode, "login"); code != http.StatusLocked {
+			t.Fatalf("login caller with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request("", mode, "user-token"); code != http.StatusLocked {
+			t.Fatalf("user token with %q header must be rejected, got %d", mode, code)
+		}
+		if code := request(userToken.UserToken, mode, ""); code != http.StatusLocked {
+			t.Fatalf("real user token bearer with %q header must be rejected, got %d", mode, code)
+		}
+	}
+	select {
+	case <-readOnlyStates:
+		t.Fatal("rejected requests must not reach the handler")
+	default:
+	}
+}
+
 // TestStreamReadOnlyHonorsClusterFlag covers the flag the master forwards for
 // remote observers, since the slave cannot resolve the master's session.
 func TestStreamReadOnlyHonorsClusterFlag(t *testing.T) {

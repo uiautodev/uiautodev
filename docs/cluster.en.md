@@ -7,7 +7,7 @@ Every node (`uiautodev-server` and the desktop app) is a master by default. It a
 Two connection modes are supported:
 
 - **Classic mode**: the slave connects out to the master. Best when the slave is on a private network and the master has a public address.
-- **Direct mode**: the master connects to a public slave over HTTP(S) + Basic Auth. Best when the slave has a public address and the master is on a private network. Direct mode needs no extra startup flags on the slave, and older slaves can join as well.
+- **Direct mode**: the master connects to a public slave over HTTP(S) using either the slave's existing API token or Basic Auth. Best when the slave has a public address and the master is on a private network. Direct mode needs no extra startup flags on the slave; the API token takes precedence when both are configured.
 
 ## Master
 
@@ -19,7 +19,7 @@ uiautodev-server -addr :33299 -auth admin:pass
 
 The desktop app also embeds a master, but it only listens on `localhost`, so it can only accept slaves on the same machine or reached through a tunnel / port mapping.
 
-Add slaves in the "Remote nodes" section of the Web settings page. Classic mode generates a one-time token (shown only once; the master stores just its hash); direct mode asks for the slave URL and Basic Auth credentials.
+Add slaves in the "Remote nodes" section of the Web settings page. Classic mode generates a one-time token (shown only once; the master stores just its hash); direct mode asks for the slave URL and an existing API token from the slave (create it on the slave's Tokens page; the list only reports whether a token is configured, never the plaintext).
 
 By default the master only shows the devices of the slave itself; devices of nodes connected below that slave are not aggregated upwards (to avoid duplicates and loops). To cascade, enable "Include downstream devices" on the slave entry and the master will also show the devices that slave aggregates. Cascading works over multiple levels, but every hop needs it enabled on that node; chains are built from node identities (`cluster.node_id` in `config.json`) for loop detection, so masters connected to each other or forming a cycle never produce duplicate devices.
 
@@ -71,25 +71,26 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 
 ## Direct mode (master connects to a public slave)
 
-Start the slave as an ordinary service, exposing the default `33299` port with Basic Auth enabled:
+Start the slave as an ordinary service, exposing the default `33299` port, and create an API token on the slave's Tokens page or enable Basic Auth with `-auth` for the master:
 
 ```sh
-uiautodev-server -addr 0.0.0.0:33299 -auth user:pass
+uiautodev-server -addr 0.0.0.0:33299
 ```
 
 On the master, choose "Master direct" under "Remote nodes" in the Web settings page and fill in:
 
 - The slave address, e.g. `https://slave.example.com:33299`
-- Basic Auth username / password
+- Use the form switch to choose API token or Basic Auth: for a token, enter an existing API token on the slave (leave empty when editing a node that already has one to keep it); for Basic Auth, fill in the username and password. When both are provided through the API, the API token takes precedence.
 - "Skip TLS certificate verification" when using a self-signed certificate
 
 Notes:
 
-- A slave in direct mode just runs as an ordinary service; no `-master-url` or any cluster flag is needed. An older slave works as long as it exposes the standard API with Basic Auth.
+- A slave in direct mode just runs as an ordinary service; no `-master-url` or any cluster flag is needed. When an API token is configured the master calls it with `Authorization: Bearer <token>`; otherwise it uses the configured Basic Auth username / password. The API token takes precedence when both are set.
+- The master strips client-supplied `Authorization`, `Cookie` and occupancy mode headers, and sends `X-Uiautodev-Presence-Mode: control|readonly` with token-authenticated forwarded requests and its own internal device calls (`/connect`, MCP, clipboard, location; internal calls default to `control`, read-only contexts use `readonly`). The slave only skips its own presence check for named API tokens created in the management UI (admin / user role) carrying a valid mode header; persisted user tokens (readable via `/api/v1/me`), observer tokens, anonymous and login callers cannot spoof it. In `readonly` mode non-streaming control requests are rejected with 403 and read-only stream input stays blocked.
 - The master must be able to reach the slave's `33299` port; the slave firewall only needs to allow the master IP.
-- In direct mode all device traffic (device list, operations, screenshots, screen streams, `/proxy/devices/...`, `adb connect`) is proxied by the master.
+- In direct mode all device traffic (device list, operations, screenshots, screen streams, terminal, `/proxy/devices/...`, `adb connect`) is proxied by the master. Remote terminals are available for Android, HarmonyOS and MYT devices; the master rewrites the global device ID to the slave-local ID before forwarding.
 - For direct ADB, the master connects to the host from the slave URL on the adbkit port, so the slave firewall must allow the master IP on the adbkit port range (adbkit listens on `:<port>`). If the slave URL goes through a reverse proxy, make sure the adbkit ports of that host are reachable too, or use an address that reaches the slave directly.
-- `HTTP` transmits Basic Auth credentials in plain text; use HTTPS in production (`-tls-addr` / `-tls-cert` / `-tls-key`) or a TLS reverse proxy.
+- `HTTP` transmits the API token or Basic Auth credentials in plain text; use HTTPS in production (`-tls-addr` / `-tls-cert` / `-tls-key`) or a TLS reverse proxy.
 - The slave cannot use `-disable-device-listing`, otherwise the master cannot aggregate its devices.
 - A slave can restrict access with `-whitelist-file` / `-blacklist-file` by device ID; the master then only aggregates the permitted devices. On a master, filter remote devices with their global ID `r-<slave>-<local>`.
 

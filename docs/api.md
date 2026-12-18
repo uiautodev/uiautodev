@@ -221,7 +221,7 @@ Lists registered cluster slaves with their online state.
 
 Registers a push or direct cluster slave.
 
-- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
+- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 
 #### `DELETE /api/v1/cluster/slaves/:slave_id`
@@ -241,7 +241,7 @@ Updates a registered cluster slave.
 Parameters:
 - `slave_id` (path): string
 
-- Request: JSON {name?, disabled?, direct?: {url?, username?, password?, insecure_tls?}, include_nested?}
+- Request: JSON {name?, disabled?, direct?: {url?, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse{data: {slave: SlaveView}}
 
 #### `POST /api/v1/cluster/slaves/:slave_id/rotate-token`
@@ -1299,14 +1299,15 @@ DeviceMeta holds user-defined metadata for a device, keyed by device id in appCo
 
 ### `DirectConfig`
 
-DirectConfig holds the master-side connection settings for direct mode.
+DirectConfig holds the master-side connection settings for direct mode. Either an API token or Basic Auth credentials are supported; Token takes precedence when both are set.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `insecure_tls` | boolean | no |  |
-| `password` | string | yes |  |
+| `password` | string | no |  |
+| `token` | string | no |  |
 | `url` | string | yes |  |
-| `username` | string | yes |  |
+| `username` | string | no |  |
 
 ### `DisplayMode`
 
@@ -1811,6 +1812,7 @@ SlaveView is the public representation of a slave for the master UI.
 | `created_at` | string | yes |  |
 | `device_count` | integer | yes |  |
 | `disabled` | boolean | yes |  |
+| `has_token` | boolean | yes |  |
 | `id` | string | yes |  |
 | `include_nested` | boolean | yes |  |
 | `insecure_tls` | boolean | no |  |

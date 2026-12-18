@@ -511,8 +511,8 @@ func transportWithHeaderTimeout(transport http.RoundTripper, timeout time.Durati
 	return clone
 }
 
-// slaveBaseURL returns the request base URL and Basic Auth credentials for a
-// slave. Push slaves use the synthetic "http://slave" host carried over the
+// slaveBaseURL returns the request base URL and direct connection config for
+// a slave. Push slaves use the synthetic "http://slave" host carried over the
 // yamux tunnel; direct slaves use the configured public origin.
 func (m *Master) slaveBaseURL(slaveID string) (string, *DirectConfig) {
 	m.mu.RLock()
@@ -525,14 +525,44 @@ func (m *Master) slaveBaseURL(slaveID string) (string, *DirectConfig) {
 	return strings.TrimRight(direct.URL, "/"), &direct
 }
 
+// setDirectAuth applies the configured credential to an outbound request. The
+// slave API token takes precedence over Basic Auth, which is kept for older
+// slaves that do not issue API tokens.
+func setDirectAuth(req *http.Request, direct *DirectConfig) {
+	if direct == nil {
+		return
+	}
+	if token := strings.TrimSpace(direct.Token); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		return
+	}
+	if username := strings.TrimSpace(direct.Username); username != "" {
+		req.SetBasicAuth(username, direct.Password)
+	}
+}
+
+// presenceModeForContext returns the occupancy mode an upstream request acts
+// with. Master-originated requests default to control because the master has
+// already enforced its own users' presence rules.
+func presenceModeForContext(ctx context.Context) string {
+	if PresenceReadOnly(ctx) {
+		return PresenceModeReadOnly
+	}
+	return PresenceModeControl
+}
+
 func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path string, body io.Reader) (*http.Request, error) {
 	base, direct := m.slaveBaseURL(slaveID)
 	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
 	if err != nil {
 		return nil, err
 	}
-	if direct != nil && strings.TrimSpace(direct.Username) != "" {
-		req.SetBasicAuth(direct.Username, direct.Password)
+	setDirectAuth(req, direct)
+	if direct != nil && strings.TrimSpace(direct.Token) != "" {
+		// Master-initiated device calls (/connect, MCP, clipboard, location...)
+		// must also carry the peer mode, otherwise the slave treats them as an
+		// ordinary shared-token caller and may reject them with 423/403.
+		req.Header.Set(PresenceModeHeader, presenceModeForContext(ctx))
 	}
 	return req, nil
 }
@@ -542,8 +572,17 @@ func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path stri
 // slave, which cannot resolve the master's presence session by itself.
 const PresenceModeHeader = "X-Uiautodev-Presence-Mode"
 
+// PresenceModeControl marks a forwarded request as coming from a controller.
+const PresenceModeControl = "control"
+
 // PresenceModeReadOnly is the header value for observer sessions.
 const PresenceModeReadOnly = "readonly"
+
+// ValidPresenceMode reports whether the header value is a forwarding mode the
+// slave knows how to enforce.
+func ValidPresenceMode(value string) bool {
+	return value == PresenceModeControl || value == PresenceModeReadOnly
+}
 
 // ProxiedReadOnly reports whether a forwarded request belongs to an observer.
 func ProxiedReadOnly(r *http.Request) bool {
@@ -1059,7 +1098,7 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 
 // Registers a push or direct cluster slave.
 //
-// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
+// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 // Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
@@ -1088,15 +1127,18 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 			if err != nil {
 				return writeAPI(c, http.StatusBadRequest, 400, err.Error(), nil)
 			}
+			token := strings.TrimSpace(req.Direct.Token)
 			username := strings.TrimSpace(req.Direct.Username)
 			password := req.Direct.Password
 			if username == "" {
-				// Direct slaves without authentication are valid: only send
-				// Basic Auth when a username is configured.
 				password = ""
+			}
+			if token == "" && (username == "" || password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			directCfg = &DirectConfig{
 				URL:         url,
+				Token:       token,
 				Username:    username,
 				Password:    password, // pragma: allowlist secret
 				InsecureTLS: req.Direct.InsecureTLS,
@@ -1162,11 +1204,12 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 
 // Updates a registered cluster slave.
 //
-// Request: JSON {name?, disabled?, direct?: {url?, username?, password?, insecure_tls?}, include_nested?}
+// Request: JSON {name?, disabled?, direct?: {url?, token?, username?, password?, insecure_tls?}, include_nested?}
 // Response: APIResponse{data: {slave: SlaveView}}
 func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 	type directRequest struct {
 		URL         *string `json:"url" example:"https://slave.example.com:8443"`
+		Token       *string `json:"token" example:"ua-demo-token"`
 		Username    *string `json:"username" example:"admin"`
 		Password    *string `json:"password" example:"secret"`
 		InsecureTLS *bool   `json:"insecure_tls"`
@@ -1216,6 +1259,12 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 				}
 				direct.URL = url
 			}
+			if req.Direct.Token != nil {
+				// An omitted token keeps the stored one (the edit form never
+				// receives the plaintext token); an explicit empty value
+				// clears it so the node can switch to Basic Auth.
+				direct.Token = strings.TrimSpace(*req.Direct.Token)
+			}
 			if req.Direct.Username != nil {
 				direct.Username = strings.TrimSpace(*req.Direct.Username)
 				if direct.Username == "" {
@@ -1224,6 +1273,10 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 			}
 			if req.Direct.Password != nil && *req.Direct.Password != "" {
 				direct.Password = *req.Direct.Password
+			}
+			if strings.TrimSpace(direct.Token) == "" &&
+				(strings.TrimSpace(direct.Username) == "" || direct.Password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			if req.Direct.InsecureTLS != nil {
 				direct.InsecureTLS = *req.Direct.InsecureTLS
@@ -1320,6 +1373,7 @@ func (m *Master) view(record SlaveRecord) SlaveView {
 	if record.Direct != nil {
 		view.URL = record.Direct.URL
 		view.Username = record.Direct.Username
+		view.HasToken = strings.TrimSpace(record.Direct.Token) != ""
 		view.InsecureTLS = record.Direct.InsecureTLS
 	}
 	state := m.slaves[record.ID]

@@ -7,7 +7,7 @@
 支持两种连接方式：
 
 - **传统模式**：Slave 主动出站连接 Master，适合 Slave 在内网、Master 有公网地址的场景。
-- **直连模式**：Master 主动通过 HTTP(S) + Basic Auth 连接公网 Slave，适合 Slave 有公网地址、Master 在内网的场景。直连模式不需要给 Slave 增加任何启动参数，旧版本 Slave 也可直接接入。
+- **直连模式**：Master 主动通过 HTTP(S) 连接公网 Slave，适合 Slave 有公网地址、Master 在内网的场景。直连模式支持 Slave 已有的 API Token 或 Basic Auth 二选一，不需要给 Slave 增加任何启动参数；Token 优先。
 
 ## Master
 
@@ -19,7 +19,7 @@ uiautodev-server -addr :33299 -auth admin:pass
 
 桌面版同样内置 Master，但只监听 `localhost`，因此只能接收同机 Slave 或通过隧道/端口映射接入的 Slave。
 
-在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Basic Auth 凭据。
+在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Slave 已有的 API Token（在 Slave 设置页的 Token 页创建，列表只显示是否已配置 Token，不返回明文）。
 
 默认情况下，Master 只展示 Slave 本机的设备；Slave 自己接的下级节点的设备不会向上聚合（避免重复和环路）。需要级联展示时，在从节点条目上打开「包含下级设备」，Master 就会把该 Slave 聚合到的设备一并展示。级联可以多层，但每一跳都需要在对应从节点上开启；聚合时用节点身份（`config.json` 的 `cluster.node_id`）组成链路做环路检测，互相连接或成环的 Master 不会产生重复设备。
 
@@ -71,25 +71,26 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 
 ## 直连模式（Master 主动连接公网 Slave）
 
-Slave 按普通服务方式启动，暴露默认 `33299` 端口，并用 `-auth` 开启 Basic Auth：
+Slave 按普通服务方式启动，暴露默认 `33299` 端口，并在 Slave 的设置页「Token」中创建 API Token，或使用 `-auth` 开启 Basic Auth 供 Master 使用：
 
 ```sh
-uiautodev-server -addr 0.0.0.0:33299 -auth user:pass
+uiautodev-server -addr 0.0.0.0:33299
 ```
 
 Master 在 Web 设置页「远程节点」中选择「Master 直连」，填写：
 
 - Slave 地址，例如 `https://slave.example.com:33299`
-- Basic Auth 用户名 / 密码
+- 通过表单开关选择 API Token 或 Basic Auth：使用 API Token 时填写 Slave 上已有的 Token（编辑已有带 Token 的节点时留空表示保留原 Token）；使用 Basic Auth 时填写用户名和密码；接口同时提供两者时优先使用 API Token
 - 自签名证书时可勾选「跳过 TLS 证书校验」
 
 注意事项：
 
-- 直连模式的 Slave 按普通服务启动即可，不需要 `-master-url` 或任何集群参数；旧版本 Slave 只要开放标准 API 和 Basic Auth 即可。
+- 直连模式的 Slave 按普通服务启动即可，不需要 `-master-url` 或任何集群参数。Master 配置了 API Token 时使用 `Authorization: Bearer <token>` 调用 Slave，否则使用配置的 Basic Auth 用户名 / 密码；两者都配置时 Token 优先。
+- Master 会清理客户端伪造的 `Authorization`、`Cookie` 和占用模式头，并为带 Token 的直连转发请求以及自身的 `/connect`、MCP、剪贴板、定位等内部设备请求附带 `X-Uiautodev-Presence-Mode: control|readonly`（内部请求默认 `control`，只读上下文为 `readonly`）。Slave 只对管理端创建的具名 API Token（admin / user 角色）且带合法标记的请求跳过本地占用检查；登录用户的 user Token、observer token、匿名或登录请求伪造该头不生效。`readonly` 模式对非流式控制请求同样返回 403，并继续屏蔽只读流的输入。
 - Master 需要能访问 Slave 的 `33299` 端口；Slave 防火墙只需放行 Master IP。
-- 直连模式下所有设备流量（设备列表、操作、截图、屏幕流、`/proxy/devices/...`、`adb connect`）都由 Master 转发。
+- 直连模式下所有设备流量（设备列表、操作、截图、屏幕流、终端、`/proxy/devices/...`、`adb connect`）都由 Master 转发；远端设备的交互式终端对 Android、HarmonyOS 和 MYT 开放，Master 转发前会把全局设备 ID 改写为 Slave 的本地设备 ID。
 - 直连 ADB 时，Master 会用 Slave URL 的 host 加上 adbkit 端口去连接，因此 Slave 防火墙需要对 Master IP 放行 adbkit 端口范围（adbkit 监听 `:<port>`）。如果 Slave URL 经过反向代理，请确保该 host 的 adbkit 端口同样可达，或改用能直达 Slave 的地址。
-- `HTTP` 会以明文传输 Basic Auth 凭据；生产环境建议使用 HTTPS（`-tls-addr` / `-tls-cert` / `-tls-key`）或 TLS 反向代理。
+- `HTTP` 会以明文传输 API Token 或 Basic Auth 凭据；生产环境建议使用 HTTPS（`-tls-addr` / `-tls-cert` / `-tls-key`）或 TLS 反向代理。
 - Slave 不能使用 `-disable-device-listing`，否则 Master 无法聚合设备。
 - Slave 可以用 `-whitelist-file` / `-blacklist-file` 按设备 ID 限制访问，Master 只会聚合到通过名单的设备；Master 端要过滤远端设备时使用全局 ID `r-<slave>-<local>`。
 

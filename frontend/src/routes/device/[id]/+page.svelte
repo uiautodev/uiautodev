@@ -197,7 +197,6 @@
                 <CardsContainer
                   {deviceId}
                   platform={device.platform}
-                  remote={device.remote ?? false}
                   props={device.props ?? {}}
                   class="h-full" />
               {/if}

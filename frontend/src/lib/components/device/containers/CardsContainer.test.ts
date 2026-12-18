@@ -37,3 +37,9 @@ test("the location card is only offered on supported devices", async () => {
   expect(source).toContain("supportsDeviceLocation(platform, deviceId, props)");
   expect(source).toContain("if (locationSupported) cards.push(Location);");
 });
+
+test("the terminal tab is offered for remote android, harmony and myt devices", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+  expect(source).toContain('platform === "android" || platform === "harmony" || platform === "myt"');
+  expect(source).not.toContain("&& !remote");
+});

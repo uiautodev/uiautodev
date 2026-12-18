@@ -264,3 +264,85 @@ func TestRelayIdleIgnoresActiveConnections(t *testing.T) {
 	r.activeConns = 0
 	assert.True(t, r.expired(time.Now()))
 }
+
+// TestDirectInternalRequestsCarryPresenceMode covers master-initiated calls
+// that bypass the reverse proxy: getJSON/slaveConnect and remoteDevice doJSON
+// must also present the peer mode so a presence-enabled slave accepts them.
+func TestDirectInternalRequestsCarryPresenceMode(t *testing.T) {
+	type seenRequest struct {
+		path, auth, mode string
+	}
+	seen := make(chan seenRequest, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- seenRequest{
+			path: r.URL.Path,
+			auth: r.Header.Get("Authorization"),
+			mode: r.Header.Get(PresenceModeHeader),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		data := any(map[string]any{})
+		switch r.URL.Path {
+		case "/api/v1/devices/a-1/connect":
+			data = map[string]any{"type": "tcp", "transport": "adb", "endpoint": "127.0.0.1:5555"}
+		case "/api/v1/devices/a-1/window/size":
+			data = map[string]any{"width": 100, "height": 200}
+		case "/api/v1/devices/a-1/screenshot":
+			data = ""
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+	}))
+	defer srv.Close()
+
+	const token = "ua-direct-peer-token" // pragma: allowlist secret
+	record := SlaveRecord{
+		ID:        "cdir",
+		Name:      "Direct",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: srv.URL, Token: token},
+		CreatedAt: time.Now(),
+	}
+	master := NewMaster(newMemoryStore(), MasterConfig{Version: "test"})
+	defer master.Close()
+	master.ensureState(record)
+
+	info, err := master.slaveConnect(context.Background(), record.ID, "a-1")
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:5555", info.Endpoint)
+
+	dev := newRemoteDevice(master, record.ID, "a-1", GlobalDeviceID(record.ID, "a-1"))
+	width, height, err := dev.GetScreenSize()
+	require.NoError(t, err)
+	assert.Equal(t, 100, width)
+	assert.Equal(t, 200, height)
+
+	// A read-only context is forwarded as readonly for master-initiated calls.
+	req, err := master.newSlaveRequest(
+		WithPresenceReadOnly(context.Background(), true),
+		http.MethodGet, record.ID, "/api/v1/devices/a-1/screenshot", nil,
+	)
+	require.NoError(t, err)
+	resp, err := master.newClient(record.ID, SessionControl).Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	got := map[string]seenRequest{}
+	for i := 0; i < 3; i++ {
+		select {
+		case item := <-seen:
+			got[item.path] = item
+		case <-time.After(time.Second):
+			t.Fatal("slave request was not recorded")
+		}
+	}
+	connect := got["/api/v1/devices/a-1/connect"]
+	assert.Equal(t, "Bearer "+token, connect.auth)
+	assert.Equal(t, PresenceModeControl, connect.mode)
+
+	size := got["/api/v1/devices/a-1/window/size"]
+	assert.Equal(t, "Bearer "+token, size.auth)
+	assert.Equal(t, PresenceModeControl, size.mode)
+
+	screenshot := got["/api/v1/devices/a-1/screenshot"]
+	assert.Equal(t, "Bearer "+token, screenshot.auth)
+	assert.Equal(t, PresenceModeReadOnly, screenshot.mode)
+}

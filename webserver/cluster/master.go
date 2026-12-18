@@ -429,7 +429,8 @@ func (m *Master) currentSession(slaveID, kind string) *yamux.Session {
 }
 
 // slaveResponseHeaderTimeout bounds waiting for a slave's response headers.
-// App installs are exempt; see appInstallProxyTimeout.
+// App installs and uninstalls are exempt; see appInstallProxyTimeout and
+// appUninstallProxyTimeout.
 var slaveResponseHeaderTimeout = 30 * time.Second
 
 // appInstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied app
@@ -437,6 +438,12 @@ var slaveResponseHeaderTimeout = 30 * time.Second
 // downloading the package from a URL; that download can take up to 30 minutes,
 // so the default 30s would turn a successful remote install into a 502.
 var appInstallProxyTimeout = 45 * time.Minute
+
+// appUninstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied
+// app uninstall. The device-side uninstall timeout is up to one minute, longer
+// than the 30s default, so a slow device would otherwise make the master answer
+// 502 while the slave is still uninstalling.
+var appUninstallProxyTimeout = 2 * time.Minute
 
 func (m *Master) transport(slaveID, kind string) *http.Transport {
 	return m.transportWithTimeout(slaveID, kind, slaveResponseHeaderTimeout)
@@ -476,25 +483,53 @@ func isAppInstallRequest(method, path string) bool {
 	return method == http.MethodPost && strings.HasSuffix(path, "/apps")
 }
 
-// proxyTransport returns the transport for one proxied device request. An app
-// install gets appInstallProxyTimeout instead of the default header timeout.
+// isAppUninstallRequest reports whether a device request uninstalls an app,
+// which can block up to appUninstallTimeout on the device.
+func isAppUninstallRequest(method, path string) bool {
+	if method != http.MethodDelete {
+		return false
+	}
+	const prefix = "/apps/"
+	i := strings.Index(path, prefix)
+	if i < 0 {
+		return false
+	}
+	rest := path[i+len(prefix):]
+	return rest != "" && !strings.Contains(rest, "/")
+}
+
+// appProxyTimeout returns the proxy header timeout override for long-running
+// app requests, and whether an override applies.
+func appProxyTimeout(method, path string) (time.Duration, bool) {
+	switch {
+	case isAppInstallRequest(method, path):
+		return appInstallProxyTimeout, true
+	case isAppUninstallRequest(method, path):
+		return appUninstallProxyTimeout, true
+	default:
+		return 0, false
+	}
+}
+
+// proxyTransport returns the transport for one proxied device request. App
+// installs and uninstalls get a longer header timeout than the default.
 func (m *Master) proxyTransport(slaveID, kind string, direct bool, method, path string) http.RoundTripper {
-	install := isAppInstallRequest(method, path)
+	timeout, longRunning := appProxyTimeout(method, path)
 	if direct {
 		client := m.newClient(slaveID, kind)
 		switch {
-		case client.Transport == nil && install:
-			return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+		case client.Transport == nil && longRunning:
+			return m.transportWithTimeout(slaveID, kind, timeout)
 		case client.Transport == nil:
 			return m.transport(slaveID, kind)
-		case install:
-			return transportWithHeaderTimeout(client.Transport, appInstallProxyTimeout)
+		case longRunning:
+			return transportWithHeaderTimeout(client.Transport, timeout)
 		default:
 			return client.Transport
 		}
 	}
-	if install {
-		return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+	if longRunning {
+		return m.transportWithTimeout(slaveID, kind, timeout)
 	}
 	return m.transport(slaveID, kind)
 }

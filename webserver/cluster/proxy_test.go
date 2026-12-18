@@ -22,6 +22,14 @@ func TestIsAppInstallRequest(t *testing.T) {
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
 }
 
+func TestIsAppUninstallRequest(t *testing.T) {
+	assert.True(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps"))
+	assert.False(t, isAppUninstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x/start"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/actions/tap"))
+}
+
 // TestProxyRewritesTaskDeviceIDsToGlobal keeps the ID inside a task payload in
 // the same namespace as the ID the client used in the proxied request path.
 func TestProxyRewritesTaskDeviceIDsToGlobal(t *testing.T) {
@@ -87,11 +95,15 @@ func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {
 	}
 
 	assert.Equal(t, appInstallProxyTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/apps"))
+	assert.Equal(t, appUninstallProxyTimeout, timeoutOf(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
 	// The server bounds a URL download at 30 minutes, so the proxy must wait at
 	// least that long plus headroom for a slow upload.
 	assert.GreaterOrEqual(t, appInstallProxyTimeout, 40*time.Minute)
+	// The device-side uninstall timeout is one minute, so the proxy must wait
+	// longer than the default 30s and cover that deadline.
+	assert.Greater(t, appUninstallProxyTimeout, time.Minute)
 }
 
 func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {
@@ -107,6 +119,11 @@ func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, appInstallProxyTimeout, install.ResponseHeaderTimeout)
 	assert.NotSame(t, shared, install)
+
+	uninstall, ok := master.proxyTransport("s1", SessionControl, true, http.MethodDelete, "/api/v1/devices/c-1/apps/com.x").(*http.Transport)
+	require.True(t, ok)
+	assert.Equal(t, appUninstallProxyTimeout, uninstall.ResponseHeaderTimeout)
+	assert.NotSame(t, shared, uninstall)
 
 	list, ok := master.proxyTransport("s1", SessionControl, true, http.MethodGet, "/api/v1/devices/c-1/apps").(*http.Transport)
 	require.True(t, ok)

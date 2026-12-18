@@ -37,4 +37,5 @@ func TestFilterDisplayName(t *testing.T) {
 
 func TestDesktopAllowsRemoteAndroidDevices(t *testing.T) {
 	assert.True(t, NewApp().GetServerConfig().AllowRemote)
+	assert.True(t, desktopBaseConfig().AllowRemote)
 }

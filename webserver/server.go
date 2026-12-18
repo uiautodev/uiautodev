@@ -434,7 +434,7 @@ type ServerConfig struct {
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
-	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port)
+	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port); always true for desktop
 }
 
 var defaultServerConfig = ServerConfig{
@@ -524,6 +524,12 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	config.GitCommit = version.GitCommit
 	if config.Audience == "" {
 		config.Audience = AudienceServer
+	}
+	// The desktop app is a single-user client: list Android devices connected
+	// over TCP (adb connect ip:port) by default. The standalone server keeps
+	// them hidden unless --allow-remote is enabled.
+	if config.Audience == AudienceDesktop {
+		config.AllowRemote = true
 	}
 	cleanupStaleAppPackages()
 

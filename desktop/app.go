@@ -52,6 +52,21 @@ func (a *App) GetAPIToken() string {
 	return a.apiToken
 }
 
+// desktopBaseConfig returns the config shared by the embedded server and the
+// config exposed to the frontend. The desktop app is a single-user client, so
+// Android devices connected over adb TCP (ip:port) are listed by default; the
+// standalone server keeps them hidden unless --allow-remote is enabled.
+func desktopBaseConfig() webserver.ServerConfig {
+	return webserver.ServerConfig{
+		DisableDeviceListing: false,
+		Audience:             webserver.AudienceDesktop,
+		AllowRemote:          true,
+		Version:              version.Version,
+		BuildTime:            version.BuildTime,
+		GitCommit:            version.GitCommit,
+	}
+}
+
 // ServiceStartup is called by Wails when the application starts.
 func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) error {
 	initLogger("app.log")
@@ -61,26 +76,24 @@ func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) er
 	// The wails frontend is served by the wails AssetServer (a different origin),
 	// so CORS must be enabled; the trusted desktop environment needs no password.
 	webserver.SetAudience(webserver.AudienceDesktop)
-	a.echoServer = webserver.CreateEchoServerWithConfig(webserver.ServerConfig{
-		CORS:               true,
-		DisablePluginAuth:  true,
-		Audience:           webserver.AudienceDesktop,
-		APIToken:           a.apiToken,
-		AllowRemote:        true,
-		StartIOSWDAWatcher: true,
-		Quit: func() {
-			if a.app != nil {
-				a.app.Quit()
-			}
-		},
-		OnLocaleChange: func(string) {
-			if a.app != nil {
-				application.InvokeSync(func() {
-					a.app.Menu.Set(createMenu(a))
-				})
-			}
-		},
-	})
+	config := desktopBaseConfig()
+	config.CORS = true
+	config.DisablePluginAuth = true
+	config.APIToken = a.apiToken
+	config.StartIOSWDAWatcher = true
+	config.Quit = func() {
+		if a.app != nil {
+			a.app.Quit()
+		}
+	}
+	config.OnLocaleChange = func(string) {
+		if a.app != nil {
+			application.InvokeSync(func() {
+				a.app.Menu.Set(createMenu(a))
+			})
+		}
+	}
+	a.echoServer = webserver.CreateEchoServerWithConfig(config)
 	go func() {
 		slog.Info("starting HTTP API server", "addr", "localhost:44944")
 		err := a.echoServer.Start("localhost:44944")
@@ -105,14 +118,7 @@ func (a *App) shutdown() {
 }
 
 func (a *App) GetServerConfig() webserver.ServerConfig {
-	config := webserver.ServerConfig{}
-	config.DisableDeviceListing = false
-	config.Audience = webserver.AudienceDesktop
-	config.AllowRemote = true
-	config.Version = version.Version
-	config.BuildTime = version.BuildTime
-	config.GitCommit = version.GitCommit
-	return config
+	return desktopBaseConfig()
 }
 
 func SafeStringFunc(f func() (string, error)) string {

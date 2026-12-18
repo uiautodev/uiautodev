@@ -740,9 +740,9 @@ func (m *Master) snapshotQuery(record SlaveRecord) url.Values {
 	return query
 }
 
-// fetchDirectSnapshot aggregates devices from a slave's standard API. Direct
-// slaves run the normal uiautodev-server and therefore expose /api/v1/devices
-// rather than the cluster-specific /api/v1/cluster/devices endpoint.
+// fetchDirectSnapshot aggregates devices from a direct slave. Slaves that
+// report a node id are preferred via /api/v1/cluster/devices for full device
+// props, falling back to the per-platform /api/v1/devices endpoint on failure.
 func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includeNested bool) (Snapshot, string, string, error) {
 	var snapshot Snapshot
 	var info struct {

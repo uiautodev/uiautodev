@@ -246,6 +246,7 @@ func TestDirectSlaveClusterInventoryUsesScopeAllOnlyForNested(t *testing.T) {
 func TestDirectSlaveFallsBackWhenClusterInventoryFails(t *testing.T) {
 	var devicesQuery url.Values
 	var devicesCalled bool
+	var clusterCalls int
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, data any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -255,6 +256,7 @@ func TestDirectSlaveFallsBackWhenClusterInventoryFails(t *testing.T) {
 		write(w, map[string]any{"node_id": "node-c", "version": "9.9.9", "is_master": true})
 	})
 	mux.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		clusterCalls++
 		http.Error(w, `{"code":500,"message":"unsupported"}`, http.StatusInternalServerError)
 	})
 	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +285,7 @@ func TestDirectSlaveFallsBackWhenClusterInventoryFails(t *testing.T) {
 	master.ensureState(record)
 	master.refreshSnapshot(record.ID)
 
+	assert.Equal(t, 1, clusterCalls, "cluster inventory must be tried before falling back")
 	assert.True(t, devicesCalled)
 	assert.Equal(t, "node-a", devicesQuery.Get("visited"))
 	devices := master.RemoteDevices("demo")

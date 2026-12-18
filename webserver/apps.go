@@ -144,6 +144,29 @@ func appStopHandler(c echo.Context) error {
 	}, "  ")
 }
 
+// Uninstalls an installed app.
+//
+// Request: none
+// Response: APIResponse{data: {app_id: string = "com.android.settings"}}
+func appUninstallHandler(c echo.Context) error {
+	_, controller, err := appControllerLookup(c.Param("device_id"))
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	appID := strings.TrimSpace(c.Param("app_id"))
+	if appID == "" {
+		return writeAppError(c, errors.New("app_id is required"))
+	}
+	if err := controller.UninstallApp(appID); err != nil {
+		return writeAppError(c, err)
+	}
+	return c.JSONPretty(http.StatusOK, APIResponse{
+		Code:    0,
+		Message: "ok",
+		Data:    map[string]any{"app_id": appID},
+	}, "  ")
+}
+
 // isJSONAppInstallRequest reports whether the body is the JSON URL install
 // form instead of a multipart package upload.
 func isJSONAppInstallRequest(c echo.Context) bool {

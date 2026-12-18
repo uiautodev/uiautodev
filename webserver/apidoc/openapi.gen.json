@@ -4137,6 +4137,71 @@
         ]
       }
     },
+    "/api/v1/devices/{device_id}/apps/{app_id}": {
+      "delete": {
+        "operationId": "deleteApiV1DevicesDeviceIdAppsAppId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "app_id": {
+                          "example": "com.android.settings",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "app_id"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Uninstalls an installed app.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/devices/{device_id}/apps/{app_id}/start": {
       "post": {
         "operationId": "postApiV1DevicesDeviceIdAppsAppIdStart",

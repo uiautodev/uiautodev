@@ -255,6 +255,8 @@ interface UiautodevAPI {
   appStart(appId: string, activity?: string): Promise<CurrentApp>;
   /** 停止应用。 */
   appStop(appId: string): Promise<void>;
+  /** Uninstalls an app from the device. */
+  appUninstall(appId: string): Promise<void>;
   /** 获取当前前台应用。 */
   appCurrent(): Promise<CurrentApp>;
   /**

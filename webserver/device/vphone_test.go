@@ -884,6 +884,27 @@ func TestIsVPhoneDeviceRecognizesLaterMachines(t *testing.T) {
 	assert.True(t, IsVPhoneDevice("0000FE01-9F706D2A0802C953"))
 }
 
+func TestVPhoneUninstallApp(t *testing.T) {
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		method := req["method"].(string)
+		params := req["params"].(map[string]any)
+		if method != "apps.uninstall" {
+			t.Errorf("unexpected method %s", method)
+			return `{"ok":false,"error":"unexpected"}` + "\n"
+		}
+		assert.Equal(t, "com.example.app", params["bundle_id"])
+		assert.Equal(t, true, params["force"])
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, client.UninstallApp(ctx, "com.example.app"))
+}
+
 func TestVPhoneInstallApp(t *testing.T) {
 	ipa := filepath.Join(t.TempDir(), "app.ipa")
 	require.NoError(t, os.WriteFile(ipa, []byte("PK\x03\x04"), 0644))

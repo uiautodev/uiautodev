@@ -432,7 +432,7 @@ CI 不新增端点，复用显式占用接口：
 | `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
-| `apps/:id/start`、`apps/:id/stop`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
+| `apps/:id/start`、`apps/:id/stop`、`DELETE /apps/:id`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
 | `GET /connect` | ❌ 403 | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 | ✅ |
 | `DELETE /connect` | ❌ 403 | ✅ |

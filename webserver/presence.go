@@ -1182,6 +1182,9 @@ func isControlRequest(c echo.Context) bool {
 		return true
 	case strings.HasSuffix(path, "/start"), strings.HasSuffix(path, "/stop"):
 		return true
+	case method == http.MethodDelete && strings.Contains(path, "/apps/"):
+		// Uninstalling an app mutates the device.
+		return true
 	case method == http.MethodPost && strings.HasSuffix(path, "/apps"):
 		// Installing a package changes the device, while GET .../apps only
 		// lists packages and stays readable for observers.

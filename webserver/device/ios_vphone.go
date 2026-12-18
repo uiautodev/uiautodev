@@ -186,3 +186,9 @@ func (d *IOSDevice) vphoneCurrentApp() (CurrentApp, error) {
 func (d *IOSDevice) vphoneInstallApp(localPath string) error {
 	return vphoneInstallApp(d.udid, localPath)
 }
+
+// vphoneInstallAppWithProgress uploads and installs one IPA while reporting
+// the upload bytes when the vphone-vm host API is available.
+func (d *IOSDevice) vphoneInstallAppWithProgress(localPath string, onProgress func(sent, total int64)) error {
+	return vphoneInstallAppWithProgress(d.udid, localPath, onProgress)
+}

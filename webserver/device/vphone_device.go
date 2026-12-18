@@ -576,15 +576,18 @@ func vphoneCurrentApp(udid string) (CurrentApp, error) {
 }
 
 // vphoneInstallApp uploads and installs one IPA. Signing a large bundle takes
-// longer than interactive calls, so it uses the install deadline. vphoned's
-// push verb gives no per-byte progress, so nothing is reported during the
-// upload instead of a misleading 0% -> 100% jump.
+// longer than interactive calls, so it uses the install deadline.
 func vphoneInstallApp(udid, localPath string) error {
+	return vphoneInstallAppWithProgress(udid, localPath, nil)
+}
+
+// vphoneInstallAppWithProgress is vphoneInstallApp plus upload byte progress.
+func vphoneInstallAppWithProgress(udid, localPath string, onProgress func(sent, total int64)) error {
 	client, err := vphoneClient(udid)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), appInstallTimeout)
 	defer cancel()
-	return client.InstallApp(ctx, localPath)
+	return client.InstallAppWithProgress(ctx, localPath, onProgress)
 }

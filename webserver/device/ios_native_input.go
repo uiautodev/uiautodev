@@ -1,0 +1,715 @@
+package device
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/xpc"
+)
+
+const (
+	nativeUniversalHIDFeature = "com.apple.coredevice.feature.remote.universalhidservice"
+	nativeIndigoButtonFeature = "com.apple.coredevice.feature.remote.hid.button"
+	nativeMainTouchscreenID   = uint64(0x101)
+	nativeMainKeyboardID      = uint64(0x200)
+	nativeTouchscreenReportID = byte(0x09)
+	nativeTouchContact        = byte(0xC2)
+	nativeTouchRelease        = byte(0x02)
+	nativeKeyboardReportID    = byte(0x01)
+	nativePasteboardGeneral   = "general"
+)
+
+var nativePasteboardTextUTIs = []string{
+	"public.utf8-plain-text",
+	"public.plain-text",
+	"NSStringPboardType",
+}
+
+type nativeHIDClient struct {
+	device ios.DeviceEntry
+
+	mu        sync.Mutex
+	universal *xpc.Connection
+	indigo    *xpc.Connection
+}
+
+func newNativeHIDClient(device ios.DeviceEntry) (*nativeHIDClient, error) {
+	if device.Rsd == nil || device.Rsd.GetPort(nativeUniversalHIDName) <= 0 {
+		return nil, fmt.Errorf("device does not advertise %s", nativeUniversalHIDName)
+	}
+	return &nativeHIDClient{device: device}, nil
+}
+
+func (h *nativeHIDClient) universalConn() (*xpc.Connection, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.universal != nil {
+		return h.universal, nil
+	}
+	conn, err := ios.ConnectToXpcServiceTunnelIface(h.device, nativeUniversalHIDName)
+	if err != nil {
+		return nil, err
+	}
+	h.universal = conn
+	return conn, nil
+}
+
+func (h *nativeHIDClient) indigoConn() (*xpc.Connection, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.indigo != nil {
+		return h.indigo, nil
+	}
+	if h.device.Rsd == nil || h.device.Rsd.GetPort(nativeIndigoHIDName) <= 0 {
+		return nil, fmt.Errorf("device does not advertise %s", nativeIndigoHIDName)
+	}
+	conn, err := ios.ConnectToXpcServiceTunnelIface(h.device, nativeIndigoHIDName)
+	if err != nil {
+		return nil, err
+	}
+	h.indigo = conn
+	return conn, nil
+}
+
+func (h *nativeHIDClient) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var errs []error
+	if h.universal != nil {
+		errs = append(errs, h.universal.Close())
+		h.universal = nil
+	}
+	if h.indigo != nil {
+		errs = append(errs, h.indigo.Close())
+		h.indigo = nil
+	}
+	return errors.Join(errs...)
+}
+
+func nativeMonotonicTimestamp() uint64 {
+	const mask = (uint64(1) << 48) - 1
+	return uint64(time.Now().UnixNano()) & mask
+}
+
+func normalizeNativeCoordinate(value, max int) uint16 {
+	if max <= 0 {
+		return 0
+	}
+	if value < 0 {
+		value = 0
+	}
+	if value > max {
+		value = max
+	}
+	return uint16((uint64(value)*65535 + uint64(max)/2) / uint64(max))
+}
+
+func buildNativeTouchscreenReport(state byte, x, y uint16, timestamp uint64) []byte {
+	report := make([]byte, 58)
+	report[0] = nativeTouchscreenReportID
+	report[1] = 0x01
+	report[2] = 0x05
+	report[3] = state
+	binary.LittleEndian.PutUint16(report[4:6], x)
+	binary.LittleEndian.PutUint16(report[6:8], y)
+	report[40] = 0x02
+	ts := timestamp & ((uint64(1) << 48) - 1)
+	for i := 0; i < 6; i++ {
+		report[44+i] = byte(ts >> (8 * i))
+	}
+	return report
+}
+
+func buildNativeKeyboardReport(usages []byte, timestamp uint64) []byte {
+	report := make([]byte, 39)
+	report[0] = nativeKeyboardReportID
+	for _, usage := range usages {
+		if usage >= 240 {
+			continue
+		}
+		report[1+int(usage)/8] |= 1 << (usage % 8)
+	}
+	ts := timestamp & ((uint64(1) << 48) - 1)
+	for i := 0; i < 6; i++ {
+		report[31+i] = byte(ts >> (8 * i))
+	}
+	return report
+}
+
+func (h *nativeHIDClient) sendReport(serviceID uint64, report []byte) error {
+	conn, err := h.universalConn()
+	if err != nil {
+		return err
+	}
+	req := map[string]interface{}{
+		"featureIdentifier": nativeUniversalHIDFeature,
+		"messageType":       "Request",
+		"payload": map[string]interface{}{
+			"send": map[string]interface{}{
+				"_0": report,
+				"_1": serviceID,
+			},
+		},
+	}
+	return conn.Send(req)
+}
+
+func (h *nativeHIDClient) Tap(x, y, screenW, screenH int) error {
+	nx := normalizeNativeCoordinate(x, screenW)
+	ny := normalizeNativeCoordinate(y, screenH)
+	if err := h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchContact, nx, ny, nativeMonotonicTimestamp())); err != nil {
+		return err
+	}
+	time.Sleep(30 * time.Millisecond)
+	return h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchRelease, nx, ny, nativeMonotonicTimestamp()))
+}
+
+func (h *nativeHIDClient) Swipe(x1, y1, x2, y2, durationMs, screenW, screenH int) error {
+	if durationMs <= 0 {
+		durationMs = 300
+	}
+	steps := durationMs / 16
+	if steps < 2 {
+		steps = 2
+	}
+	if steps > 60 {
+		steps = 60
+	}
+	startX := normalizeNativeCoordinate(x1, screenW)
+	startY := normalizeNativeCoordinate(y1, screenH)
+	if err := h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchContact, startX, startY, nativeMonotonicTimestamp())); err != nil {
+		return err
+	}
+	stepDelay := time.Duration(durationMs) * time.Millisecond / time.Duration(steps)
+	for i := 1; i <= steps; i++ {
+		time.Sleep(stepDelay)
+		ratio := float64(i) / float64(steps)
+		x := normalizeNativeCoordinate(int(float64(x1)+(float64(x2)-float64(x1))*ratio), screenW)
+		y := normalizeNativeCoordinate(int(float64(y1)+(float64(y2)-float64(y1))*ratio), screenH)
+		if err := h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchContact, x, y, nativeMonotonicTimestamp())); err != nil {
+			return err
+		}
+	}
+	if err := h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchRelease, normalizeNativeCoordinate(x2, screenW), normalizeNativeCoordinate(y2, screenH), nativeMonotonicTimestamp())); err != nil {
+		return err
+	}
+	return nil
+}
+
+func nativeIndigoButton(keyName KeyName) (page, code uint16, ok bool) {
+	switch keyName {
+	case KeyHome:
+		return 12, 0x40, true
+	case KeyVolumeUp:
+		return 12, 0xE9, true
+	case KeyVolumeDown:
+		return 12, 0xEA, true
+	case KeyPower:
+		return 12, 0x30, true
+	}
+	return 0, 0, false
+}
+
+func (h *nativeHIDClient) pressIndigoButton(page, code uint16) error {
+	conn, err := h.indigoConn()
+	if err != nil {
+		return err
+	}
+	send := func(state uint64) error {
+		req := map[string]interface{}{
+			"featureIdentifier": nativeIndigoButtonFeature,
+			"messageType":       "IndigoButtonEvent",
+			"payload": map[string]interface{}{
+				"usagePage": uint64(page),
+				"usageCode": uint64(code),
+				"state":     state,
+			},
+		}
+		return conn.Send(req)
+	}
+	if err := send(1); err != nil {
+		return err
+	}
+	time.Sleep(60 * time.Millisecond)
+	return send(2)
+}
+
+func nativeMetaModifiers(metaState MetaState) []byte {
+	if metaState == MetaNone {
+		return nil
+	}
+	var mods []byte
+	if metaState&(MetaCtrl|MetaCtrlLeft|MetaCtrlRight) != 0 {
+		mods = append(mods, 0xE0)
+	}
+	if metaState&(MetaShift|MetaShiftLeft|MetaShiftRight) != 0 {
+		mods = append(mods, 0xE1)
+	}
+	if metaState&(MetaAlt|MetaAltLeft|MetaAltRight) != 0 {
+		mods = append(mods, 0xE2)
+	}
+	if metaState&(MetaMeta|MetaMetaLeft|MetaMetaRight) != 0 {
+		mods = append(mods, 0xE3)
+	}
+	return mods
+}
+
+func nativeKeyUsage(keyName KeyName) (byte, []byte, error) {
+	switch keyName {
+	case KeyEnter:
+		return 0x28, nil, nil
+	case KeyEscape:
+		return 0x29, nil, nil
+	case KeyBackspace:
+		return 0x2A, nil, nil
+	case KeyTab:
+		return 0x2B, nil, nil
+	case KeySpace:
+		return 0x2C, nil, nil
+	case KeyMinus:
+		return 0x2D, nil, nil
+	case KeyEquals:
+		return 0x2E, nil, nil
+	case KeyLeftBracket:
+		return 0x2F, nil, nil
+	case KeyRightBracket:
+		return 0x30, nil, nil
+	case KeyBackslash:
+		return 0x31, nil, nil
+	case KeySemicolon:
+		return 0x33, nil, nil
+	case KeyQuote:
+		return 0x34, nil, nil
+	case KeyBackquote:
+		return 0x35, nil, nil
+	case KeyComma:
+		return 0x36, nil, nil
+	case KeyPeriod:
+		return 0x37, nil, nil
+	case KeySlash:
+		return 0x38, nil, nil
+	case KeyCapsLock:
+		return 0x39, nil, nil
+	case KeyDelete:
+		return 0x4C, nil, nil
+	case KeyInsert:
+		return 0x49, nil, nil
+	case KeyPageUp:
+		return 0x4B, nil, nil
+	case KeyPageDown:
+		return 0x4E, nil, nil
+	case KeyDpadRight:
+		return 0x4F, nil, nil
+	case KeyDpadLeft:
+		return 0x50, nil, nil
+	case KeyDpadDown:
+		return 0x51, nil, nil
+	case KeyDpadUp:
+		return 0x52, nil, nil
+	case KeyDpadCenter:
+		return 0x28, nil, nil
+	case KeyPlus:
+		return 0x2E, []byte{0xE1}, nil
+	case KeyAt:
+		return 0x1F, []byte{0xE1}, nil
+	case KeyBack, KeyMenu:
+		return 0x29, nil, nil
+	}
+	s := string(keyName)
+	if len(s) == 1 {
+		c := s[0]
+		if c >= 'a' && c <= 'z' {
+			return byte(0x04 + (c - 'a')), nil, nil
+		}
+		if c >= 'A' && c <= 'Z' {
+			return byte(0x04 + (c - 'A')), []byte{0xE1}, nil
+		}
+		if c >= '1' && c <= '9' {
+			return byte(0x1E + (c - '1')), nil, nil
+		}
+		if c == '0' {
+			return 0x27, nil, nil
+		}
+	}
+	return 0, nil, fmt.Errorf("unsupported key for iOS native HID: %s", keyName)
+}
+
+func (h *nativeHIDClient) tapKeyReport(usages []byte) error {
+	if err := h.sendReport(nativeMainKeyboardID, buildNativeKeyboardReport(usages, nativeMonotonicTimestamp())); err != nil {
+		return err
+	}
+	time.Sleep(50 * time.Millisecond)
+	return h.sendReport(nativeMainKeyboardID, buildNativeKeyboardReport(nil, nativeMonotonicTimestamp()))
+}
+
+func (h *nativeHIDClient) PressKey(keyName KeyName, metaState MetaState) error {
+	if page, code, ok := nativeIndigoButton(keyName); ok {
+		if metaState != MetaNone {
+			return fmt.Errorf("hardware button %s does not support modifiers on iOS", keyName)
+		}
+		return h.pressIndigoButton(page, code)
+	}
+	if keyName == KeyHome || keyName == KeyVolumeUp || keyName == KeyVolumeDown || keyName == KeyRecents || keyName == KeyPower {
+		return fmt.Errorf("unsupported hardware button for iOS native HID: %s", keyName)
+	}
+	usage, extraMods, err := nativeKeyUsage(keyName)
+	if err != nil {
+		return err
+	}
+	usages := make([]byte, 0, len(extraMods)+4)
+	usages = append(usages, nativeMetaModifiers(metaState)...)
+	usages = append(usages, extraMods...)
+	usages = append(usages, usage)
+	return h.tapKeyReport(usages)
+}
+
+func (h *nativeHIDClient) PasteShortcut() error {
+	return h.tapKeyReport([]byte{0xE3, 0x19}) // Command-V
+}
+
+func (h *nativeHIDClient) ClearText() error {
+	if err := h.tapKeyReport([]byte{0xE3, 0x04}); err != nil { // Command-A
+		return err
+	}
+	return h.tapKeyReport([]byte{0x4C}) // Forward delete
+}
+
+type nativeClipboardSnapshot struct {
+	text   string
+	raw    map[string]interface{}
+	hasRaw bool
+	items  []interface{}
+}
+
+type nativeClipboard interface {
+	Pull() (nativeClipboardSnapshot, error)
+	SetText(text string) error
+	Restore(snapshot nativeClipboardSnapshot) error
+}
+
+type nativePasteboardClient struct {
+	device ios.DeviceEntry
+
+	mu   sync.Mutex
+	conn *xpc.Connection
+}
+
+func newNativePasteboardClient(device ios.DeviceEntry) (*nativePasteboardClient, error) {
+	if device.Rsd == nil || device.Rsd.GetPort(nativePasteboardService) <= 0 {
+		return nil, fmt.Errorf("device does not advertise %s", nativePasteboardService)
+	}
+	return &nativePasteboardClient{device: device}, nil
+}
+
+func (p *nativePasteboardClient) connection() (*xpc.Connection, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn != nil {
+		return p.conn, nil
+	}
+	conn, err := ios.ConnectToXpcServiceTunnelIface(p.device, nativePasteboardService)
+	if err != nil {
+		return nil, err
+	}
+	p.conn = conn
+	return conn, nil
+}
+
+func (p *nativePasteboardClient) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn == nil {
+		return nil
+	}
+	err := p.conn.Close()
+	p.conn = nil
+	return err
+}
+
+func (p *nativePasteboardClient) request(msg map[string]interface{}) (map[string]interface{}, error) {
+	conn, err := p.connection()
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Send(msg, xpc.HeartbeatRequestFlag); err != nil {
+		return nil, err
+	}
+	resp, err := conn.ReceiveOnServerClientStream()
+	if err != nil {
+		return nil, err
+	}
+	if e, ok := resp["error"]; ok {
+		return nil, fmt.Errorf("pasteboard error: %v", e)
+	}
+	return resp, nil
+}
+
+func nativePasteboardSnapshotFrom(resp map[string]interface{}) map[string]interface{} {
+	if pb, ok := resp["pasteboard"].(map[string]interface{}); ok {
+		return pb
+	}
+	return resp
+}
+
+func (p *nativePasteboardClient) Pull() (nativeClipboardSnapshot, error) {
+	resp, err := p.request(map[string]interface{}{
+		"command":        "PULL",
+		"pasteboardName": nativePasteboardGeneral,
+		"dataPolicy":     int64(0),
+	})
+	if err != nil {
+		return nativeClipboardSnapshot{}, err
+	}
+	snapshot := nativePasteboardSnapshotFrom(resp)
+	items, _ := snapshot["items"].([]interface{})
+	text := pasteboardItemsText(items)
+	return nativeClipboardSnapshot{
+		text:   text,
+		raw:    snapshot,
+		hasRaw: snapshot != nil,
+		items:  items,
+	}, nil
+}
+
+func pasteboardItemsText(items []interface{}) string {
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		dataMap, ok := item["data"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, uti := range nativePasteboardTextUTIs {
+			val, ok := dataMap[uti].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if b, ok := val["data"].([]byte); ok {
+				return string(b)
+			}
+		}
+	}
+	return ""
+}
+
+func pasteboardTextItem(text string) map[string]interface{} {
+	types := make([]interface{}, len(nativePasteboardTextUTIs))
+	data := make(map[string]interface{}, len(nativePasteboardTextUTIs))
+	for i, uti := range nativePasteboardTextUTIs {
+		types[i] = uti
+		data[uti] = map[string]interface{}{"data": []byte(text)}
+	}
+	return map[string]interface{}{
+		"types": types,
+		"data":  data,
+	}
+}
+
+func (p *nativePasteboardClient) SetText(text string) error {
+	_, err := p.request(map[string]interface{}{
+		"command":        "SET",
+		"pasteboardName": nativePasteboardGeneral,
+		"items":          []interface{}{pasteboardTextItem(text)},
+		"sourceMetadata": nil,
+	})
+	return err
+}
+
+func (p *nativePasteboardClient) Restore(snapshot nativeClipboardSnapshot) error {
+	items := snapshot.items
+	if snapshot.hasRaw && items == nil {
+		if rawItems, ok := snapshot.raw["items"].([]interface{}); ok {
+			items = rawItems
+		}
+	}
+	if len(items) == 0 {
+		// Restoring an empty clipboard is expressed as an empty item list.
+		_, err := p.request(map[string]interface{}{
+			"command":        "SET",
+			"pasteboardName": nativePasteboardGeneral,
+			"items":          []interface{}{},
+			"sourceMetadata": nil,
+		})
+		return err
+	}
+	_, err := p.request(map[string]interface{}{
+		"command":        "SET",
+		"pasteboardName": nativePasteboardGeneral,
+		"items":          items,
+		"sourceMetadata": nil,
+	})
+	return err
+}
+
+func inputTextWithClipboard(
+	text string,
+	clip nativeClipboard,
+	paste func() error,
+	allowPaste func() error,
+	readBack func() (string, error),
+) (err error) {
+	if text == "" {
+		return nil
+	}
+	saved, err := clip.Pull()
+	if err != nil {
+		return fmt.Errorf("save clipboard: %w", err)
+	}
+	defer func() {
+		if restoreErr := clip.Restore(saved); restoreErr != nil {
+			if err == nil {
+				err = fmt.Errorf("restore clipboard: %w", restoreErr)
+			} else {
+				err = fmt.Errorf("%w (restore clipboard also failed: %v)", err, restoreErr)
+			}
+		}
+	}()
+	if err := clip.SetText(text); err != nil {
+		return fmt.Errorf("set clipboard text: %w", err)
+	}
+	if err := paste(); err != nil {
+		return fmt.Errorf("paste shortcut: %w", err)
+	}
+	if allowPaste != nil {
+		if err := allowPaste(); err != nil {
+			return fmt.Errorf("allow paste: %w", err)
+		}
+	}
+	if readBack != nil {
+		got, err := readBack()
+		if err != nil {
+			return fmt.Errorf("read back text: %w", err)
+		}
+		if !strings.Contains(got, text) {
+			return fmt.Errorf("text input verification failed: focused field contains %q, want %q", got, text)
+		}
+	}
+	return nil
+}
+
+func (n *iosNativeClient) pasteboard() (*nativePasteboardClient, error) {
+	n.pbMu.Lock()
+	defer n.pbMu.Unlock()
+	if n.pb != nil {
+		return n.pb, nil
+	}
+	device, err := n.deviceEntry()
+	if err != nil {
+		return nil, err
+	}
+	pb, err := newNativePasteboardClient(device)
+	if err != nil {
+		return nil, err
+	}
+	n.pb = pb
+	return pb, nil
+}
+
+func (n *iosNativeClient) InputText(text string) error {
+	if text == "" {
+		return nil
+	}
+	hid, err := n.hidClient()
+	if err != nil {
+		return err
+	}
+	pb, err := n.pasteboard()
+	if err != nil {
+		return err
+	}
+	return inputTextWithClipboard(text, pb,
+		hid.PasteShortcut,
+		func() error {
+			// Give SpringBoard a moment to present the paste permission alert.
+			time.Sleep(250 * time.Millisecond)
+			return n.allowPasteIfPrompted()
+		},
+		n.focusedText,
+	)
+}
+
+func (n *iosNativeClient) ClearText() error {
+	hid, err := n.hidClient()
+	if err != nil {
+		return err
+	}
+	return hid.ClearText()
+}
+
+func findNativeNode(root *Node, match func(*Node) bool) *Node {
+	if root == nil {
+		return nil
+	}
+	if match(root) {
+		return root
+	}
+	for i := range root.Children {
+		if found := findNativeNode(&root.Children[i], match); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func nativeAllowPasteLabels() map[string]bool {
+	return map[string]bool{
+		"allow paste": true,
+		"允许粘贴":        true,
+		"allow":       true,
+		"允许":          true,
+	}
+}
+
+func (n *iosNativeClient) allowPasteIfPrompted() error {
+	root, _, err := n.axSnapshot()
+	if err != nil {
+		return err
+	}
+	labels := nativeAllowPasteLabels()
+	button := findNativeNode(root, func(node *Node) bool {
+		label := strings.ToLower(strings.TrimSpace(node.Props["label"]))
+		if !labels[label] {
+			return false
+		}
+		return node.Rect.Width > 0 && node.Rect.Height > 0
+	})
+	if button == nil {
+		return nil
+	}
+	x := button.Rect.X + button.Rect.Width/2
+	y := button.Rect.Y + button.Rect.Height/2
+	slog.Debug("native input: dismissing paste prompt", "label", button.Props["label"], "x", x, "y", y)
+	return n.Tap(x, y)
+}
+
+func (n *iosNativeClient) focusedText() (string, error) {
+	root, _, err := n.axSnapshot()
+	if err != nil {
+		return "", err
+	}
+	focused := findNativeNode(root, func(node *Node) bool {
+		if node.Props["isFocused"] != "1" {
+			return false
+		}
+		switch node.TagName {
+		case "TextField", "SecureTextField", "SearchField", "TextArea", "StaticText":
+			return true
+		}
+		return false
+	})
+	if focused == nil {
+		return "", errors.New("no focused text field in accessibility tree")
+	}
+	if v := focused.Props["value"]; v != "" {
+		return v, nil
+	}
+	return focused.Props["label"], nil
+}

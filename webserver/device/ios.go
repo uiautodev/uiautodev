@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net"
@@ -303,6 +304,7 @@ type IOSDevice struct {
 	wdaBundle     string
 	wdaClient     *WDAClient
 	devicekit     *devicekitClient
+	nativeCtl     nativeControl
 
 	// connectMu guards the local forwarding listener created for /connect and
 	// the client/backend connections it proxies.
@@ -551,6 +553,59 @@ func (d *IOSDevice) CheckWDA() bool {
 	return true
 }
 
+// iosMajorVersion extracts the leading major version from strings such as
+// "27.0" or "26.6.2". An unknown version returns 0.
+func iosMajorVersion(version string) int {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return 0
+	}
+	if idx := strings.IndexByte(version, '.'); idx >= 0 {
+		version = version[:idx]
+	}
+	major, err := strconv.Atoi(version)
+	if err != nil || major < 0 {
+		return 0
+	}
+	return major
+}
+
+// usesIOSNativeControl reports whether this device should use the iOS 27+
+// native control services instead of WebDriverAgent. Only physical devices
+// with a known iOS 27+ version qualify; simulators, vphone and unknown
+// versions keep their existing paths.
+func (d *IOSDevice) usesIOSNativeControl() bool {
+	if d.simulator || d.vphone {
+		return false
+	}
+	return iosMajorVersion(physicalIOSVersion(d.udid)) >= nativeControlMinMajorVersion
+}
+
+func (d *IOSDevice) nativeControl() (nativeControl, error) {
+	if d.nativeCtl != nil {
+		return d.nativeCtl, nil
+	}
+	return sharedIOSNativeClient(d.udid), nil
+}
+
+func (d *IOSDevice) ensureNativeControl() error {
+	ctl, err := d.nativeControl()
+	if err != nil {
+		return err
+	}
+	if err := ctl.Ensure(); err != nil {
+		return fmt.Errorf("iOS 27+ native control is unavailable for %s: enable Developer Mode and mount the iOS 27 / Xcode 27 Developer Disk Image (DDI), then retry: %w", d.udid, err)
+	}
+	return nil
+}
+
+func (d *IOSDevice) requireNativeControl() (nativeControl, error) {
+	if err := d.ensureNativeControl(); err != nil {
+		return nil, err
+	}
+	return d.nativeControl()
+}
+
 // iosEnsureLocks serializes EnsureWDA per device serial. Every request builds a
 // fresh IOSDevice, so the lock is shared across instances keyed by serial
 // instead of living on the struct.
@@ -586,6 +641,9 @@ func (d *IOSDevice) EnsureWDA() error {
 }
 
 func (d *IOSDevice) ensureWDA() error {
+	if d.usesIOSNativeControl() {
+		return d.ensureNativeControl()
+	}
 	if d.vphone {
 		// vphone machines are started and stopped from Launchpad; the socket
 		// must already answer before automation calls can go through.
@@ -713,6 +771,13 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return 0, 0, err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return 0, 0, err
+		}
+		return ctl.GetScreenSize()
+	}
 	if d.vphone {
 		return vphoneScreenSize(d.udid)
 	}
@@ -725,6 +790,13 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 func (d *IOSDevice) Tap(x, y int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.Tap(x, y)
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneTap(d.udid, x, y))
@@ -739,6 +811,13 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.Swipe(x1, y1, x2, y2, durationMs)
+	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneSwipe(d.udid, x1, y1, x2, y2, durationMs))
 	}
@@ -751,6 +830,13 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 func (d *IOSDevice) InputText(text string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.InputText(text)
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneInputText(d.udid, text))
@@ -765,6 +851,13 @@ func (d *IOSDevice) ClearText() error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.ClearText()
+	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneClearText(d.udid))
 	}
@@ -777,6 +870,13 @@ func (d *IOSDevice) ClearText() error {
 func (d *IOSDevice) PressKey(keyName KeyName, metaState MetaState) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.PressKey(keyName, metaState)
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphonePressKey(d.udid, keyName, metaState))
@@ -889,6 +989,9 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 			return conn.WriteMessage(websocket.BinaryMessage, frame)
 		})
 	}
+	if d.usesIOSNativeControl() {
+		return d.streamScreenshotsViaCLI(streamCtx, conn)
+	}
 
 	rawConn, err := d.connectMJPEG(streamCtx)
 	if err != nil {
@@ -926,9 +1029,39 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 	})
 }
 
+// streamScreenshotsViaCLI serves live frames for native-control physical
+// devices without WDA by polling the existing ios helper screenshot tunnel.
+func (d *IOSDevice) streamScreenshotsViaCLI(ctx context.Context, conn *websocket.Conn) error {
+	for {
+		img, err := d.screenshotWithCli()
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}); err != nil {
+			return errors.Wrap(err, "encode native screenshot frame")
+		}
+		if err := conn.WriteMessage(websocket.BinaryMessage, buf.Bytes()); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
 func (d *IOSDevice) GetUITree() (*Node, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return nil, err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return nil, err
+		}
+		return ctl.GetUITree()
 	}
 	if d.vphone {
 		return vphoneUITreeDump(d.udid)

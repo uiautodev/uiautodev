@@ -78,8 +78,13 @@ WebDriverAgent, Xcode build or code signing is involved.
   and stay fixed for the life of the process. Set the WDA port in the device settings to override
   it. A simulator serves JSON-RPC and MJPEG on that one port, so the MJPEG port setting does not
   apply to simulators.
-- Physical devices still use WebDriverAgent (the `ios` helper); the simulator path does not
-  change it.
+- Physical devices running iOS 27 or later automatically use the system's native control
+  services (`remoteAXService`, CoreDevice HID / AppService / pasteboard / location), so no
+  WebDriverAgent install or code signing is needed. The device must have Developer Mode
+  enabled and the matching iOS 27 / Xcode 27 Developer Disk Image (DDI) mounted; if native
+  control fails to initialize the error is reported directly instead of silently falling
+  back to WDA. Physical devices on iOS 26 or earlier (or with an unknown OS version) still
+  use WebDriverAgent (the `ios` helper); the simulator path does not change it.
 
 ## vphone virtual iPhones
 

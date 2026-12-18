@@ -74,6 +74,13 @@ func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return ctl.StartApp(appID)
+	}
 	if d.vphone {
 		return d.vphoneStartApp(appID)
 	}
@@ -99,6 +106,13 @@ func (d *IOSDevice) StopApp(appID string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.StopApp(appID)
+	}
 	if d.vphone {
 		return d.vphoneStopApp(appID)
 	}
@@ -113,6 +127,13 @@ func (d *IOSDevice) StopApp(appID string) error {
 func (d *IOSDevice) CurrentApp() (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return ctl.CurrentApp()
 	}
 	if d.vphone {
 		return d.vphoneCurrentApp()

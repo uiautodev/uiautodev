@@ -48,6 +48,13 @@ func (d *IOSDevice) SetLocation(location DeviceLocation) error {
 	if err := ensureIOSWDAForLocation(d); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.SetLocation(location)
+	}
 	return d.wdaClient.SetLocation(location)
 }
 
@@ -65,6 +72,13 @@ func (d *IOSDevice) ClearLocation() error {
 	}
 	if err := ensureIOSWDAForLocation(d); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.ClearLocation()
 	}
 	return d.wdaClient.ClearLocation()
 }

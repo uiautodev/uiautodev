@@ -517,13 +517,21 @@
       "description": "设置或清除设备的模拟定位",
       "latitude": "纬度",
       "longitude": "经度",
-      "set": "设置定位",
+      "set": "设置",
       "clear": "清除定位",
       "setSuccess": "已设置定位",
       "clearSuccess": "已清除定位",
       "invalidCoordinate": "请输入有效的经纬度（纬度 -90~90，经度 -180~180）",
       "setFailed": "设置失败：{error}",
-      "clearFailed": "清除失败：{error}"
+      "clearFailed": "清除失败：{error}",
+      "presets": {
+        "brazil": "巴西",
+        "mexico": "墨西哥",
+        "usa": "美国",
+        "china": "中国",
+        "australia": "澳大利亚",
+        "uk": "英国"
+      }
     },
     "appInstall": {
       "title": "安装应用",

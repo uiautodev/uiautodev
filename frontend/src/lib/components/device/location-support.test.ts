@@ -1,7 +1,12 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
 import { expect, test } from "bun:test";
-import { parseLocationCoordinate, supportsDeviceLocation } from "./location-support";
+import {
+  LOCATION_PRESETS,
+  parseLocationCoordinate,
+  supportsDeviceLocation,
+  supportsLocationClear,
+} from "./location-support";
 
 test("all iOS device kinds support location", () => {
   expect(supportsDeviceLocation("ios", "i-00008110-000A1C2E0A88801E", {})).toBe(true);
@@ -16,10 +21,33 @@ test("Android emulators support location", () => {
   expect(supportsDeviceLocation("android", "r-7f3a9c21-a-emulator-5554", {})).toBe(true);
 });
 
+test("MYT cloud phones support setting location but not clearing it", () => {
+  expect(supportsDeviceLocation("myt", "m-192.168.10.200:cloud1", {})).toBe(true);
+  expect(supportsLocationClear("myt")).toBe(false);
+  expect(supportsLocationClear("android")).toBe(false);
+  expect(supportsLocationClear("ios")).toBe(true);
+});
+
 test("physical Android devices and other platforms do not support location", () => {
   expect(supportsDeviceLocation("android", "a-R58M12345", { serial: "R58M12345" })).toBe(false);
   expect(supportsDeviceLocation("harmony", "h-123", {})).toBe(false);
   expect(supportsDeviceLocation("demo", "d-demo", {})).toBe(false);
+});
+
+test("location presets cover the six common countries", () => {
+  expect(LOCATION_PRESETS.map((preset) => preset.id)).toEqual([
+    "brazil",
+    "mexico",
+    "usa",
+    "china",
+    "australia",
+    "uk",
+  ]);
+  for (const preset of LOCATION_PRESETS) {
+    expect(preset.labelKey).toStartWith("device.location.presets.");
+    expect(parseLocationCoordinate(preset.latitude, -90, 90)).not.toBeNull();
+    expect(parseLocationCoordinate(preset.longitude, -180, 180)).not.toBeNull();
+  }
 });
 
 test("location inputs accept strings and numbers within range", () => {

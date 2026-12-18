@@ -3,7 +3,12 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import Input from "$lib/components/ui/input/input.svelte";
-  import { parseLocationCoordinate } from "../location-support";
+  import {
+    LOCATION_PRESETS,
+    parseLocationCoordinate,
+    supportsLocationClear,
+    type LocationPreset,
+  } from "../location-support";
   import { t } from "svelte-i18n";
 
   const { deviceId, platform = "", ...restProps } = $props();
@@ -14,8 +19,9 @@
   let error = $state("");
   let status = $state("");
 
-  // Android emulators accept `adb emu geo fix` but have no command to clear it.
-  const canClear = $derived(platform !== "android");
+  // Android emulators accept `adb emu geo fix` and MYT cloud phones expose a
+  // set command, but neither platform has a command to clear the location.
+  const canClear = $derived(supportsLocationClear(platform));
 
   function errorMessage(err: unknown): string {
     const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -23,16 +29,10 @@
     return err instanceof Error ? err.message : String(err);
   }
 
-  async function applyLocation() {
+  async function applyCoordinates(lat: number, lon: number) {
     if (!deviceId) return;
     error = "";
     status = "";
-    const lat = parseLocationCoordinate(latitude, -90, 90);
-    const lon = parseLocationCoordinate(longitude, -180, 180);
-    if (lat === null || lon === null) {
-      error = $t("device.location.invalidCoordinate");
-      return;
-    }
     loading = true;
     try {
       await setDeviceLocation(deviceId, { latitude: lat, longitude: lon });
@@ -42,6 +42,23 @@
     } finally {
       loading = false;
     }
+  }
+
+  async function applyLocation() {
+    const lat = parseLocationCoordinate(latitude, -90, 90);
+    const lon = parseLocationCoordinate(longitude, -180, 180);
+    if (lat === null || lon === null) {
+      error = $t("device.location.invalidCoordinate");
+      status = "";
+      return;
+    }
+    await applyCoordinates(lat, lon);
+  }
+
+  async function applyPreset(preset: LocationPreset) {
+    latitude = preset.latitude;
+    longitude = preset.longitude;
+    await applyCoordinates(preset.latitude, preset.longitude);
   }
 
   async function clearLocation() {
@@ -65,14 +82,27 @@
     <Card.Title>{$t("device.location.title")}</Card.Title>
     <Card.Description>{$t("device.location.description")}</Card.Description>
   </Card.Header>
-  <Card.Content class="flex flex-col gap-2">
-    <div class="grid grid-cols-2 gap-2">
-      <div class="flex flex-col gap-1">
-        <label class="text-xs text-muted-foreground" for="device-location-latitude">
+  <Card.Content class="flex flex-col gap-3">
+    <div class="grid grid-cols-3 gap-2">
+      {#each LOCATION_PRESETS as preset (preset.id)}
+        <Button
+          variant="outline"
+          size="sm"
+          class="w-full min-w-0 px-1 text-xs"
+          onclick={() => applyPreset(preset)}
+          disabled={loading || !deviceId}>
+          {$t(preset.labelKey)}
+        </Button>
+      {/each}
+    </div>
+    <div class="flex items-end gap-2">
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <label class="whitespace-nowrap text-xs text-muted-foreground" for="device-location-latitude">
           {$t("device.location.latitude")}
         </label>
         <Input
           id="device-location-latitude"
+          class="px-1.5 text-xs"
           type="number"
           step="any"
           min="-90"
@@ -82,12 +112,13 @@
           bind:value={latitude}
           disabled={loading} />
       </div>
-      <div class="flex flex-col gap-1">
-        <label class="text-xs text-muted-foreground" for="device-location-longitude">
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <label class="whitespace-nowrap text-xs text-muted-foreground" for="device-location-longitude">
           {$t("device.location.longitude")}
         </label>
         <Input
           id="device-location-longitude"
+          class="px-1.5 text-xs"
           type="number"
           step="any"
           min="-180"
@@ -97,17 +128,17 @@
           bind:value={longitude}
           disabled={loading} />
       </div>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <Button onclick={applyLocation} disabled={loading || !deviceId}>
+      <Button class="shrink-0 px-3" onclick={applyLocation} disabled={loading || !deviceId}>
         {$t("device.location.set")}
       </Button>
-      {#if canClear}
-        <Button onclick={clearLocation} disabled={loading || !deviceId} variant="outline">
+    </div>
+    {#if canClear}
+      <div class="flex">
+        <Button onclick={clearLocation} disabled={loading || !deviceId} variant="outline" size="sm">
           {$t("device.location.clear")}
         </Button>
-      {/if}
-    </div>
+      </div>
+    {/if}
     {#if error}
       <p class="text-sm text-destructive">{error}</p>
     {:else if status}

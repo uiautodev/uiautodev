@@ -45,10 +45,15 @@ type mytVideoHub struct {
 	metadata    []byte
 	hasMetadata bool
 	cachedIDR   []byte
+	lastFrameAt time.Time
 	done        chan struct{}
 	startMu     sync.Mutex
 	running     bool
 }
+
+// The MYT video watchdog skips the expensive CheckLive probe on clients that
+// expose IsClosed; fail compilation if an SDK upgrade drops it.
+var _ interface{ IsClosed() bool } = (*rpa.Client)(nil)
 
 var (
 	mytVideoHubsMu sync.Mutex
@@ -56,6 +61,10 @@ var (
 	// mytVideoWatchInterval is how often a running stream is checked for a
 	// disconnected RPA client.
 	mytVideoWatchInterval = 2 * time.Second
+	// mytVideoSilenceTimeout is how long the stream may go without a frame
+	// before the hub reconnects. It must stay well above the old CheckLive
+	// timeout to avoid false reconnects during normal streaming.
+	mytVideoSilenceTimeout = 10 * time.Second
 )
 
 func newMYTVideoHub(device *MYTDevice) *mytVideoHub {
@@ -164,17 +173,20 @@ func (h *mytVideoHub) ensureStarted() error {
 	return nil
 }
 
-// watchStream detects a silently dropped RPA connection and tears down the hub
-// so subscribers close and reconnect with a fresh stream.
+// watchStream detects a silently dropped RPA connection or a stalled stream
+// and tears down the hub so subscribers close and reconnect with a fresh
+// stream.
 func (h *mytVideoHub) watchStream(client rpa.RPA) {
 	ticker := time.NewTicker(mytVideoWatchInterval)
 	defer ticker.Stop()
+	startedAt := time.Now()
 	for {
 		select {
 		case <-h.done:
 			return
 		case <-ticker.C:
-			if !mytVideoClientAlive(client) {
+			now := time.Now()
+			if !mytVideoClientAlive(client) || h.videoStreamStalled(startedAt, now) {
 				h.streamFailed(client)
 				return
 			}
@@ -182,9 +194,26 @@ func (h *mytVideoHub) watchStream(client rpa.RPA) {
 	}
 }
 
+// videoStreamStalled reports whether no frames have been received for longer
+// than mytVideoSilenceTimeout. Without this, a half-open RPA connection or a
+// stalled encoder would leave the hub frozen forever because IsClosed stays
+// false.
+func (h *mytVideoHub) videoStreamStalled(startedAt, now time.Time) bool {
+	h.mu.Lock()
+	last := h.lastFrameAt
+	h.mu.Unlock()
+	if last.IsZero() {
+		last = startedAt
+	}
+	return now.Sub(last) > mytVideoSilenceTimeout
+}
+
+// mytVideoClientAlive uses the local connection state when available. RPA
+// CheckLive times out while a video stream is active on MYT cloud phones, so it
+// is only a fallback for clients without IsClosed.
 func mytVideoClientAlive(client rpa.RPA) bool {
-	if checker, ok := client.(interface{ IsClosed() bool }); ok && checker.IsClosed() {
-		return false
+	if checker, ok := client.(interface{ IsClosed() bool }); ok {
+		return !checker.IsClosed()
 	}
 	return client.CheckLive(context.Background()) == nil
 }
@@ -288,6 +317,7 @@ func (h *mytVideoHub) handleFrame(frame rpa.VideoFrame) {
 	if h.closed {
 		return
 	}
+	h.lastFrameAt = time.Now()
 
 	configChanged := false
 	if len(sps) > 0 && !bytes.Equal(sps, h.sps) {

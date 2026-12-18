@@ -6,7 +6,7 @@ Key features:
 
 - View and control Android / iOS / HarmonyOS phone screens from your computer, with multi-device group control
 - Embed a device screen into another page with an iframe, either read-only or controllable
-- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, and simulated location (Android emulators / iOS simulators / iPhones / vphone)
+- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, and simulated location (Android emulators / iOS simulators / iPhones / vphone / MYT cloud phones)
 - MCP server: let AI and automation clients operate devices directly
 - Plugin extensibility and a web server you can use from any browser
 - Cluster aggregation, multi-user device presence, Chinese/English UI and dark mode

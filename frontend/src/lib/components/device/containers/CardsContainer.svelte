@@ -32,12 +32,11 @@
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
   // go through WDA and it has no clipboard API, so it only gets the install
-  // card; location is available on all iOS devices and Android emulators. The
-  // demo device has no app management at all.
+  // card; location is available on all iOS devices, Android emulators and MYT
+  // cloud phones. The demo device has no app management at all.
   function cardsFor(platform: string, locationSupported: boolean) {
     if (platform === "ios") return locationSupported ? [AppInstall, Location] : [AppInstall];
     if (platform === "demo") return [];
-    if (platform === "myt") return [AppInstall, CurrentApp, Clipboard];
     const cards = [AppInstall, CurrentApp, Clipboard];
     if (locationSupported) cards.push(Location);
     return cards;

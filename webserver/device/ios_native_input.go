@@ -93,6 +93,24 @@ func (h *nativeHIDClient) Close() error {
 	return errors.Join(errs...)
 }
 
+func (h *nativeHIDClient) dropUniversal() {
+	h.mu.Lock()
+	if h.universal != nil {
+		_ = h.universal.Close()
+		h.universal = nil
+	}
+	h.mu.Unlock()
+}
+
+func (h *nativeHIDClient) dropIndigo() {
+	h.mu.Lock()
+	if h.indigo != nil {
+		_ = h.indigo.Close()
+		h.indigo = nil
+	}
+	h.mu.Unlock()
+}
+
 func nativeMonotonicTimestamp() uint64 {
 	const mask = (uint64(1) << 48) - 1
 	return uint64(time.Now().UnixNano()) & mask
@@ -160,8 +178,12 @@ func (h *nativeHIDClient) sendReport(serviceID uint64, report []byte) error {
 	}
 	// xpc.Connection.Send writes HTTP/2 frames without its own mutex.
 	h.sendMu.Lock()
-	defer h.sendMu.Unlock()
-	return conn.Send(req)
+	err = conn.Send(req)
+	h.sendMu.Unlock()
+	if err != nil {
+		h.dropUniversal()
+	}
+	return err
 }
 
 func (h *nativeHIDClient) Tap(x, y, screenW, screenH int) error {
@@ -236,8 +258,12 @@ func (h *nativeHIDClient) pressIndigoButton(page, code uint16) error {
 			},
 		}
 		h.sendMu.Lock()
-		defer h.sendMu.Unlock()
-		return conn.Send(req)
+		err := conn.Send(req)
+		h.sendMu.Unlock()
+		if err != nil {
+			h.dropIndigo()
+		}
+		return err
 	}
 	if err := send(1); err != nil {
 		return err
@@ -439,6 +465,15 @@ func (p *nativePasteboardClient) Close() error {
 	return err
 }
 
+func (p *nativePasteboardClient) dropConn() {
+	p.mu.Lock()
+	if p.conn != nil {
+		_ = p.conn.Close()
+		p.conn = nil
+	}
+	p.mu.Unlock()
+}
+
 func (p *nativePasteboardClient) request(msg map[string]interface{}) (map[string]interface{}, error) {
 	// Keep Send and its reply paired; concurrent requests on one connection
 	// would race HTTP/2 frames and swap replies.
@@ -449,10 +484,12 @@ func (p *nativePasteboardClient) request(msg map[string]interface{}) (map[string
 		return nil, err
 	}
 	if err := conn.Send(msg, xpc.HeartbeatRequestFlag); err != nil {
+		p.dropConn()
 		return nil, err
 	}
 	resp, err := conn.ReceiveOnServerClientStream()
 	if err != nil {
+		p.dropConn()
 		return nil, err
 	}
 	if e, ok := resp["error"]; ok {
@@ -706,20 +743,22 @@ func (n *iosNativeClient) allowPasteIfPrompted() error {
 // field cannot be checked in plaintext (secure text entries mask their value).
 var errNativeVerificationSkipped = errors.New("native field text verification skipped")
 
+// isNativeTextInputTag matches the role labels produced by normalizeAXRole.
+func isNativeTextInputTag(tag string) bool {
+	switch tag {
+	case "TextField", "SecureTextField", "SearchField", "TextView":
+		return true
+	}
+	return false
+}
+
 func (n *iosNativeClient) focusedText() (string, error) {
 	root, _, err := n.axSnapshot()
 	if err != nil {
 		return "", err
 	}
 	focused := findNativeNode(root, func(node *Node) bool {
-		if node.Props["isFocused"] != "1" {
-			return false
-		}
-		switch node.TagName {
-		case "TextField", "SecureTextField", "SearchField", "TextArea":
-			return true
-		}
-		return false
+		return node.Props["isFocused"] == "1" && isNativeTextInputTag(node.TagName)
 	})
 	if focused == nil {
 		return "", errors.New("no focused text field in accessibility tree")

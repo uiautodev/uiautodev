@@ -1,13 +1,22 @@
 package device
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
+	dtx "github.com/danielpaulus/go-ios/ios/dtx_codec"
+	"github.com/danielpaulus/go-ios/ios/nskeyedarchiver"
 	"howett.net/plist"
 )
 
@@ -679,5 +688,380 @@ func TestBuildAXRequestArchive(t *testing.T) {
 	}
 	if v, _ := axInt(a.deref(attrs[1])); v != nativeAXAttrFrame {
 		t.Fatalf("second attribute = %v", attrs[1])
+	}
+}
+
+func buildMinimalAXDumpArchive(t *testing.T) []byte {
+	t.Helper()
+	objects := []interface{}{"$null"}
+	add := func(v interface{}) plist.UID {
+		objects = append(objects, v)
+		return plist.UID(len(objects) - 1)
+	}
+	respClass := add(map[string]interface{}{"$classname": "AXPTranslatorResponse", "$classes": []interface{}{"AXPTranslatorResponse", "NSObject"}})
+	objClass := add(map[string]interface{}{"$classname": "AXPTranslationObject", "$classes": []interface{}{"AXPTranslationObject", "NSObject"}})
+	dictClass := add(map[string]interface{}{"$classname": "NSDictionary", "$classes": []interface{}{"NSDictionary", "NSObject"}})
+	arrClass := add(map[string]interface{}{"$classname": "NSArray", "$classes": []interface{}{"NSArray", "NSObject"}})
+
+	appRef := add(map[string]interface{}{"$class": objClass, "pid": int64(51), "objectID": uint64(500), "isApplicationElement": true})
+	btnRef := add(map[string]interface{}{"$class": objClass, "pid": int64(51), "objectID": uint64(501), "isApplicationElement": false})
+	addValue := func(v interface{}) interface{} {
+		if uid, ok := v.(plist.UID); ok {
+			return uid
+		}
+		return add(v)
+	}
+	makeDict := func(pairs [][2]interface{}) plist.UID {
+		keys := make([]interface{}, 0, len(pairs))
+		vals := make([]interface{}, 0, len(pairs))
+		for _, pair := range pairs {
+			keys = append(keys, add(pair[0]))
+			vals = append(vals, addValue(pair[1]))
+		}
+		return add(map[string]interface{}{"$class": dictClass, "NS.keys": keys, "NS.objects": vals})
+	}
+	makeArray := func(items ...interface{}) plist.UID {
+		refs := make([]interface{}, len(items))
+		for i, item := range items {
+			refs[i] = addValue(item)
+		}
+		return add(map[string]interface{}{"$class": arrClass, "NS.objects": refs})
+	}
+
+	children := makeArray(btnRef)
+	appAttrs := makeDict([][2]interface{}{
+		{nativeAXAttrChildren, children},
+		{nativeAXAttrFrame, map[string]interface{}{"NS.rectval": "{{0, 0}, {390, 844}}"}},
+		{nativeAXAttrAutoType, "XCUIElementTypeApplication"},
+		{nativeAXAttrEnabled, int64(1)},
+	})
+	btnAttrs := makeDict([][2]interface{}{
+		{nativeAXAttrLabelPlain, "Tap Me"},
+		{nativeAXAttrIdentifier, "tap-me"},
+		{nativeAXAttrFrame, map[string]interface{}{"NS.rectval": "{{50, 100}, {200, 50}}"}},
+		{nativeAXAttrAutoType, "XCUIElementTypeButton"},
+		{nativeAXAttrEnabled, int64(1)},
+	})
+	appResponse := add(map[string]interface{}{
+		"$class":                respClass,
+		"associatedRequestType": int64(nativeAXRequestFrontmostApp),
+		"resultData":            appRef,
+	})
+	appAttrsResponse := add(map[string]interface{}{
+		"$class":                      respClass,
+		"associatedRequestType":       int64(nativeAXRequestAttributes),
+		"associatedTranslationObject": appRef,
+		"resultData":                  appAttrs,
+	})
+	btnResponse := add(map[string]interface{}{
+		"$class":                      respClass,
+		"associatedRequestType":       int64(nativeAXRequestAttributes),
+		"associatedTranslationObject": btnRef,
+		"resultData":                  btnAttrs,
+	})
+	treeDump := makeArray(appResponse, appAttrsResponse, btnResponse)
+	resultData := makeDict([][2]interface{}{
+		{"treeDump", treeDump},
+		{"treeDumpType", "AXPTreeDumpTypeAdditionalData"},
+	})
+	innerRoot := add(map[string]interface{}{
+		"$class":                respClass,
+		"associatedRequestType": int64(nativeAXRequestTreeDump),
+		"resultData":            resultData,
+	})
+	inner := encodeTestKeyedArchive(t, int(innerRoot), objects)
+	outerObjects := []interface{}{
+		"$null",
+		map[string]interface{}{"$class": plist.UID(2), "NS.data": inner},
+		map[string]interface{}{"$classname": "NSMutableData", "$classes": []interface{}{"NSMutableData", "NSData", "NSObject"}},
+	}
+	return encodeTestKeyedArchive(t, 1, outerObjects)
+}
+
+func fragmentNativeDTX(full []byte, fragments int) [][]byte {
+	if fragments < 2 || len(full) < 32+fragments {
+		return [][]byte{full}
+	}
+	payload := full[32:]
+	chunkSize := (len(payload) + fragments - 2) / (fragments - 1)
+	if chunkSize < 1 {
+		chunkSize = 1
+	}
+	frameHeader := func(index int, messageLength int) []byte {
+		h := make([]byte, 32)
+		copy(h, full[:32])
+		binary.LittleEndian.PutUint16(h[8:10], uint16(index))
+		binary.LittleEndian.PutUint16(h[10:12], uint16(fragments))
+		binary.LittleEndian.PutUint32(h[12:16], uint32(messageLength))
+		return h
+	}
+	frames := [][]byte{frameHeader(0, len(payload))}
+	offset := 0
+	for i := 1; i < fragments; i++ {
+		end := offset + chunkSize
+		if i == fragments-1 || end > len(payload) {
+			end = len(payload)
+		}
+		chunk := payload[offset:end]
+		offset = end
+		frame := append(frameHeader(i, len(chunk)), chunk...)
+		frames = append(frames, frame)
+	}
+	return frames
+}
+
+type fakeNativeDeviceConn struct {
+	mu      sync.Mutex
+	reader  io.Reader
+	written bytes.Buffer
+	closed  bool
+	writeCh chan []byte
+}
+
+func (c *fakeNativeDeviceConn) recordWrite(p []byte) (int, error) {
+	c.mu.Lock()
+	n, err := c.written.Write(p)
+	c.mu.Unlock()
+	if c.writeCh != nil {
+		select {
+		case c.writeCh <- append([]byte(nil), p...):
+		default:
+		}
+	}
+	return n, err
+}
+func (c *fakeNativeDeviceConn) Read(p []byte) (int, error)  { return c.reader.Read(p) }
+func (c *fakeNativeDeviceConn) Write(p []byte) (int, error) { return c.recordWrite(p) }
+func (c *fakeNativeDeviceConn) Send(p []byte) error         { _, err := c.recordWrite(p); return err }
+func (c *fakeNativeDeviceConn) Reader() io.Reader           { return c.reader }
+func (c *fakeNativeDeviceConn) Writer() io.Writer           { return c }
+func (c *fakeNativeDeviceConn) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	if closer, ok := c.reader.(io.Closer); ok {
+		_ = closer.Close()
+	}
+	return nil
+}
+func (c *fakeNativeDeviceConn) EnableSessionSsl(ios.PairRecord) error              { return nil }
+func (c *fakeNativeDeviceConn) EnableSessionSslServerMode(ios.PairRecord) error    { return nil }
+func (c *fakeNativeDeviceConn) EnableSessionSslHandshakeOnly(ios.PairRecord) error { return nil }
+func (c *fakeNativeDeviceConn) EnableSessionSslServerModeHandshakeOnly(ios.PairRecord) error {
+	return nil
+}
+func (c *fakeNativeDeviceConn) DisableSessionSSL() {}
+func (c *fakeNativeDeviceConn) Conn() net.Conn     { return nil }
+func (c *fakeNativeDeviceConn) Written() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.written.Bytes()...)
+}
+
+func TestNativeAXSessionReassemblesFragmentedPush(t *testing.T) {
+	dump := buildMinimalAXDumpArchive(t)
+	aux := dtx.NewPrimitiveDictionary()
+	aux.AddNsKeyedArchivedObject(dump)
+	payload, err := nskeyedarchiver.ArchiveBin("processDataFromRemoteDevice:")
+	if err != nil {
+		t.Fatalf("archive selector: %v", err)
+	}
+	full, err := dtx.Encode(9, 0, 0, false, dtx.Methodinvocation, payload, aux)
+	if err != nil {
+		t.Fatalf("encode message: %v", err)
+	}
+	frames := fragmentNativeDTX(full, 3)
+	if len(frames) != 3 {
+		t.Fatalf("fragment count = %d, want 3", len(frames))
+	}
+	session := &nativeAXSession{
+		pending:   map[int]chan dtx.Message{},
+		pushCh:    make(chan []byte, 1),
+		fragments: map[int]*dtx.FragmentDecoder{},
+		done:      make(chan struct{}),
+	}
+	reader := bufio.NewReader(bytes.NewReader(bytes.Join(frames, nil)))
+	for i := range frames {
+		msg, err := dtx.ReadMessage(reader)
+		if err != nil {
+			t.Fatalf("read fragment %d: %v", i, err)
+		}
+		session.processMessage(msg)
+	}
+	select {
+	case raw := <-session.pushCh:
+		root, pid, err := decodeNativeAXTreeDump(raw)
+		if err != nil {
+			t.Fatalf("decode reassembled push: %v", err)
+		}
+		if pid != 51 || root.TagName != "Application" || len(root.Children) != 1 || root.Children[0].Props["label"] != "Tap Me" {
+			t.Fatalf("reassembled tree = pid %d root %+v", pid, root)
+		}
+	default:
+		t.Fatal("fragmented push was not reassembled onto pushCh")
+	}
+}
+
+func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
+	dump := buildMinimalAXDumpArchive(t)
+	pr, pw := io.Pipe()
+	conn := &fakeNativeDeviceConn{reader: pr, writeCh: make(chan []byte, 8)}
+	session := &nativeAXSession{
+		conn:      conn,
+		reader:    bufio.NewReader(pr),
+		pending:   map[int]chan dtx.Message{},
+		pushCh:    make(chan []byte, 4),
+		fragments: map[int]*dtx.FragmentDecoder{},
+		done:      make(chan struct{}),
+	}
+	go session.readLoop()
+	defer func() {
+		_ = pw.Close()
+		_ = session.Close()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	state := newNativeAXTreeState()
+	resultCh := make(chan struct {
+		node *Node
+		pid  int64
+		err  error
+	}, 1)
+	go func() {
+		node, pid, err := session.collectTree(ctx, state)
+		resultCh <- struct {
+			node *Node
+			pid  int64
+			err  error
+		}{node, pid, err}
+	}()
+
+	sawProcessData := false
+	sentResponse := false
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case chunk := <-conn.writeCh:
+			if !sentResponse && bytes.Contains(chunk, []byte("deviceAPIVersion")) {
+				respPayload, err := nskeyedarchiver.ArchiveBin(uint64(26))
+				if err != nil {
+					t.Fatalf("archive response: %v", err)
+				}
+				respMsg, err := dtx.Encode(2, 1, 0, false, dtx.ResponseWithReturnValueInPayload, respPayload, dtx.NewPrimitiveDictionary())
+				if err != nil {
+					t.Fatalf("encode response: %v", err)
+				}
+				if _, err := pw.Write(respMsg); err != nil {
+					t.Fatalf("write version response: %v", err)
+				}
+				sentResponse = true
+			}
+			if bytes.Contains(chunk, []byte("processDataFromHost:")) {
+				sawProcessData = true
+				aux := dtx.NewPrimitiveDictionary()
+				aux.AddNsKeyedArchivedObject(dump)
+				payload, err := nskeyedarchiver.ArchiveBin("processDataFromRemoteDevice:")
+				if err != nil {
+					t.Fatalf("archive selector: %v", err)
+				}
+				pushMsg, err := dtx.Encode(9, 0, 0, false, dtx.Methodinvocation, payload, aux)
+				if err != nil {
+					t.Fatalf("encode push: %v", err)
+				}
+				if _, err := pw.Write(pushMsg); err != nil {
+					t.Fatalf("write dump push: %v", err)
+				}
+			}
+		case res := <-resultCh:
+			if res.err != nil {
+				t.Fatalf("collectTree: %v", res.err)
+			}
+			if !sawProcessData {
+				t.Fatal("collectTree never sent processDataFromHost:")
+			}
+			if res.pid != 51 || res.node == nil || res.node.TagName != "Application" {
+				t.Fatalf("collectTree result = pid %d node %+v", res.pid, res.node)
+			}
+			return
+		case <-deadline:
+			t.Fatal("timed out waiting for collectTree")
+		}
+	}
+}
+
+func TestNativeScreenSizeRefreshesAfterRotation(t *testing.T) {
+	orig := nativeAXSnapshotFunc
+	t.Cleanup(func() { nativeAXSnapshotFunc = orig })
+	calls := 0
+	nativeAXSnapshotFunc = func(context.Context, ios.DeviceEntry) (*Node, int64, error) {
+		calls++
+		if calls == 1 {
+			return &Node{TagName: "Application", Props: map[string]string{}, Rect: Rect{Width: 390, Height: 844}}, 51, nil
+		}
+		return &Node{TagName: "Application", Props: map[string]string{}, Rect: Rect{Width: 844, Height: 390}}, 51, nil
+	}
+	client := &iosNativeClient{udid: "rotate", device: ios.DeviceEntry{Rsd: fakeRSDPorts{nativeAXServiceName: 50001}}, hasDevice: true}
+	w, h, err := client.GetScreenSize()
+	if err != nil || w != 390 || h != 844 {
+		t.Fatalf("first GetScreenSize = %d,%d,%v", w, h, err)
+	}
+	w, h, err = client.GetScreenSize()
+	if err != nil || w != 844 || h != 390 {
+		t.Fatalf("rotated GetScreenSize = %d,%d,%v", w, h, err)
+	}
+	if calls != 2 {
+		t.Fatalf("snapshot calls = %d, want 2", calls)
+	}
+}
+
+func TestNativeGetUITreeRetriesAfterReset(t *testing.T) {
+	origSnapshot := nativeAXSnapshotFunc
+	origEnsure := nativeEnsureTunnel
+	origGetDevice := nativeGetDevice
+	t.Cleanup(func() {
+		nativeAXSnapshotFunc = origSnapshot
+		nativeEnsureTunnel = origEnsure
+		nativeGetDevice = origGetDevice
+	})
+	ensureCalls := 0
+	snapshotCalls := 0
+	device := ios.DeviceEntry{Rsd: fakeRSDPorts{nativeAXServiceName: 50001}}
+	nativeEnsureTunnel = func(string) error { ensureCalls++; return nil }
+	nativeGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+	nativeAXSnapshotFunc = func(context.Context, ios.DeviceEntry) (*Node, int64, error) {
+		snapshotCalls++
+		if snapshotCalls == 1 {
+			return nil, 0, errors.New("stale tunnel")
+		}
+		return &Node{TagName: "Application", Props: map[string]string{}}, 51, nil
+	}
+	client := &iosNativeClient{udid: "retry", device: device, hasDevice: true}
+	node, err := client.GetUITree()
+	if err != nil {
+		t.Fatalf("GetUITree retry failed: %v", err)
+	}
+	if node == nil || node.TagName != "Application" {
+		t.Fatalf("node = %+v", node)
+	}
+	if snapshotCalls != 2 || ensureCalls != 1 {
+		t.Fatalf("snapshotCalls=%d ensureCalls=%d, want 2/1", snapshotCalls, ensureCalls)
+	}
+}
+
+func TestNativeTextViewRoleAndFocusedTags(t *testing.T) {
+	if got := normalizeAXRole("XCUIElementTypeTextView"); got != "TextView" {
+		t.Fatalf("normalizeAXRole(TextView) = %q", got)
+	}
+	if got := normalizeAXRole("Text Area"); got != "TextView" {
+		t.Fatalf("normalizeAXRole(Text Area) = %q", got)
+	}
+	for _, tag := range []string{"TextField", "SecureTextField", "SearchField", "TextView"} {
+		if !isNativeTextInputTag(tag) {
+			t.Errorf("isNativeTextInputTag(%q) = false", tag)
+		}
+	}
+	if isNativeTextInputTag("StaticText") || isNativeTextInputTag("TextArea") {
+		t.Fatal("StaticText/legacy TextArea must not be treated as input fields")
 	}
 }

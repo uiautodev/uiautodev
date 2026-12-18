@@ -444,8 +444,17 @@ func (s *nativeAXTreeState) mergeArchive(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	// The DTX argument is an archived NSData wrapping the response archive.
-	if data, ok := outer.bytesValue(root); ok && outer.className(root) != "AXPTranslatorResponse" {
+	// The DTX argument is an archived NSData wrapping the response archive;
+	// tolerate either a plain archived data object or an NSData-keyed archive
+	// (and the extra argument archive layer from the DTX auxiliary dictionary).
+	for depth := 0; depth < 4; depth++ {
+		if outer.className(root) == "AXPTranslatorResponse" {
+			break
+		}
+		data, ok := outer.bytesValue(root)
+		if !ok {
+			break
+		}
 		if len(data) == 0 {
 			return errors.New("accessibility archive has empty NSData")
 		}
@@ -685,6 +694,8 @@ func normalizeAXRole(role string) string {
 		return "StaticText"
 	case "textfield":
 		return "TextField"
+	case "textview", "textarea":
+		return "TextView"
 	case "securetextfield":
 		return "SecureTextField"
 	case "searchfield":
@@ -935,6 +946,7 @@ type nativeAXSession struct {
 	pendingMu sync.Mutex
 	pending   map[int]chan dtx.Message
 	pushCh    chan []byte
+	fragments map[int]*dtx.FragmentDecoder
 	done      chan struct{}
 	doneOnce  sync.Once
 	closeOnce sync.Once
@@ -947,11 +959,12 @@ func newNativeAXSession(device ios.DeviceEntry) (*nativeAXSession, error) {
 		return nil, fmt.Errorf("connect %s: %w", nativeAXServiceName, err)
 	}
 	s := &nativeAXSession{
-		conn:    conn,
-		reader:  bufio.NewReader(conn.Reader()),
-		pending: map[int]chan dtx.Message{},
-		pushCh:  make(chan []byte, 16),
-		done:    make(chan struct{}),
+		conn:      conn,
+		reader:    bufio.NewReader(conn.Reader()),
+		pending:   map[int]chan dtx.Message{},
+		pushCh:    make(chan []byte, 16),
+		fragments: map[int]*dtx.FragmentDecoder{},
+		done:      make(chan struct{}),
 	}
 	go s.readLoop()
 	return s, nil
@@ -996,41 +1009,79 @@ func (s *nativeAXSession) readLoop() {
 			s.closeDone()
 			return
 		}
-		selector := ""
-		if len(msg.Payload) > 0 {
-			selector, _ = msg.Payload[0].(string)
-		}
-		if msg.ExpectsReply {
-			if selector == "hostAPIVersion" {
-				_ = s.sendReply(msg, uint64(nativeAXHostAPIVersion))
-			} else {
+		s.processMessage(msg)
+	}
+}
+
+// processMessage reassembles fragmented DTX frames before dispatching them.
+// dtx.ReadMessage returns fragment pieces as-is; large accessibility dumps
+// exceed one frame and must go through FragmentDecoder/DecodeNonBlocking.
+func (s *nativeAXSession) processMessage(msg dtx.Message) {
+	if msg.IsFragment() {
+		if msg.IsFirstFragment() {
+			if s.fragments == nil {
+				s.fragments = map[int]*dtx.FragmentDecoder{}
+			}
+			if msg.ExpectsReply {
 				_ = s.write(dtx.BuildAckMessage(msg))
 			}
+			s.fragments[msg.Identifier] = dtx.NewFragmentDecoder(msg)
+			return
 		}
-		if msg.PayloadHeader.MessageType == dtx.Methodinvocation {
-			if selector == "processDataFromRemoteDevice:" {
-				args := msg.Auxiliary.GetArguments()
-				if len(args) > 0 {
-					if raw, ok := args[0].([]byte); ok {
-						select {
-						case s.pushCh <- raw:
-						case <-s.done:
-						}
+		decoder := s.fragments[msg.Identifier]
+		if decoder == nil {
+			return
+		}
+		if !decoder.AddFragment(msg) {
+			delete(s.fragments, msg.Identifier)
+			return
+		}
+		if !decoder.HasFinished() {
+			return
+		}
+		assembled := decoder.Extract()
+		delete(s.fragments, msg.Identifier)
+		full, leftover, err := dtx.DecodeNonBlocking(assembled)
+		if err != nil || len(leftover) != 0 {
+			return
+		}
+		s.processMessage(full)
+		return
+	}
+	selector := ""
+	if len(msg.Payload) > 0 {
+		selector, _ = msg.Payload[0].(string)
+	}
+	if msg.ExpectsReply {
+		if selector == "hostAPIVersion" {
+			_ = s.sendReply(msg, uint64(nativeAXHostAPIVersion))
+		} else {
+			_ = s.write(dtx.BuildAckMessage(msg))
+		}
+	}
+	if msg.PayloadHeader.MessageType == dtx.Methodinvocation {
+		if selector == "processDataFromRemoteDevice:" {
+			args := msg.Auxiliary.GetArguments()
+			if len(args) > 0 {
+				if raw, ok := args[0].([]byte); ok {
+					select {
+					case s.pushCh <- raw:
+					case <-s.done:
 					}
 				}
 			}
-			continue
 		}
-		if msg.PayloadHeader.MessageType == dtx.ResponseWithReturnValueInPayload || msg.PayloadHeader.MessageType == dtx.UnknownTypeOne {
-			s.pendingMu.Lock()
-			ch := s.pending[msg.Identifier]
-			delete(s.pending, msg.Identifier)
-			s.pendingMu.Unlock()
-			if ch != nil {
-				select {
-				case ch <- msg:
-				default:
-				}
+		return
+	}
+	if msg.PayloadHeader.MessageType == dtx.ResponseWithReturnValueInPayload || msg.PayloadHeader.MessageType == dtx.UnknownTypeOne {
+		s.pendingMu.Lock()
+		ch := s.pending[msg.Identifier]
+		delete(s.pending, msg.Identifier)
+		s.pendingMu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- msg:
+			default:
 			}
 		}
 	}
@@ -1114,7 +1165,18 @@ func (s *nativeAXSession) handshake(ctx context.Context) error {
 	if _, err := s.sendMethod(ctx, "deviceAPIVersion"); err != nil {
 		return fmt.Errorf("deviceAPIVersion: %w", err)
 	}
-	return s.sendAsync("clientNeedsAccessibility:", true)
+	if err := s.sendAsync("clientNeedsAccessibility:", true); err != nil {
+		return err
+	}
+	return s.requestTreeDump()
+}
+
+func (s *nativeAXSession) requestTreeDump() error {
+	raw, err := buildAXRequestArchive(nativeAXRequestTreeDump, nil, 0, 0)
+	if err != nil {
+		return err
+	}
+	return s.sendAsync("processDataFromHost:", raw)
 }
 
 const (

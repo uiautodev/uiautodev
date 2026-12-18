@@ -77,8 +77,10 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 - 真机 iOS 27 及以上会自动使用系统原生控制服务（`remoteAXService`、CoreDevice HID /
   AppService / 剪贴板 / 定位），无需安装或签名 WebDriverAgent，但需要在设备上开启
   Developer Mode 并挂载对应 iOS 27 / Xcode 27 的 Developer Disk Image（DDI）；原生服务
-  初始化失败时会直接给出提示，不会静默回退到 WDA。真机 iOS 26 及更早版本（以及无法识别
-  系统版本时）仍然使用 WebDriverAgent（`ios` 辅助程序），模拟器不影响原有真机流程。
+  初始化失败时会直接给出提示，不会静默回退到 WDA。原生定位只支持经纬度，传入 altitude
+  会返回明确的不支持错误；这类设备也不提供 `/connect` 的 WDA 转发端点。真机 iOS 26 及
+  更早版本（以及无法识别系统版本时）仍然使用 WebDriverAgent（`ios` 辅助程序），模拟器
+  不影响原有真机流程。
 
 ## vphone 虚拟 iPhone
 

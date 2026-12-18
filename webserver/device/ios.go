@@ -575,7 +575,7 @@ func iosMajorVersion(version string) int {
 // with a known iOS 27+ version qualify; simulators, vphone and unknown
 // versions keep their existing paths.
 func (d *IOSDevice) usesIOSNativeControl() bool {
-	if d.simulator || d.vphone {
+	if d.simulator || d.vphone || d.udid == "" {
 		return false
 	}
 	return iosMajorVersion(physicalIOSVersion(d.udid)) >= nativeControlMinMajorVersion
@@ -1162,12 +1162,18 @@ func (d *IOSDevice) connectTransport() string {
 	if d.simulator {
 		return "devicekit"
 	}
+	if d.usesIOSNativeControl() {
+		return "native"
+	}
 	return "wda"
 }
 
 func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
 	if d.vphone {
 		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for vphone devices: no WebDriverAgent or devicekit endpoint")
+	}
+	if d.usesIOSNativeControl() {
+		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for iOS 27+ native control devices: no WebDriverAgent port is running")
 	}
 	// Hold the same per-device lock as EnsureWDA so the backend port snapshot
 	// cannot race with a simulator port reassignment in ensureSimulatorRunner.
@@ -1330,6 +1336,9 @@ func (d *IOSDevice) Connect(socketAddr string) (net.Conn, error) {
 	// Parse socketAddr to extract port number
 	// Support formats: "port", "localhost:port", or "host:port"
 	if socketAddr == "wda" {
+		if d.usesIOSNativeControl() {
+			return nil, fmt.Errorf("iOS 27+ native control devices have no WebDriverAgent endpoint; use native control APIs instead")
+		}
 		if err := d.EnsureWDA(); err != nil {
 			return nil, err
 		}

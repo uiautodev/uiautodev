@@ -83,8 +83,11 @@ WebDriverAgent, Xcode build or code signing is involved.
   WebDriverAgent install or code signing is needed. The device must have Developer Mode
   enabled and the matching iOS 27 / Xcode 27 Developer Disk Image (DDI) mounted; if native
   control fails to initialize the error is reported directly instead of silently falling
-  back to WDA. Physical devices on iOS 26 or earlier (or with an unknown OS version) still
-  use WebDriverAgent (the `ios` helper); the simulator path does not change it.
+  back to WDA. Native location simulation takes latitude/longitude only and returns an
+  explicit unsupported error when altitude is supplied; these devices also expose no
+  WebDriverAgent forwarding endpoint for `/connect`. Physical devices on iOS 26 or earlier
+  (or with an unknown OS version) still use WebDriverAgent (the `ios` helper); the
+  simulator path does not change it.
 
 ## vphone virtual iPhones
 

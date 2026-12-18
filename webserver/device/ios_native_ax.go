@@ -823,6 +823,9 @@ func (s *nativeAXTreeState) toNode() (*Node, int64, error) {
 		}
 		node.Props["class"] = tag
 		node.Props["type"] = tag
+		if el.key.pid != 0 {
+			node.Props["pid"] = strconv.FormatInt(el.key.pid, 10)
+		}
 
 		if v, ok := el.attrs[nativeAXAttrFrame]; ok {
 			if rect, ok := plainRect(v); ok {

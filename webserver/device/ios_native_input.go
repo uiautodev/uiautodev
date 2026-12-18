@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,17 +35,18 @@ var nativePasteboardTextUTIs = []string{
 type nativeHIDClient struct {
 	device ios.DeviceEntry
 
-	mu        sync.Mutex
-	universal *xpc.Connection
-	indigo    *xpc.Connection
-	sendMu    sync.Mutex
+	mu         sync.Mutex
+	universal  *xpc.Connection
+	indigo     *xpc.Connection
+	sendMu     sync.Mutex
+	invalidate func()
 }
 
-func newNativeHIDClient(device ios.DeviceEntry) (*nativeHIDClient, error) {
+func newNativeHIDClient(device ios.DeviceEntry, invalidate func()) (*nativeHIDClient, error) {
 	if device.Rsd == nil || device.Rsd.GetPort(nativeUniversalHIDName) <= 0 {
 		return nil, fmt.Errorf("device does not advertise %s", nativeUniversalHIDName)
 	}
-	return &nativeHIDClient{device: device}, nil
+	return &nativeHIDClient{device: device, invalidate: invalidate}, nil
 }
 
 func (h *nativeHIDClient) universalConn() (*xpc.Connection, error) {
@@ -100,6 +102,9 @@ func (h *nativeHIDClient) dropUniversal() {
 		h.universal = nil
 	}
 	h.mu.Unlock()
+	if h.invalidate != nil {
+		h.invalidate()
+	}
 }
 
 func (h *nativeHIDClient) dropIndigo() {
@@ -109,6 +114,9 @@ func (h *nativeHIDClient) dropIndigo() {
 		h.indigo = nil
 	}
 	h.mu.Unlock()
+	if h.invalidate != nil {
+		h.invalidate()
+	}
 }
 
 func nativeMonotonicTimestamp() uint64 {
@@ -412,6 +420,71 @@ func (h *nativeHIDClient) ClearText() error {
 	return h.tapKeyReport([]byte{0x4C}) // Forward delete
 }
 
+// nativeASCIIKeyUsage maps printable ASCII (US keyboard layout) to a HID
+// keyboard usage and optional Shift modifier. Non-ASCII text is rejected.
+func nativeASCIIKeyUsage(r rune) (byte, []byte, bool) {
+	switch {
+	case r >= 'a' && r <= 'z':
+		return byte(0x04 + (r - 'a')), nil, true
+	case r >= 'A' && r <= 'Z':
+		return byte(0x04 + (r - 'A')), []byte{0xE1}, true
+	case r >= '1' && r <= '9':
+		return byte(0x1E + (r - '1')), nil, true
+	case r == '0':
+		return 0x27, nil, true
+	}
+	if r == '\n' || r == '\r' {
+		return 0x28, nil, true
+	}
+	if r == '\t' {
+		return 0x2B, nil, true
+	}
+	unshifted := map[rune]byte{
+		' ': 0x2C, '-': 0x2D, '=': 0x2E, '[': 0x2F, ']': 0x30,
+		'\\': 0x31, ';': 0x33, '\'': 0x34, '`': 0x35, ',': 0x36,
+		'.': 0x37, '/': 0x38,
+	}
+	if usage, ok := unshifted[r]; ok {
+		return usage, nil, true
+	}
+	shifted := map[rune]byte{
+		')': 0x27, '!': 0x1E, '@': 0x1F, '#': 0x20, '$': 0x21,
+		'%': 0x22, '^': 0x23, '&': 0x24, '*': 0x25, '(': 0x26,
+		'_': 0x2D, '+': 0x2E, '{': 0x2F, '}': 0x30, '|': 0x31,
+		':': 0x33, '"': 0x34, '~': 0x35, '<': 0x36, '>': 0x37, '?': 0x38,
+	}
+	if usage, ok := shifted[r]; ok {
+		return usage, []byte{0xE1}, true
+	}
+	return 0, nil, false
+}
+
+func nativeIsASCII(text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, r := range text {
+		if _, _, ok := nativeASCIIKeyUsage(r); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *nativeHIDClient) TypeASCII(text string) error {
+	for _, r := range text {
+		usage, mods, ok := nativeASCIIKeyUsage(r)
+		if !ok {
+			return fmt.Errorf("cannot type non-ASCII rune %q with HID", r)
+		}
+		usages := append(append([]byte(nil), mods...), usage)
+		if err := h.tapKeyReport(usages); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type nativeClipboardSnapshot struct {
 	text   string
 	raw    map[string]interface{}
@@ -428,16 +501,17 @@ type nativeClipboard interface {
 type nativePasteboardClient struct {
 	device ios.DeviceEntry
 
-	mu    sync.Mutex
-	conn  *xpc.Connection
-	reqMu sync.Mutex
+	mu         sync.Mutex
+	conn       *xpc.Connection
+	reqMu      sync.Mutex
+	invalidate func()
 }
 
-func newNativePasteboardClient(device ios.DeviceEntry) (*nativePasteboardClient, error) {
+func newNativePasteboardClient(device ios.DeviceEntry, invalidate func()) (*nativePasteboardClient, error) {
 	if device.Rsd == nil || device.Rsd.GetPort(nativePasteboardService) <= 0 {
 		return nil, fmt.Errorf("device does not advertise %s", nativePasteboardService)
 	}
-	return &nativePasteboardClient{device: device}, nil
+	return &nativePasteboardClient{device: device, invalidate: invalidate}, nil
 }
 
 func (p *nativePasteboardClient) connection() (*xpc.Connection, error) {
@@ -472,6 +546,9 @@ func (p *nativePasteboardClient) dropConn() {
 		p.conn = nil
 	}
 	p.mu.Unlock()
+	if p.invalidate != nil {
+		p.invalidate()
+	}
 }
 
 func (p *nativePasteboardClient) request(msg map[string]interface{}) (map[string]interface{}, error) {
@@ -647,6 +724,8 @@ func inputTextWithClipboard(
 }
 
 func (n *iosNativeClient) pasteboard() (*nativePasteboardClient, error) {
+	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
 	n.pbMu.Lock()
 	defer n.pbMu.Unlock()
 	if n.pb != nil {
@@ -656,8 +735,9 @@ func (n *iosNativeClient) pasteboard() (*nativePasteboardClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	pb, err := newNativePasteboardClient(device)
+	pb, err := newNativePasteboardClient(device, n.invalidateDevice)
 	if err != nil {
+		n.invalidateDeviceLocked()
 		return nil, err
 	}
 	n.pb = pb
@@ -676,15 +756,25 @@ func (n *iosNativeClient) InputText(text string) error {
 	if err != nil {
 		return err
 	}
-	return inputTextWithClipboard(text, pb,
+	pasteErr := inputTextWithClipboard(text, pb,
 		hid.PasteShortcut,
-		func() error {
-			// Give SpringBoard a moment to present the paste permission alert.
-			time.Sleep(250 * time.Millisecond)
-			return n.allowPasteIfPrompted()
-		},
+		n.allowPasteIfPrompted,
 		n.focusedText,
 	)
+	if pasteErr == nil {
+		return nil
+	}
+	// Clipboard paste can be blocked or unverifiable (for example a prompt
+	// whose locale we cannot identify). Pure ASCII can still be typed through
+	// HID as a fallback.
+	if nativeIsASCII(text) {
+		if fallbackErr := hid.TypeASCII(text); fallbackErr == nil {
+			return nil
+		} else {
+			return fmt.Errorf("%w (ASCII HID fallback failed: %v)", pasteErr, fallbackErr)
+		}
+	}
+	return pasteErr
 }
 
 func (n *iosNativeClient) ClearText() error {
@@ -712,31 +802,118 @@ func findNativeNode(root *Node, match func(*Node) bool) *Node {
 
 func nativeAllowPasteLabels() map[string]bool {
 	return map[string]bool{
-		"allow paste": true,
-		"允许粘贴":        true,
+		"allow paste":          true,
+		"允许粘贴":                 true,
+		"ペーストを許可":              true,
+		"permitir pegar":       true,
+		"autoriser le collage": true,
+		"einfügen erlauben":    true,
+		"consenti incolla":     true,
 	}
 }
 
-func (n *iosNativeClient) allowPasteIfPrompted() error {
-	root, _, err := n.axSnapshot()
-	if err != nil {
-		return err
-	}
-	labels := nativeAllowPasteLabels()
-	button := findNativeNode(root, func(node *Node) bool {
-		label := strings.ToLower(strings.TrimSpace(node.Props["label"]))
-		if !labels[label] {
-			return false
+func isPasteDenyLabel(label string) bool {
+	for _, keyword := range []string{
+		"don't allow", "don’t allow", "don't paste", "don’t paste",
+		"不允许", "拒绝", "不允许粘贴", "許可しない", "キャンセル",
+		"cancel", "取消", "annuler", "abbrechen", "cancelar", "отмена",
+		"annulla", "annuleren", "avbryt", "permitir denegar", "no permitir",
+		"denegar", "ne pas autoriser", "nicht erlauben", "non consentire",
+	} {
+		if strings.Contains(label, keyword) {
+			return true
 		}
-		return node.Rect.Width > 0 && node.Rect.Height > 0
-	})
-	if button == nil {
-		return nil
 	}
-	x := button.Rect.X + button.Rect.Width/2
-	y := button.Rect.Y + button.Rect.Height/2
-	slog.Debug("native input: dismissing paste prompt", "label", button.Props["label"], "x", x, "y", y)
-	return n.Tap(x, y)
+	return false
+}
+
+func isPasteAllowLabel(label string) bool {
+	if isPasteDenyLabel(label) {
+		return false
+	}
+	if nativeAllowPasteLabels()[label] {
+		return true
+	}
+	for _, keyword := range []string{
+		"paste", "粘贴", "ペースト", "붙여넣기", "pegar", "colar",
+		"coller", "einfügen", "вставить", "incolla", "plakken",
+		"lim inn", "klistra in", "indsæt",
+	} {
+		if strings.Contains(label, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func nativeNodePID(node *Node) (int64, bool) {
+	pid, err := strconv.ParseInt(node.Props["pid"], 10, 64)
+	return pid, err == nil && pid > 0
+}
+
+// findPasteAllowButton picks the allow action from the system paste alert.
+// It avoids app-owned buttons by requiring either paste-specific text or a
+// SpringBoard alert (a different process from the foreground app).
+func findPasteAllowButton(root *Node, foregroundPID int64) *Node {
+	var labelHit *Node
+	var systemAlertButtons []*Node
+	var walk func(node *Node, systemAlert bool)
+	walk = func(node *Node, systemAlert bool) {
+		if node == nil {
+			return
+		}
+		pid, hasPID := nativeNodePID(node)
+		systemProcess := hasPID && (foregroundPID <= 0 || pid != foregroundPID)
+		if strings.EqualFold(node.TagName, "Alert") && systemProcess {
+			systemAlert = true
+		}
+		if node.TagName == "Button" && node.Rect.Width > 0 && node.Rect.Height > 0 {
+			label := strings.ToLower(strings.TrimSpace(node.Props["label"]))
+			if isPasteAllowLabel(label) && (systemProcess || string(node.Props["identifier"]) != "") && labelHit == nil {
+				labelHit = node
+			}
+			if systemAlert && systemProcess && !isPasteDenyLabel(label) {
+				systemAlertButtons = append(systemAlertButtons, node)
+			}
+		}
+		for i := range node.Children {
+			walk(&node.Children[i], systemAlert)
+		}
+	}
+	walk(root, false)
+	if labelHit != nil {
+		return labelHit
+	}
+	if len(systemAlertButtons) > 0 {
+		return systemAlertButtons[len(systemAlertButtons)-1]
+	}
+	return nil
+}
+
+const (
+	nativePastePromptTimeout = 1500 * time.Millisecond
+	nativePastePromptPoll    = 120 * time.Millisecond
+)
+
+func (n *iosNativeClient) allowPasteIfPrompted() error {
+	deadline := time.Now().Add(nativePastePromptTimeout)
+	for {
+		root, appPID, err := n.axSnapshot()
+		if err != nil {
+			return err
+		}
+		button := findPasteAllowButton(root, appPID)
+		if button != nil {
+			x := button.Rect.X + button.Rect.Width/2
+			y := button.Rect.Y + button.Rect.Height/2
+			slog.Debug("native input: dismissing paste prompt", "label", button.Props["label"], "x", x, "y", y)
+			return n.Tap(x, y)
+		}
+		if time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(nativePastePromptPoll)
+	}
 }
 
 // errNativeVerificationSkipped tells inputTextWithClipboard that the focused

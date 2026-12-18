@@ -610,7 +610,13 @@ func TestNativeLocationRequestParameters(t *testing.T) {
 
 	client := &iosNativeClient{udid: "location-27"}
 	alt := 12.5
-	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737, Altitude: &alt}); err != nil {
+	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737, Altitude: &alt}); err == nil || !strings.Contains(err.Error(), "altitude") {
+		t.Fatalf("SetLocation with altitude = %v, want explicit altitude error", err)
+	}
+	if loc.setCalls != 0 {
+		t.Fatalf("location service called with unsupported altitude: %d", loc.setCalls)
+	}
+	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737}); err != nil {
 		t.Fatalf("SetLocation: %v", err)
 	}
 	if loc.setCalls != 1 || loc.lat != 31.2304 || loc.lon != 121.4737 {
@@ -992,7 +998,14 @@ func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
 
 func TestNativeScreenSizeRefreshesAfterRotation(t *testing.T) {
 	orig := nativeAXSnapshotFunc
-	t.Cleanup(func() { nativeAXSnapshotFunc = orig })
+	origDisplay := nativeDisplaySizeFunc
+	t.Cleanup(func() {
+		nativeAXSnapshotFunc = orig
+		nativeDisplaySizeFunc = origDisplay
+	})
+	nativeDisplaySizeFunc = func(*iosNativeClient) (int, int, error) {
+		return 0, 0, errors.New("deviceinfo unavailable in test")
+	}
 	calls := 0
 	nativeAXSnapshotFunc = func(context.Context, ios.DeviceEntry) (*Node, int64, error) {
 		calls++
@@ -1063,5 +1076,133 @@ func TestNativeTextViewRoleAndFocusedTags(t *testing.T) {
 	}
 	if isNativeTextInputTag("StaticText") || isNativeTextInputTag("TextArea") {
 		t.Fatal("StaticText/legacy TextArea must not be treated as input fields")
+	}
+}
+
+func TestNativeConnectRejectsWDAForwarding(t *testing.T) {
+	stubIOSVersion(t, "27.0")
+	dev := &IOSDevice{udid: "native-connect-27", nativeCtl: &fakeNativeControl{}}
+	if got := dev.connectTransport(); got != "native" {
+		t.Fatalf("connectTransport() = %q, want native", got)
+	}
+	if _, err := dev.AcquireDeviceConnect(); err == nil || !strings.Contains(err.Error(), "native control") {
+		t.Fatalf("AcquireDeviceConnect = %v, want explicit native error", err)
+	}
+	if _, err := dev.Connect("wda"); err == nil || !strings.Contains(err.Error(), "native control") {
+		t.Fatalf("Connect(wda) = %v, want explicit native error", err)
+	}
+}
+
+func TestNativeProcessBundleResolutionFallback(t *testing.T) {
+	resp := map[string]interface{}{
+		"CoreDevice.output": map[string]interface{}{
+			"processTokens": []interface{}{
+				map[string]interface{}{
+					"processIdentifier": int64(77),
+					"executableURL": map[string]interface{}{
+						"relative": "/private/var/containers/Bundle/Application/X/Demo.app/Demo",
+					},
+				},
+			},
+		},
+	}
+	processes, err := parseNativeProcesses(resp)
+	if err != nil {
+		t.Fatalf("parseNativeProcesses: %v", err)
+	}
+	if len(processes) != 1 || processes[0].BundleID != "Demo" {
+		t.Fatalf("fallback bundle id = %+v, want Demo", processes)
+	}
+	apps, err := parseNativeApps(map[string]interface{}{
+		"CoreDevice.output": map[string]interface{}{
+			"apps": []interface{}{
+				map[string]interface{}{
+					"bundleIdentifier": "com.example.demo",
+					"path":             "/private/var/containers/Bundle/Application/X/Demo.app",
+				},
+			},
+		},
+	})
+	if err != nil || len(apps) != 1 || apps[0].BundleID != "com.example.demo" {
+		t.Fatalf("parseNativeApps = %+v, %v", apps, err)
+	}
+	resolved := resolveNativeProcessBundles(processes, apps)
+	if resolved[0].BundleID != "com.example.demo" || resolved[0].BundleIDInferred {
+		t.Fatalf("resolved process = %+v, want com.example.demo from listapps", resolved[0])
+	}
+	fallback := resolveNativeProcessBundles([]nativeProcess{{PID: 77, Path: processes[0].Path}}, nil)
+	if fallback[0].BundleID != "Demo" {
+		t.Fatalf("fallback process = %+v, want Demo", fallback[0])
+	}
+}
+
+func TestNativeDisplaySizeParser(t *testing.T) {
+	resp := map[string]interface{}{
+		"CoreDevice.output": map[string]interface{}{
+			"displays": []interface{}{
+				map[string]interface{}{
+					"active":     true,
+					"primary":    true,
+					"bounds":     []interface{}{[]interface{}{0, 0}, []interface{}{1179.0, 2556.0}},
+					"pointScale": 3,
+				},
+				map[string]interface{}{
+					"active":  false,
+					"primary": false,
+					"bounds":  []interface{}{[]interface{}{0, 0}, []interface{}{99.0, 99.0}},
+				},
+			},
+		},
+	}
+	w, h, err := parseNativeDisplaySize(resp)
+	if err != nil || w != 393 || h != 852 {
+		t.Fatalf("parseNativeDisplaySize = %d,%d,%v, want 393,852", w, h, err)
+	}
+}
+
+func TestNativePastePromptDetection(t *testing.T) {
+	root := &Node{TagName: "Application", Props: map[string]string{"pid": "51"}, Children: []Node{
+		{TagName: "Button", Props: map[string]string{"pid": "51", "label": "Allow"}, Rect: Rect{X: 10, Y: 10, Width: 50, Height: 30}},
+		{TagName: "Alert", Props: map[string]string{"pid": "50"}, Children: []Node{
+			{TagName: "Button", Props: map[string]string{"pid": "50", "label": "No permitir"}, Rect: Rect{X: 20, Y: 100, Width: 80, Height: 30}},
+			{TagName: "Button", Props: map[string]string{"pid": "50", "label": "Permitir pegar"}, Rect: Rect{X: 120, Y: 100, Width: 80, Height: 30}},
+		}},
+	}}
+	found := findPasteAllowButton(root, 51)
+	if found == nil || found.Props["label"] != "Permitir pegar" {
+		t.Fatalf("findPasteAllowButton = %+v", found)
+	}
+	unknown := &Node{TagName: "Application", Props: map[string]string{"pid": "51"}, Children: []Node{
+		{TagName: "Button", Props: map[string]string{"pid": "51", "label": "Allow"}, Rect: Rect{X: 10, Y: 10, Width: 50, Height: 30}},
+		{TagName: "Alert", Props: map[string]string{"pid": "50"}, Children: []Node{
+			{TagName: "Button", Props: map[string]string{"pid": "50", "label": "OK"}, Rect: Rect{X: 20, Y: 100, Width: 80, Height: 30}},
+		}},
+	}}
+	if got := findPasteAllowButton(unknown, 51); got == nil || got.Props["label"] != "OK" {
+		t.Fatalf("SpringBoard alert allow button = %+v", got)
+	}
+	if got := findPasteAllowButton(&Node{TagName: "Application", Props: map[string]string{"pid": "51"}, Children: []Node{
+		{TagName: "Button", Props: map[string]string{"pid": "51", "label": "Allow"}, Rect: Rect{X: 10, Y: 10, Width: 50, Height: 30}},
+	}}, 51); got != nil {
+		t.Fatalf("app-owned Allow button must not match: %+v", got)
+	}
+}
+
+func TestNativeASCIIFallbackMapping(t *testing.T) {
+	usage, mods, ok := nativeASCIIKeyUsage('A')
+	if !ok || usage != 0x04 || len(mods) != 1 || mods[0] != 0xE1 {
+		t.Fatalf("A mapping = %x %v %v", usage, mods, ok)
+	}
+	if usage, _, ok := nativeASCIIKeyUsage('a'); !ok || usage != 0x04 {
+		t.Fatalf("a mapping = %x %v", usage, ok)
+	}
+	if usage, _, ok := nativeASCIIKeyUsage('?'); !ok || usage != 0x38 {
+		t.Fatalf("? mapping = %x %v", usage, ok)
+	}
+	if !nativeIsASCII("Hello, 123!") {
+		t.Fatal("ASCII text not detected")
+	}
+	if nativeIsASCII("你好") {
+		t.Fatal("non-ASCII text must not use HID ASCII fallback")
 	}
 }

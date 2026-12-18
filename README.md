@@ -132,7 +132,7 @@ iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `
 | `-disable-device-listing` | | 禁用设备列表接口（安全加固） |
 | `-whitelist-file <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |
 | `-blacklist-file <file>` | | 设备黑名单文件，每行一个设备 ID；命中的设备对列表、详情、操作、MCP 和集群聚合都不可见 |
-| `-allow-remote` | | 列出通过网络连接的 Android 设备（`adb connect ip:port`）；默认隐藏，且其详情、操作、MCP 和集群聚合同样被拒绝 |
+| `-allow-remote` | | 列出本机通过网络连接的 Android 设备（`adb connect ip:port`）；默认隐藏，且本机这些设备的详情、操作和 MCP 同样被拒绝。集群远端设备不受此开关影响，仍受白名单/黑名单约束 |
 | `-verbose` | | 开启 debug 日志 |
 | `-version` | | 打印版本号并退出 |
 

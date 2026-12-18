@@ -53,11 +53,17 @@ func TestDeviceAccessFilterHidesRemoteAndroidByDefault(t *testing.T) {
 	for _, id := range []string{
 		"a-192.168.1.2:5555",
 		"a-host.local:5555",
-		"r-slave-a-10.0.0.1:5555",
 	} {
 		assert.False(t, filter.Allowed(id), "%s should be hidden by default", id)
 	}
-	for _, id := range []string{"a-R58M12345", "a-emulator-5554", "i-192.168.1.2:5555", "d-demo"} {
+	for _, id := range []string{
+		"a-R58M12345",
+		"a-emulator-5554",
+		"i-192.168.1.2:5555",
+		"d-demo",
+		"r-slave-a-10.0.0.1:5555",
+		"r-slave-r-nested-a-10.0.0.1:5555",
+	} {
 		assert.True(t, filter.Allowed(id), "%s should remain visible", id)
 	}
 
@@ -70,6 +76,17 @@ func TestDeviceAccessFilterHidesRemoteAndroidByDefault(t *testing.T) {
 	}
 }
 
+func TestDeviceAccessFilterAppliesListsToClusterRemoteDevices(t *testing.T) {
+	const remoteID = "r-slave-a-10.0.0.1:5555"
+
+	blacklisted := newDeviceAccessFilter(nil, []string{remoteID})
+	assert.False(t, blacklisted.Allowed(remoteID), "blacklist must hide a cluster remote device")
+
+	whitelisted := newDeviceAccessFilter([]string{"a-SERIAL", remoteID}, nil)
+	assert.True(t, whitelisted.Allowed(remoteID), "whitelist must allow a cluster remote device")
+	assert.False(t, whitelisted.Allowed("r-other-a-10.0.0.2:5555"), "whitelist still hides other remote devices")
+}
+
 func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {
 	e := newDeviceAccessTestServer(t, newDeviceAccessFilter(nil, nil))
 	for _, path := range []string{
@@ -80,6 +97,12 @@ func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		assert.Equal(t, http.StatusForbidden, rec.Code, path)
 	}
+
+	// A cluster remote device whose slave-local ID is a network Android serial
+	// must pass the filter and reach the handler instead of being rejected.
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/r-slave-a-10.0.0.1:5555", nil))
+	assert.NotEqual(t, http.StatusForbidden, rec.Code, "cluster remote device must not be hidden by allowRemote")
 }
 
 func TestDeviceAccessMiddlewarePublishesDefaultFilter(t *testing.T) {
@@ -92,6 +115,9 @@ func TestDeviceAccessMiddlewarePublishesDefaultFilter(t *testing.T) {
 		}
 		if filter.Allowed("a-192.168.1.2:5555") {
 			return c.String(http.StatusInternalServerError, "remote device allowed")
+		}
+		if !filter.Allowed("r-slave-a-10.0.0.1:5555") {
+			return c.String(http.StatusInternalServerError, "cluster remote device hidden")
 		}
 		return c.String(http.StatusOK, "ok")
 	})

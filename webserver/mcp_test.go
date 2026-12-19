@@ -358,7 +358,7 @@ func TestBuildSSEServerTools(t *testing.T) {
 		t.Errorf("expected list_devices as first tool, got %q", names[0])
 	}
 	expected := []string{"get_window_size", "get_device_info", "screenshot", "dump_xml",
-		"list_elements_on_screen", "tap", "swipe", "input_text", "clear_text", "press_key", "shell", "find_elements_by_xpath"}
+		"list_elements_on_screen", "tap", "swipe", "input_text", "clear_text", "press_key", "set_location", "clear_location", "set_language", "set_country", "set_timezone", "shell", "find_elements_by_xpath"}
 	for _, name := range expected {
 		found := false
 		for _, got := range names {

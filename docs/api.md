@@ -69,6 +69,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/devices/:device_id/presence` | Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure. |
 | GET | `/api/v1/devices/:device_id/screens` | Lists the displays or screens available on the device. |
 | GET | `/api/v1/devices/:device_id/screenshot` | Captures a PNG screenshot of the device. |
+| PATCH | `/api/v1/devices/:device_id/settings` | Updates the device's system language, country and/or timezone. |
 | POST | `/api/v1/devices/:device_id/shell` | Runs a shell command on the device. |
 | GET | `/api/v1/devices/:device_id/tasks` | Lists asynchronous tasks for one device. |
 | GET | `/api/v1/devices/:device_id/ui/tree` | Returns the UI hierarchy of the device. (deprecated) |
@@ -594,6 +595,17 @@ Parameters:
 - Request: none
 - Response: APIResponse<string = "iVBORw0KGgo=">
 - Notes: The data field is a base64-encoded PNG image.
+
+#### `PATCH /api/v1/devices/:device_id/settings`
+
+Updates the device's system language, country and/or timezone.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: JSON DeviceSettingsPatchRequest
+- Response: APIResponse<DeviceSettingsPatchRequest>
+- Notes: Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect.
 
 #### `POST /api/v1/devices/:device_id/shell`
 
@@ -1309,6 +1321,16 @@ DeviceMeta holds user-defined metadata for a device, keyed by device id in appCo
 | `wda_bundle_id` | string | no | WDABundleID overrides the WebDriverAgent runner bundle id launched on iOS devices. Empty means the default runner bundle id. |
 | `wda_mjpeg_port` | integer | no |  |
 | `wda_port` | integer | no | WDAPort and WDAMJPEGPort override the WebDriverAgent HTTP and MJPEG ports for iOS devices. Zero means the default (8100 / 9100). |
+
+### `DeviceSettingsPatchRequest`
+
+DeviceSettingsPatchRequest updates any subset of the device's system language, country and timezone.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `country` | string | no |  |
+| `language` | string | no |  |
+| `timezone` | string | no |  |
 
 ### `DirectConfig`
 

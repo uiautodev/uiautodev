@@ -669,6 +669,54 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 		),
 	), mcpPressKeyHandler)
 
+	addTool(mcp.NewTool("set_location",
+		mcp.WithDescription("Sets the device's simulated GPS location. Supported on Android emulators, iOS simulators, iPhones, vphone devices and MYT cloud phones"),
+		deviceIDOption(),
+		mcp.WithNumber("latitude",
+			mcp.Required(),
+			mcp.Description("Latitude in degrees, from -90 to 90"),
+		),
+		mcp.WithNumber("longitude",
+			mcp.Required(),
+			mcp.Description("Longitude in degrees, from -180 to 180"),
+		),
+		mcp.WithNumber("altitude",
+			mcp.Description("Optional altitude in meters"),
+		),
+	), mcpSetLocationHandler)
+
+	addTool(mcp.NewTool("clear_location",
+		mcp.WithDescription("Clears the device's simulated GPS location. Android emulators and MYT cloud phones cannot clear a simulated location"),
+		deviceIDOption(),
+	), mcpClearLocationHandler)
+
+	addTool(mcp.NewTool("set_language",
+		mcp.WithDescription("Sets the device's system language. Supported on Android and iOS simulators; other devices return unsupported"),
+		deviceIDOption(),
+		mcp.WithString("language",
+			mcp.Required(),
+			mcp.Description("BCP-47 language tag, e.g. zh-CN or en-US"),
+		),
+	), mcpSetLanguageHandler)
+
+	addTool(mcp.NewTool("set_country",
+		mcp.WithDescription("Sets the device's system country/region. Supported on Android and iOS simulators; other devices return unsupported"),
+		deviceIDOption(),
+		mcp.WithString("country",
+			mcp.Required(),
+			mcp.Description("ISO 3166-1 alpha-2 country code, e.g. CN or US"),
+		),
+	), mcpSetCountryHandler)
+
+	addTool(mcp.NewTool("set_timezone",
+		mcp.WithDescription("Sets the device's system timezone and disables automatic timezone updates where supported. Supported on Android and iOS simulators; other devices return unsupported"),
+		deviceIDOption(),
+		mcp.WithString("timezone",
+			mcp.Required(),
+			mcp.Description("IANA timezone name, e.g. Asia/Shanghai or America/New_York"),
+		),
+	), mcpSetTimezoneHandler)
+
 	addTool(mcp.NewTool("shell",
 		mcp.WithDescription("Runs a shell command on the device and returns its output. Only supported on Android and HarmonyOS devices"),
 		deviceIDOption(),

@@ -279,3 +279,36 @@ func (d *remoteDevice) ClearLocation() error {
 	}
 	return nil
 }
+
+var _ device.DeviceSettings = (*remoteDevice)(nil)
+
+// forwardSettingsError maps the slave's flattened error message back to the
+// sentinel the master handler uses to choose 400 vs 500.
+func forwardSettingsError(err error) error {
+	if err != nil && strings.Contains(err.Error(), device.ErrSettingsUnsupported.Error()) {
+		return device.ErrSettingsUnsupported
+	}
+	return err
+}
+
+func (d *remoteDevice) patchSettings(fields map[string]string) error {
+	if err := d.doJSON(context.Background(), http.MethodPatch, "/api/v1/devices/"+d.localID+"/settings", fields, nil); err != nil {
+		return forwardSettingsError(err)
+	}
+	return nil
+}
+
+// SetLanguage forwards a system language change to the owning slave.
+func (d *remoteDevice) SetLanguage(language string) error {
+	return d.patchSettings(map[string]string{"language": language})
+}
+
+// SetCountry forwards a system country change to the owning slave.
+func (d *remoteDevice) SetCountry(country string) error {
+	return d.patchSettings(map[string]string{"country": country})
+}
+
+// SetTimezone forwards a system timezone change to the owning slave.
+func (d *remoteDevice) SetTimezone(timezone string) error {
+	return d.patchSettings(map[string]string{"timezone": timezone})
+}

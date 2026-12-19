@@ -1,6 +1,6 @@
 ---
-name: commit
-description: "执行 git commit 并 push。用法：/commit。当用户说 /commit 时触发此 skill，自动查看当前所有改动，用中文总结并提交，然后 push 到当前分支。"
+name: cpush
+description: "执行 git commit 并 push。用法：/cpush。当用户说 /cpush 或 cpush 时触发此 skill，自动查看当前所有改动，用中文总结并提交，然后 push 到当前分支。"
 ---
 
 # Commit & Push

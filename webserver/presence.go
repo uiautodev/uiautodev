@@ -1182,6 +1182,9 @@ func isControlRequest(c echo.Context) bool {
 		return true
 	case strings.HasSuffix(path, "/start"), strings.HasSuffix(path, "/stop"):
 		return true
+	case method == http.MethodDelete && strings.Contains(path, "/apps/"):
+		// Uninstalling an app mutates the device.
+		return true
 	case method == http.MethodPost && strings.HasSuffix(path, "/apps"):
 		// Installing a package changes the device, while GET .../apps only
 		// lists packages and stays readable for observers.
@@ -1200,23 +1203,50 @@ func isPresenceEndpoint(c echo.Context) bool {
 	return strings.HasSuffix(c.Request().URL.Path, "/presence")
 }
 
-// isClusterPeerRequest reports whether an upstream master forwarded the request
-// over the authenticated cluster tunnel. The master enforces device presence for
-// its own users, so the slave must not apply a second check: it sees only the
-// master's transport (no caller cookie) and would treat every master user as a
-// different, read-only identity.
+// tokenRoleAllowsControl reports whether an API token may drive a device. Only
+// admin and user tokens qualify; observer tokens stay on the local read-only
+// path so the peer mode header can never upgrade them to control.
+func tokenRoleAllowsControl(role TokenRole) bool {
+	return role == TokenRoleAdmin || role == TokenRoleUser
+}
+
+// isClusterPeerRequest reports whether an upstream master forwarded the
+// request and already enforced device presence for its own users. The slave
+// must not apply a second check: it sees only the master's transport (no caller
+// cookie) and would treat every master user as a different, read-only identity.
 //
-// Only the tunnel marker is trusted. A plain HTTP header cannot be authenticated
-// on a direct-mode slave, and reverse proxies commonly forward client headers.
+// Push traffic is authenticated by the tunnel marker. Direct traffic must use
+// a named API token created on the slave plus the occupancy mode header the
+// master adds. Persisted user tokens belong to login users (who can read them
+// from /api/v1/me), so anonymous, login, user-token and observer-token requests
+// carrying the same header are not trusted.
 func isClusterPeerRequest(c echo.Context) bool {
-	return cluster.IsTunnelRequest(c.Request().Context())
+	if cluster.IsTunnelRequest(c.Request().Context()) {
+		return true
+	}
+	identity, ok := identityFrom(c)
+	if !ok || identity.Source != AuthSourceToken || identity.UserToken != "" || !tokenRoleAllowsControl(identity.TokenRole) {
+		return false
+	}
+	return cluster.ValidPresenceMode(c.Request().Header.Get(cluster.PresenceModeHeader))
+}
+
+// isDeviceInfoRequest reports a plain GET of one device's metadata, used by
+// the device list to fetch model/product in the background. Match the route
+// pattern rather than the decoded path so percent-encoded IDs stay passive.
+func isDeviceInfoRequest(c echo.Context) bool {
+	return c.Request().Method == http.MethodGet && c.Path() == "/api/v1/devices/:device_id"
+}
+
+func isMetaRequest(c echo.Context) bool {
+	return strings.HasSuffix(c.Request().URL.Path, "/meta")
 }
 
 // isPassiveRequest reports device requests that must not claim a device by
-// themselves, such as editing metadata from the device list. They still refresh
-// an existing session.
+// themselves, such as editing metadata or reading device info from the device
+// list. They still refresh an existing session.
 func isPassiveRequest(c echo.Context) bool {
-	return strings.HasSuffix(c.Request().URL.Path, "/meta")
+	return isMetaRequest(c) || isDeviceInfoRequest(c)
 }
 
 func writePresenceError(c echo.Context, err *PresenceError) error {
@@ -1244,6 +1274,17 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// upstream master's observers read-only.
 			if isClusterPeerRequest(c) {
 				if cluster.ProxiedReadOnly(c.Request()) {
+					// The forwarded mode must hold for non-streaming requests too:
+					// an observer cannot mutate the device just because the slave
+					// skipped its local presence session.
+					if isControlRequest(c) {
+						return writePresenceError(c, &PresenceError{
+							Status:    http.StatusForbidden,
+							Code:      "readonly",
+							Message:   "read-only session cannot control the device",
+							Occupancy: freeOccupancy(deviceID),
+						})
+					}
 					ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
 					c.SetRequest(c.Request().WithContext(ctx))
 				}
@@ -1281,7 +1322,7 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			// offline. Reject and drop that session here as well as in the
 			// offline callback, otherwise a request racing the callback could
 			// recreate it and hold the device until its idle timeout.
-			if !isPassiveRequest(c) && clusterDeviceUnavailable(deviceID) {
+			if !isMetaRequest(c) && clusterDeviceUnavailable(deviceID) {
 				if manager.HasDeviceSessions(deviceID) {
 					manager.ReleaseOfflineDevice(deviceID)
 				}
@@ -1341,6 +1382,11 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			}
 
 			if isPassiveRequest(c) {
+				if !hasSession && isDeviceInfoRequest(c) {
+					if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+						return writePresenceError(c, perr)
+					}
+				}
 				if hasSession {
 					manager.Touch(deviceID, identity.SessionID)
 					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}

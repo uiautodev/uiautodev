@@ -11,7 +11,6 @@
   import AndroidIcon from "$lib/components/icons/android.svelte";
   import AppleIcon from "$lib/components/icons/apple.svelte";
   import HarmonyIcon from "$lib/components/icons/harmony.svelte";
-  import MytIcon from "$lib/components/icons/myt.svelte";
   import DemoIcon from "$lib/components/icons/demo.svelte";
   import { t } from "svelte-i18n";
   import AppHeader from "$lib/components/AppHeader.svelte";
@@ -33,6 +32,7 @@
   import { containerClass } from "$lib/stores/width";
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
+  import { deviceType, deviceTypeLabelKey } from "$lib/utils/device-type";
 
   let stoppingIds = $state<Record<string, boolean>>({});
   let devices = $state<APIDevice[]>([]);
@@ -40,7 +40,7 @@
   let error = $state<string | null>(null);
   let inFlight = false;
   const PLATFORM_STORAGE_KEY = "uiautodev-device-platform";
-  const PLATFORMS = ["android", "ios", "harmony", "myt", "demo"] as const;
+  const PLATFORMS = ["android", "ios", "harmony", "demo"] as const;
 
   function getStoredPlatform(): string {
     if (typeof window === "undefined") return "android";
@@ -90,6 +90,11 @@
     if (!platform) return $t("home.platform.unknown");
     const key = PLATFORM_LABEL_KEYS[platform];
     return key ? $t(key) : platform;
+  }
+
+  function deviceTypeLabel(device: APIDevice): string {
+    const type = deviceType(device.platform, deviceProps(device), device.id);
+    return type ? $t(deviceTypeLabelKey(type)) : platformLabel(device.platform);
   }
 
   function applyIncremental(next: APIDevice[]): APIDevice[] {
@@ -243,7 +248,7 @@
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                {$t("home.table.platform")}
+                {$t("home.table.type")}
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -290,7 +295,7 @@
                   <div class="flex items-center gap-1.5">
                     <span
                       class="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200">
-                      {platformLabel(device.platform)}
+                      {deviceTypeLabel(device)}
                     </span>
                     {#if device.slave_id}
                       <span
@@ -441,10 +446,6 @@
             <UnderlineTabs.Trigger value="harmony">
               <HarmonyIcon size={32} active={platformFilter === "harmony"} />
               {$t("home.platform.harmony")}
-            </UnderlineTabs.Trigger>
-            <UnderlineTabs.Trigger value="myt">
-              <MytIcon size={32} active={platformFilter === "myt"} />
-              {$t("home.platform.myt")}
             </UnderlineTabs.Trigger>
             <UnderlineTabs.Trigger value="demo">
               <DemoIcon size={32} active={platformFilter === "demo"} />

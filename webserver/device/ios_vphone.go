@@ -182,6 +182,11 @@ func (d *IOSDevice) vphoneCurrentApp() (CurrentApp, error) {
 	return vphoneCurrentApp(d.udid)
 }
 
+// UninstallApp uninstalls an app by bundle id.
+func (d *IOSDevice) vphoneUninstallApp(appID string) error {
+	return vphoneUninstallApp(d.udid, appID)
+}
+
 // InstallApp uploads and installs one IPA through the machine socket.
 func (d *IOSDevice) vphoneInstallApp(localPath string) error {
 	return vphoneInstallApp(d.udid, localPath)

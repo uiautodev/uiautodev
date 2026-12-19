@@ -1,12 +1,11 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { goto } from "$app/navigation";
   import { Button } from "$lib/components/ui/button/index.js";
   import { onMount } from "svelte";
   import * as NavigationMenu from "$lib/components/ui/navigation-menu/index.js";
   import * as Resizable from "$lib/components/ui/resizable/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { ArrowLeft, CircleStop, Columns2, Rows2 } from "lucide-svelte";
+  import { ArrowLeft, Columns2, Rows2 } from "lucide-svelte";
   import CardsContainer from "$lib/components/device/containers/CardsContainer.svelte";
   import { CopyButton } from "$lib/components/ui/copy-button";
   import { deviceStore } from "$lib/stores/device.svelte.js";
@@ -18,6 +17,7 @@
   import UpdateButton from "$lib/components/ui/update-button/update-button.svelte";
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
+  import DeviceEmbedDialog from "$lib/components/device/DeviceEmbedDialog.svelte";
   import type { DeviceMeta } from "$lib/api/schemas.js";
   import ScreenAndroid from "$lib/components/scrcpy/screen-android.svelte";
   import ScreenIos from "$lib/components/scrcpy/screen-ios.svelte";
@@ -29,8 +29,6 @@
   import { ScreenMode, setScreenMode } from "$lib/stores/screen-mode.svelte";
   import DeviceGuard from "$lib/components/device/DeviceGuard.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
-  import { canStopUsing } from "$lib/components/device/device-stop-using";
-  import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
   import UserMenu from "$lib/components/UserMenu.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas.js";
@@ -44,28 +42,13 @@
   const isVertical = $derived(layoutStore.value === "vertical");
   const isHorizontal = $derived(!isVertical);
   let presence = $state<Occupancy | null>(null);
-  let guard: ReturnType<typeof DeviceGuard> | undefined = $state();
-  let stopping = $state(false);
   const readOnly = $derived(presence?.state === "readonly");
   const mineId = $derived(identityStore.me?.id ?? "");
 
   function goBack() {
-    goto("/");
-  }
-
-  async function stopUsing() {
-    if (stopping || !guard) return;
-    stopping = true;
-    try {
-      const stopped = await guard.stopUsing();
-      if (stopped) goto("/");
-    } catch (e) {
-      alertStore.error(e instanceof Error ? e.message : $t("presence.stopUsingFailed"), {
-        title: $t("presence.stopUsingFailed"),
-      });
-    } finally {
-      stopping = false;
-    }
+    // Full page navigation instead of SPA routing, and without replace() so
+    // the device page stays in the browser history.
+    window.location.href = "/";
   }
 
   function handleMetaSaved(id: string, meta: DeviceMeta) {
@@ -119,22 +102,12 @@
               {device?.props.serial}
               <CopyButton class="shrink-0" text={device?.props.serial ?? ""} />
             </span>
+            <DeviceEmbedDialog {deviceId} />
             <div class="shrink-0 max-sm:hidden">
               <DeviceRemark {deviceId} meta={device?.meta} onsaved={handleMetaSaved} />
             </div>
             {#if presence}
               <PresenceBadge occupancy={presence} {mineId} />
-            {/if}
-            {#if canStopUsing(presence)}
-              <Button
-                size="sm"
-                variant="outline"
-                class="shrink-0"
-                onclick={stopUsing}
-                disabled={stopping}>
-                <CircleStop class="size-4 mr-1" />
-                {$t("presence.stopUsing")}
-              </Button>
             {/if}
             {#if device?.platform === "ios"}
               <div class="shrink-0">
@@ -180,7 +153,7 @@
       <GithubButton />
     </div>
   </header>
-  <DeviceGuard bind:this={guard} {deviceId} {initialMode} onstate={(next) => (presence = next)}>
+  <DeviceGuard {deviceId} {initialMode} onstate={(next) => (presence = next)}>
     <main class="flex-1 flex overflow-hidden border w-full h-full">
       {#if deviceStore.loading}
         <div class="flex flex-col items-center justify-center w-full gap-4">
@@ -204,7 +177,8 @@
               <ScreenIos
                 {deviceId}
                 control={!readOnly}
-                streamTouch={device?.props.vphone === true}
+                streamTouch={device?.props.stream_touch === true}
+                vphone={device?.props.vphone === true}
                 class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}
@@ -224,7 +198,6 @@
                 <CardsContainer
                   {deviceId}
                   platform={device.platform}
-                  remote={device.remote ?? false}
                   props={device.props ?? {}}
                   class="h-full" />
               {/if}

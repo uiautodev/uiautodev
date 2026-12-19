@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"testing"
 )
 
@@ -154,5 +156,53 @@ func TestIOSInstallAppRejectsOtherPackages(t *testing.T) {
 	d := &IOSDevice{udid: "test-udid"}
 	if err := d.InstallApp("/tmp/game.hap"); err == nil {
 		t.Fatal("expected an extension error")
+	}
+}
+
+func TestIOSUninstallApp(t *testing.T) {
+	original := uninstallIOSApp
+	t.Cleanup(func() { uninstallIOSApp = original })
+
+	var gotUDID, gotBundleID string
+	uninstallIOSApp = func(udid, bundleID string) error {
+		gotUDID = udid
+		gotBundleID = bundleID
+		return nil
+	}
+
+	d := &IOSDevice{udid: "test-udid"}
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if gotUDID != "test-udid" || gotBundleID != "com.example.app" {
+		t.Fatalf("uninstaller got udid=%q bundle=%q", gotUDID, gotBundleID)
+	}
+}
+
+func TestIOSUninstallAppRejectsInvalidBundleID(t *testing.T) {
+	d := &IOSDevice{udid: "test-udid"}
+	if err := d.UninstallApp("bad bundle"); err == nil {
+		t.Fatal("expected an invalid app_id error")
+	}
+}
+
+func TestIOSUninstallAppSimulator(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("simctl uninstall is macOS only")
+	}
+	logPath := installFakeXcrun(t)
+
+	const udid = "AAAAAAAA-1111-2222-3333-444444444444"
+	d := &IOSDevice{udid: udid, simulator: true}
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read xcrun log: %v", err)
+	}
+	want := "simctl\nuninstall\n" + udid + "\ncom.example.app\n"
+	if string(data) != want {
+		t.Fatalf("xcrun args = %q, want %q", string(data), want)
 	}
 }

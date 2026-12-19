@@ -185,6 +185,45 @@ func TestHarmonyCommandFailure(t *testing.T) {
 	}
 }
 
+func TestHarmonyUninstallApp(t *testing.T) {
+	original := uninstallHarmonyApp
+	t.Cleanup(func() { uninstallHarmonyApp = original })
+
+	var got string
+	uninstallHarmonyApp = func(_ *HarmonyOSDevice, appID string) (string, error) {
+		got = appID
+		return "uninstall successfully\n", nil
+	}
+
+	d := NewHarmonyOSDevice("test")
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if got != "com.example.app" {
+		t.Fatalf("uninstaller got %q", got)
+	}
+}
+
+func TestHarmonyUninstallAppReportsFailure(t *testing.T) {
+	original := uninstallHarmonyApp
+	t.Cleanup(func() { uninstallHarmonyApp = original })
+	uninstallHarmonyApp = func(*HarmonyOSDevice, string) (string, error) {
+		return "error: failed to uninstall bundle", nil
+	}
+
+	d := NewHarmonyOSDevice("test")
+	if err := d.UninstallApp("com.example.app"); err == nil {
+		t.Fatal("expected uninstall failure")
+	}
+}
+
+func TestHarmonyUninstallAppRejectsInvalidID(t *testing.T) {
+	d := NewHarmonyOSDevice("test")
+	if err := d.UninstallApp("bad bundle"); err == nil {
+		t.Fatal("expected invalid app_id error")
+	}
+}
+
 func TestHarmonyInstallApp(t *testing.T) {
 	original := installHarmonyPackage
 	t.Cleanup(func() { installHarmonyPackage = original })

@@ -37,7 +37,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PATCH | `/api/v1/cluster/slaves/:slave_id` | Updates a registered cluster slave. |
 | POST | `/api/v1/cluster/slaves/:slave_id/rotate-token` | Rotates a push slave token and returns the new secret once. |
 | GET | `/api/v1/config` | Returns the server configuration and version metadata. |
-| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. |
+| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt". |
 | GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
 | POST | `/api/v1/devices/:device_id/actions/clear_text` | Clears the focused text field on the device. |
 | POST | `/api/v1/devices/:device_id/actions/input_text` | Types text into the focused field. |
@@ -46,13 +46,14 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
 | GET | `/api/v1/devices/:device_id/apps` | Lists installed apps on the device. |
 | POST | `/api/v1/devices/:device_id/apps` | Uploads or downloads a device package and starts installing it. |
+| DELETE | `/api/v1/devices/:device_id/apps/:app_id` | Uninstalls an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
 | POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
 | GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
 | GET | `/api/v1/devices/:device_id/clipboard` | Returns the device clipboard. |
 | PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
 | DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
-| GET | `/api/v1/devices/:device_id/connect` | Returns the adb forwarding endpoint for a device. |
+| GET | `/api/v1/devices/:device_id/connect` | Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS. |
 | PUT | `/api/v1/devices/:device_id/directories/*` | Creates a device directory. |
 | GET | `/api/v1/devices/:device_id/encoders` | Lists the video and audio encoders an Android device supports. |
 | GET | `/api/v1/devices/:device_id/files` | Lists a device directory or downloads a device file. |
@@ -119,7 +120,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/users/:id/token` | Resets the token of an authenticated user to a freshly generated value. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
 | GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
-| GET | `/stream/devices` | Streams device list changes over a WebSocket. |
+| GET | `/stream/devices` | Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt". |
 | GET | `/stream/devices/:device_id/screen/frames` | Streams encoded screen frames over a WebSocket. |
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
 | GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
@@ -221,7 +222,7 @@ Lists registered cluster slaves with their online state.
 
 Registers a push or direct cluster slave.
 
-- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
+- Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 
 #### `DELETE /api/v1/cluster/slaves/:slave_id`
@@ -241,7 +242,7 @@ Updates a registered cluster slave.
 Parameters:
 - `slave_id` (path): string
 
-- Request: JSON {name?, disabled?, direct?: {url?, username?, password?, insecure_tls?}, include_nested?}
+- Request: JSON {name?, disabled?, direct?: {url?, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse{data: {slave: SlaveView}}
 
 #### `POST /api/v1/cluster/slaves/:slave_id/rotate-token`
@@ -267,7 +268,7 @@ Returns the server configuration and version metadata.
 
 #### `GET /api/v1/devices`
 
-Lists connected devices, optionally filtered by platform.
+Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt".
 
 Parameters:
 - `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
@@ -357,6 +358,17 @@ Parameters:
 - Response: 202 with APIResponse<Task>
 - Notes: A JSON body queues a server-side download from an http(s) URL instead of reading an upload; it returns before the download starts so clients can poll the task's downloading, installing and finalizing stages. Downloads are streamed into a temporary package carrying the device's extension (so URLs without a file extension still work), under the same size limit as an upload. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe. When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
+#### `DELETE /api/v1/devices/:device_id/apps/:app_id`
+
+Uninstalls an installed app.
+
+Parameters:
+- `device_id` (path): string
+- `app_id` (path): string
+
+- Request: none
+- Response: APIResponse{data: {app_id: string = "com.android.settings"}}
+
 #### `POST /api/v1/devices/:device_id/apps/:app_id/start`
 
 Starts an installed app.
@@ -421,7 +433,7 @@ Parameters:
 
 #### `GET /api/v1/devices/:device_id/connect`
 
-Returns the adb forwarding endpoint for a device.
+Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS.
 
 Parameters:
 - `device_id` (path): string
@@ -1057,12 +1069,12 @@ Serves the generated OpenAPI 3.1 document as application/json.
 
 #### `GET /stream/devices`
 
-Streams device list changes over a WebSocket.
+Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt".
 
 Parameters:
-- `platform` (query): string (one of android, ios, harmony) — Optional platform filter.
+- `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
 
-- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony`
+- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
 - Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 
 #### `GET /stream/devices/:device_id/screen/frames`
@@ -1072,6 +1084,7 @@ Streams encoded screen frames over a WebSocket.
 Parameters:
 - `device_id` (path): string
 - `codec` (query): string
+- `bitrate` (query): string
 
 - Request: WebSocket upgrade
 - Response: WebSocket carrying frame metadata and encoded frames
@@ -1299,14 +1312,15 @@ DeviceMeta holds user-defined metadata for a device, keyed by device id in appCo
 
 ### `DirectConfig`
 
-DirectConfig holds the master-side connection settings for direct mode.
+DirectConfig holds the master-side connection settings for direct mode. Either an API token or Basic Auth credentials are supported; Token takes precedence when both are set.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `insecure_tls` | boolean | no |  |
-| `password` | string | yes |  |
+| `password` | string | no |  |
+| `token` | string | no |  |
 | `url` | string | yes |  |
-| `username` | string | yes |  |
+| `username` | string | no |  |
 
 ### `DisplayMode`
 
@@ -1811,6 +1825,7 @@ SlaveView is the public representation of a slave for the master UI.
 | `created_at` | string | yes |  |
 | `device_count` | integer | yes |  |
 | `disabled` | boolean | yes |  |
+| `has_token` | boolean | yes |  |
 | `id` | string | yes |  |
 | `include_nested` | boolean | yes |  |
 | `insecure_tls` | boolean | no |  |

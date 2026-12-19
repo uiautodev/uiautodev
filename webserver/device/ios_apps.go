@@ -8,11 +8,18 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
+	"github.com/uiautodev/uiautodev/webserver/device/iosnative"
 )
 
 var iosBundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// currentAppFromNative converts the iosnative app payload to the device type.
+func currentAppFromNative(app iosnative.CurrentApp) CurrentApp {
+	return CurrentApp{AppID: app.AppID, Activity: app.Activity}
+}
 
 // ListApps lists installed app bundle IDs. vphone machines use the machine
 // socket; real devices use the go-ios CLI; simulators use `simctl listapps`.
@@ -74,6 +81,17 @@ func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		app, err := ctl.StartApp(appID)
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return currentAppFromNative(app), nil
+	}
 	if d.vphone {
 		return d.vphoneStartApp(appID)
 	}
@@ -99,6 +117,13 @@ func (d *IOSDevice) StopApp(appID string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.StopApp(appID)
+	}
 	if d.vphone {
 		return d.vphoneStopApp(appID)
 	}
@@ -108,11 +133,59 @@ func (d *IOSDevice) StopApp(appID string) error {
 	return d.wdaClient.TerminateApp(appID)
 }
 
+// uninstallIOSApp runs the go-ios helper. It is a variable so tests can
+// observe the bundle id without touching a device.
+var uninstallIOSApp = func(udid, bundleID string) error {
+	iosBin, err := IOSPath()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	output, err := NewCommandContext(ctx, iosBin, "uninstall", bundleID, "--udid="+udid).CombinedOutput()
+	if err != nil {
+		return errors.Wrapf(err, "uninstall iOS app: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+// UninstallApp uninstalls an iOS app through the machine socket, the go-ios
+// helper or simctl.
+func (d *IOSDevice) UninstallApp(appID string) error {
+	appID = strings.TrimSpace(appID)
+	if !iosBundleIDPattern.MatchString(appID) {
+		return fmt.Errorf("invalid app_id %q", appID)
+	}
+	if d.vphone {
+		return d.vphoneUninstallApp(appID)
+	}
+	if d.simulator {
+		ctx, cancel := context.WithTimeout(context.Background(), simulatorToolTimeout)
+		defer cancel()
+		if _, err := runSimctl(ctx, "uninstall", d.udid, appID); err != nil {
+			return errors.Wrap(err, "uninstall simulator app")
+		}
+		return nil
+	}
+	return uninstallIOSApp(d.udid, appID)
+}
+
 // CurrentApp returns the foreground iOS app through the machine socket, WDA or
 // the simulator runner.
 func (d *IOSDevice) CurrentApp() (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		app, err := ctl.CurrentApp()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return currentAppFromNative(app), nil
 	}
 	if d.vphone {
 		return d.vphoneCurrentApp()

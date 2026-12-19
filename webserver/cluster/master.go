@@ -429,7 +429,8 @@ func (m *Master) currentSession(slaveID, kind string) *yamux.Session {
 }
 
 // slaveResponseHeaderTimeout bounds waiting for a slave's response headers.
-// App installs are exempt; see appInstallProxyTimeout.
+// App installs and uninstalls are exempt; see appInstallProxyTimeout and
+// appUninstallProxyTimeout.
 var slaveResponseHeaderTimeout = 30 * time.Second
 
 // appInstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied app
@@ -437,6 +438,12 @@ var slaveResponseHeaderTimeout = 30 * time.Second
 // downloading the package from a URL; that download can take up to 30 minutes,
 // so the default 30s would turn a successful remote install into a 502.
 var appInstallProxyTimeout = 45 * time.Minute
+
+// appUninstallProxyTimeout replaces slaveResponseHeaderTimeout for a proxied
+// app uninstall. The device-side uninstall timeout is up to one minute, longer
+// than the 30s default, so a slow device would otherwise make the master answer
+// 502 while the slave is still uninstalling.
+var appUninstallProxyTimeout = 2 * time.Minute
 
 func (m *Master) transport(slaveID, kind string) *http.Transport {
 	return m.transportWithTimeout(slaveID, kind, slaveResponseHeaderTimeout)
@@ -476,25 +483,57 @@ func isAppInstallRequest(method, path string) bool {
 	return method == http.MethodPost && strings.HasSuffix(path, "/apps")
 }
 
-// proxyTransport returns the transport for one proxied device request. An app
-// install gets appInstallProxyTimeout instead of the default header timeout.
+// isAppUninstallRequest reports whether a device request uninstalls an app,
+// which can block on the device for up to 60s on iOS/vphone, 30s on
+// Android/HarmonyOS or 15s on MYT.
+func isAppUninstallRequest(method, path string) bool {
+	if method != http.MethodDelete {
+		return false
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/devices/")
+	if !ok {
+		return false
+	}
+	deviceID, rest, ok := strings.Cut(rest, "/")
+	if !ok || deviceID == "" {
+		return false
+	}
+	appID, ok := strings.CutPrefix(rest, "apps/")
+	return ok && appID != "" && !strings.Contains(appID, "/")
+}
+
+// appProxyTimeout returns the proxy header timeout override for long-running
+// app requests, and whether an override applies.
+func appProxyTimeout(method, path string) (time.Duration, bool) {
+	switch {
+	case isAppInstallRequest(method, path):
+		return appInstallProxyTimeout, true
+	case isAppUninstallRequest(method, path):
+		return appUninstallProxyTimeout, true
+	default:
+		return 0, false
+	}
+}
+
+// proxyTransport returns the transport for one proxied device request. App
+// installs and uninstalls get a longer header timeout than the default.
 func (m *Master) proxyTransport(slaveID, kind string, direct bool, method, path string) http.RoundTripper {
-	install := isAppInstallRequest(method, path)
+	timeout, longRunning := appProxyTimeout(method, path)
 	if direct {
 		client := m.newClient(slaveID, kind)
 		switch {
-		case client.Transport == nil && install:
-			return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+		case client.Transport == nil && longRunning:
+			return m.transportWithTimeout(slaveID, kind, timeout)
 		case client.Transport == nil:
 			return m.transport(slaveID, kind)
-		case install:
-			return transportWithHeaderTimeout(client.Transport, appInstallProxyTimeout)
+		case longRunning:
+			return transportWithHeaderTimeout(client.Transport, timeout)
 		default:
 			return client.Transport
 		}
 	}
-	if install {
-		return m.transportWithTimeout(slaveID, kind, appInstallProxyTimeout)
+	if longRunning {
+		return m.transportWithTimeout(slaveID, kind, timeout)
 	}
 	return m.transport(slaveID, kind)
 }
@@ -511,8 +550,8 @@ func transportWithHeaderTimeout(transport http.RoundTripper, timeout time.Durati
 	return clone
 }
 
-// slaveBaseURL returns the request base URL and Basic Auth credentials for a
-// slave. Push slaves use the synthetic "http://slave" host carried over the
+// slaveBaseURL returns the request base URL and direct connection config for
+// a slave. Push slaves use the synthetic "http://slave" host carried over the
 // yamux tunnel; direct slaves use the configured public origin.
 func (m *Master) slaveBaseURL(slaveID string) (string, *DirectConfig) {
 	m.mu.RLock()
@@ -525,14 +564,44 @@ func (m *Master) slaveBaseURL(slaveID string) (string, *DirectConfig) {
 	return strings.TrimRight(direct.URL, "/"), &direct
 }
 
+// setDirectAuth applies the configured credential to an outbound request. The
+// slave API token takes precedence over Basic Auth, which is kept for older
+// slaves that do not issue API tokens.
+func setDirectAuth(req *http.Request, direct *DirectConfig) {
+	if direct == nil {
+		return
+	}
+	if token := strings.TrimSpace(direct.Token); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		return
+	}
+	if username := strings.TrimSpace(direct.Username); username != "" {
+		req.SetBasicAuth(username, direct.Password)
+	}
+}
+
+// presenceModeForContext returns the occupancy mode an upstream request acts
+// with. Master-originated requests default to control because the master has
+// already enforced its own users' presence rules.
+func presenceModeForContext(ctx context.Context) string {
+	if PresenceReadOnly(ctx) {
+		return PresenceModeReadOnly
+	}
+	return PresenceModeControl
+}
+
 func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path string, body io.Reader) (*http.Request, error) {
 	base, direct := m.slaveBaseURL(slaveID)
 	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
 	if err != nil {
 		return nil, err
 	}
-	if direct != nil && strings.TrimSpace(direct.Username) != "" {
-		req.SetBasicAuth(direct.Username, direct.Password)
+	setDirectAuth(req, direct)
+	if direct != nil && strings.TrimSpace(direct.Token) != "" {
+		// Master-initiated device calls (/connect, MCP, clipboard, location...)
+		// must also carry the peer mode, otherwise the slave treats them as an
+		// ordinary shared-token caller and may reject them with 423/403.
+		req.Header.Set(PresenceModeHeader, presenceModeForContext(ctx))
 	}
 	return req, nil
 }
@@ -542,8 +611,17 @@ func (m *Master) newSlaveRequest(ctx context.Context, method, slaveID, path stri
 // slave, which cannot resolve the master's presence session by itself.
 const PresenceModeHeader = "X-Uiautodev-Presence-Mode"
 
+// PresenceModeControl marks a forwarded request as coming from a controller.
+const PresenceModeControl = "control"
+
 // PresenceModeReadOnly is the header value for observer sessions.
 const PresenceModeReadOnly = "readonly"
+
+// ValidPresenceMode reports whether the header value is a forwarding mode the
+// slave knows how to enforce.
+func ValidPresenceMode(value string) bool {
+	return value == PresenceModeControl || value == PresenceModeReadOnly
+}
 
 // ProxiedReadOnly reports whether a forwarded request belongs to an observer.
 func ProxiedReadOnly(r *http.Request) bool {
@@ -701,9 +779,9 @@ func (m *Master) snapshotQuery(record SlaveRecord) url.Values {
 	return query
 }
 
-// fetchDirectSnapshot aggregates devices from a slave's standard API. Direct
-// slaves run the normal uiautodev-server and therefore expose /api/v1/devices
-// rather than the cluster-specific /api/v1/cluster/devices endpoint.
+// fetchDirectSnapshot aggregates devices from a direct slave. Slaves that
+// report a node id are preferred via /api/v1/cluster/devices for full device
+// props, falling back to the per-platform /api/v1/devices endpoint on failure.
 func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includeNested bool) (Snapshot, string, string, error) {
 	var snapshot Snapshot
 	var info struct {
@@ -751,16 +829,25 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		querySuffix = "&" + encoded
 	}
 
-	// Identity-aware slaves are masters too and can serve their aggregated
-	// inventory in one call. Prefer it when nested devices are requested: unlike
-	// /api/v1/devices it keeps reporting nested devices even when the node's own
-	// device enumeration fails (e.g. no working adb), and it applies the visited
-	// filter itself.
-	if includeNested && info.NodeID != "" {
-		var nested Snapshot
-		path := "/api/v1/cluster/devices?scope=all" + querySuffix
-		if err := m.getJSON(ctx, slaveID, path, &nested); err == nil {
-			appendDirectDevices(&snapshot, nested.Devices, ownChain, true)
+	// Identity-aware slaves are masters too and report full device props (e.g.
+	// vphone/simulator) from /api/v1/cluster/devices, while /api/v1/devices only
+	// returns slim props. Prefer it whenever the slave reports a node id; only
+	// nested requests ask for scope=all.
+	if info.NodeID != "" {
+		query := url.Values{}
+		for key, values := range visited {
+			query[key] = values
+		}
+		if includeNested {
+			query.Set("scope", "all")
+		}
+		path := "/api/v1/cluster/devices"
+		if encoded := query.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
+		var inventory Snapshot
+		if err := m.getJSON(ctx, slaveID, path, &inventory); err == nil {
+			appendDirectDevices(&snapshot, inventory.Devices, ownChain, includeNested)
 			return snapshot, info.Version, info.NodeID, nil
 		}
 		// Fall back to the per-platform API below for nodes that do not support
@@ -787,10 +874,20 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 // skipping nested ones (unless enabled) and filling in the node chain when the
 // slave did not.
 func appendDirectDevices(snapshot *Snapshot, devices []Device, ownChain string, includeNested bool) {
+	seen := make(map[string]bool, len(snapshot.Devices)+len(devices))
+	for _, dev := range snapshot.Devices {
+		seen[dev.ID] = true
+	}
 	for _, dev := range devices {
 		if dev.Remote && !includeNested {
 			continue
 		}
+		// Newer slaves return MYT cloud phones for both the android and myt
+		// platform queries, so skip IDs already collected from an earlier one.
+		if seen[dev.ID] {
+			continue
+		}
+		seen[dev.ID] = true
 		chain := dev.Chain
 		if len(chain) == 0 {
 			chain = []string{ownChain}
@@ -1059,7 +1156,7 @@ func slaveNameExists(records []SlaveRecord, name, excludeID string) bool {
 
 // Registers a push or direct cluster slave.
 //
-// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, username?, password?, insecure_tls?}, include_nested?}
+// Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 // Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 func (m *Master) createSlaveHandler() echo.HandlerFunc {
 	type request struct {
@@ -1088,15 +1185,18 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 			if err != nil {
 				return writeAPI(c, http.StatusBadRequest, 400, err.Error(), nil)
 			}
+			token := strings.TrimSpace(req.Direct.Token)
 			username := strings.TrimSpace(req.Direct.Username)
 			password := req.Direct.Password
 			if username == "" {
-				// Direct slaves without authentication are valid: only send
-				// Basic Auth when a username is configured.
 				password = ""
+			}
+			if token == "" && (username == "" || password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			directCfg = &DirectConfig{
 				URL:         url,
+				Token:       token,
 				Username:    username,
 				Password:    password, // pragma: allowlist secret
 				InsecureTLS: req.Direct.InsecureTLS,
@@ -1162,11 +1262,12 @@ func (m *Master) createSlaveHandler() echo.HandlerFunc {
 
 // Updates a registered cluster slave.
 //
-// Request: JSON {name?, disabled?, direct?: {url?, username?, password?, insecure_tls?}, include_nested?}
+// Request: JSON {name?, disabled?, direct?: {url?, token?, username?, password?, insecure_tls?}, include_nested?}
 // Response: APIResponse{data: {slave: SlaveView}}
 func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 	type directRequest struct {
 		URL         *string `json:"url" example:"https://slave.example.com:8443"`
+		Token       *string `json:"token" example:"ua-demo-token"`
 		Username    *string `json:"username" example:"admin"`
 		Password    *string `json:"password" example:"secret"`
 		InsecureTLS *bool   `json:"insecure_tls"`
@@ -1216,6 +1317,12 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 				}
 				direct.URL = url
 			}
+			if req.Direct.Token != nil {
+				// An omitted token keeps the stored one (the edit form never
+				// receives the plaintext token); an explicit empty value
+				// clears it so the node can switch to Basic Auth.
+				direct.Token = strings.TrimSpace(*req.Direct.Token)
+			}
 			if req.Direct.Username != nil {
 				direct.Username = strings.TrimSpace(*req.Direct.Username)
 				if direct.Username == "" {
@@ -1224,6 +1331,10 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 			}
 			if req.Direct.Password != nil && *req.Direct.Password != "" {
 				direct.Password = *req.Direct.Password
+			}
+			if strings.TrimSpace(direct.Token) == "" &&
+				(strings.TrimSpace(direct.Username) == "" || direct.Password == "") {
+				return writeAPI(c, http.StatusBadRequest, 400, "direct API token or Basic Auth username and password are required", nil)
 			}
 			if req.Direct.InsecureTLS != nil {
 				direct.InsecureTLS = *req.Direct.InsecureTLS
@@ -1320,6 +1431,7 @@ func (m *Master) view(record SlaveRecord) SlaveView {
 	if record.Direct != nil {
 		view.URL = record.Direct.URL
 		view.Username = record.Direct.Username
+		view.HasToken = strings.TrimSpace(record.Direct.Token) != ""
 		view.InsecureTLS = record.Direct.InsecureTLS
 	}
 	state := m.slaves[record.ID]

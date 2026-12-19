@@ -56,21 +56,45 @@
     {:else if device}
       <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
         {#if device.platform === "android"}
-          <ScreenAndroid {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
+          <ScreenAndroid
+            {deviceId}
+            {control}
+            maxFps={15}
+            maxSize={1024}
+            showToolbar={false}
+            showHeader={false}
+            class="h-full w-full" />
         {:else if device.platform === "ios"}
           <ScreenIos
             {deviceId}
             {control}
-            streamTouch={device.props.vphone === true}
+            streamTouch={device.props.stream_touch === true}
+            vphone={device.props.vphone === true}
             maxFps={15}
             maxSize={1024}
+            showToolbar={false}
+            showHeader={false}
             class="h-full w-full" />
         {:else if device.platform === "harmony"}
-          <ScreenHarmony {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
+          <ScreenHarmony
+            {deviceId}
+            {control}
+            maxFps={15}
+            maxSize={1024}
+            showToolbar={false}
+            showHeader={false}
+            class="h-full w-full" />
         {:else if device.platform === "myt"}
-          <ScreenMyT {deviceId} {control} class="h-full w-full" />
+          <ScreenMyT {deviceId} {control} showToolbar={false} showHeader={false} class="h-full w-full" />
         {:else if device.platform === "demo"}
-          <ScreenDemo {deviceId} {control} maxFps={15} maxSize={1024} class="h-full w-full" />
+          <ScreenDemo
+            {deviceId}
+            {control}
+            maxFps={15}
+            maxSize={1024}
+            showToolbar={false}
+            showHeader={false}
+            class="h-full w-full" />
         {/if}
       </div>
     {/if}

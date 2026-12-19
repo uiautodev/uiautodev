@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/uiautodev/uiautodev/webserver"
 )
 
 func TestNativeLabelsSettings(t *testing.T) {
@@ -33,4 +35,9 @@ func TestFilterPattern(t *testing.T) {
 
 func TestFilterDisplayName(t *testing.T) {
 	assert.Equal(t, "MP4, ZIP Files", filterDisplayName([]string{".mp4", "zip"}))
+}
+
+func TestDesktopConfigUsesDesktopAudience(t *testing.T) {
+	assert.Equal(t, webserver.AudienceDesktop, NewApp().GetServerConfig().Audience)
+	assert.Equal(t, webserver.AudienceDesktop, desktopBaseConfig().Audience)
 }

@@ -22,22 +22,21 @@
   import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";
   import { supportsDeviceLocation } from "../location-support";
 
-  let { deviceId, platform, remote = false, props = {}, ...restProps } = $props();
+  let { deviceId, platform, props = {}, ...restProps } = $props();
 
-  // The interactive terminal is implemented for local Android (adb shell v2)
-  // and local HarmonyOS (hdc shell); remote cluster devices would need a
-  // tunnel.
-  const terminalEnabled = $derived((platform === "android" || platform === "harmony" || platform === "myt") && !remote);
+  // The interactive terminal works on Android (adb shell v2), HarmonyOS (hdc
+  // shell) and MYT devices, including remote cluster devices: the master
+  // rewrites the global device ID to the slave-local ID before forwarding.
+  const terminalEnabled = $derived(platform === "android" || platform === "harmony" || platform === "myt");
 
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
   // go through WDA and it has no clipboard API, so it only gets the install
-  // card; location is available on all iOS devices and Android emulators. The
-  // demo device has no app management at all.
+  // card; location is available on all iOS devices, Android emulators and MYT
+  // cloud phones. The demo device has no app management at all.
   function cardsFor(platform: string, locationSupported: boolean) {
     if (platform === "ios") return locationSupported ? [AppInstall, Location] : [AppInstall];
     if (platform === "demo") return [];
-    if (platform === "myt") return [AppInstall, CurrentApp, Clipboard];
     const cards = [AppInstall, CurrentApp, Clipboard];
     if (locationSupported) cards.push(Location);
     return cards;

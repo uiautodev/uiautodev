@@ -16,12 +16,13 @@ var (
 	deviceWatcherStarted = map[string]bool{}
 )
 
-// notifyDeviceChange wakes the device list streams of one platform so they
-// re-read and push the new list. Streams for other platforms are not touched.
-func notifyDeviceChange(platform string) {
+// notifyDeviceChange wakes the device list streams that include the device
+// type so they re-read and push the new list. Streams without that type are
+// not touched.
+func notifyDeviceChange(deviceType string) {
 	deviceChangeMu.Lock()
 	defer deviceChangeMu.Unlock()
-	for subscriber := range deviceChangeSubs[platform] {
+	for subscriber := range deviceChangeSubs[deviceType] {
 		select {
 		case subscriber <- struct{}{}:
 		default:
@@ -30,28 +31,35 @@ func notifyDeviceChange(platform string) {
 }
 
 // subscribeDeviceChanges registers one stream for local device change events
-// of its platform. The platform watcher is started lazily on the first
-// subscription.
-func subscribeDeviceChanges(platform string, deviceType device.DeviceType) (<-chan struct{}, func()) {
-	deviceChangeMu.Lock()
-	if !deviceWatcherStarted[platform] && deviceType != device.Demo {
-		deviceWatcherStarted[platform] = true
-		startDeviceWatcher(deviceType, func() {
-			notifyDeviceChange(platform)
-		})
-	}
+// of every given device type. Each platform watcher is started lazily on the
+// first subscription.
+func subscribeDeviceChanges(deviceTypes []device.DeviceType) (<-chan struct{}, func()) {
 	changes := make(chan struct{}, 1)
-	if deviceChangeSubs[platform] == nil {
-		deviceChangeSubs[platform] = map[chan struct{}]struct{}{}
+	deviceChangeMu.Lock()
+	for _, deviceType := range deviceTypes {
+		key := deviceType.String()
+		if !deviceWatcherStarted[key] && deviceType != device.Demo {
+			deviceWatcherStarted[key] = true
+			watched := deviceType
+			startDeviceWatcher(watched, func() {
+				notifyDeviceChange(watched.String())
+			})
+		}
+		if deviceChangeSubs[key] == nil {
+			deviceChangeSubs[key] = map[chan struct{}]struct{}{}
+		}
+		deviceChangeSubs[key][changes] = struct{}{}
 	}
-	deviceChangeSubs[platform][changes] = struct{}{}
 	deviceChangeMu.Unlock()
 
 	return changes, func() {
 		deviceChangeMu.Lock()
-		delete(deviceChangeSubs[platform], changes)
-		if len(deviceChangeSubs[platform]) == 0 {
-			delete(deviceChangeSubs, platform)
+		for _, deviceType := range deviceTypes {
+			key := deviceType.String()
+			delete(deviceChangeSubs[key], changes)
+			if len(deviceChangeSubs[key]) == 0 {
+				delete(deviceChangeSubs, key)
+			}
 		}
 		deviceChangeMu.Unlock()
 	}

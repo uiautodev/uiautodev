@@ -6,6 +6,7 @@ import {
   buildTree,
   decodeRef,
   findTreeNode,
+  matchesEndpointQuery,
   primaryResponse,
   resolveSchema,
   responseContents,
@@ -120,45 +121,114 @@ test("buildTree adds endpoint leaves under their directory", () => {
     { method: "get", path: "/api/v1/access/users" },
   ]);
   const access = findTreeNode(tree, "/api/v1/access");
-  expect(access?.leaves.map((leaf) => `${leaf.method} ${leaf.name}`)).toEqual([
-    "get config",
-    "put config",
-    "get users",
+  expect(access?.leaves.map((leaf) => `${leaf.name}:${leaf.methods.join(",")}`)).toEqual([
+    "config:get,put",
+    "users:get",
   ]);
   expect(access?.endpoints).toHaveLength(3);
   expect(findTreeNode(tree, "/api/v1")?.endpoints).toHaveLength(3);
 });
 
-test("buildTree keeps a directory that is also an endpoint and adds one leaf", () => {
+test("buildTree groups leaf methods and merges folder endpoints into one row", () => {
+  const tree = buildTree([
+    { method: "get", path: "/api/v1/devices/:device_id/apps" },
+    { method: "post", path: "/api/v1/devices/:device_id/apps" },
+    { method: "get", path: "/api/v1/devices/:device_id/apps/current" },
+    { method: "put", path: "/api/v1/devices/:device_id/clipboard" },
+    { method: "get", path: "/api/v1/devices/:device_id/clipboard" },
+  ]);
+  const deviceId = findTreeNode(tree, "/api/v1/devices/:device_id");
+  expect(deviceId?.leaves.map((leaf) => `${leaf.name}:${leaf.methods.join(",")}`)).toEqual(["clipboard:get,put"]);
+  expect(deviceId?.leaves[0].method).toBe("get");
+  expect(deviceId?.leaves[0].path).toBe("/api/v1/devices/:device_id/clipboard");
+
+  // A path that is both an endpoint and a prefix of longer routes becomes one
+  // folder row carrying the methods instead of also duplicating it as a leaf.
+  const apps = findTreeNode(tree, "/api/v1/devices/:device_id/apps");
+  expect(apps?.methods).toEqual(["get", "post"]);
+  expect(apps?.leaves.map((leaf) => leaf.name)).toEqual(["current"]);
+
+  // Directories without same-segment collisions keep one leaf per endpoint.
+  const access = buildTree([
+    { method: "get", path: "/api/v1/config" },
+    { method: "get", path: "/api/v1/me" },
+  ]);
+  expect(findTreeNode(access, "/api/v1")?.leaves.map((leaf) => leaf.name)).toEqual(["config", "me"]);
+});
+
+test("buildTree keeps a directory that is also an endpoint without duplicating it as a leaf", () => {
   const tree = buildTree([
     { method: "get", path: "/api/v1/devices" },
     { method: "get", path: "/api/v1/devices/:device_id" },
   ]);
   const v1 = findTreeNode(tree, "/api/v1");
   expect(v1?.children.map((child) => child.path)).toEqual(["/api/v1/devices"]);
-  expect(v1?.leaves.map((leaf) => `${leaf.method} ${leaf.path}`)).toEqual([
-    "get /api/v1/devices",
-  ]);
+  expect(v1?.leaves).toEqual([]);
 
   const devices = findTreeNode(tree, "/api/v1/devices");
   expect(devices?.endpoints).toHaveLength(2);
+  expect(devices?.methods).toEqual(["get"]);
   expect(devices?.leaves.map((leaf) => leaf.name)).toEqual([":device_id"]);
 
-  const leafTotal = countLeaves(tree);
-  expect(leafTotal).toBe(2);
+  expect(countLeaves(tree)).toBe(1);
 });
 
 test("buildTree keeps root-level endpoint leaves", () => {
   const tree = buildTree([{ method: "get", path: "/openapi.json" }]);
-  expect(tree.leaves.map((leaf) => `${leaf.method} ${leaf.name}`)).toEqual(["get openapi.json"]);
+  expect(tree.leaves.map((leaf) => `${leaf.name}:${leaf.methods.join(",")}`)).toEqual(["openapi.json:get"]);
   expect(tree.children).toHaveLength(0);
 });
 
 function countLeaves(node: ReturnType<typeof buildTree>): number {
-  return (
-    node.leaves.length + node.children.reduce((total, child) => total + countLeaves(child), 0)
-  );
+  return node.leaves.length + node.children.reduce((total, child) => total + countLeaves(child), 0);
 }
+
+test("matchesEndpointQuery matches a request URL with query parameters", () => {
+  const devices = {
+    method: "get",
+    path: "/api/v1/devices",
+    summary: "Lists connected devices, optionally filtered by platform.",
+    parameters: [
+      {
+        name: "platform",
+        in: "query",
+        description: "Optional platform filter.",
+        schema: { type: "string", enum: ["android", "ios", "harmony", "demo", "myt"] },
+      },
+    ],
+  };
+  const deviceInfo = {
+    method: "get",
+    path: "/api/v1/devices/:device_id",
+    summary: "Returns one device with metadata and occupancy.",
+    parameters: [{ name: "device_id", in: "path", schema: { type: "string" } }],
+  };
+  const endpoints = [devices, deviceInfo];
+
+  expect(
+    endpoints
+      .filter((endpoint) => matchesEndpointQuery(endpoint, "/api/v1/devices?platform=android"))
+      .map((endpoint) => endpoint.path),
+  ).toEqual(["/api/v1/devices"]);
+  expect(matchesEndpointQuery(devices, "platform=android")).toBe(true);
+  expect(matchesEndpointQuery(devices, "android")).toBe(true);
+  expect(matchesEndpointQuery(devices, "platform=windows")).toBe(false);
+  expect(matchesEndpointQuery(deviceInfo, "/api/v1/devices?platform=android")).toBe(false);
+});
+
+test("matchesEndpointQuery keeps method, summary and tag matching", () => {
+  const endpoint = {
+    method: "post",
+    path: "/api/v1/market/plugins/:id/install",
+    summary: "Installs a plugin from the configured market.",
+    tags: ["market"],
+  };
+  expect(matchesEndpointQuery(endpoint, "POST /api/v1/market/plugins")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "installs")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "market")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "")).toBe(true);
+  expect(matchesEndpointQuery(endpoint, "?")).toBe(false);
+});
 
 test("responseContents returns every media type of a response", () => {
   const contents = responseContents({

@@ -62,6 +62,7 @@ type AppController interface {
 	ListApps(scope AppScope) ([]string, error)
 	StartApp(appID, activity string) (CurrentApp, error)
 	StopApp(appID string) error
+	UninstallApp(appID string) error
 	CurrentApp() (CurrentApp, error)
 	// InstallApp installs the local package at localPath. Device-side failures
 	// such as a rejected package are reported as errors.

@@ -8,7 +8,7 @@
 
 - 在电脑上实时查看并操作 Android / iOS / HarmonyOS 手机屏幕，支持多设备群控
 - 设备画面可以通过 iframe 嵌入其它页面，支持只读和可控制两种模式
-- UI 层级树、XPath 查询、应用管理与安装包上传安装（也可直接拖到手机画面安装）、设备剪贴板、模拟定位（Android 模拟器 / iOS 模拟器 / iPhone / vphone）
+- UI 层级树、XPath 查询、应用管理与安装包上传安装（也可直接拖到手机画面安装）、设备剪贴板、模拟定位（Android 模拟器 / iOS 模拟器 / iPhone / vphone / MYT 云机）
 - MCP Server：让 AI / 自动化客户端直接操作设备
 - 插件扩展，以及可直接在浏览器使用的 Web 服务端
 - 集群聚合、多用户设备占用、中英文界面与暗黑模式
@@ -74,7 +74,15 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 - 多个模拟器同时运行时，会从 `8100` 开始按 UDID 顺序自动分配端口，并在进程内保持不变。
   也可以在设备设置里为该设备填写 WDA 端口来覆盖自动分配；模拟器用同一个端口同时提供
   JSON-RPC 和 MJPEG，设置里的 MJPEG 端口对模拟器不生效。
-- 真机仍然需要 WebDriverAgent（`ios` 辅助程序），模拟器不影响原有真机流程。
+- 真机 iOS 27 及以上会自动使用系统原生控制服务（`remoteAXService`、CoreDevice HID /
+  AppService / 剪贴板 / 定位），无需安装或签名 WebDriverAgent，但需要在设备上开启
+  Developer Mode 并挂载对应 iOS 27 / Xcode 27 的 Developer Disk Image（DDI）；原生服务
+  初始化失败时会直接给出提示，不会静默回退到 WDA。原生定位只支持经纬度，传入 altitude
+  会返回明确的不支持错误；这类设备也不提供 `/connect` 的 WDA 转发端点。真机 iOS 26 及
+  更早版本（以及无法识别系统版本时）仍然使用 WebDriverAgent（`ios` 辅助程序），模拟器
+  不影响原有真机流程。这类真机的实时画面走 CoreDevice 屏幕流（HEVC RTP）：浏览器支持
+  WebCodecs HEVC 时直接解码原始流，不依赖 `ffmpeg` 等外部程序；不支持时回退到服务端
+  截图流；屏幕流不可用时也会自动回退到截图轮询。
 
 ## vphone 虚拟 iPhone
 
@@ -132,6 +140,7 @@ iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `
 | `-disable-device-listing` | | 禁用设备列表接口（安全加固） |
 | `-whitelist-file <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |
 | `-blacklist-file <file>` | | 设备黑名单文件，每行一个设备 ID；命中的设备对列表、详情、操作、MCP 和集群聚合都不可见 |
+| `-allow-remote` | | 列出本机通过网络连接的 Android 设备（`adb connect ip:port`）；服务端默认隐藏，且本机这些设备的详情、操作和 MCP 同样被拒绝。桌面端默认显示；集群远端设备不受此开关影响，仍受白名单/黑名单约束 |
 | `-verbose` | | 开启 debug 日志 |
 | `-version` | | 打印版本号并退出 |
 
@@ -178,13 +187,13 @@ i-00008101-000A1B2C # iPhone
 - 设备占用按活跃续期，空闲超时后释放；抢占权限支持「禁止抢占」「仅允许管理员抢占」「允许所有人抢占」
 - 观察者可以看画面、截图、UI 树，但不能操作设备
 - 参数在设置页「访问与占用」中修改，也可以手写 `config.json`
-- CI 需要稳定的 adb 地址时：先 `PUT .../presence` 占用（可带 `ttl` 声明显式租约，租约期内不因空闲回收，上限 24 小时），`GET .../connect` 取地址（占用期间不变），按小于 `idle_timeout` 的间隔续期，用完 `DELETE .../presence` 释放；完整脚本见 [CI 中使用设备](docs/access-and-presence.md#ci-中使用设备)
+- CI 需要稳定的设备转发地址时（Android 为 adb，iOS 为 WDA/devicekit）：先 `PUT .../presence` 占用（可带 `ttl` 声明显式租约，租约期内不因空闲回收，上限 24 小时），`GET .../connect` 取地址（占用期间不变），按小于 `idle_timeout` 的间隔续期，用完 `DELETE .../presence` 释放；完整脚本见 [CI 中使用设备](docs/access-and-presence.md#ci-中使用设备)
 
 桌面端是单用户客户端，始终关闭设备占用，设置页也不显示占用相关选项；该功能只在单独部署的 server 上生效。完整说明（配置项、权限矩阵、oauth2-proxy 示例）见 [docs/access-and-presence.md](docs/access-and-presence.md)。
 
 ## 嵌入设备画面
 
-设备画面可以用 iframe 嵌到其它页面，路由是 `/device/<设备ID>/embed`：
+设备画面可以用 iframe 嵌到其它页面，路由是 `/device/<设备ID>/embed`（设备控制页顶部信息区的嵌入图标也可直接复制 iframe 代码）：
 
 ```html
 <iframe
@@ -194,7 +203,7 @@ i-00008101-000A1B2C # iPhone
 ```
 
 设备 ID 就是设备列表里的完整 ID（`a-` 安卓、`i-` iOS、`h-` 鸿蒙、`d-` 演示设备），
-嵌入页没有导航栏和页脚，画面按 iframe 大小自适应。
+嵌入页只显示设备画面，没有导航栏、页脚、顶部栏和左侧工具栏，画面按 iframe 大小自适应。
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -246,6 +255,12 @@ go generate ./webserver
 ## 开发
 
 编译、调试、打包签名与发布流程见 [DEVELOP.md](DEVELOP.md)。
+
+## Thanks
+
+- [iphone-control](https://github.com/Derrors/iphone-control)
+- [go-ios](https://github.com/danielpaulus/go-ios)
+- [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
 
 ## LICENSE
 

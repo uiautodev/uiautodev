@@ -208,6 +208,13 @@ window.$u = Object.freeze({
     return _call("appStop", appId);
   },
 
+  appUninstall(appId) {
+    if (typeof appId !== "string" || appId === "") {
+      return Promise.reject(new TypeError("appUninstall expects an app id"));
+    }
+    return _call("appUninstall", appId);
+  },
+
   appCurrent() {
     return _call("appCurrent");
   },

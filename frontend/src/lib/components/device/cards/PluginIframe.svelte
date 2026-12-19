@@ -11,6 +11,7 @@
     startDeviceApp,
     stopDeviceApp,
     tapDevice,
+    uninstallDeviceApp,
   } from "$lib/api/api.js";
   import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
   import { clampPluginHeight, pluginCardHeight, pluginMaxHeight, pluginReportedHeight } from "$lib/plugin.js";
@@ -252,6 +253,12 @@
           const appId = args?.[0];
           if (typeof appId !== "string" || appId === "") throw new Error("appStop expects an app id");
           await stopDeviceApp(deviceId, appId);
+          break;
+        }
+        case "appUninstall": {
+          const appId = args?.[0];
+          if (typeof appId !== "string" || appId === "") throw new Error("appUninstall expects an app id");
+          await uninstallDeviceApp(deviceId, appId);
           break;
         }
         case "appCurrent": {

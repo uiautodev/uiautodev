@@ -35,8 +35,8 @@ func (l DeviceLocation) Validate() error {
 }
 
 // LocationDevice is implemented by devices that can simulate a geographic
-// location: Android emulators, iOS simulators, iPhones (WebDriverAgent) and
-// vphone machines.
+// location: Android emulators, iOS simulators, iPhones (WebDriverAgent),
+// vphone machines and MYT cloud phones.
 type LocationDevice interface {
 	SetLocation(location DeviceLocation) error
 	ClearLocation() error
@@ -45,8 +45,8 @@ type LocationDevice interface {
 var (
 	// ErrLocationUnsupported is returned for devices without simulated
 	// location support.
-	ErrLocationUnsupported = errors.New("location is only supported on Android emulators, iOS simulators, iPhones and vphone devices")
+	ErrLocationUnsupported = errors.New("location is only supported on Android emulators, iOS simulators, iPhones, vphone devices and MYT cloud phones")
 	// ErrLocationClearUnsupported is returned when the platform can set a
 	// simulated location but has no way to stop simulating it.
-	ErrLocationClearUnsupported = errors.New("clearing simulated location is not supported on Android emulators")
+	ErrLocationClearUnsupported = errors.New("clearing simulated location is not supported on Android emulators or MYT cloud phones")
 )

@@ -148,19 +148,26 @@
     "modeDirect": "Master 直连",
     "urlLabel": "Slave 地址",
     "urlPlaceholder": "https://slave.example.com:33299",
+    "authMethodLabel": "认证方式",
+    "useBasicAuth": "使用 Basic Auth",
+    "apiTokenLabel": "API Token",
+    "apiTokenPlaceholder": "ua-...",
+    "apiTokenHint": "复用 Slave 设置中已配置的 API Token（与 Basic Auth 二选一）。",
+    "apiTokenKeepHint": "留空表示保留原 Token",
+    "apiTokenRequired": "请填写 API Token 或 Basic Auth 用户名和密码",
     "usernameLabel": "用户名",
     "passwordLabel": "密码",
     "passwordKeepHint": "留空表示不修改",
     "insecureTLS": "跳过 TLS 证书校验（自签名证书时使用）",
-    "httpWarning": "HTTP 明文会暴露 Basic Auth 凭据，生产环境建议使用 HTTPS。",
+    "httpWarning": "HTTP 明文会暴露 API Token 或 Basic Auth 凭据，生产环境建议使用 HTTPS。",
     "addDirect": "添加直连节点",
-    "directFieldsRequired": "请填写 Slave 地址",
+    "directFieldsRequired": "请填写 Slave 地址，并填写 API Token 或 Basic Auth 用户名和密码",
     "directSetupTitle": "直连节点已创建",
-    "directSetupHint": "在 Slave 上以普通服务方式启动，并确保 Master 能访问该地址。",
+    "directSetupHint": "在 Slave 上以普通服务方式启动，确保 Master 能访问该地址，并确认 API Token 或 Basic Auth 凭据有效。",
     "directSetupUrlHint": "Master 将通过 {url} 主动连接该 Slave。",
     "edit": "编辑",
     "editDirectTitle": "编辑直连节点",
-    "editDirectDesc": "修改 Slave 地址或 Basic Auth 凭据。密码留空表示不修改。",
+    "editDirectDesc": "修改 Slave 地址、API Token 或 Basic Auth 凭据。已有 Token 时留空表示保留。",
     "save": "保存",
     "cancel": "取消",
     "nameLabel": "节点名称",
@@ -189,7 +196,7 @@
     "rotateFailed": "重置 Token 失败",
     "deleteFailed": "删除节点失败",
     "updateFailed": "更新节点失败",
-    "credentialsOptionalHint": "如果 Slave 没有启用鉴权，用户名和密码留空即可。",
+    "credentialsOptionalHint": "可通过开关在 API Token 与 Basic Auth 之间切换；两者都通过接口提供时优先使用 API Token。",
     "includeNested": "包含下级设备",
     "includeNestedHint": "同时聚合该节点自己连接的从节点设备（默认关闭，避免重复与环路）",
     "modeDesktopHint": "桌面版只监听 localhost，远程节点无法主动连入，只能使用 Master 直连模式"
@@ -346,7 +353,7 @@
     "title": "API 文档",
     "subtitle": "由服务端路由表和接口注释生成，按 OpenAPI 3.1 渲染。",
     "nav": "API",
-    "searchPlaceholder": "按路径或说明筛选",
+    "searchPlaceholder": "按路径、参数或说明筛选",
     "searchResults": "搜索结果",
     "noResults": "没有匹配的接口。",
     "loading": "正在加载 API 文档...",
@@ -399,6 +406,7 @@
     "table": {
       "index": "#",
       "platform": "平台",
+      "type": "类型",
       "serial": "序列号",
       "model": "型号",
       "osVersion": "系统版本",
@@ -418,6 +426,14 @@
       "harmony": "HarmonyOS",
       "demo": "演示",
       "unknown": "未知",
+      "myt": "魔云腾"
+    },
+    "deviceType": {
+      "vphone": "vphone",
+      "simulator": "模拟器",
+      "emulator": "模拟器",
+      "physical": "真机",
+      "demo": "演示",
       "myt": "魔云腾"
     },
     "nested": "级联"
@@ -502,13 +518,21 @@
       "description": "设置或清除设备的模拟定位",
       "latitude": "纬度",
       "longitude": "经度",
-      "set": "设置定位",
+      "set": "设置",
       "clear": "清除定位",
       "setSuccess": "已设置定位",
       "clearSuccess": "已清除定位",
       "invalidCoordinate": "请输入有效的经纬度（纬度 -90~90，经度 -180~180）",
       "setFailed": "设置失败：{error}",
-      "clearFailed": "清除失败：{error}"
+      "clearFailed": "清除失败：{error}",
+      "presets": {
+        "brazil": "巴西",
+        "mexico": "墨西哥",
+        "usa": "美国",
+        "china": "中国",
+        "australia": "澳大利亚",
+        "uk": "英国"
+      }
     },
     "appInstall": {
       "title": "安装应用",
@@ -631,7 +655,21 @@
     }
   },
   "embed": {
-    "loadFailed": "设备信息加载失败"
+    "loadFailed": "设备信息加载失败",
+    "open": "嵌入",
+    "dialogTitle": "嵌入设备",
+    "dialogDescription": "通过 iframe 将设备画面嵌入到其他页面，嵌入页只显示设备画面。",
+    "mode": "访问模式",
+    "modeReadonly": "只读",
+    "modeReadonlyDesc": "只能查看画面，不能操作设备",
+    "modeControl": "可操作",
+    "modeControlDesc": "可以直接在嵌入页里操作设备",
+    "code": "iframe 代码",
+    "copy": "复制代码",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
+    "preview": "预览",
+    "close": "关闭"
   },
   "presence": {
     "state": {

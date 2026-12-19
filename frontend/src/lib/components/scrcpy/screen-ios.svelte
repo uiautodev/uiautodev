@@ -20,7 +20,7 @@
     type ScrcpyInjectKeyCodeControlMessage,
   } from "@yume-chan/scrcpy";
 
-  let { deviceId, streamTouch = false, ...restProps } = $props();
+  let { deviceId, streamTouch = false, vphone = false, ...restProps } = $props();
 
   let screenWidth = $state(200);
   let screenHeight = $state(400);
@@ -40,8 +40,19 @@
     return avcC.length < 4 ? "avc1.42E01E" : `avc1.${hex(avcC[1])}${hex(avcC[2])}${hex(avcC[3])}`;
   }
 
+  function isHEVCKeyFrame(bytes: Uint8Array): boolean {
+    for (let i = 4; i < bytes.length; i++) {
+      if (bytes[i - 4] === 0 && bytes[i - 3] === 0 && bytes[i - 2] === 0 && bytes[i - 1] === 1) {
+        const nalType = (bytes[i] >> 1) & 0x3f;
+        if (nalType >= 16 && nalType <= 23) return true;
+      }
+    }
+    return false;
+  }
+
   // Control commands are sent over the same websocket that carries screen
-  // frames, matching the harmony live view. Only vphone backends handle them.
+  // frames, matching the harmony live view. vphone and native iOS 27+
+  // backends handle them.
   let controlSocket: WebSocket | undefined;
   // Whether the live-touch gesture currently pressed on the guest sent its
   // down over the open socket. A dropped down makes later moves/ups no-ops
@@ -107,8 +118,13 @@
   function mount(canvas: HTMLCanvasElement): () => void {
     const ctx = canvas.getContext("2d");
     let videoDecoder: VideoDecoder | undefined;
+    let videoCodec: "h264" | "hevc" | undefined;
     let frameTimestamp = 0;
     let forceJpeg = false;
+    // The device's HEVC frames are always portrait-encoded; the backend polls
+    // the interface orientation and sends {"rotation": degrees} text messages
+    // when it changes. Drawing rotates the frame back into display orientation.
+    let frameRotation = 0;
 
     function closeVideoDecoder() {
       try {
@@ -117,13 +133,15 @@
         // The decoder is already closed after an error.
       }
       videoDecoder = undefined;
+      videoCodec = undefined;
       frameTimestamp = 0;
     }
 
     function drawVideoFrame(frame: VideoFrame) {
       try {
-        const width = frame.displayWidth;
-        const height = frame.displayHeight;
+        const rotated = frameRotation === 90 || frameRotation === 270;
+        const width = rotated ? frame.displayHeight : frame.displayWidth;
+        const height = rotated ? frame.displayWidth : frame.displayHeight;
         if (canvas.width !== width || canvas.height !== height) {
           screenWidth = width;
           screenHeight = height;
@@ -132,7 +150,18 @@
           // keeps the decoder frame open.
           flushSync();
         }
-        ctx?.drawImage(frame, 0, 0);
+        if (!ctx) return;
+        if (frameRotation === 0) {
+          ctx.drawImage(frame, 0, 0);
+        } else {
+          // The frame buffer is portrait-encoded; rotate it back so the top
+          // edge of the interface points up again.
+          ctx.save();
+          ctx.translate(width / 2, height / 2);
+          ctx.rotate((frameRotation * Math.PI) / 180);
+          ctx.drawImage(frame, -frame.displayWidth / 2, -frame.displayHeight / 2);
+          ctx.restore();
+        }
       } finally {
         frame.close();
       }
@@ -142,7 +171,9 @@
       onChange: (state) => (connection = state),
       connect: (onDisconnect) =>
         new Promise<ConnectHandle>((resolve, reject) => {
-          const codec = forceJpeg || !isWebCodecsUsable() ? "jpeg" : "h264";
+          const codec = forceJpeg || !isWebCodecsUsable() ? "jpeg" : vphone ? "h264" : "hevc";
+          // WebCodecs avoids server-side JPEG transcoding: vphone streams
+          // H.264 from its host, physical iOS streams HEVC from the device.
           const socket = new WebSocket(`${framesURL}?codec=${codec}`);
           socket.binaryType = "arraybuffer";
           let opened = false;
@@ -166,10 +197,42 @@
               } catch {
                 return;
               }
-              if (config.type !== "video" || config.codec !== "h264" || !config.description) return;
+              if (config.type !== "video") {
+                // Rotation updates carry the interface orientation in degrees;
+                // the next decoded frame is drawn with it.
+                const msg = config as unknown as { rotation?: number };
+                if (typeof msg.rotation === "number") {
+                  frameRotation = ((msg.rotation % 360) + 360) % 360;
+                }
+                return;
+              }
+              if (!config.codec) return;
+              if (config.codec.startsWith("hvc") || config.codec.startsWith("hev")) {
+                // Raw HEVC via WebCodecs: the codec string comes from the SPS
+                // and keyframes carry VPS/SPS/PPS inline as Annex-B.
+                closeVideoDecoder();
+                videoCodec = "hevc";
+                frameRotation = 0;
+                videoDecoder = new VideoDecoder({
+                  output: drawVideoFrame,
+                  error: (err) => fallbackToJpeg("[iOS] HEVC decode error:", err),
+                });
+                try {
+                  videoDecoder.configure({
+                    codec: config.codec,
+                    optimizeForLatency: true,
+                  });
+                } catch (err) {
+                  fallbackToJpeg("[iOS] HEVC configure error:", err);
+                }
+                return;
+              }
+              if (config.codec !== "h264" || !config.description) return;
               try {
                 const description = decodeBase64(config.description);
                 closeVideoDecoder();
+                videoCodec = "h264";
+                frameRotation = 0;
                 videoDecoder = new VideoDecoder({
                   output: drawVideoFrame,
                   error: (err) => fallbackToJpeg("[iOS] Video decode error:", err),
@@ -189,16 +252,26 @@
               return;
             }
             if (!(event.data instanceof ArrayBuffer)) return;
-            if (videoDecoder) {
-              if (videoDecoder.state !== "configured") return;
+            if (videoDecoder && videoDecoder.state === "configured") {
               try {
                 const bytes = new Uint8Array(event.data);
-                if (bytes.length < 2) return;
+                let type: EncodedVideoChunkType;
+                let data: Uint8Array;
+                if (videoCodec === "hevc") {
+                  if (bytes.length < 5) return;
+                  type = isHEVCKeyFrame(bytes) ? "key" : "delta";
+                  data = bytes;
+                } else {
+                  // H.264 frames are prefixed with a one-byte key flag.
+                  if (bytes.length < 2) return;
+                  type = (bytes[0] & 1) !== 0 ? "key" : "delta";
+                  data = bytes.subarray(1);
+                }
                 videoDecoder.decode(
                   new EncodedVideoChunk({
-                    type: (bytes[0] & 1) !== 0 ? "key" : "delta",
+                    type,
                     timestamp: frameTimestamp++ * 1000,
-                    data: bytes.subarray(1),
+                    data,
                   }),
                 );
               } catch (err) {
@@ -209,15 +282,28 @@
             try {
               const blob = new Blob([event.data], { type: "image/jpeg" });
               const bitmap = await createImageBitmap(blob);
-              if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              const rotated = frameRotation === 90 || frameRotation === 270;
+              const width = rotated ? bitmap.height : bitmap.width;
+              const height = rotated ? bitmap.width : bitmap.height;
+              if (canvas.width !== width || canvas.height !== height) {
                 // Update screen dimensions FIRST; the bound canvas width/height
                 // attributes are applied on the next frame and reset the bitmap, so
                 // draw only after that.
-                screenWidth = bitmap.width;
-                screenHeight = bitmap.height;
+                screenWidth = width;
+                screenHeight = height;
                 await new Promise((resolve) => requestAnimationFrame(resolve));
               }
-              ctx?.drawImage(bitmap, 0, 0);
+              if (ctx) {
+                if (frameRotation === 0) {
+                  ctx.drawImage(bitmap, 0, 0);
+                } else {
+                  ctx.save();
+                  ctx.translate(width / 2, height / 2);
+                  ctx.rotate((frameRotation * Math.PI) / 180);
+                  ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+                  ctx.restore();
+                }
+              }
               bitmap.close();
             } catch (err) {
               console.error("[iOS] Frame decode error:", err);
@@ -228,6 +314,7 @@
           };
           socket.onclose = () => {
             closeVideoDecoder();
+            frameRotation = 0;
             if (controlSocket === socket) {
               controlSocket = undefined;
               touchSent = false;
@@ -244,6 +331,7 @@
     return () => {
       controller.dispose();
       closeVideoDecoder();
+      frameRotation = 0;
       connectFn = undefined;
       controlSocket = undefined;
       touchSent = false;

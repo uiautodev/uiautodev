@@ -79,8 +79,9 @@ const terminalReadBufferSize = 32 * 1024
 // control messages.
 func WSTerminalHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
-	// Only local Android and HarmonyOS devices can host a shell; remote cluster
-	// devices would need a shell tunnel that does not exist yet.
+	// Only Android, HarmonyOS and MYT devices can host a shell. Remote cluster
+	// requests arrive here after the master rewrites the global device ID to
+	// the slave-local ID.
 	if !strings.HasPrefix(deviceID, "a-") && !strings.HasPrefix(deviceID, "h-") && !strings.HasPrefix(deviceID, "m-") {
 		return echo.NewHTTPError(http.StatusBadRequest, "terminal is only supported on local Android, HarmonyOS and MYT devices")
 	}

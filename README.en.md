@@ -6,7 +6,7 @@ Key features:
 
 - View and control Android / iOS / HarmonyOS phone screens from your computer, with multi-device group control
 - Embed a device screen into another page with an iframe, either read-only or controllable
-- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, and simulated location (Android emulators / iOS simulators / iPhones / vphone)
+- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, and simulated location (Android emulators / iOS simulators / iPhones / vphone / MYT cloud phones)
 - MCP server: let AI and automation clients operate devices directly
 - Plugin extensibility and a web server you can use from any browser
 - Cluster aggregation, multi-user device presence, Chinese/English UI and dark mode
@@ -78,8 +78,20 @@ WebDriverAgent, Xcode build or code signing is involved.
   and stay fixed for the life of the process. Set the WDA port in the device settings to override
   it. A simulator serves JSON-RPC and MJPEG on that one port, so the MJPEG port setting does not
   apply to simulators.
-- Physical devices still use WebDriverAgent (the `ios` helper); the simulator path does not
-  change it.
+- Physical devices running iOS 27 or later automatically use the system's native control
+  services (`remoteAXService`, CoreDevice HID / AppService / pasteboard / location), so no
+  WebDriverAgent install or code signing is needed. The device must have Developer Mode
+  enabled and the matching iOS 27 / Xcode 27 Developer Disk Image (DDI) mounted; if native
+  control fails to initialize the error is reported directly instead of silently falling
+  back to WDA. Native location simulation takes latitude/longitude only and returns an
+  explicit unsupported error when altitude is supplied; these devices also expose no
+  WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these devices use
+  the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw
+  stream directly without external programs such as `ffmpeg`; otherwise the server falls
+  back to a screenshot stream. If the media stream is unavailable the device also falls
+  back to screenshot polling.
+  Physical devices on iOS 26 or earlier (or with an unknown OS version) still use
+  WebDriverAgent (the `ios` helper); the simulator path does not change it.
 
 ## vphone virtual iPhones
 
@@ -147,6 +159,7 @@ stop / IPA install, and accessibility UI trees.
 | `-disable-device-listing` | | Disable the device listing API (security hardening) |
 | `-whitelist-file <file>` | | Device whitelist file, one ID per line (`#` comments and blank lines ignored); empty means all devices |
 | `-blacklist-file <file>` | | Device blacklist file, one ID per line; a blacklisted device is invisible to the list, details, operations, MCP and cluster aggregation |
+| `-allow-remote` | | List local Android devices connected over the network (`adb connect ip:port`) on this node; hidden by default on the server, including details, operations and MCP. The desktop app lists them by default; devices aggregated from cluster slaves are unaffected and remain governed by the whitelist/blacklist |
 | `-verbose` | | Enable debug logging |
 | `-version` | | Print the version and exit |
 
@@ -194,13 +207,13 @@ When several people share one server, uiautodev can reuse the identity provided 
 - Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly
-- For CI that needs a stable adb endpoint: `PUT .../presence` to claim the device (optionally with a `ttl` lease, capped at 24h, that survives the idle timeout), `GET .../connect` for the address (unchanged while occupied), renew it more often than `idle_timeout`, then `DELETE .../presence` to release. See [Using a device from CI](docs/access-and-presence.md#ci-中使用设备) for the full script
+- For CI that needs a stable device endpoint (adb for Android, WDA/devicekit for iOS): `PUT .../presence` to claim the device (optionally with a `ttl` lease, capped at 24h, that survives the idle timeout), `GET .../connect` for the address (unchanged while occupied), renew it more often than `idle_timeout`, then `DELETE .../presence` to release. See [Using a device from CI](docs/access-and-presence.md#ci-中使用设备) for the full script
 
 The desktop app is a single-user client and always runs without device presence; its settings page hides the presence options. The feature only applies to a standalone server. See [docs/access-and-presence.md](docs/access-and-presence.md) for the full reference (configuration, permission matrix, oauth2-proxy example).
 
 ## Embedding a device view
 
-A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed`:
+A device screen can be embedded into another page with an iframe at `/device/<device ID>/embed` (the embed icon in the device control page header also copies the iframe code):
 
 ```html
 <iframe
@@ -210,7 +223,8 @@ A device screen can be embedded into another page with an iframe at `/device/<de
 ```
 
 The device ID is the full ID shown in the device list (`a-` Android, `i-` iOS, `h-` HarmonyOS,
-`d-` demo). The embedded page has no navigation bar or footer and fits the iframe size.
+`d-` demo). The embedded page shows the screen only, with no navigation bar, footer, header or left
+toolbar, and fits the iframe size.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -259,6 +273,12 @@ If this project helps you, you are welcome to buy me a coffee ☕
 ## Development
 
 See [DEVELOP.md](DEVELOP.md) for building, debugging, packaging, signing and release (in Chinese).
+
+## Thanks
+
+- [iphone-control](https://github.com/Derrors/iphone-control)
+- [go-ios](https://github.com/danielpaulus/go-ios)
+- [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
 
 ## LICENSE
 

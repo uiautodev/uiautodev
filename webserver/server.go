@@ -56,32 +56,39 @@ type APIDevice struct {
 	Occupancy *Occupancy `json:"occupancy,omitempty"`
 }
 
-func deviceTypeForPlatform(platform string) (device.DeviceType, bool) {
-	switch platform {
-	case "android":
-		return device.Android, true
-	case "ios":
-		return device.IOS, true
-	case "harmony":
-		return device.HarmonyOS, true
-	case "demo":
-		return device.Demo, true
-	case "myt":
-		return device.MyT, true
-	default:
-		return device.Android, false
+// deviceTypesForPlatform resolves a platform filter to the device types it
+// covers. MYT cloud phones run Android, so the android filter includes them
+// while each returned device keeps its own platform ("myt").
+func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
+	for _, deviceType := range allDeviceTypes() {
+		if deviceType.String() != platform {
+			continue
+		}
+		if deviceType == device.Android {
+			return []device.DeviceType{device.Android, device.MyT}, true
+		}
+		return []device.DeviceType{deviceType}, true
 	}
+	return nil, false
 }
 
-// buildDeviceList returns the devices of one platform, including the devices
-// aggregated from the active cluster master.
-func buildDeviceList(c echo.Context, platformFilter string, deviceType device.DeviceType) ([]APIDevice, error) {
-	manager := device.NewDeviceManager(deviceType)
-	serials, err := manager.ListSerials()
-	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve devices: %w", err)
+// invalidPlatformFilterMessage explains why a platform filter was rejected
+// and lists the accepted values so API consumers and AI agents can retry.
+func invalidPlatformFilterMessage(platform string) string {
+	types := allDeviceTypes()
+	names := make([]string, len(types))
+	for i, deviceType := range types {
+		names[i] = deviceType.String()
 	}
-	var out = make([]APIDevice, 0, len(serials))
+	return fmt.Sprintf("invalid platform filter %q: valid platforms are %s", platform, strings.Join(names, ", "))
+}
+
+// deviceManagerForType is a test seam for enumerating local devices.
+var deviceManagerForType = device.NewDeviceManager
+
+// buildDeviceList returns the devices of the given platforms, including the
+// devices aggregated from the active cluster master.
+func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevice, error) {
 	metas, _ := getDeviceMetas()
 	filter := deviceAccessFrom(c)
 	master := clusterMasterFrom(c)
@@ -93,7 +100,19 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 	// A requester that already contains this node in its chain is this node
 	// itself (or a cycle): local devices would be duplicates.
 	localAllowed := nodeID == "" || !visited[nodeID]
-	if localAllowed {
+	out := make([]APIDevice, 0)
+	for _, deviceType := range deviceTypes {
+		manager := deviceManagerForType(deviceType)
+		if manager == nil {
+			continue
+		}
+		serials, err := manager.ListSerials()
+		if err != nil {
+			return nil, fmt.Errorf("failed to retrieve devices: %w", err)
+		}
+		if !localAllowed {
+			continue
+		}
 		for _, serial := range serials {
 			props := map[string]any{
 				"serial": serial,
@@ -125,7 +144,7 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 					disabled = info.Disabled
 				}
 			}
-			dev := APIDevice{Platform: platformFilter, ID: id, Props: props, Disabled: disabled}
+			dev := APIDevice{Platform: deviceType.String(), ID: id, Props: props, Disabled: disabled}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
 			}
@@ -137,8 +156,12 @@ func buildDeviceList(c echo.Context, platformFilter string, deviceType device.De
 		}
 	}
 	if master != nil {
-		for _, remote := range master.RemoteDevicesFiltered(platformFilter, visited) {
-			if !filter.Allowed(remote.ID) {
+		allowedRemote := make(map[string]bool, len(deviceTypes))
+		for _, deviceType := range deviceTypes {
+			allowedRemote[deviceType.String()] = true
+		}
+		for _, remote := range master.RemoteDevicesFiltered("", visited) {
+			if !allowedRemote[remote.Platform] || !filter.Allowed(remote.ID) {
 				continue
 			}
 			props := remote.Props
@@ -180,22 +203,23 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 	dev.Occupancy = &occ
 }
 
-// Lists connected devices, optionally filtered by platform.
+// Lists connected devices, optionally filtered by platform. The android
+// filter also returns MYT cloud phones, whose platform stays "myt".
 //
 // Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
 // Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
-	deviceType, ok := deviceTypeForPlatform(platformFilter)
+	deviceTypes, ok := deviceTypesForPlatform(platformFilter)
 	if !ok {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,
-			Message: "invalid platform filter",
+			Message: invalidPlatformFilterMessage(platformFilter),
 		}, "  ")
 	}
 
-	result, err := buildDeviceList(c, platformFilter, deviceType)
+	result, err := buildDeviceList(c, deviceTypes)
 	if err != nil {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
 			Code:    500,
@@ -222,7 +246,8 @@ func deviceCacheOwner(c echo.Context) string {
 	return ""
 }
 
-// Returns the adb forwarding endpoint for a device.
+// Returns the forwarding endpoint for a device: an adb endpoint for Android or
+// a WDA/devicekit endpoint for iOS.
 //
 // Request: none
 // Response: APIResponse<device.DeviceConnectInfo>
@@ -430,6 +455,7 @@ type ServerConfig struct {
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
+	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port); always true for desktop
 }
 
 var defaultServerConfig = ServerConfig{
@@ -520,6 +546,12 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if config.Audience == "" {
 		config.Audience = AudienceServer
 	}
+	// The desktop app is a single-user client: list Android devices connected
+	// over TCP (adb connect ip:port) by default. The standalone server keeps
+	// them hidden unless --allow-remote is enabled.
+	if config.Audience == AudienceDesktop {
+		config.AllowRemote = true
+	}
 	cleanupStaleAppPackages()
 
 	// Load the device access list files before any route is registered so a
@@ -534,11 +566,13 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		}
 		config.DeviceAccess = filter
 	}
+	config.DeviceAccess.allowRemote = config.AllowRemote
 	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
 		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}
 
 	configureUpdateClient(config)
+	device.SetAllowRemoteAndroid(config.AllowRemote)
 	if config.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(context.Background(), 0)
 	}
@@ -653,6 +687,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/devices/:device_id/apps/current", appCurrentHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/start", appStartHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/stop", appStopHandler)
+	e.DELETE("/api/v1/devices/:device_id/apps/:app_id", appUninstallHandler)
 	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
 	// Deprecated: use /uitree instead. Kept for backward compatibility.
 	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)
@@ -768,7 +803,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	}
 	master.RegisterRoutes(e, clusterAuth)
 	e.Use(master.DeviceRouteMiddleware())
-	e.GET("/api/v1/cluster/devices", clusterDevicesHandler())
+	e.GET("/api/v1/cluster/devices", clusterDevicesHandler(config.DisableDeviceListing))
 	e.GET("/api/v1/cluster/info", clusterInfoHandler())
 	return e
 }

@@ -22,6 +22,16 @@ func TestIsAppInstallRequest(t *testing.T) {
 	assert.False(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
 }
 
+func TestIsAppUninstallRequest(t *testing.T) {
+	assert.True(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps"))
+	assert.False(t, isAppUninstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps/com.x"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x/start"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/files/apps/y"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices//apps/com.x"))
+	assert.False(t, isAppUninstallRequest(http.MethodDelete, "/api/v1/devices/c-1/actions/tap"))
+}
+
 // TestProxyRewritesTaskDeviceIDsToGlobal keeps the ID inside a task payload in
 // the same namespace as the ID the client used in the proxied request path.
 func TestProxyRewritesTaskDeviceIDsToGlobal(t *testing.T) {
@@ -87,11 +97,15 @@ func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {
 	}
 
 	assert.Equal(t, appInstallProxyTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/apps"))
+	assert.Equal(t, appUninstallProxyTimeout, timeoutOf(http.MethodDelete, "/api/v1/devices/c-1/apps/com.x"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodGet, "/api/v1/devices/c-1/apps"))
 	assert.Equal(t, slaveResponseHeaderTimeout, timeoutOf(http.MethodPost, "/api/v1/devices/c-1/actions/tap"))
 	// The server bounds a URL download at 30 minutes, so the proxy must wait at
 	// least that long plus headroom for a slow upload.
 	assert.GreaterOrEqual(t, appInstallProxyTimeout, 40*time.Minute)
+	// The device-side uninstall timeout is one minute, so the proxy must wait
+	// longer than the default 30s and cover that deadline.
+	assert.Greater(t, appUninstallProxyTimeout, time.Minute)
 }
 
 func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {
@@ -107,6 +121,11 @@ func TestProxyTransportClonesDirectClientForAppInstalls(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, appInstallProxyTimeout, install.ResponseHeaderTimeout)
 	assert.NotSame(t, shared, install)
+
+	uninstall, ok := master.proxyTransport("s1", SessionControl, true, http.MethodDelete, "/api/v1/devices/c-1/apps/com.x").(*http.Transport)
+	require.True(t, ok)
+	assert.Equal(t, appUninstallProxyTimeout, uninstall.ResponseHeaderTimeout)
+	assert.NotSame(t, shared, uninstall)
 
 	list, ok := master.proxyTransport("s1", SessionControl, true, http.MethodGet, "/api/v1/devices/c-1/apps").(*http.Transport)
 	require.True(t, ok)
@@ -355,4 +374,130 @@ func TestRemoteConnectKeepsNotFoundForMissingDevices(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	assert.Equal(t, "device not found", body.Message)
+}
+
+// TestDirectProxyUsesBearerTokenAndPresenceMode makes sure direct-mode traffic
+// authenticates with the slave API token, strips client credentials and cookies,
+// and always tells the slave which presence mode applies.
+func TestDirectProxyUsesBearerTokenAndPresenceMode(t *testing.T) {
+	type captured struct {
+		auth, cookie, mode string
+	}
+	seen := make(chan captured, 4)
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- captured{
+			auth:   r.Header.Get("Authorization"),
+			cookie: r.Header.Get("Cookie"),
+			mode:   r.Header.Get(PresenceModeHeader),
+		}
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{}}`))
+	}))
+	defer slave.Close()
+
+	master := NewMaster(newMemoryStore(), MasterConfig{Version: "test"})
+	defer master.Close()
+	record := SlaveRecord{
+		ID:   "s9",
+		Name: "direct",
+		Mode: SlaveModeDirect,
+		Direct: &DirectConfig{
+			URL:      slave.URL,
+			Token:    "ua-slave-token",
+			Username: "user",
+			Password: "pass",
+		},
+	}
+	master.mu.Lock()
+	master.slaves["s9"] = &slaveState{record: record, directOnline: true, directClient: newDirectClient(record)}
+	master.mu.Unlock()
+
+	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if c.Request().Header.Get("X-Test-Readonly") == "1" {
+				ctx := WithPresenceReadOnly(c.Request().Context(), true)
+				c.SetRequest(c.Request().WithContext(ctx))
+			}
+			return next(c)
+		}
+	})
+	e.Use(master.DeviceRouteMiddleware())
+	e.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	url := server.URL + "/stream/devices/" + GlobalDeviceID("s9", "a-1") + "/screen/frames"
+	do := func(readOnly bool) captured {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer client-forged")
+		req.Header.Set("Cookie", "ua_sid=forged")
+		req.Header.Set(PresenceModeHeader, PresenceModeReadOnly)
+		if readOnly {
+			req.Header.Set("X-Test-Readonly", "1")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		select {
+		case got := <-seen:
+			return got
+		case <-time.After(time.Second):
+			t.Fatal("slave was not called")
+			return captured{}
+		}
+	}
+
+	control := do(false)
+	assert.Equal(t, "Bearer ua-slave-token", control.auth, "the slave token must win over Basic Auth and forged client auth")
+	assert.Empty(t, control.cookie)
+	assert.Equal(t, PresenceModeControl, control.mode, "a controller must not be downgraded by a spoofed header")
+
+	observer := do(true)
+	assert.Equal(t, "Bearer ua-slave-token", observer.auth)
+	assert.Empty(t, observer.cookie)
+	assert.Equal(t, PresenceModeReadOnly, observer.mode)
+}
+
+// TestDirectPollerUsesBearerToken covers the polling side: every direct request
+// made by the master itself must use the stored slave API token.
+func TestDirectPollerUsesBearerToken(t *testing.T) {
+	auths := make(chan string, 64)
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auths <- r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		var data any = []any{}
+		switch r.URL.Path {
+		case "/api/v1/cluster/info":
+			data = map[string]any{"node_id": "node-slave", "version": "1.0.0"}
+		case "/api/v1/devices":
+			data = []any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": data})
+	}))
+	defer slave.Close()
+
+	master := NewMaster(newMemoryStore(), MasterConfig{Version: "test", NodeID: "node-master"})
+	defer master.Close()
+	record := SlaveRecord{
+		ID:   "s-poll",
+		Name: "poll",
+		Mode: SlaveModeDirect,
+		Direct: &DirectConfig{
+			URL:      slave.URL,
+			Token:    "ua-poll-token",
+			Username: "user",
+			Password: "pass",
+		},
+	}
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	count := len(auths)
+	require.NotZero(t, count, "the poller must have contacted the slave")
+	for i := 0; i < count; i++ {
+		assert.Equal(t, "Bearer ua-poll-token", <-auths)
+	}
 }

@@ -177,6 +177,14 @@ await $u.appStart("com.example.app", "com.example.app.MainActivity");
 await $u.appStop("com.example.app");
 ```
 
+#### `$u.appUninstall(appId): Promise<void>`
+
+卸载应用（Android / iOS / HarmonyOS / 魔云腾）。系统应用或因权限、设备策略无法卸载时会抛出服务端返回的错误信息。
+
+```js
+await $u.appUninstall("com.example.app");
+```
+
 #### `$u.appCurrent(): Promise<{ app_id, activity? }>`
 
 获取当前前台应用（Android/HarmonyOS 同时返回 activity/ability）。

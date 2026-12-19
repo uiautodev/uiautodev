@@ -149,6 +149,39 @@ func (d *AndroidDevice) StopApp(appID string) error {
 	return err
 }
 
+// uninstallAndroidApp runs `pm uninstall` and is a seam so tests can observe
+// the command without a device.
+var uninstallAndroidApp = func(d *AndroidDevice, appID string) (string, error) {
+	return d.RunShell("pm uninstall "+appID, 30000)
+}
+
+// parseAndroidUninstallOutput treats "Success" as the only success signal.
+// pm uninstall can exit 0 after printing a Failure line, so the output is the
+// reliable result.
+func parseAndroidUninstallOutput(output, appID string) error {
+	trimmed := strings.TrimSpace(output)
+	if strings.Contains(trimmed, "Success") {
+		return nil
+	}
+	if trimmed == "" {
+		return fmt.Errorf("failed to uninstall %s", appID)
+	}
+	return fmt.Errorf("failed to uninstall %s: %s", appID, trimmed)
+}
+
+// UninstallApp removes an installed app.
+func (d *AndroidDevice) UninstallApp(appID string) error {
+	appID = strings.TrimSpace(appID)
+	if !androidAppIDPattern.MatchString(appID) {
+		return fmt.Errorf("invalid app_id %q", appID)
+	}
+	output, err := uninstallAndroidApp(d, appID)
+	if err != nil {
+		return err
+	}
+	return parseAndroidUninstallOutput(output, appID)
+}
+
 // installAndroidPackage is a variable so tests can observe the package path
 // without a device.
 var installAndroidPackage = func(device *adb.Device, apkPath string, onProgress adb.InstallProgressFunc) (bool, error) {

@@ -37,7 +37,7 @@ func TestEncodedDeviceIDReachesHandlerDecoded(t *testing.T) {
 	stub := &colonClipboardDevice{}
 	// The server installs the cluster resolver while it is built, so the stub
 	// has to be registered afterwards.
-	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true, AllowRemote: true})
 	device.RegisterRemoteDeviceResolver(func(id string) (device.Device, bool) {
 		if id != deviceID {
 			return nil, false

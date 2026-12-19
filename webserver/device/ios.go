@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -26,6 +28,7 @@ import (
 	"github.com/danielpaulus/go-ios/ios/tunnel"
 	"github.com/gorilla/websocket"
 	"github.com/pkg/errors"
+	"github.com/uiautodev/uiautodev/webserver/device/iosnative"
 )
 
 // Default WebDriverAgent settings. They can be overridden per device through
@@ -232,6 +235,11 @@ func getDeviceWithRsdProvider(udid string) (ios.DeviceEntry, error) {
 	}
 
 	slog.Debug("Got tunnel info", "address", info.Address, "rsdPort", info.RsdPort)
+	if info.UserspaceTUN {
+		device.UserspaceTUN = true
+		device.UserspaceTUNHost = tunnelInfoHost
+		device.UserspaceTUNPort = info.UserspaceTUNPort
+	}
 
 	// Create RSD service connection
 	rsdService, err := ios.NewWithAddrPortDevice(info.Address, info.RsdPort, device)
@@ -253,8 +261,9 @@ func getDeviceWithRsdProvider(udid string) (ios.DeviceEntry, error) {
 	}
 
 	// Copy UserspaceTUN info
-	device1.UserspaceTUN = info.UserspaceTUN
-	device1.UserspaceTUNPort = info.UserspaceTUNPort
+	device1.UserspaceTUN = device.UserspaceTUN
+	device1.UserspaceTUNHost = device.UserspaceTUNHost
+	device1.UserspaceTUNPort = device.UserspaceTUNPort
 
 	slog.Debug("Device with RSD provider created successfully")
 	return device1, nil
@@ -303,6 +312,17 @@ type IOSDevice struct {
 	wdaBundle     string
 	wdaClient     *WDAClient
 	devicekit     *devicekitClient
+	nativeCtl     iosnative.NativeControl
+
+	// connectMu guards the local forwarding listener created for /connect and
+	// the client/backend connections it proxies.
+	connectMu       sync.Mutex
+	connectListener net.Listener
+	connectClients  map[net.Conn]struct{}
+	// connectBackendPort snapshots wdaPort when the listener is created so
+	// forwarding goroutines never read a port concurrently reassigned by
+	// ensureSimulatorRunner.
+	connectBackendPort int
 }
 
 func NewIOSDevice(udid string) *IOSDevice {
@@ -389,8 +409,12 @@ func (d *IOSDevice) Info() DeviceInfo {
 	if d.vphone {
 		props = vphoneInfoProps(d.udid)
 	} else if !d.simulator {
-		if version := physicalIOSVersion(d.udid); version != "" {
+		version := physicalIOSVersion(d.udid)
+		if version != "" {
 			props["os_version"] = version
+		}
+		if d.udid != "" && iosMajorVersion(version) >= iosnative.NativeControlMinMajorVersion {
+			props["stream_touch"] = true
 		}
 	}
 	return DeviceInfo{
@@ -541,6 +565,59 @@ func (d *IOSDevice) CheckWDA() bool {
 	return true
 }
 
+// iosMajorVersion extracts the leading major version from strings such as
+// "27.0" or "26.6.2". An unknown version returns 0.
+func iosMajorVersion(version string) int {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return 0
+	}
+	if idx := strings.IndexByte(version, '.'); idx >= 0 {
+		version = version[:idx]
+	}
+	major, err := strconv.Atoi(version)
+	if err != nil || major < 0 {
+		return 0
+	}
+	return major
+}
+
+// usesIOSNativeControl reports whether this device should use the iOS 27+
+// native control services instead of WebDriverAgent. Only physical devices
+// with a known iOS 27+ version qualify; simulators, vphone and unknown
+// versions keep their existing paths.
+func (d *IOSDevice) usesIOSNativeControl() bool {
+	if d.simulator || d.vphone || d.udid == "" {
+		return false
+	}
+	return iosMajorVersion(physicalIOSVersion(d.udid)) >= iosnative.NativeControlMinMajorVersion
+}
+
+func (d *IOSDevice) nativeControl() (iosnative.NativeControl, error) {
+	if d.nativeCtl != nil {
+		return d.nativeCtl, nil
+	}
+	return iosnative.SharedIOSNativeClient(d.udid), nil
+}
+
+func (d *IOSDevice) ensureNativeControl() error {
+	ctl, err := d.nativeControl()
+	if err != nil {
+		return err
+	}
+	if err := ctl.Ensure(); err != nil {
+		return fmt.Errorf("iOS 27+ native control is unavailable for %s: enable Developer Mode and mount the iOS 27 / Xcode 27 Developer Disk Image (DDI), then retry: %w", d.udid, err)
+	}
+	return nil
+}
+
+func (d *IOSDevice) requireNativeControl() (iosnative.NativeControl, error) {
+	if err := d.ensureNativeControl(); err != nil {
+		return nil, err
+	}
+	return d.nativeControl()
+}
+
 // iosEnsureLocks serializes EnsureWDA per device serial. Every request builds a
 // fresh IOSDevice, so the lock is shared across instances keyed by serial
 // instead of living on the struct.
@@ -576,6 +653,9 @@ func (d *IOSDevice) EnsureWDA() error {
 }
 
 func (d *IOSDevice) ensureWDA() error {
+	if d.usesIOSNativeControl() {
+		return d.ensureNativeControl()
+	}
 	if d.vphone {
 		// vphone machines are started and stopped from Launchpad; the socket
 		// must already answer before automation calls can go through.
@@ -703,6 +783,13 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return 0, 0, err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return 0, 0, err
+		}
+		return ctl.GetScreenSize()
+	}
 	if d.vphone {
 		return vphoneScreenSize(d.udid)
 	}
@@ -715,6 +802,13 @@ func (d *IOSDevice) GetScreenSize() (int, int, error) {
 func (d *IOSDevice) Tap(x, y int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.Tap(x, y)
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneTap(d.udid, x, y))
@@ -729,6 +823,13 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.Swipe(x1, y1, x2, y2, durationMs)
+	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneSwipe(d.udid, x1, y1, x2, y2, durationMs))
 	}
@@ -741,6 +842,13 @@ func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 func (d *IOSDevice) InputText(text string) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.InputText(text)
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneInputText(d.udid, text))
@@ -755,6 +863,13 @@ func (d *IOSDevice) ClearText() error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.ClearText()
+	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphoneClearText(d.udid))
 	}
@@ -767,6 +882,13 @@ func (d *IOSDevice) ClearText() error {
 func (d *IOSDevice) PressKey(keyName KeyName, metaState MetaState) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.PressKey(iosnative.KeyName(keyName), iosnative.MetaState(metaState))
 	}
 	if d.vphone {
 		return vphoneInputError(d.udid, vphonePressKey(d.udid, keyName, metaState))
@@ -790,8 +912,26 @@ func (d *IOSDevice) Screenshot() (image.Image, error) {
 		}
 		return d.devicekit.Screenshot()
 	}
+	if d.usesIOSNativeControl() {
+		return d.nativeScreenshot()
+	}
 	slog.Debug("Taking screenshot using CLI for iOS device", "device", d.udid)
 	return d.screenshotWithCli()
+}
+
+func (d *IOSDevice) nativeScreenshot() (image.Image, error) {
+	if err := d.ensureNativeControl(); err != nil {
+		return nil, err
+	}
+	pngBytes, err := iosnative.SharedNativeScreenshotClient(d.udid).CapturePNG()
+	if err != nil {
+		return nil, errors.Wrap(err, "Screenshot")
+	}
+	img, _, err := image.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return nil, errors.Wrap(err, "decode screenshot")
+	}
+	return img, nil
 }
 
 func (d *IOSDevice) screenshotWithCli() (image.Image, error) {
@@ -879,6 +1019,23 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 			return conn.WriteMessage(websocket.BinaryMessage, frame)
 		})
 	}
+	if d.usesIOSNativeControl() {
+		// The native display stream is HEVC-only and decoded by the browser's
+		// WebCodecs. Clients without HEVC support use the pure-Go screenshot
+		// stream so no external transcoder is required.
+		if screenStreamCodecFromContext(streamCtx) != ScreenStreamCodecHEVC {
+			return d.streamNativeScreenshots(streamCtx, conn)
+		}
+		video, err := iosnative.StartNativeVideoStream(streamCtx, d.udid, screenStreamBitrateFromContext(streamCtx))
+		if err == nil {
+			defer video.Close()
+			rotationCh, unsubscribe := iosnative.SubscribeOrientation(streamCtx, d.udid, d.nativeInterfaceOrientationDegrees)
+			defer unsubscribe()
+			return streamNativeHEVC(streamCtx, conn, video, rotationCh)
+		}
+		slog.Warn("native video stream unavailable, falling back to screenshot stream", "device", d.udid, "error", err)
+		return d.streamNativeScreenshots(streamCtx, conn)
+	}
 
 	rawConn, err := d.connectMJPEG(streamCtx)
 	if err != nil {
@@ -916,9 +1073,164 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 	})
 }
 
+func (d *IOSDevice) nativeInterfaceOrientationDegrees(ctx context.Context) (int, error) {
+	ctl, err := d.requireNativeControl()
+	if err != nil {
+		return 0, err
+	}
+	return ctl.InterfaceOrientation(ctx)
+}
+
+// streamNativeHEVC pushes the WebCodecs HEVC config once (after the first SPS
+// arrives) followed by raw Annex-B access units as binary messages.
+func streamNativeHEVC(ctx context.Context, conn *websocket.Conn, video *iosnative.NativeVideoStream, rotationCh <-chan int) error {
+	frames, unsubscribe := video.Subscribe()
+	defer unsubscribe()
+	sentConfig := false
+	sendConfig := func() error {
+		if sentConfig {
+			return nil
+		}
+		config, ok := video.HEVCConfigMessage()
+		if !ok {
+			return nil
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, config); err != nil {
+			return err
+		}
+		sentConfig = true
+		return nil
+	}
+	// A late viewer joins in the middle of a GOP: skip delta frames until the
+	// fresh keyframe requested by Subscribe arrives, so WebCodecs can configure
+	// and decode from a clean picture.
+	needKeyframe := true
+	lastRotation := -1
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case rotation := <-rotationCh:
+			if rotation == lastRotation {
+				continue
+			}
+			payload, _ := json.Marshal(map[string]int{"rotation": rotation})
+			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+				return err
+			}
+			lastRotation = rotation
+		case <-ticker.C:
+			if needKeyframe {
+				video.RequestKeyframe()
+			}
+			if lastRotation < 0 {
+				continue
+			}
+			payload, _ := json.Marshal(map[string]int{"rotation": lastRotation})
+			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+				return err
+			}
+		case frame, ok := <-frames:
+			if !ok {
+				return nativeVideoStreamEndError(video)
+			}
+			if needKeyframe {
+				if !iosnative.IsHEVCKeyFrame(frame) {
+					continue
+				}
+				needKeyframe = false
+			}
+			if err := sendConfig(); err != nil {
+				return err
+			}
+			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func nativeVideoStreamEndError(video *iosnative.NativeVideoStream) error {
+	if err := video.Err(); err != nil {
+		return err
+	}
+	return errors.New("native video stream stopped")
+}
+
+// streamNativeScreenshots serves JPEG frames for native-control physical
+// devices using the persistent Instruments screenshot channel.
+func (d *IOSDevice) streamNativeScreenshots(ctx context.Context, conn *websocket.Conn) error {
+	if err := d.ensureNativeControl(); err != nil {
+		return err
+	}
+	shots := iosnative.SharedNativeScreenshotClient(d.udid)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		pngBytes, err := shots.CapturePNG()
+		if err != nil {
+			return err
+		}
+		img, err := png.Decode(bytes.NewReader(pngBytes))
+		if err != nil {
+			return errors.Wrap(err, "decode native screenshot")
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 65}); err != nil {
+			return errors.Wrap(err, "encode native screenshot frame")
+		}
+		if err := conn.WriteMessage(websocket.BinaryMessage, buf.Bytes()); err != nil {
+			return err
+		}
+	}
+}
+
+// nativeNodeToDevice converts an iosnative UI tree node into the device
+// package's public Node type.
+func nativeNodeToDevice(n *iosnative.Node) *Node {
+	if n == nil {
+		return nil
+	}
+	node := &Node{
+		ID:      n.ID,
+		TagName: n.TagName,
+		Rect: Rect{
+			X:      n.Rect.X,
+			Y:      n.Rect.Y,
+			Width:  n.Rect.Width,
+			Height: n.Rect.Height,
+		},
+		Props: n.Props,
+	}
+	if len(n.Children) > 0 {
+		node.Children = make([]Node, 0, len(n.Children))
+		for i := range n.Children {
+			child := nativeNodeToDevice(&n.Children[i])
+			if child != nil {
+				node.Children = append(node.Children, *child)
+			}
+		}
+	}
+	return node
+}
+
 func (d *IOSDevice) GetUITree() (*Node, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return nil, err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return nil, err
+		}
+		tree, err := ctl.GetUITree()
+		if err != nil {
+			return nil, err
+		}
+		return nativeNodeToDevice(tree), nil
 	}
 	if d.vphone {
 		return vphoneUITreeDump(d.udid)
@@ -1013,18 +1325,189 @@ func (d *IOSDevice) newConnection(port uint16) (conn net.Conn, err error) {
 	return deviceConn.Conn(), nil
 }
 
+// connectTransport reports which automation protocol the device exposes:
+// physical devices use WebDriverAgent, simulators use the devicekit runner.
+func (d *IOSDevice) connectTransport() string {
+	if d.simulator {
+		return "devicekit"
+	}
+	if d.usesIOSNativeControl() {
+		return "native"
+	}
+	return "wda"
+}
+
 func (d *IOSDevice) AcquireDeviceConnect() (*DeviceConnectInfo, error) {
-	return nil, fmt.Errorf("AcquireDeviceConnect is not implemented for iOS devices")
+	if d.vphone {
+		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for vphone devices: no WebDriverAgent or devicekit endpoint")
+	}
+	if d.usesIOSNativeControl() {
+		return nil, fmt.Errorf("AcquireDeviceConnect is not supported for iOS 27+ native control devices: no WebDriverAgent port is running")
+	}
+	// Hold the same per-device lock as EnsureWDA so the backend port snapshot
+	// cannot race with a simulator port reassignment in ensureSimulatorRunner.
+	ensureMu := d.ensureWDALock()
+	ensureMu.Lock()
+	ensureErr := d.ensureWDA()
+	backendPort := d.wdaPort
+	ensureMu.Unlock()
+	if ensureErr != nil {
+		return nil, ensureErr
+	}
+	d.connectMu.Lock()
+	defer d.connectMu.Unlock()
+	return d.acquireDeviceConnectLocked(backendPort)
+}
+
+// acquireDeviceConnectLocked starts a local TCP forwarding listener once per
+// device. Caller holds connectMu so a concurrent release cannot close the new
+// port.
+func (d *IOSDevice) acquireDeviceConnectLocked(backendPort int) (*DeviceConnectInfo, error) {
+	if d.connectListener != nil {
+		// A simulator runner can be restarted on a new port; keep serving the
+		// same endpoint but point new connections at the current backend.
+		d.connectBackendPort = backendPort
+		return d.genDeviceConnectInfoLocked(), nil
+	}
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to listen for iOS connect forwarding")
+	}
+	d.connectListener = listener
+	d.connectClients = make(map[net.Conn]struct{})
+	d.connectBackendPort = backendPort
+	go d.acceptConnectClients(listener)
+	slog.Info("acquired iOS connect bridge", "device", d.udid, "transport", d.connectTransport(), "port", d.connectPortLocked())
+	return d.genDeviceConnectInfoLocked(), nil
+}
+
+// genDeviceConnectInfoLocked builds the endpoint from the listener. Caller
+// holds connectMu.
+func (d *IOSDevice) genDeviceConnectInfoLocked() *DeviceConnectInfo {
+	return &DeviceConnectInfo{
+		Type:      "tcp",
+		Transport: d.connectTransport(),
+		Endpoint:  fmt.Sprintf("localhost:%d", d.connectPortLocked()),
+	}
+}
+
+// connectPortLocked returns the listener port. Caller holds connectMu.
+func (d *IOSDevice) connectPortLocked() int {
+	if addr, ok := d.connectListener.Addr().(*net.TCPAddr); ok {
+		return addr.Port
+	}
+	_, portStr, err := net.SplitHostPort(d.connectListener.Addr().String())
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(portStr)
+	return port
+}
+
+func (d *IOSDevice) acceptConnectClients(listener net.Listener) {
+	for {
+		client, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		d.connectMu.Lock()
+		if d.connectListener != listener || d.connectClients == nil {
+			d.connectMu.Unlock()
+			client.Close()
+			return
+		}
+		d.connectClients[client] = struct{}{}
+		d.connectMu.Unlock()
+		go d.forwardConnectClient(client)
+	}
+}
+
+// forwardConnectClient dials the device automation port over usbmux (physical
+// devices) or loopback (devicekit simulators) and proxies both directions so
+// HTTP keep-alive and long-lived connections work through the endpoint.
+func (d *IOSDevice) forwardConnectClient(client net.Conn) {
+	d.connectMu.Lock()
+	backendPort := d.connectBackendPort
+	d.connectMu.Unlock()
+	backend, err := d.newConnection(uint16(backendPort))
+	if err != nil {
+		slog.Debug("failed to dial iOS device for connect bridge", "device", d.udid, "error", err)
+		d.dropConnectConn(client)
+		return
+	}
+	d.connectMu.Lock()
+	if d.connectClients == nil {
+		d.connectMu.Unlock()
+		backend.Close()
+		client.Close()
+		return
+	}
+	if _, ok := d.connectClients[client]; !ok {
+		d.connectMu.Unlock()
+		backend.Close()
+		client.Close()
+		return
+	}
+	d.connectClients[backend] = struct{}{}
+	d.connectMu.Unlock()
+
+	done := make(chan struct{}, 2)
+	copyOne := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		// Propagate a half-close so the peer can still send its response before
+		// both directions finish.
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		done <- struct{}{}
+	}
+	go copyOne(backend, client)
+	go copyOne(client, backend)
+	<-done
+	<-done
+	d.dropConnectConn(client)
+	d.dropConnectConn(backend)
+}
+
+// dropConnectConn closes conn and removes it from the tracked connection set.
+func (d *IOSDevice) dropConnectConn(conn net.Conn) {
+	d.connectMu.Lock()
+	delete(d.connectClients, conn)
+	d.connectMu.Unlock()
+	conn.Close()
 }
 
 func (d *IOSDevice) ReleaseDeviceConnect() (bool, error) {
-	return false, nil
+	d.connectMu.Lock()
+	defer d.connectMu.Unlock()
+	if d.connectListener == nil {
+		return false, nil
+	}
+	port := d.connectPortLocked()
+	listener := d.connectListener
+	conns := d.connectClients
+	d.connectListener = nil
+	d.connectClients = nil
+	d.connectBackendPort = 0
+	closeErr := listener.Close()
+	for conn := range conns {
+		conn.Close()
+	}
+	if closeErr != nil {
+		slog.Error("failed to close iOS connect bridge", "device", d.udid, "port", port, "error", closeErr)
+		return false, errors.Wrap(closeErr, "failed to close iOS connect bridge")
+	}
+	slog.Debug("released iOS connect bridge", "device", d.udid, "port", port)
+	return true, nil
 }
 
 func (d *IOSDevice) Connect(socketAddr string) (net.Conn, error) {
 	// Parse socketAddr to extract port number
 	// Support formats: "port", "localhost:port", or "host:port"
 	if socketAddr == "wda" {
+		if d.usesIOSNativeControl() {
+			return nil, fmt.Errorf("iOS 27+ native control devices have no WebDriverAgent endpoint; use native control APIs instead")
+		}
 		if err := d.EnsureWDA(); err != nil {
 			return nil, err
 		}

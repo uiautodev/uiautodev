@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 // DeviceAccessFilter restricts which device IDs the server exposes and serves.
@@ -18,8 +20,9 @@ import (
 // allows every device. An empty whitelist means "all devices except the
 // blacklisted ones"; an entry in the blacklist always wins.
 type DeviceAccessFilter struct {
-	whitelist map[string]struct{}
-	blacklist map[string]struct{}
+	whitelist   map[string]struct{}
+	blacklist   map[string]struct{}
+	allowRemote bool
 }
 
 // LoadDeviceAccessFilter reads the whitelist and blacklist files. Either path
@@ -91,6 +94,9 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 	if f == nil {
 		return true
 	}
+	if !f.allowRemote && isNetworkAndroidDeviceID(deviceID) {
+		return false
+	}
 	if _, blacklisted := f.blacklist[deviceID]; blacklisted {
 		return false
 	}
@@ -99,6 +105,18 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 	}
 	_, whitelisted := f.whitelist[deviceID]
 	return whitelisted
+}
+
+// isNetworkAndroidDeviceID reports whether deviceID names a local Android
+// device connected over the network (host:port). Cluster global IDs
+// ("r-<slave>-...") name remote devices owned by another node and are not
+// affected by this node's allowRemote switch; the access lists still apply.
+func isNetworkAndroidDeviceID(deviceID string) bool {
+	serial, ok := strings.CutPrefix(deviceID, "a-")
+	if !ok {
+		return false
+	}
+	return device.IsNetworkAndroidSerial(serial)
 }
 
 // Restricted reports whether the filter hides at least one device.
@@ -124,22 +142,23 @@ type deviceAccessFilterContextKey struct{}
 // deviceAccessMiddleware rejects requests that target a device outside the
 // filter and publishes the filter to the handlers. Every device route carries a
 // :device_id parameter, so one middleware covers the REST, stream and proxy
-// APIs; listing handlers read the filter to hide the same devices.
+// APIs; listing handlers read the filter to hide the same devices. The filter
+// is published even when no access lists are configured so remote Android
+// hiding reaches MCP handlers too.
 func deviceAccessMiddleware(filter *DeviceAccessFilter) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			if !filter.Restricted() {
-				return next(c)
+			if filter != nil {
+				if deviceID := c.Param("device_id"); deviceID != "" && !filter.Allowed(deviceID) {
+					return c.JSONPretty(http.StatusForbidden, APIResponse{
+						Code:    http.StatusForbidden,
+						Message: "device is not allowed",
+					}, "  ")
+				}
+				c.Set(deviceAccessContextKey, filter)
+				ctx := context.WithValue(c.Request().Context(), deviceAccessFilterContextKey{}, filter)
+				c.SetRequest(c.Request().WithContext(ctx))
 			}
-			if deviceID := c.Param("device_id"); deviceID != "" && !filter.Allowed(deviceID) {
-				return c.JSONPretty(http.StatusForbidden, APIResponse{
-					Code:    http.StatusForbidden,
-					Message: "device is not allowed",
-				}, "  ")
-			}
-			c.Set(deviceAccessContextKey, filter)
-			ctx := context.WithValue(c.Request().Context(), deviceAccessFilterContextKey{}, filter)
-			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
 	}

@@ -369,7 +369,7 @@ else:                 now - LastSeen > idle 才回收
 - `presence.enabled=true`：缓存 key 从 deviceID 改为「身份 ID + deviceID」。同一身份重入复用原端口；换一个身份取同一台设备时先释放该设备其它身份的缓存并关闭旧端口，再分配新端口，避免上一个人干扰下一个人。
 - 某身份离开但设备仍被其他身份的观察者占用时，`PresenceManager` 按「设备 + 身份」记录宽限；到期后只调用 `deviceCacheManager.ReleaseOwner(deviceID, identityID)` 关闭该身份的端口，另一个身份仍可继续使用。空闲超时删除某身份的最后一个会话时同样只释放该身份的端口。
 - 抢占不走宽限：被驱逐身份的会话被移除后立即调用 `ReleaseOwner` 关闭其转发端口，因为它已经失去控制权；10 秒宽限只服务于显式离开时的浏览器刷新。
-- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。所有按身份释放的路径（`ReleaseOwner`、换人时的 owner 驱逐、缓存过期清理）对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。远端设备的占用只记录在 master：`PUT/DELETE .../presence` 与 `GET/DELETE .../connect` 在 `DeviceRouteMiddleware` 里被拦截，不会把 master 的会话写到 slave。经鉴权隧道转发的请求在 slave 上跳过 presence（master 已按真实用户判定），转发双向流时额外带 `X-Uiautodev-Presence-Mode: readonly` 让 slave 继续丢弃观察者的输入；slave 的 4xx 原样透传，只有 404 才映射成 `device not found`。direct 模式没有可鉴权的转发通道，因此不信任标记，仍执行自身检查。
+- 集群代理设备（`device.RemoteDevice`）的 `ReleaseDeviceConnect` 是 slave 的整机 `DELETE /connect`，会驱逐该 slave 设备上的所有使用者。所有按身份释放的路径（`ReleaseOwner`、换人时的 owner 驱逐、缓存过期清理）对这类设备只删除 master 本地缓存、不调用它，整机释放仍交由 `ReleaseDevice`。远端设备的占用只记录在 master：`PUT/DELETE .../presence` 与 `GET/DELETE .../connect` 在 `DeviceRouteMiddleware` 里被拦截，不会把 master 的会话写到 slave。经鉴权隧道或 direct 模式中管理端创建的具名 API Token（admin / user 角色）+ `X-Uiautodev-Presence-Mode: control|readonly` 转发的请求在 slave 上跳过 presence（master 已按真实用户判定），Master 自身的设备内部请求也带该头；`readonly` 让 slave 继续丢弃观察者的输入并拒绝非流式控制请求（403），控制者带 `control`；登录用户的持久化 user Token、observer token、匿名或登录请求伪造该头不生效。slave 的 4xx 原样透传，只有 404 才映射成 `device not found`。
 - 缓存的查表/新建、`AcquireDeviceConnect` 和 `ReleaseDeviceConnect` 由同一 deviceID 的 `deviceLocks` 互斥锁串行化，防止换人时的关闭动作与对方进行中的 `/connect` 并发操作 adbkit 字段；`AndroidDevice` 的 adbkit 字段另有互斥锁。锁带引用计数，最后一个使用者退出后从 map 删除，随机 device_id 不会累积锁条目。
 - `presence.enabled=false`：保持现有一小时行为和按 deviceID 的缓存，接口不做任何拦截。
 - 顺手修复 `deviceCacheItem.deadline` 无锁读写的竞态。
@@ -432,7 +432,7 @@ CI 不新增端点，复用显式占用接口：
 | `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
-| `apps/:id/start`、`apps/:id/stop`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
+| `apps/:id/start`、`apps/:id/stop`、`DELETE /apps/:id`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
 | `GET /connect` | ❌ 403 | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 | ✅ |
 | `DELETE /connect` | ❌ 403 | ✅ |
@@ -446,6 +446,8 @@ CI 不新增端点，复用显式占用接口：
 | 读接口（已填昵称） | 自动建立 control 会话（兼容插件） | 允许观察时自动建立 readonly 会话，否则 423 |
 | 控制接口（已填昵称） | 自动建立 control 会话（兼容旧行为） | 423；抢占必须在占用弹窗里显式确认后再带 `takeover=true`，列表按钮不会隐式抢占 |
 | 读/控制接口（未填昵称的匿名） | 只读观察会话 | 只读观察会话（允许观察时） |
+
+普通 `GET /api/v1/devices/:id` 和 `/meta` 属于被动请求：不会自动建立会话（只续期已有会话）。其中 `GET /api/v1/devices/:id` 仍会校验设备是否存在以及集群设备是否可用；`/meta` 跳过这项校验。
 
 ## 9. 接口清单
 
@@ -672,7 +674,7 @@ type Notice struct {
 ## 16. 实现备注
 
 - 所有新接口沿用现有 `{"code","message","data"}` 响应包裹，`data` 内才是本文档描述的结构。
-- `/api/v1/devices/:id/meta` 属于被动请求：只在已有会话时续期，不会因为修改备注而占用设备。
+- `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只在已有会话时续期，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
 - 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 10 秒宽限期。
 - MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，`acquire_device` 可带 `ttl` 建立与 HTTP API 相同的显式租约，其他设备工具在读/控制两类上自动申请会话（不带 `ttl`，沿用当前租约），语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。

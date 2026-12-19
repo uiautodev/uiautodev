@@ -99,14 +99,14 @@
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
 - 只有当前存在的设备才能建立新的占用会话：设备页首次请求、单个/批量 `PUT .../presence` 和 MCP `acquire_device` 都会在创建会话前校验设备，不存在的设备返回 404 `device_not_found`。集群设备还要求所属 Slave 在线且设备本身可用，Master 缓存里保留的离线子节点设备同样返回 404，不会因为快照还存在就被重新占用。Slave 掉线时 Master 会立即释放其缓存设备上的已有会话并关闭对应 WebSocket，打开的设备页不能再通过心跳续期；Slave 恢复后由后续请求重新建立。枚举设备失败（adb/usbmuxd/hdc 或 master 快照）返回 503 `device_inventory_unavailable`，不与“设备不存在”混淆。本地设备或在线集群设备上的已有会话心跳仍不做完整校验，平台列表暂时失败时不会误释放正在使用的设备。
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
-- 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的 adbkit 本地转发端口（不执行 `adb disconnect`）。集群设备的 Slave 掉线时立即释放，不等待空闲或租约到期。
+- 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的本地转发端口（Android 的 adbkit 或 iOS 的 WDA/devicekit 转发端口；不执行 `adb disconnect`）。集群设备的 Slave 掉线时立即释放，不等待空闲或租约到期。
 - 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl` 表示沿用当前租约：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能延长。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；如果同设备上还有别的身份在观察，宽限到期只关闭离开身份的转发端口，不会断开仍在使用的观察者。释放会同时关闭该会话的 WebSocket 流。
-- 设备页头部与设备列表操作列在持有控制会话（`mine` / `shared`）时显示「停用」按钮：设备页先停止心跳，再调用 `DELETE .../presence` 释放当前会话并返回设备列表；设备列表直接调用 `DELETE .../presence` 释放当前会话，仅在状态为 `mine` 时就地清空该行占用，`shared` 保留原状态等待服务端推送。只读、被他人占用或桌面端无占用时不显示。释放失败时保留当前页面并提示错误。
+- 设备列表操作列在持有控制会话（`mine` / `shared`）时显示「停用」按钮：直接调用 `DELETE .../presence` 释放当前会话，仅在状态为 `mine` 时就地清空该行占用，`shared` 保留原状态等待服务端推送。只读、被他人占用或桌面端无占用时不显示。释放失败时保留当前页面并提示错误。设备页头部不再显示「停用」按钮，返回设备列表或关闭页面时由页面卸载释放会话。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
 - 设备仍被该身份的会话占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变；另一个身份（例如观察者）的会话不会延长已释放身份的端口，也不会阻止该身份的端口在宽限期后被关闭。
 - `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
-- `/api/v1/devices/:id/meta` 属于被动请求：只续期已有会话，不会因为修改备注而占用设备。
+- `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只续期已有会话，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 
 抢占权限：
 
@@ -147,7 +147,7 @@ curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
   -H 'Content-Type: application/json' \
   -d '{"mode":"control","ttl":"2h"}'
 
-# 2. 取 adb 地址；占用期间同一身份重复调用会返回同一个端口
+# 2. 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit）；占用期间同一身份重复调用会返回同一个端口
 curl -fsS "$BASE/api/v1/devices/$DEVICE/connect" \
   -H "Authorization: Bearer $TOKEN"
 
@@ -187,7 +187,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 |---|---|---|
 | 设备信息、`/meta`、截图、screens、uitree、window/size、encoders、apps 列表、clipboard GET | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被服务端丢弃 | ✅ |
-| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、location PUT/DELETE、apps start/stop、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
+| `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、location PUT/DELETE、apps start/stop/uninstall、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 `readonly` | ✅ |
 
 `allow_observers=false` 时，被占用设备的读接口也返回 423。
@@ -237,7 +237,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
-| GET | `/api/v1/devices/:id/connect` | 取 adb 地址（占用期间同一身份不变） |
+| GET | `/api/v1/devices/:id/connect` | 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit，占用期间同一身份不变） |
 | DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
 
 ### 集群中的远端设备
@@ -245,10 +245,10 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 远端设备（ID 形如 `r-<slave>-<local>`）的占用由 master 负责，slave 只执行 API：
 
 - `PUT/DELETE .../presence`、`GET/DELETE .../connect` 命中远端设备时，占用会话始终记录在 master 上，不再转发给 slave。因此 `DELETE .../presence` 会立即释放 master 侧会话，不会像以前那样被转发到 slave 而让占用一直悬挂到 `idle_timeout`。
-- slave 只信任经过鉴权隧道的转发请求（push 模式），这类请求会跳过 slave 自身的占用检查；master 已经按真实用户判定过占用，否则 master 的内部请求在 slave 上只是另一个匿名身份，会把 `/connect` 判成 `device_busy`。
-- 为了让远端观察者仍然只读，master 会为转发请求带 `X-Uiautodev-Presence-Mode: readonly`，slave 的流处理器据此丢弃输入；控制者的流不受影响。
+- slave 只信任经过鉴权隧道的转发请求（push 模式），或使用管理端创建的具名 API Token（admin / user 角色，`Authorization: Bearer <token>`）且带有 `X-Uiautodev-Presence-Mode: control|readonly` 的 direct 模式请求（包括 Master 自身的 `/connect`、MCP、剪贴板、定位等内部设备请求）；这类请求会跳过 slave 自身的占用检查，因为 master 已经按真实用户判定过占用。登录用户的持久化 user Token 可从 `/api/v1/me` 读取，与 observer token、匿名、登录身份一样伪造该头不会跳过检查。
+- 为了让远端观察者仍然只读，master 会为转发请求带 `X-Uiautodev-Presence-Mode: readonly`，slave 的流处理器据此丢弃输入，且非流式控制请求会直接返回 403 `readonly`；控制者的请求带 `control` 且保持可写。direct 模式下 Master 清除客户端伪造的认证头与 Cookie，并使用配置的 API Token 或 Basic Auth（Token 优先）。
 - slave 返回的 4xx 会原样透传（例如 423 `device_busy` 带 Occupancy），只有真正的 404 才会变成 `device not found`，避免把占用冲突误报成"设备不存在"。
-- direct 模式的 slave 没有可鉴权的转发通道，因此不信任任何标记，仍会执行自身的占用检查。direct 部署建议在 slave 上关闭 `presence.enabled`，或接受 `/connect` 可能返回 423（现在会如实返回，而不是 404）。
+- direct 模式使用 slave 已有的 API Token 时不再需要关闭 `presence.enabled`；只配置 Basic Auth 的节点仍会执行 slave 本地占用检查。
 
 `GET /api/v1/access/config` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
 

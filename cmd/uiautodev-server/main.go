@@ -175,6 +175,7 @@ func main() {
 	whitelistFile := flag.String("whitelist-file", "", "path to a device whitelist file, one device ID per line (# comments); empty allows all devices")
 	blacklistFile := flag.String("blacklist-file", "", "path to a device blacklist file, one device ID per line (# comments); a blacklisted device is hidden even when whitelisted")
 	cors := flag.Bool("cors", false, "enable CORS for cross-origin requests")
+	allowRemote := flag.Bool("allow-remote", false, "list local Android devices connected over the network (adb connect ip:port); hidden by default, remote cluster devices are unaffected")
 	proxyLogPath := flag.String("proxy-log", "", "path to proxy log file (empty to disable logging)")
 	configDir := flag.String("config-dir", "", "directory holding config.json and the default plugin dir (default ~/.config/uiautodev); use it to isolate state between multiple servers")
 	pluginDir := flag.String("plugin-dir", "", "directory where user plugins are installed and loaded from (default <config-dir>/plugins)")
@@ -203,6 +204,7 @@ func main() {
 		ProxyLogPath:         *proxyLogPath,
 		AuthUsers:            []string(authUsers),
 		CORS:                 *cors,
+		AllowRemote:          *allowRemote,
 		Audience:             webserver.AudienceServer,
 		TLSAddr:              *tlsAddr,
 		TLSCertFile:          *tlsCertFile,

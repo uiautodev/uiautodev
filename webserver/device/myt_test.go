@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -400,14 +401,18 @@ func TestMYTVideoEnsureStartedRejectsMissingRPAPort(t *testing.T) {
 
 type fakeMYTStreamClient struct {
 	rpa.RPA
-	closed    bool
-	liveErr   error
-	closeSeen chan struct{}
+	closed         bool
+	liveErr        error
+	checkLiveCalls atomic.Int32
+	closeSeen      chan struct{}
 }
 
 func (f *fakeMYTStreamClient) IsClosed() bool { return f.closed }
 
-func (f *fakeMYTStreamClient) CheckLive(context.Context) error { return f.liveErr }
+func (f *fakeMYTStreamClient) CheckLive(context.Context) error {
+	f.checkLiveCalls.Add(1)
+	return f.liveErr
+}
 
 func (f *fakeMYTStreamClient) StopVideoStream(context.Context) error { return nil }
 
@@ -428,61 +433,230 @@ func TestMYTVideoHubResetsWhenClientDies(t *testing.T) {
 	mytVideoWatchInterval = 10 * time.Millisecond
 	t.Cleanup(func() { mytVideoWatchInterval = oldInterval })
 
-	for _, tc := range []struct {
-		name    string
-		closed  bool
-		liveErr error
-	}{
-		{name: "closed connection", closed: true},
-		{name: "failed live check", liveErr: errors.New("disconnected")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			key := "m-192.0.2.1:cloud-" + tc.name
-			client := &fakeMYTStreamClient{closed: tc.closed, liveErr: tc.liveErr, closeSeen: make(chan struct{})}
-			hub := &mytVideoHub{
-				deviceID: key,
-				machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
-				client:   client,
-				running:  true,
-				subs:     map[*mytVideoSubscriber]struct{}{},
-				done:     make(chan struct{}),
-			}
-			sub := &mytVideoSubscriber{ch: make(chan mytVideoMessage, 1), done: make(chan struct{})}
-			hub.subs[sub] = struct{}{}
-			mytVideoHubsMu.Lock()
-			mytVideoHubs[key] = hub
-			mytVideoHubsMu.Unlock()
-			t.Cleanup(func() {
-				mytVideoHubsMu.Lock()
-				delete(mytVideoHubs, key)
-				mytVideoHubsMu.Unlock()
-			})
+	key := "m-192.0.2.1:cloud-closed"
+	client := &fakeMYTStreamClient{closed: true, closeSeen: make(chan struct{})}
+	hub := &mytVideoHub{
+		deviceID: key,
+		machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
+		client:   client,
+		running:  true,
+		subs:     map[*mytVideoSubscriber]struct{}{},
+		done:     make(chan struct{}),
+	}
+	sub := &mytVideoSubscriber{ch: make(chan mytVideoMessage, 1), done: make(chan struct{})}
+	hub.subs[sub] = struct{}{}
+	mytVideoHubsMu.Lock()
+	mytVideoHubs[key] = hub
+	mytVideoHubsMu.Unlock()
+	t.Cleanup(func() {
+		mytVideoHubsMu.Lock()
+		delete(mytVideoHubs, key)
+		mytVideoHubsMu.Unlock()
+	})
 
-			go hub.watchStream(client)
-			select {
-			case <-hub.done:
-			case <-time.After(time.Second):
-				t.Fatal("hub was not closed after stream failure")
-			}
-			select {
-			case <-client.closeSeen:
-			case <-time.After(time.Second):
-				t.Fatal("dead client was not closed")
-			}
+	go hub.watchStream(client)
+	select {
+	case <-hub.done:
+	case <-time.After(time.Second):
+		t.Fatal("hub was not closed after stream failure")
+	}
+	select {
+	case <-client.closeSeen:
+	case <-time.After(time.Second):
+		t.Fatal("dead client was not closed")
+	}
 
-			hub.mu.Lock()
-			closed, running, stored := hub.closed, hub.running, hub.client != nil
-			hub.mu.Unlock()
-			if !closed || running || stored {
-				t.Fatalf("hub state after failure: closed=%v running=%v client!=nil=%v", closed, running, stored)
-			}
-			mytVideoHubsMu.Lock()
-			_, stillRegistered := mytVideoHubs[key]
-			mytVideoHubsMu.Unlock()
-			if stillRegistered {
-				t.Fatal("failed hub should be removed from registry")
-			}
-		})
+	hub.mu.Lock()
+	closed, running, stored := hub.closed, hub.running, hub.client != nil
+	hub.mu.Unlock()
+	if !closed || running || stored {
+		t.Fatalf("hub state after failure: closed=%v running=%v client!=nil=%v", closed, running, stored)
+	}
+	mytVideoHubsMu.Lock()
+	_, stillRegistered := mytVideoHubs[key]
+	mytVideoHubsMu.Unlock()
+	if stillRegistered {
+		t.Fatal("failed hub should be removed from registry")
+	}
+}
+
+func TestMYTVideoHubIgnoresCheckLiveTimeoutWhileStreaming(t *testing.T) {
+	oldInterval := mytVideoWatchInterval
+	mytVideoWatchInterval = 10 * time.Millisecond
+	t.Cleanup(func() { mytVideoWatchInterval = oldInterval })
+
+	client := &fakeMYTStreamClient{liveErr: errors.New("check live timed out"), closeSeen: make(chan struct{})}
+	hub := &mytVideoHub{
+		deviceID: "m-192.0.2.1:cloud-checklive",
+		machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
+		client:   client,
+		running:  true,
+		subs:     map[*mytVideoSubscriber]struct{}{},
+		done:     make(chan struct{}),
+	}
+	watchDone := make(chan struct{})
+	go func() {
+		hub.watchStream(client)
+		close(watchDone)
+	}()
+	t.Cleanup(func() {
+		hub.mu.Lock()
+		dead := hub.closeLocked()
+		hub.mu.Unlock()
+		<-watchDone
+		closeMYTVideoClient(dead)
+	})
+
+	select {
+	case <-hub.done:
+		t.Fatal("hub closed while the video stream was still alive")
+	case <-time.After(80 * time.Millisecond):
+	}
+	if calls := client.checkLiveCalls.Load(); calls != 0 {
+		t.Fatalf("CheckLive called %d times, want 0 while video streaming", calls)
+	}
+}
+
+func TestMYTVideoHubResetsAfterFrameSilence(t *testing.T) {
+	oldInterval := mytVideoWatchInterval
+	oldTimeout := mytVideoSilenceTimeout
+	mytVideoWatchInterval = 10 * time.Millisecond
+	mytVideoSilenceTimeout = 35 * time.Millisecond
+	t.Cleanup(func() {
+		mytVideoWatchInterval = oldInterval
+		mytVideoSilenceTimeout = oldTimeout
+	})
+
+	key := "m-192.0.2.1:cloud-silence"
+	client := &fakeMYTStreamClient{closeSeen: make(chan struct{})}
+	hub := &mytVideoHub{
+		deviceID: key,
+		machine:  mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
+		client:   client,
+		running:  true,
+		subs:     map[*mytVideoSubscriber]struct{}{},
+		done:     make(chan struct{}),
+	}
+	mytVideoHubsMu.Lock()
+	mytVideoHubs[key] = hub
+	mytVideoHubsMu.Unlock()
+	t.Cleanup(func() {
+		mytVideoHubsMu.Lock()
+		delete(mytVideoHubs, key)
+		mytVideoHubsMu.Unlock()
+	})
+
+	watchDone := make(chan struct{})
+	go func() {
+		hub.watchStream(client)
+		close(watchDone)
+	}()
+
+	select {
+	case <-hub.done:
+	case <-time.After(time.Second):
+		t.Fatal("hub did not close after the stream stopped sending frames")
+	}
+	<-watchDone
+	select {
+	case <-client.closeSeen:
+	case <-time.After(time.Second):
+		t.Fatal("stalled client was not closed")
+	}
+	mytVideoHubsMu.Lock()
+	_, stillRegistered := mytVideoHubs[key]
+	mytVideoHubsMu.Unlock()
+	if stillRegistered {
+		t.Fatal("stalled hub should be removed from registry")
+	}
+}
+
+func TestMYTVideoHubStaysAliveWhileFramesArrive(t *testing.T) {
+	oldInterval := mytVideoWatchInterval
+	oldTimeout := mytVideoSilenceTimeout
+	mytVideoWatchInterval = 10 * time.Millisecond
+	mytVideoSilenceTimeout = 45 * time.Millisecond
+	t.Cleanup(func() {
+		mytVideoWatchInterval = oldInterval
+		mytVideoSilenceTimeout = oldTimeout
+	})
+
+	key := "m-192.0.2.1:cloud-frames"
+	client := &fakeMYTStreamClient{closeSeen: make(chan struct{})}
+	hub := &mytVideoHub{
+		deviceID:    key,
+		machine:     mytMachine{HostIP: "192.0.2.1", RPAPort: 9083},
+		client:      client,
+		running:     true,
+		lastFrameAt: time.Now(),
+		subs:        map[*mytVideoSubscriber]struct{}{},
+		done:        make(chan struct{}),
+	}
+	mytVideoHubsMu.Lock()
+	mytVideoHubs[key] = hub
+	mytVideoHubsMu.Unlock()
+	t.Cleanup(func() {
+		mytVideoHubsMu.Lock()
+		delete(mytVideoHubs, key)
+		mytVideoHubsMu.Unlock()
+	})
+
+	watchDone := make(chan struct{})
+	go func() {
+		hub.watchStream(client)
+		close(watchDone)
+	}()
+	t.Cleanup(func() {
+		hub.mu.Lock()
+		dead := hub.closeLocked()
+		hub.mu.Unlock()
+		<-watchDone
+		closeMYTVideoClient(dead)
+	})
+
+	for i := 0; i < 6; i++ {
+		time.Sleep(10 * time.Millisecond)
+		hub.handleFrame(rpa.VideoFrame{Data: []byte{0, 0, 0, 1, 0x41, 0x01}})
+		select {
+		case <-hub.done:
+			t.Fatal("hub closed while frames were still arriving")
+		default:
+		}
+	}
+	if calls := client.checkLiveCalls.Load(); calls != 0 {
+		t.Fatalf("CheckLive called %d times, want 0 while frames are flowing", calls)
+	}
+
+	select {
+	case <-hub.done:
+	case <-time.After(time.Second):
+		t.Fatal("hub did not close after frames stopped")
+	}
+}
+
+type fakeMYTStreamClientNoIsClosed struct {
+	rpa.RPA
+	liveErr        error
+	checkLiveCalls atomic.Int32
+}
+
+func (f *fakeMYTStreamClientNoIsClosed) CheckLive(context.Context) error {
+	f.checkLiveCalls.Add(1)
+	return f.liveErr
+}
+
+func TestMYTVideoClientAliveFallsBackToCheckLive(t *testing.T) {
+	failing := &fakeMYTStreamClientNoIsClosed{liveErr: errors.New("disconnected")}
+	if mytVideoClientAlive(failing) {
+		t.Fatal("client without IsClosed should fail when CheckLive fails")
+	}
+	if calls := failing.checkLiveCalls.Load(); calls != 1 {
+		t.Fatalf("CheckLive called %d times, want 1", calls)
+	}
+
+	alive := &fakeMYTStreamClientNoIsClosed{}
+	if !mytVideoClientAlive(alive) {
+		t.Fatal("client without IsClosed should stay alive when CheckLive succeeds")
 	}
 }
 
@@ -536,5 +710,35 @@ func TestMYTScrollGestureMinimumDistance(t *testing.T) {
 func TestMYTShellQuote(t *testing.T) {
 	if got := mytShellQuote("/sdcard/a b'c"); got != `'/sdcard/a b'\''c'` {
 		t.Fatalf("quote = %q", got)
+	}
+}
+
+func TestMYTUninstallApp(t *testing.T) {
+	original := uninstallMYTApp
+	t.Cleanup(func() { uninstallMYTApp = original })
+
+	var got string
+	uninstallMYTApp = func(_ *MYTDevice, appID string) (string, int, error) {
+		got = appID
+		return "Success\n", 0, nil
+	}
+
+	d := &MYTDevice{}
+	if err := d.UninstallApp("com.example.app"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if got != "com.example.app" {
+		t.Fatalf("uninstaller got %q", got)
+	}
+
+	if err := d.UninstallApp("bad pkg"); err == nil {
+		t.Fatal("expected invalid app_id error")
+	}
+
+	uninstallMYTApp = func(*MYTDevice, string) (string, int, error) {
+		return "Failure [DELETE_FAILED_INTERNAL_ERROR]", 0, nil
+	}
+	if err := d.UninstallApp("com.example.app"); err == nil {
+		t.Fatal("expected failure output error")
 	}
 }

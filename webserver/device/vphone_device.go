@@ -58,9 +58,10 @@ func vphoneCheckAlive(udid string) bool {
 // the model and iOS version from the machine list when it can.
 func vphoneInfoProps(udid string) map[string]interface{} {
 	props := map[string]interface{}{
-		"udid":   udid,
-		"serial": udid,
-		"vphone": true,
+		"udid":         udid,
+		"serial":       udid,
+		"vphone":       true,
+		"stream_touch": true,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), vphoneExecTimeout)
 	defer cancel()
@@ -102,6 +103,17 @@ func vphoneScreenSize(udid string) (int, int, error) {
 // snapshots need a verified foreground app, and the Home Screen (SpringBoard)
 // cannot be verified.
 var errVPhoneHomeScreenTree = errors.New("vphone cannot dump the UI tree on the Home Screen; open an app first")
+
+// isVPhoneHomeScreenTreeError matches only vphoned's verified-foreground
+// failures, not every error mentioning "Cannot verify".
+func isVPhoneHomeScreenTreeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "Cannot verify the foreground application") ||
+		strings.Contains(message, "Cannot verify foreground application and PID")
+}
 
 // vphoneScreenshot captures one JPEG frame and decodes it into an image.
 func vphoneScreenshot(udid string, maxDimension int) (image.Image, error) {
@@ -145,7 +157,7 @@ func vphoneUITreeDump(udid string) (*Node, error) {
 			return err
 		}
 		tree, err := client.UITree(ctx, 0)
-		if err != nil && strings.Contains(err.Error(), "Cannot verify the foreground application") {
+		if err != nil && isVPhoneHomeScreenTreeError(err) {
 			return errVPhoneHomeScreenTree
 		}
 		if err != nil {
@@ -558,6 +570,13 @@ func vphoneStartApp(udid, bundleID string) error {
 func vphoneStopApp(udid, bundleID string) error {
 	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
 		return client.TerminateApp(ctx, bundleID)
+	})
+}
+
+// vphoneUninstallApp uninstalls an app by bundle id.
+func vphoneUninstallApp(udid, bundleID string) error {
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		return client.UninstallApp(ctx, bundleID)
 	})
 }
 

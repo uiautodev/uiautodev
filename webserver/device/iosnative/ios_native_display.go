@@ -273,18 +273,28 @@ func (s *nativeDisplayService) invoke(ctx context.Context, feature, action strin
 	return output, nil
 }
 
-func (s *nativeDisplayService) StartVideoStream(ctx context.Context, receiverIP string, receiverPort int, senderIP string, displayID int, maxBitrate uint64, hostSSRC uint32) (uuid.UUID, error) {
-	if receiverIP == "" || receiverPort == 0 {
+type nativeVideoStreamParams struct {
+	ReceiverIP   string
+	ReceiverPort int
+	SenderIP     string
+	DisplayID    int
+	MaxBitrate   uint64
+	HostSSRC     uint32
+}
+
+func (s *nativeDisplayService) StartVideoStream(ctx context.Context, params nativeVideoStreamParams) (uuid.UUID, error) {
+	if params.ReceiverIP == "" || params.ReceiverPort == 0 {
 		return uuid.Nil, errors.New("receiver address is required")
 	}
-	if senderIP == "" {
+	if params.SenderIP == "" {
 		return uuid.Nil, errors.New("sender address is required")
 	}
+	displayID := params.DisplayID
 	if displayID == 0 {
 		displayID = nativeDisplayIDMain
 	}
 	clientSessionID := uuid.New()
-	offer, err := buildNativeVideoNegotiatorOffer(uuid.New(), hostSSRC, maxBitrate)
+	offer, err := buildNativeVideoNegotiatorOffer(uuid.New(), params.HostSSRC, params.MaxBitrate)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -299,9 +309,9 @@ func (s *nativeDisplayService) StartVideoStream(ctx context.Context, receiverIP 
 			"VideoStreamForDisplayID":                       map[string]interface{}{"int": int64(displayID)},
 			"avcMediaStreamOptionClientSessionID":           map[string]interface{}{"uuid": clientSessionID},
 		},
-		"receiverIP":   receiverIP,
-		"receiverPort": uint64(receiverPort),
-		"senderIP":     senderIP,
+		"receiverIP":   params.ReceiverIP,
+		"receiverPort": uint64(params.ReceiverPort),
+		"senderIP":     params.SenderIP,
 		"timeout":      nativeDisplayTimeoutSeconds,
 		"type":         "video",
 	}

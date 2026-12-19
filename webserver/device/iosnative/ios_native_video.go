@@ -485,7 +485,13 @@ func startNativeVideoStream(ctx context.Context, udid string, maxBitrate uint64)
 	go s.hevcFeedLoop(streamCtx)
 	go s.rtcpLoop(streamCtx)
 	startCtx, startCancel := context.WithTimeout(ctx, 10*time.Second)
-	sessionID, err := display.StartVideoStream(startCtx, tun.hostAddress(), port, tun.serverAddress, nativeDisplayIDMain, maxBitrate, s.localSSRC)
+	sessionID, err := display.StartVideoStream(startCtx, nativeVideoStreamParams{
+		ReceiverIP:   tun.hostAddress(),
+		ReceiverPort: port,
+		SenderIP:     tun.serverAddress,
+		MaxBitrate:   maxBitrate,
+		HostSSRC:     s.localSSRC,
+	})
 	startCancel()
 	if sessionID != uuid.Nil {
 		s.sessionID = sessionID

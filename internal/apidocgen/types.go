@@ -68,6 +68,9 @@ type goType struct {
 	fields     []schemaField
 	enum       []string
 	underlying *schemaExpr
+	// alias is set for `type A = B` declarations and points at B so the
+	// registry can resolve the alias to the declaring type.
+	alias *typeRef
 }
 
 func (t *goType) key() string { return t.pkg + "." + t.name }
@@ -91,8 +94,16 @@ func newTypeRegistry(packages map[string]*packageInfo) *typeRegistry {
 	for _, info := range packages {
 		for _, t := range info.types {
 			r.types[t.key()] = t
-			r.byName[t.name] = append(r.byName[t.name], t)
 		}
+	}
+	r.resolveAliases()
+	seenTypes := map[*goType]bool{}
+	for _, t := range r.types {
+		if seenTypes[t] {
+			continue
+		}
+		seenTypes[t] = true
+		r.byName[t.name] = append(r.byName[t.name], t)
 	}
 	for key, t := range r.types {
 		if len(r.byName[t.name]) == 1 {
@@ -103,6 +114,23 @@ func newTypeRegistry(packages map[string]*packageInfo) *typeRegistry {
 	}
 	r.flattenEmbedded()
 	return r
+}
+
+// resolveAliases points every type alias at the type it refers to, so schemas
+// use the declaring type's name and fields.
+func (r *typeRegistry) resolveAliases() {
+	for key, t := range r.types {
+		seen := map[string]bool{key: true}
+		for t.alias != nil {
+			target := r.lookup(*t.alias, t.pkg)
+			if target == nil || seen[target.key()] {
+				break
+			}
+			t = target
+			seen[t.key()] = true
+		}
+		r.types[key] = t
+	}
 }
 
 // lookup resolves a named type. An unqualified name is first looked up in the
@@ -533,6 +561,10 @@ func collectTypeDecl(info *packageInfo, decl *ast.GenDecl, spec *ast.TypeSpec) {
 		t.fields = parseStructFields(typ, info.name)
 	default:
 		t.underlying = astTypeToExpr(typ, info.name)
+		if spec.Assign.IsValid() && t.underlying.kind == exprRef {
+			ref := t.underlying.ref
+			t.alias = &ref
+		}
 	}
 	info.types[spec.Name.Name] = t
 }

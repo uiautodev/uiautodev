@@ -98,6 +98,8 @@ var (
 		"webserver",
 		"webserver/cluster",
 		"webserver/device",
+		"webserver/device/internal/core",
+		"webserver/device/internal/uitree",
 		"webserver/apidoc",
 		"internal/update",
 	}

@@ -201,7 +201,7 @@ xattr -dr com.apple.quarantine "/Applications/Uiautodev Desktop.app"
 - `uiautomator`：优先 `uiautomator dump --windows`（Android 12+），Android 11 及以下回退普通 dump。
 - `yadb`：只走 yadb 的快速单窗口布局 dump（失败再回退 uiautomator）。
 
-`a11y` helper 的源码在 `webserver/device/static/a11y-helper/`，编译产物
+`a11y` helper 的源码在 `webserver/device/android/static/a11y-helper/`，编译产物
 `a11y-helper.jar` 由 Go 端嵌入并推送到 `/data/local/tmp`，在带版本号的抽象
 socket（如 `uiautodev_a11y_2`）上提供服务。helper 连接后会把
 `FLAG_RETRIEVE_INTERACTIVE_WINDOWS` 写入 service info，`getWindows()` 才能返回

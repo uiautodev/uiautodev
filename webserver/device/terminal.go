@@ -2,49 +2,36 @@ package device
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 // TerminalMessageType identifies a terminal control frame. WebSocket binary
 // frames always carry raw terminal data; JSON control frames ride on text
 // frames so the PTY stream stays byte-exact.
-type TerminalMessageType string
+type TerminalMessageType = core.TerminalMessageType
 
 const (
 	// TerminalMessageResize asks the PTY to adopt a new window size.
-	TerminalMessageResize TerminalMessageType = "resize"
+	TerminalMessageResize = core.TerminalMessageResize
 	// TerminalMessageExit reports the remote process exit code.
-	TerminalMessageExit TerminalMessageType = "exit"
+	TerminalMessageExit = core.TerminalMessageExit
 	// TerminalMessageError reports that the shell could not be started.
-	TerminalMessageError TerminalMessageType = "error"
+	TerminalMessageError = core.TerminalMessageError
 )
 
 // TerminalMessage is the JSON envelope of a terminal control frame.
-type TerminalMessage struct {
-	Type    TerminalMessageType `json:"type"`
-	Rows    uint16              `json:"rows,omitempty"`
-	Cols    uint16              `json:"cols,omitempty"`
-	Code    *int                `json:"code,omitempty"`
-	Message string              `json:"message,omitempty" example:"shell exited"`
-}
+type TerminalMessage = core.TerminalMessage
 
 // TerminalSession is an interactive shell bridged to a websocket. Read returns
 // the process output, Write forwards stdin, Resize updates the window size and
 // Wait blocks until the remote process exits.
-type TerminalSession interface {
-	io.Reader
-	io.Writer
-	Resize(rows, cols uint16) error
-	Wait() (int, error)
-	Close() error
-}
+type TerminalSession = core.TerminalSession
 
 // TerminalDevice is implemented by devices that can open an interactive shell.
 type TerminalDevice interface {
@@ -52,7 +39,7 @@ type TerminalDevice interface {
 }
 
 // ErrTerminalUnsupported is returned when a device cannot host a terminal.
-var ErrTerminalUnsupported = errors.New("this device does not support an interactive terminal")
+var ErrTerminalUnsupported = core.ErrTerminalUnsupported
 
 // terminalSessionOpener is a variable so tests can inject a fake session.
 var terminalSessionOpener = func(deviceID string, rows, cols uint16) (TerminalSession, error) {
@@ -67,7 +54,7 @@ var terminalSessionOpener = func(deviceID string, rows, cols uint16) (TerminalSe
 	return terminalDevice.OpenTerminal(rows, cols)
 }
 
-const terminalReadBufferSize = 32 * 1024
+const terminalReadBufferSize = core.TerminalReadBufferSize
 
 // Bridges a WebSocket to an interactive device shell.
 //

@@ -1,0 +1,49 @@
+package ios
+
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestIOSArchiveName(t *testing.T) {
+	names := map[string]string{
+		"darwin/arm64":  "ios-darwin.zip",
+		"darwin/amd64":  "ios-darwin.zip",
+		"windows/amd64": "ios-windows-amd64.zip",
+	}
+	for platform, want := range names {
+		goos, goarch, _ := strings.Cut(platform, "/")
+		got, err := iosArchiveName(goos, goarch)
+		require.NoError(t, err, platform)
+		require.Equal(t, want, got, platform)
+	}
+
+	_, err := iosArchiveName("linux", "amd64")
+	require.Error(t, err)
+}
+
+func TestHelperArchiveIsPinned(t *testing.T) {
+	platforms := []struct{ goos, goarch string }{
+		{"darwin", "arm64"},
+		{"darwin", "amd64"},
+		{"windows", "amd64"},
+	}
+	spec := iosHelper.Spec
+	used := map[string]bool{}
+	for _, p := range platforms {
+		file, err := spec.ArchiveName(p.goos, p.goarch)
+		if err != nil {
+			continue
+		}
+		used[file] = true
+		sum, ok := spec.SHA256[file]
+		require.True(t, ok, "%s/%s must be pinned", spec.Name, file)
+		_, err = hex.DecodeString(sum)
+		require.NoError(t, err, "%s/%s must be a hex sha256", spec.Name, file)
+		require.Len(t, sum, 64, "%s/%s must be a hex sha256", spec.Name, file)
+	}
+	require.Equal(t, len(spec.SHA256), len(used), "every pinned %s checksum must belong to a hosted archive", spec.Name)
+}

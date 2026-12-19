@@ -900,3 +900,54 @@ func TestVPhoneInstallAppWithProgressFallsBackToSocketPush(t *testing.T) {
 	assert.Equal(t, [2]int64{int64(len(payload)), int64(len(payload))}, events[0])
 	assert.NotEmpty(t, pushedPath)
 }
+
+func TestVPhoneInstallAppWithProgressFallsBackWhenHostAPIRejectsUpload(t *testing.T) {
+	payload := []byte("PK\x03\x04payload")
+	ipa := filepath.Join(t.TempDir(), "app.ipa")
+	require.NoError(t, os.WriteFile(ipa, payload, 0644))
+
+	for _, status := range []int{
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusNotImplemented,
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				http.Error(w, "upload rejected", status)
+			}))
+			defer api.Close()
+			t.Setenv("VPHONE_API_URL", api.URL)
+			t.Setenv("VPHONE_API_TOKEN", "test-token")
+
+			var pushedPath string
+			server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+				if req["t"] == "push" {
+					assert.Equal(t, ipa, req["local"])
+					pushedPath, _ = req["path"].(string)
+					return `{"ok":true,"result":{"path":"/tmp/x.ipa","size":10}}` + "\n"
+				}
+				assert.Equal(t, "apps.install", req["method"])
+				assert.Equal(t, pushedPath, req["params"].(map[string]any)["path"])
+				return `{"ok":true}` + "\n"
+			})
+			vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+			clearVPhoneCaches(t)
+
+			client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var events [][2]int64
+			require.NoError(t, client.InstallAppWithProgress(ctx, ipa, func(sent, total int64) {
+				events = append(events, [2]int64{sent, total})
+			}))
+			require.NotEmpty(t, events)
+			assert.Equal(t, [2]int64{int64(len(payload)), int64(len(payload))}, events[len(events)-1])
+			assert.NotEmpty(t, pushedPath)
+		})
+	}
+}

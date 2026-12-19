@@ -12,8 +12,10 @@ import (
 	"github.com/pkg/errors"
 )
 
-// errVPhoneHostAPIUnavailable marks a host API upload that never reached the
-// listener, so the caller can fall back to the machine socket push verb.
+// errVPhoneHostAPIUnavailable marks a host API upload that the server never
+// accepted (unreachable, or an old listener without the upload route, or a
+// token mismatch), so the caller can fall back to the machine socket push verb.
+// Rejected uploads never reach the rename, so they leave no guest file behind.
 var errVPhoneHostAPIUnavailable = errors.New("vphone host API is not reachable")
 
 // vphoneHostAPIBase resolves the vphone-vm host HTTP API base URL and token
@@ -81,10 +83,24 @@ func (r *vphoneUploadReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// vphoneHostAPIUnavailableStatus reports whether an HTTP status means the
+// host API did not accept the upload at all: an older vphone-vm lacks the
+// route (404/405/501) or the token does not match (401/403). Those installs
+// still work over the socket push verb.
+func vphoneHostAPIUnavailableStatus(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	default:
+		return false
+	}
+}
+
 // vphoneUploadViaHostAPI streams one host file to a guest path through the
 // vphone-vm host HTTP API so byte progress is reported as the request body is
-// read. It returns errVPhoneHostAPIUnavailable only when the listener is not
-// configured or refuses the connection before any byte is sent.
+// read. It returns errVPhoneHostAPIUnavailable when the listener is not
+// configured, refuses the connection, or rejects the upload with a status
+// that means this host does not support it.
 func vphoneUploadViaHostAPI(ctx context.Context, udid, localPath, guestPath string, size int64, onProgress func(sent, total int64)) error {
 	baseURL, token, ok := vphoneHostAPIBase(udid)
 	if !ok {
@@ -122,7 +138,11 @@ func vphoneUploadViaHostAPI(ctx context.Context, udid, localPath, guestPath stri
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("upload IPA via vphone host API: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(reply)))
+		err := fmt.Errorf("upload IPA via vphone host API: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(reply)))
+		if vphoneHostAPIUnavailableStatus(resp.StatusCode) {
+			return fmt.Errorf("%w: %v", errVPhoneHostAPIUnavailable, err)
+		}
+		return err
 	}
 	return nil
 }

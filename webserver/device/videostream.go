@@ -86,7 +86,11 @@ func MJPEGHandler(c echo.Context) error {
 // keeps the historical JPEG stream for older clients.
 type ScreenStreamCodec string
 
-const ScreenStreamCodecH264 ScreenStreamCodec = "h264"
+const (
+	ScreenStreamCodecH264 ScreenStreamCodec = "h264"
+	ScreenStreamCodecHEVC ScreenStreamCodec = "hevc"
+	ScreenStreamCodecJPEG ScreenStreamCodec = "jpeg"
+)
 
 type screenStreamCodecKey struct{}
 
@@ -97,6 +101,17 @@ func withScreenStreamCodec(ctx context.Context, codec ScreenStreamCodec) context
 func screenStreamCodecFromContext(ctx context.Context) ScreenStreamCodec {
 	codec, _ := ctx.Value(screenStreamCodecKey{}).(ScreenStreamCodec)
 	return codec
+}
+
+type screenStreamBitrateKey struct{}
+
+func withScreenStreamBitrate(ctx context.Context, bitrate uint64) context.Context {
+	return context.WithValue(ctx, screenStreamBitrateKey{}, bitrate)
+}
+
+func screenStreamBitrateFromContext(ctx context.Context) uint64 {
+	bitrate, _ := ctx.Value(screenStreamBitrateKey{}).(uint64)
+	return bitrate
 }
 
 // screenFramesStreamer is implemented by devices that can push raw screen
@@ -153,7 +168,15 @@ func WSScreenFramesHandler(c echo.Context) error {
 		onMessage = controlMessageHandler(dev.Device)
 		defer releaseControlSession(dev.Device)()
 	}
-	baseCtx := withScreenStreamCodec(c.Request().Context(), ScreenStreamCodec(c.QueryParam("codec")))
+	baseCtx := c.Request().Context()
+	if codec := ScreenStreamCodec(c.QueryParam("codec")); codec != "" {
+		baseCtx = withScreenStreamCodec(baseCtx, codec)
+	}
+	if raw := c.QueryParam("bitrate"); raw != "" {
+		if bitrate, err := strconv.ParseUint(raw, 10, 64); err == nil && bitrate > 0 {
+			baseCtx = withScreenStreamBitrate(baseCtx, bitrate)
+		}
+	}
 	ctx, cancel := startWebsocketReader(baseCtx, ws, onMessage)
 	defer cancel()
 

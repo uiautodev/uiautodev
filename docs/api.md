@@ -1084,6 +1084,7 @@ Streams encoded screen frames over a WebSocket.
 Parameters:
 - `device_id` (path): string
 - `codec` (query): string
+- `bitrate` (query): string
 
 - Request: WebSocket upgrade
 - Response: WebSocket carrying frame metadata and encoded frames

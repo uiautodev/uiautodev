@@ -178,8 +178,12 @@ func getTestIOSDevice(t *testing.T) *IOSDevice {
 	} else if !simulatorIntegrationEnabled() {
 		t.Skipf("only iOS simulators are available; set %s=1 to run simulator tests", simulatorIntegrationEnv)
 	}
+	device := NewIOSDevice(udid)
+	if device.vphone && !vphoneCheckAlive(udid) {
+		t.Skipf("vphone machine %s is not running", udid)
+	}
 	t.Logf("Using device: %s", udid)
-	return NewIOSDevice(udid)
+	return device
 }
 
 func TestListIosDeviceSerials(t *testing.T) {

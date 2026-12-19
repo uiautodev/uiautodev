@@ -11,9 +11,15 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/uiautodev/uiautodev/webserver/device/iosnative"
 )
 
 var iosBundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// currentAppFromNative converts the iosnative app payload to the device type.
+func currentAppFromNative(app iosnative.CurrentApp) CurrentApp {
+	return CurrentApp{AppID: app.AppID, Activity: app.Activity}
+}
 
 // ListApps lists installed app bundle IDs. vphone machines use the machine
 // socket; real devices use the go-ios CLI; simulators use `simctl listapps`.
@@ -75,6 +81,17 @@ func (d *IOSDevice) StartApp(appID, _ string) (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
 	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		app, err := ctl.StartApp(appID)
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return currentAppFromNative(app), nil
+	}
 	if d.vphone {
 		return d.vphoneStartApp(appID)
 	}
@@ -99,6 +116,13 @@ func (d *IOSDevice) StopApp(appID string) error {
 	}
 	if err := d.EnsureWDA(); err != nil {
 		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.StopApp(appID)
 	}
 	if d.vphone {
 		return d.vphoneStopApp(appID)
@@ -151,6 +175,17 @@ func (d *IOSDevice) UninstallApp(appID string) error {
 func (d *IOSDevice) CurrentApp() (CurrentApp, error) {
 	if err := d.EnsureWDA(); err != nil {
 		return CurrentApp{}, err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		app, err := ctl.CurrentApp()
+		if err != nil {
+			return CurrentApp{}, err
+		}
+		return currentAppFromNative(app), nil
 	}
 	if d.vphone {
 		return d.vphoneCurrentApp()

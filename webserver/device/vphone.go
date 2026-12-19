@@ -286,6 +286,7 @@ const vphoneRPCTimeout = 60 * time.Second
 // connection, one JSON reply. The socket serializes access on the host side,
 // so no client-side locking is needed beyond what the callers do.
 type VPhoneClient struct {
+	udid       string
 	socketPath string
 }
 
@@ -297,7 +298,7 @@ func NewVPhoneClient(udid string) (*VPhoneClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &VPhoneClient{socketPath: vphoneSocketPath(name)}, nil
+	return &VPhoneClient{udid: udid, socketPath: vphoneSocketPath(name)}, nil
 }
 
 // vphoneMachineNameMu serializes the machine-list lookup that fills the cache;
@@ -1058,17 +1059,37 @@ func (c *VPhoneClient) ForegroundApp(ctx context.Context) (vphoneApp, error) {
 
 // InstallApp streams an IPA into the guest and asks vphoned to install it.
 // vphoned signs and registers the app and deletes the staging file afterwards.
-// The upload uses the socket's streaming push verb because files.write sends
-// base64 JSON, which does not fit a real IPA. The push verb reads the file
-// host-side and answers a single JSON line, so no per-byte progress exists;
-// callers get no progress callback instead of a fake one.
 func (c *VPhoneClient) InstallApp(ctx context.Context, localPath string) error {
-	if _, err := os.Stat(localPath); err != nil {
+	return c.InstallAppWithProgress(ctx, localPath, nil)
+}
+
+// InstallAppWithProgress streams an IPA into the guest and asks vphoned to
+// install it. When a progress callback is set and the vphone-vm host API is
+// reachable, the upload goes through its file route so byte progress is
+// reported as the package is sent; otherwise it falls back to the machine
+// socket push verb and reports completion once the whole file is in the guest.
+func (c *VPhoneClient) InstallAppWithProgress(ctx context.Context, localPath string, onProgress func(sent, total int64)) error {
+	info, err := os.Stat(localPath)
+	if err != nil {
 		return errors.Wrap(err, "stat IPA")
 	}
 	guestPath := fmt.Sprintf("/tmp/uiautodev-%d.ipa", time.Now().UnixNano())
-	if err := c.call(ctx, vphonePushRequest{T: "push", Local: localPath, Path: guestPath}, nil); err != nil {
-		return errors.Wrap(err, "upload IPA")
+	uploaded := false
+	if onProgress != nil {
+		err := vphoneUploadViaHostAPI(ctx, c.udid, localPath, guestPath, info.Size(), onProgress)
+		if err == nil {
+			uploaded = true
+		} else if !errors.Is(err, errVPhoneHostAPIUnavailable) {
+			return errors.Wrap(err, "upload IPA")
+		}
+	}
+	if !uploaded {
+		if err := c.call(ctx, vphonePushRequest{T: "push", Local: localPath, Path: guestPath}, nil); err != nil {
+			return errors.Wrap(err, "upload IPA")
+		}
+		if onProgress != nil {
+			onProgress(info.Size(), info.Size())
+		}
 	}
 	return c.rpc(ctx, "apps.install", map[string]any{"path": guestPath}, nil)
 }

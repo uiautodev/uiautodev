@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -933,4 +934,158 @@ func TestVPhoneInstallApp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, client.InstallApp(ctx, ipa))
+}
+
+func TestVPhoneInstallAppWithProgressUsesHostAPI(t *testing.T) {
+	payload := []byte("PK\x03\x04payload")
+	ipa := filepath.Join(t.TempDir(), "app.ipa")
+	require.NoError(t, os.WriteFile(ipa, payload, 0644))
+
+	type uploadCapture struct {
+		method string
+		path   string
+		mode   string
+		auth   string
+		body   []byte
+	}
+	captured := make(chan uploadCapture, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		captured <- uploadCapture{
+			method: r.Method,
+			path:   r.URL.Query().Get("path"),
+			mode:   r.URL.Query().Get("mode"),
+			auth:   r.Header.Get("Authorization"),
+			body:   body,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":{"size":10}}`))
+	}))
+	defer api.Close()
+	t.Setenv("VPHONE_API_URL", api.URL)
+	t.Setenv("VPHONE_API_TOKEN", "test-token")
+
+	var installedPath string
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		if req["t"] == "push" {
+			t.Error("host API upload must not fall back to socket push")
+			return `{"ok":false,"error":"unexpected push"}` + "\n"
+		}
+		assert.Equal(t, "apps.install", req["method"])
+		installedPath, _ = req["params"].(map[string]any)["path"].(string)
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var lastSent, lastTotal int64
+	require.NoError(t, client.InstallAppWithProgress(ctx, ipa, func(sent, total int64) {
+		lastSent, lastTotal = sent, total
+	}))
+	assert.Equal(t, int64(len(payload)), lastSent)
+	assert.Equal(t, int64(len(payload)), lastTotal)
+
+	got := <-captured
+	assert.Equal(t, http.MethodPut, got.method)
+	assert.Equal(t, "644", got.mode)
+	assert.Equal(t, "Bearer test-token", got.auth)
+	assert.Equal(t, got.path, installedPath)
+	assert.Equal(t, payload, got.body)
+}
+
+func TestVPhoneInstallAppWithProgressFallsBackToSocketPush(t *testing.T) {
+	payload := []byte("PK\x03\x04payload")
+	ipa := filepath.Join(t.TempDir(), "app.ipa")
+	require.NoError(t, os.WriteFile(ipa, payload, 0644))
+
+	// A listener that has been closed refuses the upload connection.
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	deadAddr := dead.Addr().String()
+	require.NoError(t, dead.Close())
+	t.Setenv("VPHONE_API_URL", "http://"+deadAddr)
+	t.Setenv("VPHONE_API_TOKEN", "test-token")
+
+	var pushedPath string
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		if req["t"] == "push" {
+			assert.Equal(t, ipa, req["local"])
+			pushedPath, _ = req["path"].(string)
+			return `{"ok":true,"result":{"path":"/tmp/x.ipa","size":10}}` + "\n"
+		}
+		assert.Equal(t, "apps.install", req["method"])
+		assert.Equal(t, pushedPath, req["params"].(map[string]any)["path"])
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+
+	client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var events [][2]int64
+	require.NoError(t, client.InstallAppWithProgress(ctx, ipa, func(sent, total int64) {
+		events = append(events, [2]int64{sent, total})
+	}))
+	// The push verb has no intermediate progress, but the completed upload
+	// still lets the task move on to its finalizing stage.
+	require.Len(t, events, 1)
+	assert.Equal(t, [2]int64{int64(len(payload)), int64(len(payload))}, events[0])
+	assert.NotEmpty(t, pushedPath)
+}
+
+func TestVPhoneInstallAppWithProgressFallsBackWhenHostAPIRejectsUpload(t *testing.T) {
+	payload := []byte("PK\x03\x04payload")
+	ipa := filepath.Join(t.TempDir(), "app.ipa")
+	require.NoError(t, os.WriteFile(ipa, payload, 0644))
+
+	for _, status := range []int{
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusNotImplemented,
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				http.Error(w, "upload rejected", status)
+			}))
+			defer api.Close()
+			t.Setenv("VPHONE_API_URL", api.URL)
+			t.Setenv("VPHONE_API_TOKEN", "test-token")
+
+			var pushedPath string
+			server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+				if req["t"] == "push" {
+					assert.Equal(t, ipa, req["local"])
+					pushedPath, _ = req["path"].(string)
+					return `{"ok":true,"result":{"path":"/tmp/x.ipa","size":10}}` + "\n"
+				}
+				assert.Equal(t, "apps.install", req["method"])
+				assert.Equal(t, pushedPath, req["params"].(map[string]any)["path"])
+				return `{"ok":true}` + "\n"
+			})
+			vphoneStubCLI(t, "0000FE01-9F706D2A0802C953", server.socketPath)
+			clearVPhoneCaches(t)
+
+			client, err := NewVPhoneClient("0000FE01-9F706D2A0802C953")
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var events [][2]int64
+			require.NoError(t, client.InstallAppWithProgress(ctx, ipa, func(sent, total int64) {
+				events = append(events, [2]int64{sent, total})
+			}))
+			require.NotEmpty(t, events)
+			assert.Equal(t, [2]int64{int64(len(payload)), int64(len(payload))}, events[len(events)-1])
+			assert.NotEmpty(t, pushedPath)
+		})
+	}
 }

@@ -76,7 +76,9 @@
       case "queued":
         return $t("device.appInstall.queued");
       case "installing":
-        return $t("device.appInstall.installingProgress", { values: { percent } });
+        return $t(percent > 0 ? "device.appInstall.pushingProgress" : "device.appInstall.installingProgress", {
+          values: { percent },
+        });
       case "finalizing":
         return $t("device.appInstall.finalizing");
       default:

@@ -190,7 +190,7 @@ func (d *IOSDevice) vphoneUninstallApp(appID string) error {
 	return vphoneUninstallApp(d.udid, appID)
 }
 
-// InstallApp uploads and installs one IPA through the machine socket.
+// vphoneInstallApp uploads and installs one IPA through the machine socket.
 func (d *IOSDevice) vphoneInstallApp(localPath string) error {
 	return vphoneInstallApp(d.udid, localPath)
 }

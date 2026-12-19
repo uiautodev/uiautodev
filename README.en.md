@@ -87,8 +87,9 @@ WebDriverAgent, Xcode build or code signing is involved.
   explicit unsupported error when altitude is supplied; these devices also expose no
   WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these devices use
   the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw
-  stream directly (no `ffmpeg` needed); otherwise the server transcodes to JPEG with
-  `ffmpeg`. If the media stream is unavailable the device falls back to screenshot polling.
+  stream directly without external programs such as `ffmpeg`; otherwise the server falls
+  back to a screenshot stream. If the media stream is unavailable the device also falls
+  back to screenshot polling.
   Physical devices on iOS 26 or earlier (or with an unknown OS version) still use
   WebDriverAgent (the `ios` helper); the simulator path does not change it.
 

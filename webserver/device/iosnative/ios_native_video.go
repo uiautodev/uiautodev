@@ -1,16 +1,12 @@
 package iosnative
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
-	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -178,6 +174,56 @@ func buildNativeRCTLReporter(localSSRC uint32, clockMS, frames, highestSeq uint1
 	return buf
 }
 
+// buildNativeRTCPKeyframeRequest builds a compound RR + SDES(CNAME) + PLI +
+// FIR packet. AVConference expects a well-formed compound RTCP packet and an
+// incrementing FIR sequence number.
+func buildNativeRTCPKeyframeRequest(localSSRC, remoteSSRC uint32, firSeq uint8) []byte {
+	// Receiver Report with zero report blocks: 8 bytes.
+	rr := make([]byte, 8)
+	rr[0] = 0x80
+	rr[1] = 201
+	binary.BigEndian.PutUint16(rr[2:4], 1)
+	binary.BigEndian.PutUint32(rr[4:8], localSSRC)
+
+	// SDES with a single CNAME chunk.
+	cname := "uiautodev"
+	sdes := make([]byte, 0, 4+4+2+len(cname)+4)
+	sdes = append(sdes, 0x81, 202, 0, 0)
+	sdes = binary.BigEndian.AppendUint32(sdes, localSSRC)
+	sdes = append(sdes, 1, byte(len(cname)))
+	sdes = append(sdes, cname...)
+	sdes = append(sdes, 0)
+	for len(sdes)%4 != 0 {
+		sdes = append(sdes, 0)
+	}
+	binary.BigEndian.PutUint16(sdes[2:4], uint16(len(sdes)/4-1))
+
+	// Picture Loss Indication.
+	pli := make([]byte, 12)
+	pli[0] = 0x81
+	pli[1] = 206
+	binary.BigEndian.PutUint16(pli[2:4], 2)
+	binary.BigEndian.PutUint32(pli[4:8], localSSRC)
+	binary.BigEndian.PutUint32(pli[8:12], remoteSSRC)
+
+	// Full Intra Request. The media source SSRC must be zero; the target SSRC
+	// and sequence number sit in the FCI entry.
+	fir := make([]byte, 20)
+	fir[0] = 0x84
+	fir[1] = 206
+	binary.BigEndian.PutUint16(fir[2:4], 4)
+	binary.BigEndian.PutUint32(fir[4:8], localSSRC)
+	binary.BigEndian.PutUint32(fir[12:16], remoteSSRC)
+	fir[16] = firSeq
+
+	out := make([]byte, 0, len(rr)+len(sdes)+len(pli)+len(fir))
+	out = append(out, rr...)
+	out = append(out, sdes...)
+	out = append(out, pli...)
+	out = append(out, fir...)
+	return out
+}
+
 func buildNativeRCTLCompanion(localSSRC, ts uint32) []byte {
 	buf := make([]byte, 16)
 	buf[0] = 0x80
@@ -189,20 +235,48 @@ func buildNativeRCTLCompanion(localSSRC, ts uint32) []byte {
 	return buf
 }
 
+// nativeVideoSubscriberBuffer holds about a second and a half of frames at
+// 60 fps so normal scheduling jitter never drops a reference frame.
+const nativeVideoSubscriberBuffer = 90
+
+type nativeVideoSubscriber struct {
+	ch            chan []byte
+	needsKeyframe bool
+}
+
+// IsHEVCKeyFrame reports whether an Annex-B access unit contains an IRAP
+// (key) picture NAL unit.
+func IsHEVCKeyFrame(frame []byte) bool {
+	for i := 4; i < len(frame); i++ {
+		if frame[i-4] == 0 && frame[i-3] == 0 && frame[i-2] == 0 && frame[i-1] == 1 {
+			nalType := (frame[i] >> 1) & 0x3f
+			if nalType >= 16 && nalType <= 23 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type NativeVideoStream struct {
 	tunnel    *mediaTunnel
 	udp       *gonet.UDPConn
 	display   *nativeDisplayService
 	sessionID uuid.UUID
-	cmd       *exec.Cmd
 	cancel    context.CancelFunc
 	closeOnce sync.Once
-	// frames carries completed output units: Annex-B HEVC for WebCodecs or
-	// JPEG bytes after the ffmpeg transcode.
-	frames chan []byte
-	errCh  chan error
+	// keyframeReq asks the RTCP loop for a fresh device keyframe.
+	keyframeReq chan struct{}
+	firSeq      uint8
 	// codecString is derived from the SPS for the WebCodecs config message.
 	codecString string
+
+	subsMu     sync.Mutex
+	subs       map[*nativeVideoSubscriber]struct{}
+	subsClosed bool
+	errMu      sync.Mutex
+	streamErr  error
+	entry      *nativeVideoStreamEntry
 
 	mu            sync.Mutex
 	writeMu       sync.Mutex
@@ -266,6 +340,12 @@ func (s *NativeVideoStream) writeUDP(packet []byte, addr *net.UDPAddr) {
 	s.writeMu.Unlock()
 }
 
+func (s *NativeVideoStream) hasSeenPackets() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.packetsSeen > 0
+}
+
 func extendNativeSequence(highest uint32, seq uint16) uint32 {
 	cycles := (highest >> 16) & 0xffff
 	low := uint16(highest & 0xffff)
@@ -284,7 +364,7 @@ func extendNativeSequence(highest uint32, seq uint16) uint32 {
 func (d *nativeHEVCDepacketizer) annexB(nals [][]byte) []byte {
 	isKey := false
 	for _, nal := range nals {
-		if t, ok := nalTypeOf(nal); ok && (t == 19 || t == 20 || t == 21) {
+		if t, ok := nalTypeOf(nal); ok && t >= 16 && t <= 23 {
 			isKey = true
 			break
 		}
@@ -326,15 +406,51 @@ func (d *nativeHEVCDepacketizer) observe(nals [][]byte) (codec string) {
 	return codec
 }
 
-func StartNativeVideoStream(ctx context.Context, udid string, codec ScreenStreamCodec, maxBitrate uint64) (*NativeVideoStream, error) {
-	if codec != ScreenStreamCodecHEVC {
-		codec = ScreenStreamCodecJPEG
+// nativeVideoStreamEntry tracks the viewers sharing one device stream. The
+// display service only delivers RTP to one active session per device, so every
+// screen websocket showing the same device shares a single stream.
+type nativeVideoStreamEntry struct {
+	mu     sync.Mutex
+	refs   int
+	stream *NativeVideoStream
+}
+
+var nativeVideoStreams = struct {
+	sync.Mutex
+	entries map[string]*nativeVideoStreamEntry
+}{entries: map[string]*nativeVideoStreamEntry{}}
+
+// StartNativeVideoStream acquires the shared HEVC video stream for a device,
+// starting it on first use with the requested bitrate. Later viewers share
+// that stream; the bitrate is fixed when the device session starts. Callers
+// must call Close to release their reference; the device stream stops when the
+// last viewer releases it.
+func StartNativeVideoStream(ctx context.Context, udid string, maxBitrate uint64) (*NativeVideoStream, error) {
+	nativeVideoStreams.Lock()
+	entry := nativeVideoStreams.entries[udid]
+	if entry == nil {
+		entry = &nativeVideoStreamEntry{}
+		nativeVideoStreams.entries[udid] = entry
 	}
-	if codec == ScreenStreamCodecJPEG {
-		if _, err := exec.LookPath("ffmpeg"); err != nil {
-			return nil, fmt.Errorf("ffmpeg not found: %w", err)
-		}
+	nativeVideoStreams.Unlock()
+
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.stream != nil {
+		entry.refs++
+		return entry.stream, nil
 	}
+	stream, err := startNativeVideoStream(ctx, udid, maxBitrate)
+	if err != nil {
+		return nil, err
+	}
+	stream.entry = entry
+	entry.stream = stream
+	entry.refs = 1
+	return stream, nil
+}
+
+func startNativeVideoStream(ctx context.Context, udid string, maxBitrate uint64) (*NativeVideoStream, error) {
 	baseDevice, err := ios.GetDevice(udid)
 	if err != nil {
 		return nil, fmt.Errorf("get usbmuxd device: %w", err)
@@ -354,93 +470,98 @@ func StartNativeVideoStream(ctx context.Context, udid string, codec ScreenStream
 		_ = tun.Close()
 		return nil, err
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
-	var cmd *exec.Cmd
-	var stdin io.WriteCloser
-	var stdout io.ReadCloser
-	cleanup := func() {
-		cancel()
-		if stdin != nil {
-			_ = stdin.Close()
-		}
-		if stdout != nil {
-			_ = stdout.Close()
-		}
-		_ = display.Close()
-		_ = udpConn.Close()
-		_ = tun.Close()
-	}
-	if codec == ScreenStreamCodecJPEG {
-		filter := "scale=w='if(gt(iw,ih),844,390)':h=-2:flags=fast_bilinear"
-		if pixelW, pixelH, err := nativeDisplayPixelSize(udid); err == nil && pixelW > 0 && pixelH > 0 {
-			filter = fmt.Sprintf(
-				"crop=w='if(gt(iw,ih),%d,%d)':h='if(gt(iw,ih),%d,%d)':x=0:y=0,scale=w='if(gt(iw,ih),844,390)':h=-2:flags=fast_bilinear",
-				pixelH, pixelW, pixelW, pixelH,
-			)
-		}
-		cmd = exec.CommandContext(streamCtx, "ffmpeg",
-			"-loglevel", "error",
-			"-probesize", "32",
-			"-analyzeduration", "0",
-			"-threads", "1",
-			"-f", "hevc", "-i", "pipe:0",
-			"-an",
-			"-vf", filter,
-			"-f", "mpjpeg",
-			"-c:v", "mjpeg",
-			"-q:v", "5",
-			"-flush_packets", "1",
-			"pipe:1",
-		)
-		var err error
-		if stdin, err = cmd.StdinPipe(); err != nil {
-			cleanup()
-			return nil, err
-		}
-		if stdout, err = cmd.StdoutPipe(); err != nil {
-			cleanup()
-			return nil, err
-		}
-		if err := cmd.Start(); err != nil {
-			cleanup()
-			return nil, err
-		}
-	}
+	// The stream is shared by every viewer of this device, so its lifetime is
+	// independent of whichever websocket started it.
+	streamCtx, cancel := context.WithCancel(context.Background())
 	s := &NativeVideoStream{
-		tunnel:    tun,
-		udp:       udpConn,
-		display:   display,
-		cmd:       cmd,
-		cancel:    cancel,
-		frames:    make(chan []byte, 4),
-		errCh:     make(chan error, 2),
-		localSSRC: uint32(time.Now().UnixNano()),
+		tunnel:      tun,
+		udp:         udpConn,
+		display:     display,
+		cancel:      cancel,
+		keyframeReq: make(chan struct{}, 1),
+		localSSRC:   uint32(time.Now().UnixNano()),
+		subs:        map[*nativeVideoSubscriber]struct{}{},
 	}
-	if codec == ScreenStreamCodecJPEG {
-		go s.feedLoop(streamCtx, stdin)
-		go s.readLoop(streamCtx, stdout)
-	} else {
-		go s.hevcFeedLoop(streamCtx)
-	}
+	go s.hevcFeedLoop(streamCtx)
 	go s.rtcpLoop(streamCtx)
-	startCtx, startCancel := context.WithTimeout(streamCtx, 10*time.Second)
-	sessionID, err := display.StartVideoStream(startCtx, tun.hostAddress(), port, tun.serverAddress, nativeDisplayIDMain, maxBitrate)
+	startCtx, startCancel := context.WithTimeout(ctx, 10*time.Second)
+	sessionID, err := display.StartVideoStream(startCtx, tun.hostAddress(), port, tun.serverAddress, nativeDisplayIDMain, maxBitrate, s.localSSRC)
 	startCancel()
 	if sessionID != uuid.Nil {
 		s.sessionID = sessionID
 	}
 	if err != nil {
-		_ = s.Close()
+		s.shutdown()
 		return nil, err
 	}
 	return s, nil
 }
 
 func (s *NativeVideoStream) reportErr(err error) {
-	select {
-	case s.errCh <- err:
-	default:
+	if err == nil {
+		return
 	}
+	s.errMu.Lock()
+	if s.streamErr == nil {
+		s.streamErr = err
+	}
+	s.errMu.Unlock()
+	s.closeSubscribers()
+}
+
+func (s *NativeVideoStream) closeSubscribers() {
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+	if s.subsClosed {
+		return
+	}
+	s.subsClosed = true
+	for sub := range s.subs {
+		delete(s.subs, sub)
+		close(sub.ch)
+	}
+}
+
+// Err returns the fatal stream error once the frame channel has closed.
+func (s *NativeVideoStream) Err() error {
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
+	return s.streamErr
+}
+
+// Subscribe returns a channel of encoded frames and a function that removes
+// the subscription. Buffers are small: slow viewers drop stale frames instead
+// of stalling the shared encoder.
+func (s *NativeVideoStream) Subscribe() (<-chan []byte, func()) {
+	sub := &nativeVideoSubscriber{
+		ch:            make(chan []byte, nativeVideoSubscriberBuffer),
+		needsKeyframe: true,
+	}
+	s.subsMu.Lock()
+	if s.subsClosed {
+		s.subsMu.Unlock()
+		close(sub.ch)
+		return sub.ch, func() {}
+	}
+	s.subs[sub] = struct{}{}
+	s.subsMu.Unlock()
+	// A viewer joining after packets have started missed the stream's initial
+	// keyframe, so ask the encoder for a fresh one.
+	if s.hasSeenPackets() {
+		s.RequestKeyframe()
+	}
+	var once sync.Once
+	unsubscribe := func() {
+		once.Do(func() {
+			s.subsMu.Lock()
+			if _, ok := s.subs[sub]; ok {
+				delete(s.subs, sub)
+				close(sub.ch)
+			}
+			s.subsMu.Unlock()
+		})
+	}
+	return sub.ch, unsubscribe
 }
 
 // rtpLoop reads RTP datagrams, reassembles access units and hands each
@@ -494,76 +615,38 @@ func (s *NativeVideoStream) rtpLoop(ctx context.Context, onFrame func(annex []by
 }
 
 // hevcFeedLoop pushes raw Annex-B access units to the browser's WebCodecs
-// HEVC decoder — no ffmpeg involved.
+// HEVC decoder.
 func (s *NativeVideoStream) hevcFeedLoop(ctx context.Context) {
 	s.rtpLoop(ctx, s.pushFrame)
 }
 
 func (s *NativeVideoStream) pushFrame(frame []byte) {
-	select {
-	case s.frames <- frame:
-	default:
-		// Drop a stale frame if the websocket is slower than the encoder.
-		select {
-		case <-s.frames:
-		default:
+	keyframe := IsHEVCKeyFrame(frame)
+	requestKeyframe := false
+	s.subsMu.Lock()
+	for sub := range s.subs {
+		if sub.needsKeyframe {
+			if !keyframe {
+				continue
+			}
+			sub.needsKeyframe = false
 		}
 		select {
-		case s.frames <- frame:
+		case sub.ch <- frame:
 		default:
+			// A dropped delta frame breaks the HEVC reference chain. Drop
+			// everything queued for this viewer and wait for a fresh keyframe
+			// instead of feeding it corrupt references.
+			for len(sub.ch) > 0 {
+				<-sub.ch
+			}
+			sub.needsKeyframe = true
+			requestKeyframe = true
 		}
 	}
-}
-
-func (s *NativeVideoStream) feedLoop(ctx context.Context, stdin io.WriteCloser) {
-	defer stdin.Close()
-	s.rtpLoop(ctx, func(annex []byte) {
-		if _, err := stdin.Write(annex); err != nil {
-			s.reportErr(err)
-		}
-	})
-}
-
-func (s *NativeVideoStream) readLoop(ctx context.Context, stdout io.Reader) {
-	reader := bufio.NewReaderSize(stdout, 64*1024)
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if ctx.Err() == nil {
-				s.reportErr(err)
-			}
-			return
-		}
-		line = strings.TrimRight(line, "\r\n")
-		if !strings.HasPrefix(line, "--") {
-			continue
-		}
-		contentLength := 0
-		for {
-			header, err := reader.ReadString('\n')
-			if err != nil {
-				return
-			}
-			header = strings.TrimRight(header, "\r\n")
-			if header == "" {
-				break
-			}
-			if strings.HasPrefix(strings.ToLower(header), "content-length:") {
-				v := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(header), "content-length:"))
-				contentLength, _ = strconv.Atoi(v)
-			}
-		}
-		if contentLength <= 0 {
-			continue
-		}
-		frameBytes := make([]byte, contentLength)
-		if _, err := io.ReadFull(reader, frameBytes); err != nil {
-			return
-		}
-		s.pushFrame(frameBytes)
+	s.subsMu.Unlock()
+	if requestKeyframe {
+		s.RequestKeyframe()
 	}
 }
 
@@ -572,12 +655,29 @@ func (s *NativeVideoStream) rtcpLoop(ctx context.Context) {
 	defer ticker.Stop()
 	start := time.Now()
 	tick := 0
+	pendingKeyframe := false
+	sendKeyframeRequest := func() bool {
+		remote, remoteSSRC, _, _, ok := s.getRemoteState()
+		if !ok {
+			return false
+		}
+		s.firSeq++
+		s.writeUDP(buildNativeRTCPKeyframeRequest(s.localSSRC, remoteSSRC, s.firSeq), remote)
+		return true
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.keyframeReq:
+			if !sendKeyframeRequest() {
+				pendingKeyframe = true
+			}
 		case <-ticker.C:
 			tick++
+			if pendingKeyframe && sendKeyframeRequest() {
+				pendingKeyframe = false
+			}
 			remote, remoteSSRC, relSeq, framesSeen, ok := s.getRemoteState()
 			if !ok {
 				continue
@@ -591,13 +691,31 @@ func (s *NativeVideoStream) rtcpLoop(ctx context.Context) {
 	}
 }
 
+// Close releases one viewer's reference acquired from
+// StartNativeVideoStream. The device stream stops when the last reference is
+// released.
 func (s *NativeVideoStream) Close() error {
+	entry := s.entry
+	if entry == nil {
+		s.shutdown()
+		return nil
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.refs > 0 {
+		entry.refs--
+	}
+	if entry.refs == 0 && entry.stream == s {
+		s.shutdown()
+		entry.stream = nil
+	}
+	return nil
+}
+
+func (s *NativeVideoStream) shutdown() {
 	s.closeOnce.Do(func() {
+		s.closeSubscribers()
 		s.cancel()
-		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
-			_ = s.cmd.Wait()
-		}
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if s.display != nil {
 			if s.sessionID != uuid.Nil {
@@ -613,11 +731,16 @@ func (s *NativeVideoStream) Close() error {
 			_ = s.tunnel.Close()
 		}
 	})
-	return nil
 }
 
-func (s *NativeVideoStream) Frames() <-chan []byte { return s.frames }
-func (s *NativeVideoStream) Errors() <-chan error  { return s.errCh }
+// RequestKeyframe asks the device encoder to emit a fresh keyframe, for
+// example when a late viewer joins the shared stream.
+func (s *NativeVideoStream) RequestKeyframe() {
+	select {
+	case s.keyframeReq <- struct{}{}:
+	default:
+	}
+}
 
 func (s *NativeVideoStream) noteCodecString(codec string) {
 	s.mu.Lock()

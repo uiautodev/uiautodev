@@ -88,6 +88,7 @@ type ScreenStreamCodec string
 
 const (
 	ScreenStreamCodecH264 ScreenStreamCodec = "h264"
+	ScreenStreamCodecHEVC ScreenStreamCodec = "hevc"
 	ScreenStreamCodecJPEG ScreenStreamCodec = "jpeg"
 )
 

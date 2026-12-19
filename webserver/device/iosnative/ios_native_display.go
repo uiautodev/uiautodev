@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/xpc"
@@ -118,7 +117,8 @@ func nativeCodecBank(payloadType uint64, features string, trailer uint64, resPai
 
 func nativeVideoSettings(sessionID uint32) []byte {
 	out := nativeFieldVarintPadded(nil, 1, uint64(sessionID), 5)
-	out = nativeFieldBool(out, 2, false)
+	// allowRTCPFB lets the device act on PLI/FIR keyframe requests.
+	out = nativeFieldBool(out, 2, true)
 	out = nativeFieldBytes(out, 3, nativeCodecBank(nativeHEVCPayloadType, nativeHEVCFeatures, 1, 4))
 	out = nativeFieldBytes(out, 3, nativeCodecBank(nativeAVCPayloadType, nativeAVCFeatures, 14, 2))
 	out = nativeFieldBool(out, 7, false)
@@ -273,7 +273,7 @@ func (s *nativeDisplayService) invoke(ctx context.Context, feature, action strin
 	return output, nil
 }
 
-func (s *nativeDisplayService) StartVideoStream(ctx context.Context, receiverIP string, receiverPort int, senderIP string, displayID int, maxBitrate uint64) (uuid.UUID, error) {
+func (s *nativeDisplayService) StartVideoStream(ctx context.Context, receiverIP string, receiverPort int, senderIP string, displayID int, maxBitrate uint64, hostSSRC uint32) (uuid.UUID, error) {
 	if receiverIP == "" || receiverPort == 0 {
 		return uuid.Nil, errors.New("receiver address is required")
 	}
@@ -284,7 +284,7 @@ func (s *nativeDisplayService) StartVideoStream(ctx context.Context, receiverIP 
 		displayID = nativeDisplayIDMain
 	}
 	clientSessionID := uuid.New()
-	offer, err := buildNativeVideoNegotiatorOffer(uuid.New(), uint32(time.Now().UnixNano()), maxBitrate)
+	offer, err := buildNativeVideoNegotiatorOffer(uuid.New(), hostSSRC, maxBitrate)
 	if err != nil {
 		return uuid.Nil, err
 	}

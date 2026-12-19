@@ -40,15 +40,6 @@ type DeviceLocation struct {
 	Altitude  *float64
 }
 
-// ScreenStreamCodec selects the frame encoding requested by a stream client.
-type ScreenStreamCodec string
-
-// Codec values shared with the stream plumbing.
-const (
-	ScreenStreamCodecHEVC ScreenStreamCodec = "hevc"
-	ScreenStreamCodecJPEG ScreenStreamCodec = "jpeg"
-)
-
 // Hardware keys, mirroring the logical key names shared across platforms.
 const (
 	KeyHome       KeyName = "home"

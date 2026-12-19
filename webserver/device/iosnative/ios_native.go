@@ -409,22 +409,6 @@ func parseNativeDisplayPixelSize(resp map[string]interface{}) (int, int, error) 
 	return int(w + 0.5), int(h + 0.5), nil
 }
 
-func nativeDisplayPixelSize(udid string) (int, int, error) {
-	ctl := SharedIOSNativeClient(udid)
-	if err := ctl.Ensure(); err != nil {
-		return 0, 0, err
-	}
-	conn, err := ctl.displayService()
-	if err != nil {
-		return 0, 0, err
-	}
-	resp, err := conn.call(nativeFeatureGetDisplayInfo, map[string]interface{}{})
-	if err != nil {
-		return 0, 0, err
-	}
-	return parseNativeDisplayPixelSize(resp)
-}
-
 func displayDimensions(display map[string]interface{}) (float64, float64, bool) {
 	if bounds, ok := display["bounds"].([]interface{}); ok && len(bounds) >= 2 {
 		if corner, ok := bounds[1].([]interface{}); ok && len(corner) >= 2 {

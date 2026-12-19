@@ -1020,19 +1020,18 @@ func (d *IOSDevice) StartWebsocketStream(ctx context.Context, conn *websocket.Co
 		})
 	}
 	if d.usesIOSNativeControl() {
-		codec := screenStreamCodecFromContext(streamCtx)
-		if string(codec) != string(iosnative.ScreenStreamCodecHEVC) {
-			codec = ScreenStreamCodecJPEG
+		// The native display stream is HEVC-only and decoded by the browser's
+		// WebCodecs. Clients without HEVC support use the pure-Go screenshot
+		// stream so no external transcoder is required.
+		if screenStreamCodecFromContext(streamCtx) != ScreenStreamCodecHEVC {
+			return d.streamNativeScreenshots(streamCtx, conn)
 		}
-		video, err := iosnative.StartNativeVideoStream(streamCtx, d.udid, iosnative.ScreenStreamCodec(codec), screenStreamBitrateFromContext(streamCtx))
+		video, err := iosnative.StartNativeVideoStream(streamCtx, d.udid, screenStreamBitrateFromContext(streamCtx))
 		if err == nil {
 			defer video.Close()
 			rotationCh, unsubscribe := iosnative.SubscribeOrientation(streamCtx, d.udid, d.nativeInterfaceOrientationDegrees)
 			defer unsubscribe()
-			if string(codec) == string(iosnative.ScreenStreamCodecHEVC) {
-				return streamNativeHEVC(streamCtx, conn, video, rotationCh)
-			}
-			return streamNativeJPEG(streamCtx, conn, video, rotationCh)
+			return streamNativeHEVC(streamCtx, conn, video, rotationCh)
 		}
 		slog.Warn("native video stream unavailable, falling back to screenshot stream", "device", d.udid, "error", err)
 		return d.streamNativeScreenshots(streamCtx, conn)
@@ -1082,47 +1081,11 @@ func (d *IOSDevice) nativeInterfaceOrientationDegrees(ctx context.Context) (int,
 	return ctl.InterfaceOrientation(ctx)
 }
 
-// streamNativeJPEG forwards ffmpeg-transcoded JPEG frames as binary messages.
-// The rotation is re-broadcast every second so a page that loaded mid-rotation
-// still converges on the right orientation.
-func streamNativeJPEG(ctx context.Context, conn *websocket.Conn, video *iosnative.NativeVideoStream, rotationCh <-chan int) error {
-	lastRotation := -1
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case rotation := <-rotationCh:
-			if rotation == lastRotation {
-				continue
-			}
-			payload, _ := json.Marshal(map[string]int{"rotation": rotation})
-			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-				return err
-			}
-			lastRotation = rotation
-		case <-ticker.C:
-			if lastRotation < 0 {
-				continue
-			}
-			payload, _ := json.Marshal(map[string]int{"rotation": lastRotation})
-			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-				return err
-			}
-		case frame := <-video.Frames():
-			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-				return err
-			}
-		case err := <-video.Errors():
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
 // streamNativeHEVC pushes the WebCodecs HEVC config once (after the first SPS
 // arrives) followed by raw Annex-B access units as binary messages.
 func streamNativeHEVC(ctx context.Context, conn *websocket.Conn, video *iosnative.NativeVideoStream, rotationCh <-chan int) error {
+	frames, unsubscribe := video.Subscribe()
+	defer unsubscribe()
 	sentConfig := false
 	sendConfig := func() error {
 		if sentConfig {
@@ -1138,6 +1101,10 @@ func streamNativeHEVC(ctx context.Context, conn *websocket.Conn, video *iosnativ
 		sentConfig = true
 		return nil
 	}
+	// A late viewer joins in the middle of a GOP: skip delta frames until the
+	// fresh keyframe requested by Subscribe arrives, so WebCodecs can configure
+	// and decode from a clean picture.
+	needKeyframe := true
 	lastRotation := -1
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -1153,6 +1120,9 @@ func streamNativeHEVC(ctx context.Context, conn *websocket.Conn, video *iosnativ
 			}
 			lastRotation = rotation
 		case <-ticker.C:
+			if needKeyframe {
+				video.RequestKeyframe()
+			}
 			if lastRotation < 0 {
 				continue
 			}
@@ -1160,19 +1130,33 @@ func streamNativeHEVC(ctx context.Context, conn *websocket.Conn, video *iosnativ
 			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 				return err
 			}
-		case frame := <-video.Frames():
+		case frame, ok := <-frames:
+			if !ok {
+				return nativeVideoStreamEndError(video)
+			}
+			if needKeyframe {
+				if !iosnative.IsHEVCKeyFrame(frame) {
+					continue
+				}
+				needKeyframe = false
+			}
 			if err := sendConfig(); err != nil {
 				return err
 			}
 			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 				return err
 			}
-		case err := <-video.Errors():
-			return err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
+}
+
+func nativeVideoStreamEndError(video *iosnative.NativeVideoStream) error {
+	if err := video.Err(); err != nil {
+		return err
+	}
+	return errors.New("native video stream stopped")
 }
 
 // streamNativeScreenshots serves JPEG frames for native-control physical

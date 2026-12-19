@@ -595,13 +595,9 @@ func vphoneCurrentApp(udid string) (core.CurrentApp, error) {
 	return current, err
 }
 
-// vphoneInstallApp uploads and installs one IPA. Signing a large bundle takes
-// longer than interactive calls, so it uses the install deadline.
-func vphoneInstallApp(udid, localPath string) error {
-	return vphoneInstallAppWithProgress(udid, localPath, nil)
-}
-
-// vphoneInstallAppWithProgress is vphoneInstallApp plus upload byte progress.
+// vphoneInstallAppWithProgress uploads and installs one IPA while reporting
+// upload byte progress. Signing a large bundle takes longer than interactive
+// calls, so it uses the install deadline.
 func vphoneInstallAppWithProgress(udid, localPath string, onProgress func(sent, total int64)) error {
 	client, err := vphoneClient(udid)
 	if err != nil {

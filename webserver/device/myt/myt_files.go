@@ -16,6 +16,7 @@ import (
 
 	"cnb.cool/openmyt/myt-sdk-golang/rpa"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+	deviceprogress "github.com/uiautodev/uiautodev/webserver/device/internal/progress"
 )
 
 func mytShellQuote(value string) string {
@@ -135,24 +136,6 @@ func (d *MYTDevice) OpenFile(ctx context.Context, remotePath string) (io.ReadClo
 // /upload endpoint. When size is known the request carries Content-Length so
 // progress and server-side parsing stay reliable; otherwise chunked upload is
 // used.
-type mytProgressReader struct {
-	r     io.Reader
-	sent  int64
-	total int64
-	cb    func(sent, total int64)
-}
-
-func (p *mytProgressReader) Read(buf []byte) (int, error) {
-	n, err := p.r.Read(buf)
-	if n > 0 {
-		p.sent += int64(n)
-		if p.cb != nil {
-			p.cb(p.sent, p.total)
-		}
-	}
-	return n, err
-}
-
 func mytUploadStream(ctx context.Context, hostIP string, apiPort int, filename string, src io.Reader, size int64, onProgress func(sent, total int64)) error {
 	if apiPort <= 0 {
 		return errors.New("myt cloud phone has no API port mapping")
@@ -163,7 +146,7 @@ func mytUploadStream(ctx context.Context, hostIP string, apiPort int, filename s
 		"Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"" + escapedName + "\"\r\n" +
 		"Content-Type: application/octet-stream\r\n\r\n"
 	footer := "\r\n--" + boundary + "--\r\n"
-	progress := &mytProgressReader{r: src, total: size, cb: onProgress}
+	progress := deviceprogress.NewReader(src, size, onProgress)
 	body := io.MultiReader(strings.NewReader(header), progress, strings.NewReader(footer))
 
 	reqURL := fmt.Sprintf("http://%s:%d/upload", hostIP, apiPort)

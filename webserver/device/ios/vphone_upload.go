@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/progress"
 )
 
 // errVPhoneHostAPIUnavailable marks a host API upload that the server never
@@ -65,24 +67,6 @@ func vphoneHostAPIBaseURL(wsURL string) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
-type vphoneUploadReader struct {
-	reader     io.Reader
-	sent       int64
-	total      int64
-	onProgress func(sent, total int64)
-}
-
-func (r *vphoneUploadReader) Read(p []byte) (int, error) {
-	n, err := r.reader.Read(p)
-	if n > 0 {
-		r.sent += int64(n)
-		if r.onProgress != nil {
-			r.onProgress(r.sent, r.total)
-		}
-	}
-	return n, err
-}
-
 // vphoneHostAPIUnavailableStatus reports whether an HTTP status means the
 // host API did not accept the upload at all: an older vphone-vm lacks the
 // route (404/405/501) or the token does not match (401/403). Those installs
@@ -113,7 +97,7 @@ func vphoneUploadViaHostAPI(ctx context.Context, udid, localPath, guestPath stri
 	defer file.Close()
 
 	uploadURL := baseURL + "/v1/files/content?path=" + url.QueryEscape(guestPath) + "&mode=644"
-	body := &vphoneUploadReader{reader: file, total: size, onProgress: onProgress}
+	body := progress.NewReader(file, size, onProgress)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, body)
 	if err != nil {
 		return err

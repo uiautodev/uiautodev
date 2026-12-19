@@ -1,4 +1,4 @@
-package device
+package iosnative
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -18,8 +19,6 @@ import (
 )
 
 const (
-	nativeControlMinMajorVersion = 27
-
 	nativeAppServiceName      = "com.apple.coredevice.appservice"
 	nativeDisplayServiceName  = "com.apple.coredevice.deviceinfo"
 	nativeLocationServiceName = "com.apple.coredevice.locationservice"
@@ -32,18 +31,22 @@ const (
 	nativeFeatureListApps       = "com.apple.coredevice.feature.listapps"
 	nativeFeatureSendSignal     = "com.apple.coredevice.feature.sendsignaltoprocess"
 	nativeFeatureGetDisplayInfo = "com.apple.coredevice.feature.getdisplayinfo"
+
+	nativeDeviceControlService = "com.apple.coredevice.devicecontrol"
+	nativeFeatureOrientation   = "com.apple.coredevice.feature.remote.devicecontrol.orientation"
 )
 
-// nativeControl is the per-device control surface used for physical iOS 27+
+// NativeControl is the per-device control surface used for physical iOS 27+
 // devices. The real implementation lives in iosNativeClient; tests replace it
 // per IOSDevice.
-type nativeControl interface {
+type NativeControl interface {
 	Ensure() error
 	Close() error
 	GetScreenSize() (int, int, error)
 	GetUITree() (*Node, error)
 	Tap(x, y int) error
 	Swipe(x1, y1, x2, y2, durationMs int) error
+	Touch(phase nativeTouchAction, x, y float64) error
 	InputText(text string) error
 	ClearText() error
 	PressKey(keyName KeyName, metaState MetaState) error
@@ -52,11 +55,12 @@ type nativeControl interface {
 	CurrentApp() (CurrentApp, error)
 	SetLocation(location DeviceLocation) error
 	ClearLocation() error
+	InterfaceOrientation(ctx context.Context) (int, error)
 }
 
 var (
-	nativeEnsureTunnel    = EnsureIOSUserspaceTunnelForDevice
-	nativeGetDevice       = getDeviceWithRsdProvider
+	nativeEnsureTunnel    = func(udid string) error { return EnsureTunnel(udid) }
+	nativeGetDevice       = func(udid string) (ios.DeviceEntry, error) { return GetDeviceWithRsd(udid) }
 	nativeAXSnapshotFunc  = nativeAXSnapshot
 	nativeDisplaySizeFunc = func(n *iosNativeClient) (int, int, error) { return n.displayScreenSize() }
 
@@ -64,7 +68,8 @@ var (
 	nativeClients   = map[string]*iosNativeClient{}
 )
 
-func sharedIOSNativeClient(udid string) *iosNativeClient {
+// SharedIOSNativeClient returns the process-wide native client for a UDID.
+func SharedIOSNativeClient(udid string) *iosNativeClient {
 	nativeClientsMu.Lock()
 	defer nativeClientsMu.Unlock()
 	if client, ok := nativeClients[udid]; ok {
@@ -98,31 +103,37 @@ type iosNativeClient struct {
 	pbMu        sync.Mutex
 	pb          *nativePasteboardClient
 	axMu        sync.Mutex
+
+	touchMu   sync.Mutex
+	touchDown bool
+	touchX    float64
+	touchY    float64
 }
 
-func (n *iosNativeClient) Ensure() error {
+func (n *iosNativeClient) ensureDevice() error {
 	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	_, err := n.ensureDeviceLocked()
-	n.mu.Unlock()
-	n.lifecycleMu.Unlock()
-	if err == nil {
-		return nil
-	}
-	_ = n.resetState()
-	n.lifecycleMu.Lock()
-	n.mu.Lock()
-	_, err = n.ensureDeviceLocked()
-	n.mu.Unlock()
-	n.lifecycleMu.Unlock()
 	return err
 }
 
-func (n *iosNativeClient) invalidateDevice() {
-	n.lifecycleMu.Lock()
-	n.invalidateDeviceLocked()
-	n.lifecycleMu.Unlock()
+func (n *iosNativeClient) Ensure() error {
+	if err := n.ensureDevice(); err == nil {
+		return nil
+	}
+	_ = n.resetState()
+	return n.ensureDevice()
 }
+
+func (n *iosNativeClient) resetSession() {
+	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
+	_ = n.resetStateLocked()
+}
+
+func (n *iosNativeClient) invalidateDevice() { n.resetSession() }
 
 func (n *iosNativeClient) invalidateDeviceLocked() {
 	n.mu.Lock()
@@ -145,8 +156,17 @@ func (n *iosNativeClient) ensureDeviceLocked() (*ios.DeviceEntry, error) {
 	if !device.SupportsRsd() {
 		return nil, fmt.Errorf("device %s does not expose RSD developer services", n.udid)
 	}
-	if port := device.Rsd.GetPort(nativeAXServiceName); port <= 0 {
-		return nil, fmt.Errorf("device %s does not advertise %s", n.udid, nativeAXServiceName)
+	for _, service := range []string{
+		nativeAXServiceName,
+		nativeAppServiceName,
+		nativeDisplayServiceName,
+		nativePasteboardService,
+		nativeUniversalHIDName,
+		nativeIndigoHIDName,
+	} {
+		if port := device.Rsd.GetPort(service); port <= 0 {
+			return nil, fmt.Errorf("device %s does not advertise %s", n.udid, service)
+		}
 	}
 	n.device = device
 	n.hasDevice = true
@@ -173,6 +193,11 @@ func (n *iosNativeClient) Close() error {
 func (n *iosNativeClient) resetState() []error {
 	n.lifecycleMu.Lock()
 	defer n.lifecycleMu.Unlock()
+	return n.resetStateLocked()
+}
+
+// resetStateLocked is resetState with lifecycleMu already held.
+func (n *iosNativeClient) resetStateLocked() []error {
 	var errs []error
 	n.invalidateDeviceLocked()
 	n.hidMu.Lock()
@@ -215,6 +240,7 @@ func (n *iosNativeClient) resetState() []error {
 		n.pb = nil
 	}
 	n.pbMu.Unlock()
+	closeNativeAXSession(n.udid)
 	return errs
 }
 
@@ -281,18 +307,6 @@ func (n *iosNativeClient) displayService() (*nativeCoreDeviceConn, error) {
 	return conn, nil
 }
 
-func (n *iosNativeClient) dropDisplay(conn *nativeCoreDeviceConn) {
-	n.lifecycleMu.Lock()
-	defer n.lifecycleMu.Unlock()
-	n.displayMu.Lock()
-	if n.displayConn == conn {
-		_ = n.displayConn.Close()
-		n.displayConn = nil
-	}
-	n.displayMu.Unlock()
-	n.invalidateDeviceLocked()
-}
-
 func (n *iosNativeClient) GetScreenSize() (int, int, error) {
 	if w, h, err := nativeDisplaySizeFunc(n); err == nil {
 		return w, h, nil
@@ -317,31 +331,24 @@ func (n *iosNativeClient) displayScreenSize() (int, int, error) {
 	}
 	resp, err := conn.call(nativeFeatureGetDisplayInfo, map[string]interface{}{})
 	if err != nil {
-		n.dropDisplay(conn)
+		n.resetSession()
 		return 0, 0, err
 	}
 	return parseNativeDisplaySize(resp)
 }
 
-// parseNativeDisplaySize picks the active primary display from a CoreDevice
-// getdisplayinfo reply and converts its pixel bounds to logical points.
-func parseNativeDisplaySize(resp map[string]interface{}) (int, int, error) {
+func nativePrimaryDisplay(resp map[string]interface{}) (map[string]interface{}, float64, float64, error) {
 	output, ok := resp["CoreDevice.output"].(map[string]interface{})
 	if !ok {
 		output = resp
 	}
 	rawDisplays, ok := output["displays"].([]interface{})
 	if !ok || len(rawDisplays) == 0 {
-		return 0, 0, errors.New("getdisplayinfo response has no displays")
+		return nil, 0, 0, errors.New("getdisplayinfo response has no displays")
 	}
-	type candidate struct {
-		w, h     float64
-		active   bool
-		primary  bool
-		external bool
-		score    int
-	}
-	best := candidate{score: -1}
+	var bestDisplay map[string]interface{}
+	var bestW, bestH float64
+	bestScore := -1
 	for _, raw := range rawDisplays {
 		display, ok := raw.(map[string]interface{})
 		if !ok {
@@ -354,32 +361,68 @@ func parseNativeDisplaySize(resp map[string]interface{}) (int, int, error) {
 		if !ok || w <= 0 || h <= 0 {
 			continue
 		}
-		if scale, ok := axFloat(display["pointScale"]); ok && scale > 1 {
-			w /= scale
-			h /= scale
-		}
-		active, _ := axBool(display["active"])
-		primary, _ := axBool(display["primary"])
 		score := 0
+		if primary, _ := axBool(display["primary"]); primary {
+			score += 8
+		}
+		active, hasActive := axBool(display["active"])
+		if !hasActive {
+			active, _ = axBool(display["current"])
+		}
+		if !active {
+			if state, ok := display["backlightState"].(string); ok && state == "activeOn" {
+				active = true
+			}
+		}
 		if active {
 			score += 4
 		}
-		if primary {
-			score += 2
-		}
-		if !active {
-			// Keep inactive entries only as a last resort when no active
-			// display advertises geometry.
-			score -= 4
-		}
-		if score > best.score {
-			best = candidate{w: w, h: h, active: active, primary: primary, score: score}
+		if score > bestScore {
+			bestScore, bestDisplay, bestW, bestH = score, display, w, h
 		}
 	}
-	if best.score < 0 || best.w <= 0 || best.h <= 0 {
-		return 0, 0, errors.New("getdisplayinfo response has no usable display size")
+	if bestScore < 0 {
+		return nil, 0, 0, errors.New("getdisplayinfo response has no usable display size")
 	}
-	return int(best.w + 0.5), int(best.h + 0.5), nil
+	return bestDisplay, bestW, bestH, nil
+}
+
+// parseNativeDisplaySize converts the active primary display's pixel bounds to
+// logical points using its pointScale.
+func parseNativeDisplaySize(resp map[string]interface{}) (int, int, error) {
+	display, w, h, err := nativePrimaryDisplay(resp)
+	if err != nil {
+		return 0, 0, err
+	}
+	if scale, ok := axFloat(display["pointScale"]); ok && scale > 1 {
+		w /= scale
+		h /= scale
+	}
+	return int(w + 0.5), int(h + 0.5), nil
+}
+
+func parseNativeDisplayPixelSize(resp map[string]interface{}) (int, int, error) {
+	_, w, h, err := nativePrimaryDisplay(resp)
+	if err != nil {
+		return 0, 0, err
+	}
+	return int(w + 0.5), int(h + 0.5), nil
+}
+
+func nativeDisplayPixelSize(udid string) (int, int, error) {
+	ctl := SharedIOSNativeClient(udid)
+	if err := ctl.Ensure(); err != nil {
+		return 0, 0, err
+	}
+	conn, err := ctl.displayService()
+	if err != nil {
+		return 0, 0, err
+	}
+	resp, err := conn.call(nativeFeatureGetDisplayInfo, map[string]interface{}{})
+	if err != nil {
+		return 0, 0, err
+	}
+	return parseNativeDisplayPixelSize(resp)
 }
 
 func displayDimensions(display map[string]interface{}) (float64, float64, bool) {
@@ -499,25 +542,13 @@ func (n *iosNativeClient) PressKey(keyName KeyName, metaState MetaState) error {
 	return hid.PressKey(keyName, metaState)
 }
 
-func (n *iosNativeClient) dropAppService(conn *nativeCoreDeviceConn) {
-	n.lifecycleMu.Lock()
-	defer n.lifecycleMu.Unlock()
-	n.coreMu.Lock()
-	if n.appConn == conn {
-		_ = n.appConn.Close()
-		n.appConn = nil
-	}
-	n.coreMu.Unlock()
-	n.invalidateDeviceLocked()
-}
-
 func (n *iosNativeClient) StartApp(appID string) (CurrentApp, error) {
 	conn, err := n.appService()
 	if err != nil {
 		return CurrentApp{}, err
 	}
 	if _, err := conn.call(nativeFeatureLaunchApp, buildCoreDeviceLaunchInput(appID)); err != nil {
-		n.dropAppService(conn)
+		n.resetSession()
 		return CurrentApp{}, err
 	}
 	return CurrentApp{AppID: appID}, nil
@@ -530,7 +561,7 @@ func (n *iosNativeClient) StopApp(appID string) error {
 	}
 	processes, err := conn.resolvedProcesses()
 	if err != nil {
-		n.dropAppService(conn)
+		n.resetSession()
 		return err
 	}
 	stopped := false
@@ -539,7 +570,7 @@ func (n *iosNativeClient) StopApp(appID string) error {
 			continue
 		}
 		if _, err := conn.call(nativeFeatureSendSignal, buildCoreDeviceSignalInput(proc.PID)); err != nil {
-			n.dropAppService(conn)
+			n.resetSession()
 			return err
 		}
 		stopped = true
@@ -551,7 +582,18 @@ func (n *iosNativeClient) StopApp(appID string) error {
 }
 
 func (n *iosNativeClient) CurrentApp() (CurrentApp, error) {
-	_, pid, err := n.axSnapshot()
+	device, err := n.deviceEntry()
+	if err != nil {
+		return CurrentApp{}, err
+	}
+	pid, err := nativeAXFrontmostPID(context.Background(), device)
+	if err != nil {
+		_ = n.resetState()
+		if device, err = n.deviceEntry(); err != nil {
+			return CurrentApp{}, err
+		}
+		pid, err = nativeAXFrontmostPID(context.Background(), device)
+	}
 	if err != nil {
 		return CurrentApp{}, err
 	}
@@ -564,7 +606,7 @@ func (n *iosNativeClient) CurrentApp() (CurrentApp, error) {
 	}
 	processes, err := conn.resolvedProcesses()
 	if err != nil {
-		n.dropAppService(conn)
+		n.resetSession()
 		return CurrentApp{}, err
 	}
 	for _, proc := range processes {
@@ -675,8 +717,24 @@ type nativeApp struct {
 	Path     string
 }
 
+// buildNativeListAppsInput builds the InstalledAppsRequestParams dictionary.
+// Every key is required; missing ones fail decoding with
+// NSCoderValueNotFoundError on iOS 26+.
+func buildNativeListAppsInput() map[string]interface{} {
+	return map[string]interface{}{
+		"includeAppClips":            false,
+		"includeRemovableApps":       true,
+		"includeHiddenApps":          true,
+		"includeInternalApps":        true,
+		"includeDefaultApps":         true,
+		"requireContainerAccess":     false,
+		"includeAppGroupIdentifiers": false,
+		"includeContainerPaths":      false,
+	}
+}
+
 func (c *nativeCoreDeviceConn) listApps() ([]nativeApp, error) {
-	resp, err := c.call(nativeFeatureListApps, map[string]interface{}{})
+	resp, err := c.call(nativeFeatureListApps, buildNativeListAppsInput())
 	if err != nil {
 		return nil, err
 	}
@@ -717,7 +775,9 @@ func resolveNativeProcessBundles(processes []nativeProcess, apps []nativeApp) []
 			if app.BundleID == "" || app.Path == "" {
 				continue
 			}
-			if processes[i].Path == app.Path || strings.HasPrefix(processes[i].Path, strings.TrimSuffix(app.Path, "/")+"/") || strings.Contains(processes[i].Path, app.Path) {
+			appPath := normalizeNativePath(app.Path)
+			procPath := normalizeNativePath(processes[i].Path)
+			if procPath == appPath || strings.HasPrefix(procPath, strings.TrimSuffix(appPath, "/")+"/") {
 				processes[i].BundleID = app.BundleID
 				processes[i].BundleIDInferred = false
 				break
@@ -731,17 +791,27 @@ func resolveNativeProcessBundles(processes []nativeProcess, apps []nativeApp) []
 	return processes
 }
 
-func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
-	output, ok := resp["CoreDevice.output"].(map[string]interface{})
-	if !ok {
-		output = resp
-	}
-	var raw []interface{}
+func nativeAppListFromMap(m map[string]interface{}) []interface{} {
 	for _, key := range []string{"apps", "applicationList", "applications"} {
-		if list, ok := output[key].([]interface{}); ok {
-			raw = list
-			break
+		if list, ok := m[key].([]interface{}); ok {
+			return list
 		}
+	}
+	return nil
+}
+
+func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
+	var raw []interface{}
+	if output, ok := resp["CoreDevice.output"]; ok {
+		switch t := output.(type) {
+		case []interface{}:
+			raw = t
+		case map[string]interface{}:
+			raw = nativeAppListFromMap(t)
+		}
+	}
+	if raw == nil {
+		raw = nativeAppListFromMap(resp)
 	}
 	if raw == nil {
 		return nil, errors.New("CoreDevice listapps response has no apps")
@@ -771,21 +841,27 @@ func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
 	return apps, nil
 }
 
+func normalizeNativePath(path string) string {
+	path = strings.TrimPrefix(path, "file://")
+	if decoded, err := url.PathUnescape(path); err == nil {
+		return decoded
+	}
+	return path
+}
+
 // bundleIDFromExecutablePath extracts the .app bundle name as a last-resort
 // identifier when neither listprocesses nor listapps supplied bundleIdentifier.
 func bundleIDFromExecutablePath(path string) string {
+	path = normalizeNativePath(path)
 	if path == "" {
 		return ""
 	}
-	idx := strings.Index(path, ".app")
-	if idx <= 0 {
-		return ""
+	for _, segment := range strings.Split(path, "/") {
+		if name, ok := strings.CutSuffix(segment, ".app"); ok && name != "" {
+			return name
+		}
 	}
-	name := path[:idx]
-	if slash := strings.LastIndexByte(name, '/'); slash >= 0 {
-		name = name[slash+1:]
-	}
-	return name
+	return ""
 }
 
 func parseNativeProcesses(resp map[string]interface{}) ([]nativeProcess, error) {
@@ -852,30 +928,47 @@ var newNativeLocationService = func(device ios.DeviceEntry) (nativeLocationServi
 	return svc, nil
 }
 
+// locationServiceLocked requires lifecycleMu to be held.
+func (n *iosNativeClient) locationServiceLocked() (nativeLocationService, error) {
+	n.locMu.Lock()
+	svc := n.location
+	n.locMu.Unlock()
+	if svc != nil {
+		return svc, nil
+	}
+	device, err := n.deviceEntry()
+	if err != nil {
+		return nil, err
+	}
+	svc, err = newNativeLocationService(device)
+	if err != nil {
+		_ = n.resetStateLocked()
+		return nil, err
+	}
+	n.locMu.Lock()
+	n.location = svc
+	n.locMu.Unlock()
+	return svc, nil
+}
+
 func (n *iosNativeClient) SetLocation(location DeviceLocation) error {
 	if location.Altitude != nil {
 		return errors.New("native iOS location simulation does not support altitude")
 	}
 	n.lifecycleMu.Lock()
 	defer n.lifecycleMu.Unlock()
-	n.locMu.Lock()
-	defer n.locMu.Unlock()
-	if n.location == nil {
-		device, err := n.deviceEntry()
-		if err != nil {
-			return err
-		}
-		svc, err := newNativeLocationService(device)
-		if err != nil {
-			n.invalidateDeviceLocked()
-			return err
-		}
-		n.location = svc
+	svc, err := n.locationServiceLocked()
+	if err != nil {
+		return err
 	}
-	if err := n.location.StartSimulateLocation(location.Latitude, location.Longitude); err != nil {
-		_ = n.location.StopSimulateLocation()
-		n.location = nil
-		n.invalidateDeviceLocked()
+	if err := svc.StartSimulateLocation(location.Latitude, location.Longitude); err != nil {
+		_ = svc.StopSimulateLocation()
+		n.locMu.Lock()
+		if n.location == svc {
+			n.location = nil
+		}
+		n.locMu.Unlock()
+		_ = n.resetStateLocked()
 		return fmt.Errorf("simulate location: %w", err)
 	}
 	return nil
@@ -884,24 +977,15 @@ func (n *iosNativeClient) SetLocation(location DeviceLocation) error {
 func (n *iosNativeClient) ClearLocation() error {
 	n.lifecycleMu.Lock()
 	defer n.lifecycleMu.Unlock()
-	n.locMu.Lock()
-	defer n.locMu.Unlock()
-	if n.location == nil {
-		device, err := n.deviceEntry()
-		if err != nil {
-			return err
-		}
-		svc, err := newNativeLocationService(device)
-		if err != nil {
-			n.invalidateDeviceLocked()
-			return err
-		}
-		n.location = svc
+	svc, err := n.locationServiceLocked()
+	if err != nil {
+		return err
 	}
-	svc := n.location
+	n.locMu.Lock()
 	n.location = nil
+	n.locMu.Unlock()
 	if err := svc.StopSimulateLocation(); err != nil {
-		n.invalidateDeviceLocked()
+		_ = n.resetStateLocked()
 		return err
 	}
 	return nil

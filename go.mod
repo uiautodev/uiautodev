@@ -18,6 +18,7 @@ require (
 	github.com/codeskyblue/jsonc v0.1.1
 	github.com/danielpaulus/go-ios v1.0.202
 	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/hashicorp/yamux v0.1.2
 	github.com/kballard/go-shellquote v0.0.0-20180428030007-95032a82bc51
@@ -32,6 +33,8 @@ require (
 	github.com/wailsapp/wails/v3 v3.0.0
 	golang.ngrok.com/ngrok/v2 v2.1.1
 	golang.org/x/text v0.42.0
+	google.golang.org/protobuf v1.35.1
+	gvisor.dev/gvisor v0.0.0-20240405191320-0878b34101b5
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9
 )
 
@@ -61,7 +64,6 @@ require (
 	github.com/google/btree v1.1.2 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/pprof v0.0.0-20210407192527-94a9f03dee38 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/grandcat/zeroconf v1.0.0 // indirect
 	github.com/jpillora/backoff v1.0.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
@@ -95,8 +97,6 @@ require (
 	golang.org/x/time v0.8.0 // indirect
 	golang.org/x/tools v0.49.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
-	google.golang.org/protobuf v1.35.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	gvisor.dev/gvisor v0.0.0-20240405191320-0878b34101b5 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.2.0 // indirect
 )

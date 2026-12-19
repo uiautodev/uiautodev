@@ -80,7 +80,9 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   初始化失败时会直接给出提示，不会静默回退到 WDA。原生定位只支持经纬度，传入 altitude
   会返回明确的不支持错误；这类设备也不提供 `/connect` 的 WDA 转发端点。真机 iOS 26 及
   更早版本（以及无法识别系统版本时）仍然使用 WebDriverAgent（`ios` 辅助程序），模拟器
-  不影响原有真机流程。
+  不影响原有真机流程。这类真机的实时画面走 CoreDevice 屏幕流（HEVC RTP）：浏览器支持
+  WebCodecs HEVC 时直接解码原始流（无需 `ffmpeg`），不支持时由服务端用 `ffmpeg` 转成
+  JPEG 推送；屏幕流不可用时自动回退到截图轮询。
 
 ## vphone 虚拟 iPhone
 
@@ -253,6 +255,12 @@ go generate ./webserver
 ## 开发
 
 编译、调试、打包签名与发布流程见 [DEVELOP.md](DEVELOP.md)。
+
+## Thanks
+
+- [iphone-control](https://github.com/Derrors/iphone-control)
+- [go-ios](https://github.com/danielpaulus/go-ios)
+- [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
 
 ## LICENSE
 

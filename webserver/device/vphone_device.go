@@ -58,9 +58,10 @@ func vphoneCheckAlive(udid string) bool {
 // the model and iOS version from the machine list when it can.
 func vphoneInfoProps(udid string) map[string]interface{} {
 	props := map[string]interface{}{
-		"udid":   udid,
-		"serial": udid,
-		"vphone": true,
+		"udid":         udid,
+		"serial":       udid,
+		"vphone":       true,
+		"stream_touch": true,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), vphoneExecTimeout)
 	defer cancel()

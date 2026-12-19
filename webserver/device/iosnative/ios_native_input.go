@@ -1,13 +1,13 @@
-package device
+package iosnative
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
@@ -18,7 +18,7 @@ const (
 	nativeUniversalHIDFeature = "com.apple.coredevice.feature.remote.universalhidservice"
 	nativeIndigoButtonFeature = "com.apple.coredevice.feature.remote.hid.button"
 	nativeMainTouchscreenID   = uint64(0x101)
-	nativeMainKeyboardID      = uint64(0x200)
+	nativeVirtualKeyboardID   = uint64(0x100002001)
 	nativeTouchscreenReportID = byte(0x09)
 	nativeTouchContact        = byte(0xC2)
 	nativeTouchRelease        = byte(0x02)
@@ -29,17 +29,36 @@ const (
 var nativePasteboardTextUTIs = []string{
 	"public.utf8-plain-text",
 	"public.plain-text",
+	"public.text",
 	"NSStringPboardType",
 }
 
 type nativeHIDClient struct {
 	device ios.DeviceEntry
 
-	mu         sync.Mutex
-	universal  *xpc.Connection
-	indigo     *xpc.Connection
-	sendMu     sync.Mutex
-	invalidate func()
+	mu            sync.Mutex
+	universal     *xpc.Connection
+	indigo        *xpc.Connection
+	sendMu        sync.Mutex
+	keyboardMu    sync.Mutex
+	keyboardID    uint64
+	keyboardReady bool
+	invalidate    func()
+}
+
+// nativeKeyboardReportDescriptor is a Generic Desktop keyboard descriptor. It
+// only identifies the host-created surface as a keyboard so iOS hides the
+// software keyboard; the actual 39-byte reports use a usage bitmap.
+var nativeKeyboardReportDescriptor = []byte{
+	0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07,
+	0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+	0x95, 0x08, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01,
+	0x75, 0x08, 0x81, 0x01, 0x05, 0x07, 0x19, 0x00,
+	0x29, 0xFF, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x95,
+	0x06, 0x75, 0x08, 0x81, 0x00, 0x05, 0x08, 0x19,
+	0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95,
+	0x05, 0x75, 0x01, 0x91, 0x02, 0x95, 0x01, 0x75,
+	0x03, 0x91, 0x01, 0xC0,
 }
 
 func newNativeHIDClient(device ios.DeviceEntry, invalidate func()) (*nativeHIDClient, error) {
@@ -174,7 +193,7 @@ func (h *nativeHIDClient) sendReport(serviceID uint64, report []byte) error {
 	if err != nil {
 		return err
 	}
-	req := map[string]interface{}{
+	return h.sendUniversalRequest(conn, map[string]interface{}{
 		"featureIdentifier": nativeUniversalHIDFeature,
 		"messageType":       "Request",
 		"payload": map[string]interface{}{
@@ -183,15 +202,101 @@ func (h *nativeHIDClient) sendReport(serviceID uint64, report []byte) error {
 				"_1": serviceID,
 			},
 		},
-	}
+	})
+}
+
+func (h *nativeHIDClient) sendUniversalRequest(conn *xpc.Connection, req map[string]interface{}) error {
 	// xpc.Connection.Send writes HTTP/2 frames without its own mutex.
 	h.sendMu.Lock()
-	err = conn.Send(req)
+	err := conn.Send(req)
 	h.sendMu.Unlock()
 	if err != nil {
 		h.dropUniversal()
 	}
 	return err
+}
+
+// ensureKeyboardService registers a host-side virtual keyboard surface on
+// dtuhidd once per connection. Reports are then addressed to that surface
+// instead of the device's built-in keyboard, which does not accept modifier
+// chords from the host reliably.
+func (h *nativeHIDClient) ensureKeyboardService() (uint64, error) {
+	h.keyboardMu.Lock()
+	defer h.keyboardMu.Unlock()
+	if h.keyboardReady {
+		return h.keyboardID, nil
+	}
+	conn, err := h.universalConn()
+	if err != nil {
+		return 0, err
+	}
+	product := "uiautodev virtual keyboard"
+	intProp := func(v int64) map[string]interface{} { return map[string]interface{}{"int": v} }
+	strProp := func(v string) map[string]interface{} { return map[string]interface{}{"string": v} }
+	descriptor := map[string]interface{}{
+		"DeviceUsagePairs": []interface{}{
+			map[string]interface{}{
+				"DeviceUsage":     int64(6),
+				"DeviceUsagePage": int64(1),
+			},
+		},
+		"PrimaryUsage":     uint64(6),
+		"PrimaryUsagePage": uint64(1),
+		"Product":          product,
+		"ProductID":        int64(0x0250),
+		"VendorID":         int64(0x05AC),
+		"_ServiceID":       nativeVirtualKeyboardID,
+		"_CoreDevice_codablePropertyStorage": map[string]interface{}{
+			"Manufacturer":     strProp("uiautodev"),
+			"Product":          strProp(product),
+			"ProductID":        intProp(0x0250),
+			"VendorID":         intProp(0x05AC),
+			"PrimaryUsage":     intProp(6),
+			"PrimaryUsagePage": intProp(1),
+			"DeviceUsagePairs": map[string]interface{}{
+				"array": []interface{}{
+					map[string]interface{}{
+						"dictionary": map[string]interface{}{
+							"DeviceUsage":     intProp(6),
+							"DeviceUsagePage": intProp(1),
+						},
+					},
+				},
+			},
+			"Transport":                      strProp("USB"),
+			"ReportDescriptor":               map[string]interface{}{"data": nativeKeyboardReportDescriptor},
+			"UniversalControlVirtualService": map[string]interface{}{"bool": true},
+			"_ServiceID":                     map[string]interface{}{"uint": nativeVirtualKeyboardID},
+		},
+	}
+	req := map[string]interface{}{
+		"featureIdentifier": nativeUniversalHIDFeature,
+		"messageType":       "Request",
+		"payload": map[string]interface{}{
+			"createService": map[string]interface{}{"_0": descriptor},
+		},
+	}
+	h.sendMu.Lock()
+	err = conn.Send(req, xpc.HeartbeatRequestFlag)
+	if err == nil {
+		var resp map[string]interface{}
+		resp, err = conn.ReceiveOnServerClientStream()
+		if err == nil {
+			serviceID := nativeVirtualKeyboardID
+			if v, ok := axUint(resp["serviceID"]); ok && v != 0 {
+				serviceID = v
+			}
+			h.keyboardID = serviceID
+			h.keyboardReady = true
+		}
+	}
+	h.sendMu.Unlock()
+	if err != nil {
+		h.dropUniversal()
+		return 0, fmt.Errorf("create virtual keyboard: %w", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	return h.keyboardID, nil
 }
 
 func (h *nativeHIDClient) Tap(x, y, screenW, screenH int) error {
@@ -276,7 +381,12 @@ func (h *nativeHIDClient) pressIndigoButton(page, code uint16) error {
 	if err := send(1); err != nil {
 		return err
 	}
-	time.Sleep(60 * time.Millisecond)
+	hold := 60 * time.Millisecond
+	if page == 12 && code == 0x30 {
+		// The power/lock side button requires a long press to toggle the screen.
+		hold = 700 * time.Millisecond
+	}
+	time.Sleep(hold)
 	return send(2)
 }
 
@@ -381,11 +491,32 @@ func nativeKeyUsage(keyName KeyName) (byte, []byte, error) {
 }
 
 func (h *nativeHIDClient) tapKeyReport(usages []byte) error {
-	if err := h.sendReport(nativeMainKeyboardID, buildNativeKeyboardReport(usages, nativeMonotonicTimestamp())); err != nil {
+	keyboardID, err := h.ensureKeyboardService()
+	if err != nil {
+		return err
+	}
+	// Report modifiers as their own transition before the main key, matching
+	// how a hardware keyboard raises a modifier and then presses a chord.
+	mods := make([]byte, 0, len(usages))
+	keys := make([]byte, 0, 1)
+	for _, u := range usages {
+		if u >= 0xE0 && u <= 0xE7 {
+			mods = append(mods, u)
+		} else {
+			keys = append(keys, u)
+		}
+	}
+	if len(mods) > 0 && len(keys) > 0 {
+		if err := h.sendReport(keyboardID, buildNativeKeyboardReport(mods, nativeMonotonicTimestamp())); err != nil {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err := h.sendReport(keyboardID, buildNativeKeyboardReport(usages, nativeMonotonicTimestamp())); err != nil {
 		return err
 	}
 	time.Sleep(50 * time.Millisecond)
-	return h.sendReport(nativeMainKeyboardID, buildNativeKeyboardReport(nil, nativeMonotonicTimestamp()))
+	return h.sendReport(keyboardID, buildNativeKeyboardReport(nil, nativeMonotonicTimestamp()))
 }
 
 func (h *nativeHIDClient) PressKey(keyName KeyName, metaState MetaState) error {
@@ -504,6 +635,8 @@ type nativePasteboardClient struct {
 	mu         sync.Mutex
 	conn       *xpc.Connection
 	reqMu      sync.Mutex
+	nonce      string
+	writeSeq   atomic.Int64
 	invalidate func()
 }
 
@@ -511,7 +644,21 @@ func newNativePasteboardClient(device ios.DeviceEntry, invalidate func()) (*nati
 	if device.Rsd == nil || device.Rsd.GetPort(nativePasteboardService) <= 0 {
 		return nil, fmt.Errorf("device does not advertise %s", nativePasteboardService)
 	}
-	return &nativePasteboardClient{device: device, invalidate: invalidate}, nil
+	return &nativePasteboardClient{
+		device:     device,
+		nonce:      "uiautodev-" + newNativeUUID(),
+		invalidate: invalidate,
+	}, nil
+}
+
+// sourceMetadata marks our pasteboard writes as local-only so they are not
+// synced to the owner's other Apple devices through Universal Clipboard.
+func (p *nativePasteboardClient) sourceMetadata() map[string]interface{} {
+	return map[string]interface{}{
+		"nonce":          p.nonce,
+		"pasteboardName": "uiautodev",
+		"changeCount":    p.writeSeq.Add(1),
+	}
 }
 
 func (p *nativePasteboardClient) connection() (*xpc.Connection, error) {
@@ -586,7 +733,7 @@ func (p *nativePasteboardClient) Pull() (nativeClipboardSnapshot, error) {
 	resp, err := p.request(map[string]interface{}{
 		"command":        "PULL",
 		"pasteboardName": nativePasteboardGeneral,
-		"dataPolicy":     int64(0),
+		"dataPolicy":     map[string]interface{}{"allResolved": map[string]interface{}{}},
 	})
 	if err != nil {
 		return nativeClipboardSnapshot{}, err
@@ -643,7 +790,7 @@ func (p *nativePasteboardClient) SetText(text string) error {
 		"command":        "SET",
 		"pasteboardName": nativePasteboardGeneral,
 		"items":          []interface{}{pasteboardTextItem(text)},
-		"sourceMetadata": nil,
+		"sourceMetadata": p.sourceMetadata(),
 	})
 	return err
 }
@@ -661,7 +808,7 @@ func (p *nativePasteboardClient) Restore(snapshot nativeClipboardSnapshot) error
 			"command":        "SET",
 			"pasteboardName": nativePasteboardGeneral,
 			"items":          []interface{}{},
-			"sourceMetadata": nil,
+			"sourceMetadata": p.sourceMetadata(),
 		})
 		return err
 	}
@@ -669,7 +816,7 @@ func (p *nativePasteboardClient) Restore(snapshot nativeClipboardSnapshot) error
 		"command":        "SET",
 		"pasteboardName": nativePasteboardGeneral,
 		"items":          items,
-		"sourceMetadata": nil,
+		"sourceMetadata": p.sourceMetadata(),
 	})
 	return err
 }
@@ -702,6 +849,21 @@ func inputTextWithClipboard(
 	}
 	if err := paste(); err != nil {
 		return fmt.Errorf("paste shortcut: %w", err)
+	}
+	if readBack != nil {
+		got, err := readBack()
+		if err == nil && strings.Contains(got, text) {
+			// Paste landed directly; no system prompt to dismiss.
+			return nil
+		}
+		if errors.Is(err, errNativeVerificationSkipped) {
+			if allowPaste != nil {
+				if allowErr := allowPaste(); allowErr != nil {
+					return fmt.Errorf("allow paste: %w", allowErr)
+				}
+			}
+			return nil
+		}
 	}
 	if allowPaste != nil {
 		if err := allowPaste(); err != nil {
@@ -757,7 +919,13 @@ func (n *iosNativeClient) InputText(text string) error {
 		return err
 	}
 	pasteErr := inputTextWithClipboard(text, pb,
-		hid.PasteShortcut,
+		func() error {
+			if err := hid.PasteShortcut(); err != nil {
+				return err
+			}
+			time.Sleep(80 * time.Millisecond)
+			return nil
+		},
 		n.allowPasteIfPrompted,
 		n.focusedText,
 	)
@@ -812,14 +980,22 @@ func nativeAllowPasteLabels() map[string]bool {
 	}
 }
 
+var nativePasteDenyKeywords = []string{
+	"don't allow", "don’t allow", "don't paste", "don’t paste",
+	"不允许", "拒绝", "不允许粘贴", "許可しない", "キャンセル",
+	"cancel", "取消", "annuler", "abbrechen", "cancelar", "отмена",
+	"annulla", "annuleren", "avbryt", "permitir denegar", "no permitir",
+	"denegar", "ne pas autoriser", "nicht erlauben", "non consentire",
+}
+
+var nativePasteAllowKeywords = []string{
+	"paste", "粘贴", "ペースト", "붙여넣기", "pegar", "colar",
+	"coller", "einfügen", "вставить", "incolla", "plakken",
+	"lim inn", "klistra in", "indsæt",
+}
+
 func isPasteDenyLabel(label string) bool {
-	for _, keyword := range []string{
-		"don't allow", "don’t allow", "don't paste", "don’t paste",
-		"不允许", "拒绝", "不允许粘贴", "許可しない", "キャンセル",
-		"cancel", "取消", "annuler", "abbrechen", "cancelar", "отмена",
-		"annulla", "annuleren", "avbryt", "permitir denegar", "no permitir",
-		"denegar", "ne pas autoriser", "nicht erlauben", "non consentire",
-	} {
+	for _, keyword := range nativePasteDenyKeywords {
 		if strings.Contains(label, keyword) {
 			return true
 		}
@@ -834,11 +1010,7 @@ func isPasteAllowLabel(label string) bool {
 	if nativeAllowPasteLabels()[label] {
 		return true
 	}
-	for _, keyword := range []string{
-		"paste", "粘贴", "ペースト", "붙여넣기", "pegar", "colar",
-		"coller", "einfügen", "вставить", "incolla", "plakken",
-		"lim inn", "klistra in", "indsæt",
-	} {
+	for _, keyword := range nativePasteAllowKeywords {
 		if strings.Contains(label, keyword) {
 			return true
 		}
@@ -906,7 +1078,6 @@ func (n *iosNativeClient) allowPasteIfPrompted() error {
 		if button != nil {
 			x := button.Rect.X + button.Rect.Width/2
 			y := button.Rect.Y + button.Rect.Height/2
-			slog.Debug("native input: dismissing paste prompt", "label", button.Props["label"], "x", x, "y", y)
 			return n.Tap(x, y)
 		}
 		if time.Now().After(deadline) {

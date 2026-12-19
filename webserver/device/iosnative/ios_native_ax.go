@@ -1,15 +1,15 @@
-package device
+package iosnative
 
 import (
 	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
@@ -28,23 +28,24 @@ const (
 	nativeAXRequestAttributes   = 5
 	nativeAXRequestTreeDump     = 11
 
-	nativeAXAttrLabel      = 3
-	nativeAXAttrChildren   = 8
-	nativeAXAttrFrame      = 21
-	nativeAXAttrFrameAlt   = 48
-	nativeAXAttrIdentifier = 25
-	nativeAXAttrIsElement  = 26
-	nativeAXAttrEnabled    = 27
-	nativeAXAttrFocused    = 28
-	nativeAXAttrSelected   = 30
-	nativeAXAttrVisible    = 32
-	nativeAXAttrLabelPlain = 33
-	nativeAXAttrRole       = 45
-	nativeAXAttrValue      = 53
-	nativeAXAttrAutoType   = 61
-	nativeAXAttrValueDesc  = 64
-	nativeAXAttrTraits     = 77
-	nativeAXAttrTraitsText = 78
+	nativeAXAttrLabel           = 3
+	nativeAXAttrChildren        = 8
+	nativeAXAttrNavigationOrder = 9
+	nativeAXAttrFrame           = 21
+	nativeAXAttrFrameAlt        = 48
+	nativeAXAttrIdentifier      = 25
+	nativeAXAttrIsElement       = 26
+	nativeAXAttrEnabled         = 27
+	nativeAXAttrFocused         = 28
+	nativeAXAttrSelected        = 30
+	nativeAXAttrVisible         = 32
+	nativeAXAttrLabelPlain      = 33
+	nativeAXAttrRole            = 45
+	nativeAXAttrValue           = 53
+	nativeAXAttrAutoType        = 61
+	nativeAXAttrValueDesc       = 64
+	nativeAXAttrTraits          = 77
+	nativeAXAttrTraitsText      = 78
 )
 
 type nativeAXKey struct {
@@ -526,9 +527,17 @@ func (s *nativeAXTreeState) mergeResponse(a *axKeyedArchive, entry interface{}) 
 		for code, val := range a.attributes(resultData) {
 			el.attrs[code] = val
 		}
-		if kids, ok := el.attrs[nativeAXAttrChildren]; ok {
-			el.children = childrenFromPlain(a, kids)
-			el.hasKids = true
+		if nav, ok := el.attrs[nativeAXAttrNavigationOrder]; ok {
+			if keys := childrenFromPlain(a, nav); len(keys) > 0 {
+				el.children = keys
+				el.hasKids = true
+			}
+		}
+		if !el.hasKids {
+			if kids, ok := el.attrs[nativeAXAttrChildren]; ok {
+				el.children = childrenFromPlain(a, kids)
+				el.hasKids = true
+			}
 		}
 		return true
 	case nativeAXRequestSingle:
@@ -601,6 +610,11 @@ func plainString(v interface{}) (string, bool) {
 	switch t := v.(type) {
 	case string:
 		return t, true
+	case bool:
+		if t {
+			return "1", true
+		}
+		return "0", true
 	case map[string]interface{}:
 		if s, ok := t["NS.string"].(string); ok {
 			return s, true
@@ -608,6 +622,12 @@ func plainString(v interface{}) (string, bool) {
 		if s, ok := t["NSString"].(string); ok {
 			return s, true
 		}
+	}
+	if n, ok := axInt(v); ok {
+		return strconv.FormatInt(n, 10), true
+	}
+	if f, ok := axFloat(v); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64), true
 	}
 	return "", false
 }
@@ -635,29 +655,89 @@ func plainRect(v interface{}) (Rect, bool) {
 	return Rect{}, false
 }
 
+// xcuiElementTypeNames maps XCUIElementType raw values (attribute 61) to the
+// canonical role names used by the accessibility tree. The raw values are
+// locale independent, unlike attribute 78 which carries localized trait names.
+var xcuiElementTypeNames = map[int64]string{
+	0: "Any", 1: "Other", 2: "Application", 3: "Group", 4: "Window",
+	5: "Sheet", 6: "Drawer", 7: "Alert", 8: "Dialog", 9: "Button",
+	10: "RadioButton", 11: "RadioGroup", 12: "CheckBox", 13: "DisclosureTriangle",
+	14: "PopUpButton", 15: "ComboBox", 16: "MenuButton", 17: "ToolbarButton",
+	18: "Popover", 19: "Keyboard", 20: "Key", 21: "NavigationBar",
+	22: "TabBar", 23: "TabGroup", 24: "Toolbar", 25: "StatusBar",
+	26: "Table", 27: "TableRow", 28: "TableColumn", 29: "Outline",
+	30: "OutlineRow", 31: "Browser", 32: "CollectionView", 33: "Slider",
+	34: "PageIndicator", 35: "ProgressIndicator", 36: "ActivityIndicator",
+	37: "SegmentedControl", 38: "Picker", 39: "PickerWheel", 40: "Switch",
+	41: "Toggle", 42: "Link", 43: "Image", 44: "Icon", 45: "SearchField",
+	46: "ScrollView", 47: "ScrollBar", 48: "StaticText", 49: "TextField",
+	50: "SecureTextField", 51: "DatePicker", 52: "TextView", 53: "Menu",
+	54: "MenuItem", 55: "MenuBar", 56: "MenuBarItem", 57: "SplitGroup",
+	58: "Splitter", 59: "RelevanceIndicator", 60: "TouchBar", 61: "StatusItem",
+	62: "Dock", 63: "Remote",
+}
+
+func roleFromTraitBits(value interface{}) string {
+	bits, ok := axUint(value)
+	if !ok {
+		if n, ok := axInt(value); ok && n > 0 {
+			bits = uint64(n)
+		} else {
+			return ""
+		}
+	}
+	switch {
+	case bits&(1<<53) != 0:
+		return "Switch"
+	case bits&(1<<10) != 0:
+		return "SearchField"
+	case bits&(1<<18) != 0:
+		return "TextField"
+	case bits&(1<<12) != 0:
+		return "Slider"
+	case bits&(1<<1) != 0:
+		return "Link"
+	case bits&(1<<2) != 0:
+		return "Image"
+	case bits&(1<<0) != 0:
+		return "Button"
+	case bits&(1<<6) != 0:
+		return "StaticText"
+	case bits&(1<<16) != 0:
+		return "StaticText"
+	}
+	return ""
+}
+
 func nativeAXNodeType(el *nativeAXElement) string {
 	if el.isApp {
 		return "Application"
 	}
 	if v, ok := el.attrs[nativeAXAttrAutoType]; ok {
+		if n, ok := axInt(v); ok {
+			if name := xcuiElementTypeNames[n]; name != "" {
+				return normalizeAXRole(name)
+			}
+		}
 		if s, ok := plainString(v); ok && strings.TrimSpace(s) != "" {
 			return normalizeAXRole(s)
-		}
-	}
-	if v, ok := el.attrs[nativeAXAttrTraitsText]; ok {
-		if role := roleFromTraits(v); role != "" {
-			return normalizeAXRole(role)
 		}
 	}
 	if v, ok := el.attrs[nativeAXAttrRole]; ok {
-		if s, ok := plainString(v); ok && strings.TrimSpace(s) != "" {
+		if n, ok := axInt(v); ok {
+			if n != 0 {
+				return "Other"
+			}
+		} else if s, ok := plainString(v); ok && strings.TrimSpace(s) != "" {
 			return normalizeAXRole(s)
-		}
-		if n, ok := axInt(v); ok && n != 0 {
-			return "Other"
 		}
 	}
 	if v, ok := el.attrs[nativeAXAttrTraits]; ok {
+		if role := roleFromTraitBits(v); role != "" {
+			return role
+		}
+	}
+	if v, ok := el.attrs[nativeAXAttrTraitsText]; ok {
 		if role := roleFromTraits(v); role != "" {
 			return normalizeAXRole(role)
 		}
@@ -841,9 +921,11 @@ func (s *nativeAXTreeState) toNode() (*Node, int64, error) {
 				node.Props["label"] = s
 			}
 		}
-		if v, ok := el.attrs[nativeAXAttrLabel]; ok {
-			if s, ok := plainString(v); ok && s != "" {
-				node.Props["label"] = s
+		if node.Props["label"] == "" {
+			if v, ok := el.attrs[nativeAXAttrLabel]; ok {
+				if s, ok := plainString(v); ok && s != "" {
+					node.Props["label"] = s
+				}
 			}
 		}
 		if v, ok := el.attrs[nativeAXAttrValue]; ok {
@@ -942,18 +1024,20 @@ func decodeNativeAXTreeDump(raw []byte) (*Node, int64, error) {
 // nativeAXSession speaks the DTX handshake that Xcode 27's Device Hub uses
 // against remoteAXService.
 type nativeAXSession struct {
-	conn      ios.DeviceConnectionInterface
-	reader    *bufio.Reader
-	writeMu   sync.Mutex
-	id        int
-	pendingMu sync.Mutex
-	pending   map[int]chan dtx.Message
-	pushCh    chan []byte
-	fragments map[int]*dtx.FragmentDecoder
-	done      chan struct{}
-	doneOnce  sync.Once
-	closeOnce sync.Once
-	closeErr  error
+	conn       ios.DeviceConnectionInterface
+	reader     *bufio.Reader
+	writeMu    sync.Mutex
+	id         int
+	pendingMu  sync.Mutex
+	pending    map[int]chan dtx.Message
+	pushCh     chan []byte
+	fragments  map[int]*dtx.FragmentDecoder
+	done       chan struct{}
+	doneOnce   sync.Once
+	closeOnce  sync.Once
+	closeErr   error
+	subscribed bool
+	dropPushes atomic.Bool
 }
 
 func newNativeAXSession(device ios.DeviceEntry) (*nativeAXSession, error) {
@@ -965,10 +1049,11 @@ func newNativeAXSession(device ios.DeviceEntry) (*nativeAXSession, error) {
 		conn:      conn,
 		reader:    bufio.NewReader(conn.Reader()),
 		pending:   map[int]chan dtx.Message{},
-		pushCh:    make(chan []byte, 16),
+		pushCh:    make(chan []byte, 256),
 		fragments: map[int]*dtx.FragmentDecoder{},
 		done:      make(chan struct{}),
 	}
+	s.dropPushes.Store(true)
 	go s.readLoop()
 	return s, nil
 }
@@ -979,6 +1064,15 @@ func (s *nativeAXSession) closeDone() {
 
 func (s *nativeAXSession) Close() error {
 	s.closeOnce.Do(func() {
+		if s.subscribed {
+			// Sending NO before the socket drops lets axauditd cancel its tree
+			// rebuild loop; a bare disconnect leaves it orphaned and busy.
+			_ = s.sendAsync("clientNeedsAccessibility:", false)
+			select {
+			case <-s.done:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
 		s.closeDone()
 		s.closeErr = s.conn.Close()
 	})
@@ -1003,12 +1097,6 @@ func (s *nativeAXSession) readLoop() {
 	for {
 		msg, err := dtx.ReadMessage(s.reader)
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				select {
-				case <-s.done:
-				default:
-				}
-			}
 			s.closeDone()
 			return
 		}
@@ -1065,7 +1153,7 @@ func (s *nativeAXSession) processMessage(msg dtx.Message) {
 	if msg.PayloadHeader.MessageType == dtx.Methodinvocation {
 		if selector == "processDataFromRemoteDevice:" {
 			args := msg.Auxiliary.GetArguments()
-			if len(args) > 0 {
+			if len(args) > 0 && !s.dropPushes.Load() {
 				if raw, ok := args[0].([]byte); ok {
 					select {
 					case s.pushCh <- raw:
@@ -1076,16 +1164,17 @@ func (s *nativeAXSession) processMessage(msg dtx.Message) {
 		}
 		return
 	}
-	if msg.PayloadHeader.MessageType == dtx.ResponseWithReturnValueInPayload || msg.PayloadHeader.MessageType == dtx.UnknownTypeOne {
-		s.pendingMu.Lock()
-		ch := s.pending[msg.Identifier]
-		delete(s.pending, msg.Identifier)
-		s.pendingMu.Unlock()
-		if ch != nil {
-			select {
-			case ch <- msg:
-			default:
-			}
+	// Replies carry the same identifier as the request and a non-zero
+	// conversation index; their payload type differs between an empty ACK and
+	// a return value depending on the selector.
+	s.pendingMu.Lock()
+	ch := s.pending[msg.Identifier]
+	delete(s.pending, msg.Identifier)
+	s.pendingMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- msg:
+		default:
 		}
 	}
 }
@@ -1171,23 +1260,19 @@ func (s *nativeAXSession) handshake(ctx context.Context) error {
 	if err := s.sendAsync("clientNeedsAccessibility:", true); err != nil {
 		return err
 	}
-	return s.requestTreeDump()
-}
-
-func (s *nativeAXSession) requestTreeDump() error {
-	raw, err := buildAXRequestArchive(nativeAXRequestTreeDump, nil, 0, 0)
-	if err != nil {
-		return err
-	}
-	return s.sendAsync("processDataFromHost:", raw)
+	s.subscribed = true
+	return nil
 }
 
 const (
 	nativeAXSnapshotTimeout = 6 * time.Second
 	nativeAXIdleTimeout     = 900 * time.Millisecond
+	nativeAXAdditionalWait  = 1500 * time.Millisecond
 )
 
 func (s *nativeAXSession) collectTree(ctx context.Context, state *nativeAXTreeState) (*Node, int64, error) {
+	s.dropPushes.Store(false)
+	defer s.dropPushes.Store(true)
 	if err := s.handshake(ctx); err != nil {
 		return nil, 0, err
 	}
@@ -1221,7 +1306,9 @@ func (s *nativeAXSession) collectTree(ctx context.Context, state *nativeAXTreeSt
 				if state.dumpType == "AXPTreeDumpTypeAdditionalData" {
 					resetTimer(150 * time.Millisecond)
 				} else {
-					resetTimer(nativeAXIdleTimeout)
+					// The first dump omits element types; the device follows
+					// with a complete AdditionalData dump after a short delay.
+					resetTimer(nativeAXAdditionalWait)
 				}
 			}
 		case <-idleTimer.C:
@@ -1245,10 +1332,392 @@ func (s *nativeAXSession) collectTree(ctx context.Context, state *nativeAXTreeSt
 	return state.toNode()
 }
 
-// nativeAXSnapshot captures one fresh accessibility tree from a connected
-// device. The service pushes InitialDump and AdditionalData after the
-// accessibility subscription is enabled.
+const (
+	nativeAXWalkBatchSize   = 64
+	nativeAXWalkMaxElements = 400
+	nativeAXWalkMaxDepth    = 40
+)
+
+var nativeAXWalkAttributes = []int64{
+	nativeAXAttrLabel,
+	nativeAXAttrChildren,
+	nativeAXAttrNavigationOrder,
+	nativeAXAttrFrame,
+	nativeAXAttrIdentifier,
+	nativeAXAttrIsElement,
+	nativeAXAttrEnabled,
+	nativeAXAttrFocused,
+	nativeAXAttrSelected,
+	nativeAXAttrVisible,
+	nativeAXAttrLabelPlain,
+	nativeAXAttrFrameAlt,
+	nativeAXAttrValue,
+	nativeAXAttrAutoType,
+	nativeAXAttrValueDesc,
+	nativeAXAttrTraits,
+}
+
+type nativeAXResponse struct {
+	reqType  int64
+	ref      *nativeAXRef
+	attrs    map[int64]interface{}
+	treeDump bool
+}
+
+func decodeAXResponse(raw []byte) (*nativeAXResponse, error) {
+	a, root, err := openAXKeyedArchive(raw)
+	if err != nil {
+		return nil, err
+	}
+	for depth := 0; depth < 4; depth++ {
+		if a.className(root) == "AXPTranslatorResponse" {
+			break
+		}
+		data, ok := a.bytesValue(root)
+		if !ok || len(data) == 0 {
+			break
+		}
+		a, root, err = openAXKeyedArchive(data)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if a.rawMap(root) == nil {
+		return nil, errors.New("accessibility response root is not an object")
+	}
+	resp := &nativeAXResponse{}
+	resp.reqType, _ = axInt(a.field(root, "associatedRequestType"))
+	resultData := a.field(root, "resultData")
+	if resultData != nil {
+		if _, _, ok := a.treeDump(resultData); ok {
+			resp.treeDump = true
+			return resp, nil
+		}
+	}
+	if resp.reqType == nativeAXRequestFrontmostApp {
+		resp.ref = a.objectRef(resultData)
+	}
+	if resp.reqType == nativeAXRequestAttributes {
+		resp.attrs = a.attributes(resultData)
+	}
+	return resp, nil
+}
+
+func (s *nativeAXSession) drainPushes() {
+	for {
+		select {
+		case <-s.pushCh:
+		default:
+			return
+		}
+	}
+}
+
+func (s *nativeAXSession) nextWalkPush(ctx context.Context, deadline time.Time) ([]byte, error) {
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case raw := <-s.pushCh:
+		return raw, nil
+	case <-s.done:
+		return nil, errors.New("remoteAXService closed during walk")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, context.DeadlineExceeded
+	}
+}
+
+func childrenRefsFromValue(v interface{}) []nativeAXRef {
+	items, ok := v.([]interface{})
+	if !ok {
+		return nil
+	}
+	out := make([]nativeAXRef, 0, len(items))
+	for _, item := range items {
+		m, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		id, _ := axUint(m["objectID"])
+		if id == 0 {
+			continue
+		}
+		pid, _ := axInt(m["pid"])
+		isApp, _ := axBool(m["isApplicationElement"])
+		out = append(out, nativeAXRef{key: nativeAXKey{pid: pid, id: id}, isApp: isApp})
+	}
+	return out
+}
+
+func (s *nativeAXSession) nextResponse(ctx context.Context, deadline time.Time, match func(*nativeAXResponse) bool) (*nativeAXResponse, error) {
+	for {
+		raw, err := s.nextWalkPush(ctx, deadline)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := decodeAXResponse(raw)
+		if err != nil || resp.treeDump || !match(resp) {
+			continue
+		}
+		return resp, nil
+	}
+}
+
+func (s *nativeAXSession) frontmostApp(ctx context.Context, deadline time.Time) (*nativeAXRef, error) {
+	req, err := buildAXRequestArchiveWithApp(nativeAXRequestFrontmostApp, nil, 0, 0, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.sendAsync("processDataFromHost:", req); err != nil {
+		return nil, err
+	}
+	resp, err := s.nextResponse(ctx, deadline, func(r *nativeAXResponse) bool {
+		return r.reqType == nativeAXRequestFrontmostApp && r.ref != nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.ref, nil
+}
+
+func walkChildren(attrs map[int64]interface{}) []nativeAXRef {
+	for _, code := range []int64{nativeAXAttrNavigationOrder, nativeAXAttrChildren} {
+		if v, ok := attrs[code]; ok {
+			if kids := childrenRefsFromValue(v); len(kids) > 0 {
+				return kids
+			}
+		}
+	}
+	return nil
+}
+
+// walk reads one fresh tree over an existing subscription using explicit
+// frontmost-app and pipelined attribute requests. It avoids rebuilding a
+// new remoteAXService connection for every snapshot.
+func (s *nativeAXSession) walk(ctx context.Context, deadline time.Time) (*Node, int64, error) {
+	state := newNativeAXTreeState()
+	s.drainPushes()
+	s.dropPushes.Store(false)
+	defer s.dropPushes.Store(true)
+
+	appRef, err := s.frontmostApp(ctx, deadline)
+	if err != nil {
+		return nil, 0, err
+	}
+	state.frontApp = appRef
+	rootEl := state.touch(appRef.key)
+	rootEl.isApp = true
+	visited := map[nativeAXKey]bool{appRef.key: true}
+	frontier := []nativeAXRef{*appRef}
+	total := 1
+	for depth := 0; depth < nativeAXWalkMaxDepth && len(frontier) > 0; depth++ {
+		if time.Now().After(deadline) {
+			break
+		}
+		next := make([]nativeAXRef, 0, len(frontier)*2)
+		for start := 0; start < len(frontier); start += nativeAXWalkBatchSize {
+			end := start + nativeAXWalkBatchSize
+			if end > len(frontier) {
+				end = len(frontier)
+			}
+			batch := frontier[start:end]
+			if remaining := nativeAXWalkMaxElements - total; len(batch) > remaining {
+				if remaining <= 0 {
+					break
+				}
+				batch = batch[:remaining]
+			}
+			for _, ref := range batch {
+				req, err := buildAXRequestArchiveWithApp(nativeAXRequestAttributes, nativeAXWalkAttributes, ref.key.pid, ref.key.id, ref.isApp)
+				if err != nil {
+					return nil, 0, err
+				}
+				if err := s.sendAsync("processDataFromHost:", req); err != nil {
+					return nil, 0, err
+				}
+			}
+			for _, ref := range batch {
+				resp, err := s.nextResponse(ctx, deadline, func(r *nativeAXResponse) bool {
+					return r.reqType == nativeAXRequestAttributes
+				})
+				if err != nil {
+					return nil, 0, err
+				}
+				total++
+				el := state.touch(ref.key)
+				el.isApp = el.isApp || ref.isApp
+				for code, val := range resp.attrs {
+					el.attrs[code] = val
+				}
+				kids := walkChildren(el.attrs)
+				if len(kids) == 0 {
+					continue
+				}
+				el.hasKids = true
+				el.children = make([]nativeAXKey, 0, len(kids))
+				for _, kid := range kids {
+					if kid.key.pid == 0 {
+						kid.key.pid = ref.key.pid
+					}
+					el.children = append(el.children, kid.key)
+					if kid.key.id == 0 || visited[kid.key] {
+						continue
+					}
+					visited[kid.key] = true
+					next = append(next, kid)
+				}
+			}
+		}
+		frontier = next
+	}
+	return state.toNode()
+}
+
+type nativeAXPersistentClient struct {
+	mu      sync.Mutex
+	session *nativeAXSession
+}
+
+var (
+	nativeAXPersistentMu      sync.Mutex
+	nativeAXPersistentClients = map[string]*nativeAXPersistentClient{}
+)
+
+func nativeAXPersistentFor(key string) *nativeAXPersistentClient {
+	nativeAXPersistentMu.Lock()
+	defer nativeAXPersistentMu.Unlock()
+	if client, ok := nativeAXPersistentClients[key]; ok {
+		return client
+	}
+	client := &nativeAXPersistentClient{}
+	nativeAXPersistentClients[key] = client
+	return client
+}
+
+func closeNativeAXSession(udid string) {
+	nativeAXPersistentMu.Lock()
+	client := nativeAXPersistentClients[udid]
+	delete(nativeAXPersistentClients, udid)
+	nativeAXPersistentMu.Unlock()
+	if client == nil {
+		return
+	}
+	client.mu.Lock()
+	if client.session != nil {
+		_ = client.session.Close()
+		client.session = nil
+	}
+	client.mu.Unlock()
+}
+
+func nativeAXSessionKey(device ios.DeviceEntry) string {
+	if device.Properties.SerialNumber != "" {
+		return device.Properties.SerialNumber
+	}
+	return device.Address
+}
+
+// withNativeAXPersistent serializes work on the device's persistent AX
+// connection, reconnecting once if the existing session fails.
+func withNativeAXPersistent(ctx context.Context, device ios.DeviceEntry, timeout time.Duration,
+	fn func(*nativeAXSession, context.Context, time.Time) error) error {
+	client := nativeAXPersistentFor(nativeAXSessionKey(device))
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	deadline := time.Now().Add(timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	} else {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if client.session == nil {
+			session, err := newNativeAXSession(device)
+			if err != nil {
+				return err
+			}
+			hsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err = session.handshake(hsCtx)
+			cancel()
+			if err != nil {
+				_ = session.Close()
+				lastErr = err
+				if ctx.Err() != nil {
+					break
+				}
+				continue
+			}
+			client.session = session
+		}
+		err := fn(client.session, ctx, deadline)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		_ = client.session.Close()
+		client.session = nil
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = context.DeadlineExceeded
+	}
+	return lastErr
+}
+
 func nativeAXSnapshot(ctx context.Context, device ios.DeviceEntry) (*Node, int64, error) {
+	if nativeAXSessionKey(device) == "" || device.Rsd == nil {
+		return nativeAXPushSnapshot(ctx, device)
+	}
+	var node *Node
+	var pid int64
+	err := withNativeAXPersistent(ctx, device, nativeAXSnapshotTimeout,
+		func(session *nativeAXSession, ctx context.Context, deadline time.Time) error {
+			var err error
+			node, pid, err = session.walk(ctx, deadline)
+			return err
+		})
+	return node, pid, err
+}
+
+// nativeAXFrontmostPID returns the foreground application's pid without walking
+// the whole tree. It reuses the persistent AX connection like nativeAXSnapshot.
+func nativeAXFrontmostPID(ctx context.Context, device ios.DeviceEntry) (int64, error) {
+	if nativeAXSessionKey(device) == "" || device.Rsd == nil {
+		_, pid, err := nativeAXPushSnapshot(ctx, device)
+		return pid, err
+	}
+	var pid int64
+	err := withNativeAXPersistent(ctx, device, 2*time.Second,
+		func(session *nativeAXSession, ctx context.Context, deadline time.Time) error {
+			session.drainPushes()
+			session.dropPushes.Store(false)
+			ref, err := session.frontmostApp(ctx, deadline)
+			session.dropPushes.Store(true)
+			if err == nil && ref != nil {
+				pid = ref.key.pid
+				return nil
+			}
+			if err == nil {
+				err = errors.New("remoteAXService returned no frontmost application")
+			}
+			return err
+		})
+	return pid, err
+}
+
+// nativeAXPushSnapshot captures one fresh accessibility tree on a new
+// connection from the InitialDump/AdditionalData pushes.
+func nativeAXPushSnapshot(ctx context.Context, device ios.DeviceEntry) (*Node, int64, error) {
 	session, err := newNativeAXSession(device)
 	if err != nil {
 		return nil, 0, err
@@ -1266,56 +1735,48 @@ func nativeAXSnapshot(ctx context.Context, device ios.DeviceEntry) (*Node, int64
 // buildAXRequestArchive builds the archived AXPTranslatorRequest sent as the
 // processDataFromHost: NSData argument.
 func buildAXRequestArchive(requestType int64, attributes []int64, pid int64, objectID uint64) ([]byte, error) {
-	const (
-		nullIndex      = 0
-		requestIndex   = 1
-		transIndex     = 2
-		reqClassIndex  = 3
-		transClassIdx  = 4
-		dictClassIndex = 5
-		arrClassIndex  = 6
-	)
+	return buildAXRequestArchiveWithApp(requestType, attributes, pid, objectID, false)
+}
+
+func buildAXRequestArchiveWithApp(requestType int64, attributes []int64, pid int64, objectID uint64, isApp bool) ([]byte, error) {
 	var objects []interface{}
-	objects = append(objects, "$null", nil, nil, nil, nil, nil, nil)
-	objects[nullIndex] = "$null"
-	objects[requestIndex] = nil
-	objects[transIndex] = map[string]interface{}{
-		"$class":               plist.UID(transClassIdx),
-		"pid":                  pid,
-		"objectID":             objectID,
-		"isApplicationElement": false,
-		"bridgeDelegateToken":  plist.UID(nullIndex),
-	}
-	objects[reqClassIndex] = map[string]interface{}{
-		"$classname": "AXPTranslatorRequest",
-		"$classes":   []interface{}{"AXPTranslatorRequest", "NSObject"},
-	}
-	objects[transClassIdx] = map[string]interface{}{
-		"$classname": "AXPTranslationObject",
-		"$classes":   []interface{}{"AXPTranslationObject", "NSObject"},
-	}
-	objects[dictClassIndex] = map[string]interface{}{
-		"$classname": "NSDictionary",
-		"$classes":   []interface{}{"NSDictionary", "NSObject"},
-	}
-	objects[arrClassIndex] = map[string]interface{}{
-		"$classname": "NSArray",
-		"$classes":   []interface{}{"NSArray", "NSObject"},
-	}
+	objects = append(objects, "$null")
 	add := func(v interface{}) plist.UID {
 		objects = append(objects, v)
 		return plist.UID(len(objects) - 1)
 	}
+	classRef := func(name string) plist.UID {
+		return add(map[string]interface{}{
+			"$classname": name,
+			"$classes":   []interface{}{name, "NSObject"},
+		})
+	}
+	transClass := classRef("AXPTranslationObject")
+	reqClass := classRef("AXPTranslatorRequest")
+	dictClass := classRef("NSDictionary")
+	arrClass := classRef("NSArray")
+
+	translationRef := plist.UID(0)
+	if objectID != 0 {
+		idRef := add(objectID)
+		translationRef = add(map[string]interface{}{
+			"$class":               transClass,
+			"bridgeDelegateToken":  plist.UID(0),
+			"didPopuldateAppInfo":  false,
+			"isApplicationElement": isApp,
+			"objectID":             idRef,
+			"pid":                  pid,
+			"rawElementData":       plist.UID(0),
+		})
+	}
 	req := map[string]interface{}{
-		"$class":        plist.UID(reqClassIndex),
+		"$class":        reqClass,
 		"requestType":   requestType,
 		"attributeType": int64(0),
 		"actionType":    int64(0),
 		"clientType":    int64(nativeAXClientType),
-		"translation":   plist.UID(transIndex),
-	}
-	if len(attributes) == 1 {
-		req["attributeType"] = attributes[0]
+		"translation":   translationRef,
+		"parameters":    plist.UID(0),
 	}
 	if len(attributes) > 0 {
 		attrRefs := make([]interface{}, len(attributes))
@@ -1323,22 +1784,22 @@ func buildAXRequestArchive(requestType int64, attributes []int64, pid int64, obj
 			attrRefs[i] = add(a)
 		}
 		attrArray := add(map[string]interface{}{
-			"$class":     plist.UID(arrClassIndex),
+			"$class":     arrClass,
 			"NS.objects": attrRefs,
 		})
 		keyRef := add("attributes")
 		params := add(map[string]interface{}{
-			"$class":     plist.UID(dictClassIndex),
+			"$class":     dictClass,
 			"NS.keys":    []interface{}{keyRef},
 			"NS.objects": []interface{}{attrArray},
 		})
 		req["parameters"] = params
 	}
-	objects[requestIndex] = req
+	rootRef := add(req)
 	archive := map[string]interface{}{
 		"$version":  uint64(100000),
 		"$archiver": "NSKeyedArchiver",
-		"$top":      map[string]interface{}{"root": plist.UID(requestIndex)},
+		"$top":      map[string]interface{}{"root": rootRef},
 		"$objects":  objects,
 	}
 	return plist.Marshal(archive, plist.BinaryFormat)

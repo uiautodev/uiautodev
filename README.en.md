@@ -85,9 +85,12 @@ WebDriverAgent, Xcode build or code signing is involved.
   control fails to initialize the error is reported directly instead of silently falling
   back to WDA. Native location simulation takes latitude/longitude only and returns an
   explicit unsupported error when altitude is supplied; these devices also expose no
-  WebDriverAgent forwarding endpoint for `/connect`. Physical devices on iOS 26 or earlier
-  (or with an unknown OS version) still use WebDriverAgent (the `ios` helper); the
-  simulator path does not change it.
+  WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these devices use
+  the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw
+  stream directly (no `ffmpeg` needed); otherwise the server transcodes to JPEG with
+  `ffmpeg`. If the media stream is unavailable the device falls back to screenshot polling.
+  Physical devices on iOS 26 or earlier (or with an unknown OS version) still use
+  WebDriverAgent (the `ios` helper); the simulator path does not change it.
 
 ## vphone virtual iPhones
 
@@ -269,6 +272,12 @@ If this project helps you, you are welcome to buy me a coffee ☕
 ## Development
 
 See [DEVELOP.md](DEVELOP.md) for building, debugging, packaging, signing and release (in Chinese).
+
+## Thanks
+
+- [iphone-control](https://github.com/Derrors/iphone-control)
+- [go-ios](https://github.com/danielpaulus/go-ios)
+- [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
 
 ## LICENSE
 

@@ -12,6 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestScreenStreamBitrateContext(t *testing.T) {
+	require.Equal(t, uint64(0), screenStreamBitrateFromContext(context.Background()))
+	ctx := withScreenStreamBitrate(context.Background(), 2_000_000)
+	require.Equal(t, uint64(2_000_000), screenStreamBitrateFromContext(ctx))
+}
+
 func TestStartWebsocketReaderDispatchesMessages(t *testing.T) {
 	received := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

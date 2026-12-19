@@ -1,4 +1,4 @@
-package device
+package iosnative
 
 import (
 	"bufio"
@@ -17,59 +17,10 @@ import (
 	"github.com/danielpaulus/go-ios/ios"
 	dtx "github.com/danielpaulus/go-ios/ios/dtx_codec"
 	"github.com/danielpaulus/go-ios/ios/nskeyedarchiver"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/encoding/protowire"
 	"howett.net/plist"
 )
-
-func stubIOSVersion(t *testing.T, version string) {
-	t.Helper()
-	orig := iosProductVersionLookup
-	iosProductVersionLookup = func(string) string { return version }
-	resetIOSVersionCacheForTest()
-	t.Cleanup(func() {
-		iosProductVersionLookup = orig
-		resetIOSVersionCacheForTest()
-	})
-}
-
-func TestIOSMajorVersion(t *testing.T) {
-	cases := map[string]int{
-		"27.0": 27, "27": 27, "26.6.2": 26, "17.4.1": 17, "": 0, "unknown": 0, ".1": 0,
-	}
-	for input, want := range cases {
-		if got := iosMajorVersion(input); got != want {
-			t.Errorf("iosMajorVersion(%q) = %d, want %d", input, got, want)
-		}
-	}
-}
-
-func TestIOSNativeControlSelection(t *testing.T) {
-	t.Run("iOS 27 physical uses native", func(t *testing.T) {
-		stubIOSVersion(t, "27.0")
-		if !(&IOSDevice{udid: "phys-27"}).usesIOSNativeControl() {
-			t.Fatal("iOS 27.0 physical device should use native control")
-		}
-	})
-	for _, version := range []string{"26.6.2", "26.0", "", "unknown"} {
-		t.Run("version "+version+" falls back to WDA", func(t *testing.T) {
-			stubIOSVersion(t, version)
-			if (&IOSDevice{udid: "phys-" + version}).usesIOSNativeControl() {
-				t.Fatalf("version %q should not use native control", version)
-			}
-		})
-	}
-	t.Run("simulator stays on devicekit", func(t *testing.T) {
-		stubIOSVersion(t, "27.0")
-		if (&IOSDevice{udid: "sim", simulator: true}).usesIOSNativeControl() {
-			t.Fatal("simulator must not use native control")
-		}
-	})
-	t.Run("vphone stays on machine socket", func(t *testing.T) {
-		stubIOSVersion(t, "27.0")
-		if (&IOSDevice{udid: "vphone", vphone: true}).usesIOSNativeControl() {
-			t.Fatal("vphone must not use native control")
-		}
-	})
-}
 
 type fakeNativeControl struct {
 	ensureErr         error
@@ -78,6 +29,8 @@ type fakeNativeControl struct {
 	ensureCalls       int
 	tapX, tapY        int
 	swipeArgs         [5]int
+	touchPhases       []nativeTouchAction
+	touchPoints       [][2]float64
 	inputText         string
 	clearCalls        int
 	key               KeyName
@@ -100,6 +53,14 @@ func (f *fakeNativeControl) Swipe(x1, y1, x2, y2, durationMs int) error {
 	f.swipeArgs = [5]int{x1, y1, x2, y2, durationMs}
 	return nil
 }
+func (f *fakeNativeControl) Touch(phase nativeTouchAction, x, y float64) error {
+	f.touchPhases = append(f.touchPhases, phase)
+	f.touchPoints = append(f.touchPoints, [2]float64{x, y})
+	return nil
+}
+func (f *fakeNativeControl) InterfaceOrientation(context.Context) (int, error) {
+	return 0, nil
+}
 func (f *fakeNativeControl) InputText(text string) error { f.inputText = text; return nil }
 func (f *fakeNativeControl) ClearText() error            { f.clearCalls++; return nil }
 func (f *fakeNativeControl) PressKey(k KeyName, m MetaState) error {
@@ -121,73 +82,6 @@ func (f *fakeNativeControl) SetLocation(location DeviceLocation) error {
 func (f *fakeNativeControl) ClearLocation() error {
 	f.clearLocationCall++
 	return nil
-}
-
-func TestIOSNativeControlDispatch(t *testing.T) {
-	stubIOSVersion(t, "27.0")
-	fake := &fakeNativeControl{
-		tree:    &Node{TagName: "Application", Props: map[string]string{}, Children: []Node{}},
-		screenW: 390, screenH: 844, currentApp: "com.example.front",
-	}
-	device := &IOSDevice{udid: "dispatch-27", nativeCtl: fake}
-
-	tree, err := device.GetUITree()
-	if err != nil || tree != fake.tree {
-		t.Fatalf("GetUITree = %v, %v; want fake tree", tree, err)
-	}
-	if w, h, err := device.GetScreenSize(); err != nil || w != 390 || h != 844 {
-		t.Fatalf("GetScreenSize = %d,%d,%v", w, h, err)
-	}
-	if err := device.Tap(10, 20); err != nil || fake.tapX != 10 || fake.tapY != 20 {
-		t.Fatalf("Tap routed to (%d,%d) err=%v", fake.tapX, fake.tapY, err)
-	}
-	if err := device.Swipe(1, 2, 3, 4, 500); err != nil || fake.swipeArgs != [5]int{1, 2, 3, 4, 500} {
-		t.Fatalf("Swipe routed to %v err=%v", fake.swipeArgs, err)
-	}
-	if err := device.InputText("你好"); err != nil || fake.inputText != "你好" {
-		t.Fatalf("InputText routed to %q err=%v", fake.inputText, err)
-	}
-	if err := device.ClearText(); err != nil || fake.clearCalls != 1 {
-		t.Fatalf("ClearText calls=%d err=%v", fake.clearCalls, err)
-	}
-	if err := device.PressKey(KeyHome, MetaNone); err != nil || fake.key != KeyHome {
-		t.Fatalf("PressKey routed to %q err=%v", fake.key, err)
-	}
-	if app, err := device.StartApp("com.example.app", ""); err != nil || app.AppID != "com.example.app" || fake.startedApp != "com.example.app" {
-		t.Fatalf("StartApp = %+v, %v; fake=%q", app, err, fake.startedApp)
-	}
-	if err := device.StopApp("com.example.app"); err != nil || fake.stoppedApp != "com.example.app" {
-		t.Fatalf("StopApp fake=%q err=%v", fake.stoppedApp, err)
-	}
-	if app, err := device.CurrentApp(); err != nil || app.AppID != "com.example.front" {
-		t.Fatalf("CurrentApp = %+v, %v", app, err)
-	}
-	alt := 12.5
-	if err := device.SetLocation(DeviceLocation{Latitude: 31.2, Longitude: 121.4, Altitude: &alt}); err != nil {
-		t.Fatalf("SetLocation: %v", err)
-	}
-	if fake.location.Latitude != 31.2 || fake.location.Longitude != 121.4 {
-		t.Fatalf("SetLocation routed to %+v", fake.location)
-	}
-	if err := device.ClearLocation(); err != nil || fake.clearLocationCall != 1 {
-		t.Fatalf("ClearLocation calls=%d err=%v", fake.clearLocationCall, err)
-	}
-	if fake.ensureCalls == 0 {
-		t.Fatal("native Ensure() was not called")
-	}
-}
-
-func TestIOSNativeInitErrorIsActionable(t *testing.T) {
-	stubIOSVersion(t, "27.0")
-	fake := &fakeNativeControl{ensureErr: errors.New("service not found")}
-	device := &IOSDevice{udid: "err-27", nativeCtl: fake}
-	err := device.EnsureWDA()
-	if err == nil {
-		t.Fatal("expected native init error")
-	}
-	if !strings.Contains(err.Error(), "Developer Mode") || !strings.Contains(err.Error(), "Developer Disk Image") {
-		t.Fatalf("error lacks Developer Mode/DDI hint: %v", err)
-	}
 }
 
 // encodeTestKeyedArchive wraps an NSKeyedArchiver object table in a binary plist.
@@ -460,20 +354,45 @@ func TestInputTextClipboardRestoresOnPasteFailure(t *testing.T) {
 func TestInputTextClipboardRestoresAndVerifies(t *testing.T) {
 	clip := &fakeClipboard{snapshot: nativeClipboardSnapshot{text: "keep me"}}
 	allowed := false
+	reads := 0
 	err := inputTextWithClipboard("hello",
 		clip,
 		func() error { return nil },
 		func() error { allowed = true; return nil },
-		func() (string, error) { return "hello world", nil },
+		func() (string, error) {
+			reads++
+			if reads == 1 {
+				return "old value", nil
+			}
+			return "hello world", nil
+		},
 	)
 	if err != nil {
 		t.Fatalf("inputTextWithClipboard: %v", err)
 	}
 	if !allowed {
-		t.Fatal("allowPaste was not called")
+		t.Fatal("allowPaste was not called after the paste did not land")
+	}
+	if reads != 2 {
+		t.Fatalf("readBack calls = %d, want 2", reads)
 	}
 	if clip.restoreCalls != 1 || clip.restored.text != "keep me" {
 		t.Fatalf("restore = calls %d snapshot %+v", clip.restoreCalls, clip.restored)
+	}
+
+	promptless := &fakeClipboard{snapshot: nativeClipboardSnapshot{text: "keep me"}}
+	allowed = false
+	err = inputTextWithClipboard("hello",
+		promptless,
+		func() error { return nil },
+		func() error { allowed = true; return nil },
+		func() (string, error) { return "hello world", nil },
+	)
+	if err != nil {
+		t.Fatalf("inputTextWithClipboard promptless: %v", err)
+	}
+	if allowed {
+		t.Fatal("allowPaste should be skipped when the text already landed")
 	}
 
 	mismatch := &fakeClipboard{snapshot: nativeClipboardSnapshot{text: "keep me"}}
@@ -553,6 +472,19 @@ func TestNativeAppRequestParameters(t *testing.T) {
 
 type fakeRSDPorts map[string]int
 
+func completeFakeRSDPorts() fakeRSDPorts {
+	return fakeRSDPorts{
+		nativeAXServiceName:                  50001,
+		nativeAppServiceName:                 50002,
+		nativeDisplayServiceName:             50003,
+		nativeLocationServiceName:            50004,
+		nativePasteboardService:              50005,
+		nativeUniversalHIDName:               50006,
+		nativeIndigoHIDName:                  50007,
+		"com.apple.instruments.dtservicehub": 50008,
+	}
+}
+
 func (f fakeRSDPorts) GetPort(service string) int { return f[service] }
 func (f fakeRSDPorts) GetService(port int) string {
 	for name, p := range f {
@@ -599,11 +531,7 @@ func TestNativeLocationRequestParameters(t *testing.T) {
 		nativeClientsMu.Unlock()
 	})
 	nativeEnsureTunnel = func(string) error { return nil }
-	device := ios.DeviceEntry{Rsd: fakeRSDPorts{
-		nativeAXServiceName:                  50001,
-		nativeLocationServiceName:            50002,
-		"com.apple.instruments.dtservicehub": 50003,
-	}}
+	device := ios.DeviceEntry{Rsd: completeFakeRSDPorts()}
 	nativeGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
 	loc := &fakeLocationService{}
 	newNativeLocationService = func(ios.DeviceEntry) (nativeLocationService, error) { return loc, nil }
@@ -943,7 +871,7 @@ func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
 		}{node, pid, err}
 	}()
 
-	sawProcessData := false
+	sawSubscribe := false
 	sentResponse := false
 	deadline := time.After(2 * time.Second)
 	for {
@@ -963,8 +891,8 @@ func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
 				}
 				sentResponse = true
 			}
-			if bytes.Contains(chunk, []byte("processDataFromHost:")) {
-				sawProcessData = true
+			if !sawSubscribe && bytes.Contains(chunk, []byte("clientNeedsAccessibility:")) {
+				sawSubscribe = true
 				aux := dtx.NewPrimitiveDictionary()
 				aux.AddNsKeyedArchivedObject(dump)
 				payload, err := nskeyedarchiver.ArchiveBin("processDataFromRemoteDevice:")
@@ -983,8 +911,11 @@ func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
 			if res.err != nil {
 				t.Fatalf("collectTree: %v", res.err)
 			}
-			if !sawProcessData {
-				t.Fatal("collectTree never sent processDataFromHost:")
+			if !sawSubscribe {
+				t.Fatal("collectTree never sent clientNeedsAccessibility:")
+			}
+			if bytes.Contains(conn.Written(), []byte("processDataFromHost:")) {
+				t.Fatal("collectTree sent a tree dump request, which closes the connection")
 			}
 			if res.pid != 51 || res.node == nil || res.node.TagName != "Application" {
 				t.Fatalf("collectTree result = pid %d node %+v", res.pid, res.node)
@@ -996,69 +927,340 @@ func TestNativeAXCollectTreeRequestsDump(t *testing.T) {
 	}
 }
 
-func TestNativeScreenSizeRefreshesAfterRotation(t *testing.T) {
-	orig := nativeAXSnapshotFunc
-	origDisplay := nativeDisplaySizeFunc
-	t.Cleanup(func() {
-		nativeAXSnapshotFunc = orig
-		nativeDisplaySizeFunc = origDisplay
-	})
-	nativeDisplaySizeFunc = func(*iosNativeClient) (int, int, error) {
-		return 0, 0, errors.New("deviceinfo unavailable in test")
+func TestNativeXCUIRoleMapping(t *testing.T) {
+	el := &nativeAXElement{attrs: map[int64]interface{}{
+		nativeAXAttrAutoType: int64(45),
+		nativeAXAttrTraits:   uint64(0x2200040400),
+	}}
+	if got := nativeAXNodeType(el); got != "SearchField" {
+		t.Fatalf("numeric SearchField role = %q, want SearchField", got)
 	}
-	calls := 0
-	nativeAXSnapshotFunc = func(context.Context, ios.DeviceEntry) (*Node, int64, error) {
-		calls++
-		if calls == 1 {
-			return &Node{TagName: "Application", Props: map[string]string{}, Rect: Rect{Width: 390, Height: 844}}, 51, nil
-		}
-		return &Node{TagName: "Application", Props: map[string]string{}, Rect: Rect{Width: 844, Height: 390}}, 51, nil
+	el = &nativeAXElement{attrs: map[int64]interface{}{
+		nativeAXAttrAutoType:   int64(48),
+		nativeAXAttrTraitsText: []interface{}{"标题"},
+	}}
+	if got := nativeAXNodeType(el); got != "StaticText" {
+		t.Fatalf("numeric StaticText role = %q, want StaticText (not localized)", got)
 	}
-	client := &iosNativeClient{udid: "rotate", device: ios.DeviceEntry{Rsd: fakeRSDPorts{nativeAXServiceName: 50001}}, hasDevice: true}
-	w, h, err := client.GetScreenSize()
-	if err != nil || w != 390 || h != 844 {
-		t.Fatalf("first GetScreenSize = %d,%d,%v", w, h, err)
+	el = &nativeAXElement{attrs: map[int64]interface{}{
+		nativeAXAttrAutoType: int64(40),
+	}}
+	if got := nativeAXNodeType(el); got != "Switch" {
+		t.Fatalf("numeric Switch role = %q, want Switch", got)
 	}
-	w, h, err = client.GetScreenSize()
-	if err != nil || w != 844 || h != 390 {
-		t.Fatalf("rotated GetScreenSize = %d,%d,%v", w, h, err)
-	}
-	if calls != 2 {
-		t.Fatalf("snapshot calls = %d, want 2", calls)
+	bits := &nativeAXElement{attrs: map[int64]interface{}{
+		nativeAXAttrTraits: uint64(0x20000200000041),
+	}}
+	if got := nativeAXNodeType(bits); got != "Switch" {
+		t.Fatalf("trait bit Switch role = %q, want Switch", got)
 	}
 }
 
-func TestNativeGetUITreeRetriesAfterReset(t *testing.T) {
-	origSnapshot := nativeAXSnapshotFunc
-	origEnsure := nativeEnsureTunnel
-	origGetDevice := nativeGetDevice
-	t.Cleanup(func() {
-		nativeAXSnapshotFunc = origSnapshot
-		nativeEnsureTunnel = origEnsure
-		nativeGetDevice = origGetDevice
-	})
-	ensureCalls := 0
-	snapshotCalls := 0
-	device := ios.DeviceEntry{Rsd: fakeRSDPorts{nativeAXServiceName: 50001}}
-	nativeEnsureTunnel = func(string) error { ensureCalls++; return nil }
-	nativeGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
-	nativeAXSnapshotFunc = func(context.Context, ios.DeviceEntry) (*Node, int64, error) {
-		snapshotCalls++
-		if snapshotCalls == 1 {
-			return nil, 0, errors.New("stale tunnel")
-		}
-		return &Node{TagName: "Application", Props: map[string]string{}}, 51, nil
+func TestNativeRTPPayloadAndHEVCDepacketizer(t *testing.T) {
+	payload := []byte{0x26, 0x01, 0xaa, 0xbb}
+	packet := make([]byte, 20+len(payload))
+	packet[0] = 0x90 // V=2, X=1
+	packet[1] = 0x64 // payload type 100
+	binary.BigEndian.PutUint16(packet[2:4], 42)
+	binary.BigEndian.PutUint16(packet[14:16], 1) // extension length in words
+	copy(packet[20:], payload)
+	got, ok := rtpPayload(packet)
+	if !ok || string(got) != string(payload) {
+		t.Fatalf("rtpPayload = %x, %v", got, ok)
 	}
-	client := &iosNativeClient{udid: "retry", device: device, hasDevice: true}
-	node, err := client.GetUITree()
+
+	// Aggregation packet with two NALs; the second carries the display
+	// service trailer that should be stripped.
+	trailer := append([]byte{0x02, 0x01, 0x33}, nativeDisplayserviceNALTrailer...)
+	apPayload := []byte{48 << 1, 0x01}
+	apPayload = append(apPayload, 0, byte(len(payload)))
+	apPayload = append(apPayload, payload...)
+	apPayload = append(apPayload, 0, byte(len(trailer)))
+	apPayload = append(apPayload, trailer...)
+	var dep nativeHEVCDepacketizer
+	var nals [][]byte
+	dep.decodeNals(apPayload, &nals)
+	if len(nals) != 2 || string(nals[0]) != string(payload) {
+		t.Fatalf("AP nals = %x", nals)
+	}
+	if string(nals[1]) != string(trailer[:len(trailer)-len(nativeDisplayserviceNALTrailer)]) {
+		t.Fatalf("AP trailer not stripped: %x", nals[1])
+	}
+
+	// Fragmentation unit: start + end reassembles an IDR NAL.
+	fuStart := []byte{49 << 1, 0x01, 0x80 | 19, 0x11, 0x22}
+	fuEnd := []byte{49 << 1, 0x01, 0x40 | 19, 0x33, 0x44}
+	nals = nil
+	dep.decodeNals(fuStart, &nals)
+	if len(nals) != 0 {
+		t.Fatalf("FU start emitted nals: %x", nals)
+	}
+	dep.decodeNals(fuEnd, &nals)
+	if len(nals) != 1 || len(nals[0]) != 6 || nals[0][0] != 19<<1 || nals[0][1] != 0x01 {
+		t.Fatalf("FU reassembled = %x", nals)
+	}
+
+	if got := extendNativeSequence(0x0001fffe, 0x0002); got != 0x00020002 {
+		t.Fatalf("extendNativeSequence wrap = %#x", got)
+	}
+}
+
+func TestNativeRCTLPackets(t *testing.T) {
+	rr := buildNativeRTCPRR(0x11223344, 0x55667788, 1234)
+	if len(rr) != 44 || rr[1] != 0xC9 || rr[33] != 0xCA {
+		t.Fatalf("RR = %x", rr)
+	}
+	rctl := buildNativeRCTLReporter(0x11223344, 1234, 3, 99)
+	if len(rctl) != 32 || rctl[1] != 0xCC || string(rctl[8:12]) != "RCTL" {
+		t.Fatalf("RCTL = %x", rctl)
+	}
+	comp := buildNativeRCTLCompanion(0x11223344, 96000)
+	if len(comp) != 16 || comp[1] != 0xCC {
+		t.Fatalf("RCTL companion = %x", comp)
+	}
+}
+
+func TestNativeVideoOfferEncoding(t *testing.T) {
+	raw, err := buildNativeVideoNegotiatorOffer(uuid.UUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 12345, nativeScreenBitrateDefault)
 	if err != nil {
-		t.Fatalf("GetUITree retry failed: %v", err)
+		t.Fatalf("buildNativeVideoNegotiatorOffer: %v", err)
 	}
-	if node == nil || node.TagName != "Application" {
-		t.Fatalf("node = %+v", node)
+	var offer struct {
+		Mode      int    `plist:"avcMediaStreamNegotiatorMode"`
+		MediaBlob []byte `plist:"avcMediaStreamNegotiatorMediaBlob"`
+		CallID    string `plist:"avcMediaStreamOptionCallID"`
 	}
-	if snapshotCalls != 2 || ensureCalls != 1 {
-		t.Fatalf("snapshotCalls=%d ensureCalls=%d, want 2/1", snapshotCalls, ensureCalls)
+	if _, err := plist.Unmarshal(raw, &offer); err != nil {
+		t.Fatalf("unmarshal offer: %v", err)
+	}
+	if offer.Mode != nativeNegotiatorModeVideo || len(offer.MediaBlob) == 0 || offer.CallID == "" {
+		t.Fatalf("offer = %+v", offer)
+	}
+}
+
+func mediaBlobBitrate(t *testing.T, raw []byte) uint64 {
+	t.Helper()
+	for len(raw) > 0 {
+		field, typ, n := protowire.ConsumeTag(raw)
+		if n < 0 {
+			t.Fatalf("invalid media blob tag")
+		}
+		raw = raw[n:]
+		if typ != protowire.BytesType {
+			var vn int
+			switch typ {
+			case protowire.VarintType:
+				_, vn = protowire.ConsumeVarint(raw)
+			default:
+				t.Fatalf("unexpected media blob wire type %d", typ)
+			}
+			if vn < 0 {
+				t.Fatalf("invalid media blob field")
+			}
+			raw = raw[vn:]
+			continue
+		}
+		data, vn := protowire.ConsumeBytes(raw)
+		if vn < 0 {
+			t.Fatalf("invalid media blob field")
+		}
+		raw = raw[vn:]
+		if field != 9 {
+			continue
+		}
+		var id, value, flags uint64
+		for len(data) > 0 {
+			f, ft, fn := protowire.ConsumeTag(data)
+			if fn < 0 || ft != protowire.VarintType {
+				t.Fatalf("invalid bitrate parameter")
+			}
+			data = data[fn:]
+			v, vn := protowire.ConsumeVarint(data)
+			if vn < 0 {
+				t.Fatalf("invalid bitrate parameter value")
+			}
+			data = data[vn:]
+			switch f {
+			case 1:
+				id = v
+			case 2:
+				value = v
+			case 3:
+				flags = v
+			}
+		}
+		if id == 0 && flags == nativeScreenBitrateTierFlags {
+			return value
+		}
+	}
+	t.Fatal("bitrate parameter not found in media blob")
+	return 0
+}
+
+func TestNativeHEVCCodecString(t *testing.T) {
+	// 2-byte NAL header, 1 byte VPS/max-sub-layers/tid, then profile_tier_level:
+	// profile 1, compat flags reversed to 6, constraint B0, level 150.
+	sps := []byte{
+		0x42, 0x01,
+		0x01,
+		0x01,
+		0x60, 0x00, 0x00, 0x00,
+		0xB0, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x96,
+	}
+	got, err := hevcCodecString(sps)
+	if err != nil {
+		t.Fatalf("hevcCodecString: %v", err)
+	}
+	if got != "hvc1.1.6.L150.B0" {
+		t.Fatalf("hevcCodecString = %q, want hvc1.1.6.L150.B0", got)
+	}
+}
+
+func TestNativeVideoOfferBitrate(t *testing.T) {
+	cases := []struct {
+		input uint64
+		want  uint64
+	}{
+		{0, nativeScreenBitrateDefault},
+		{2_000_000, 2_000_000},
+		{1, nativeScreenBitrateMin},
+		{50_000_000, nativeScreenBitrateMax},
+	}
+	for _, tc := range cases {
+		got := mediaBlobBitrate(t, nativeVideoMediaBlob(12345, tc.input))
+		if got != tc.want {
+			t.Fatalf("nativeVideoMediaBlob(%d) bitrate = %d, want %d", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestNativeDisplayPixelSizeParser(t *testing.T) {
+	resp := map[string]interface{}{
+		"CoreDevice.output": map[string]interface{}{
+			"displays": []interface{}{
+				map[string]interface{}{
+					"primary":    true,
+					"external":   false,
+					"bounds":     []interface{}{[]interface{}{int64(0), int64(0)}, []interface{}{int64(1170), int64(2532)}},
+					"pointScale": int64(3),
+				},
+				map[string]interface{}{
+					"external": true,
+					"bounds":   []interface{}{[]interface{}{int64(0), int64(0)}, []interface{}{int64(99), int64(99)}},
+				},
+			},
+		},
+	}
+	w, h, err := parseNativeDisplayPixelSize(resp)
+	if err != nil || w != 1170 || h != 2532 {
+		t.Fatalf("parseNativeDisplayPixelSize = %d,%d,%v", w, h, err)
+	}
+}
+
+func TestNativeLiveTouchControlMessage(t *testing.T) {
+	fake := &fakeNativeControl{}
+	native := &iosNativeClient{udid: "touch-27", device: ios.DeviceEntry{Rsd: fakeRSDPorts{nativeAXServiceName: 50001}}, hasDevice: true}
+	native.touchMu.Lock()
+	native.touchDown = false
+	native.touchMu.Unlock()
+	touchCtl = fake
+	t.Cleanup(func() { touchCtl = nil })
+	ctx := context.Background()
+
+	down := `{"type":"touch","action":"down","x":100,"y":200,"screenWidth":400,"screenHeight":800}`
+	move := `{"type":"touch","action":"move","x":200,"y":400,"screenWidth":400,"screenHeight":800}`
+	up := `{"type":"touch","action":"up","x":300,"y":600,"screenWidth":400,"screenHeight":800}`
+
+	// Stray moves and ups without a down are dropped.
+	if err := native.HandleControlMessage(ctx, []byte(move), 0); err != nil {
+		t.Fatalf("move without down: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(up), 0); err != nil {
+		t.Fatalf("up without down: %v", err)
+	}
+	if len(fake.touchPhases) != 0 {
+		t.Fatalf("stray touch phases = %v", fake.touchPhases)
+	}
+
+	if err := native.HandleControlMessage(ctx, []byte(down), 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(move), 0); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(up), 0); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if len(fake.touchPhases) != 3 || fake.touchPhases[0] != nativeTouchDown || fake.touchPhases[1] != nativeTouchMove || fake.touchPhases[2] != nativeTouchUp {
+		t.Fatalf("touch phases = %v", fake.touchPhases)
+	}
+	// Portrait rotation: points pass through unchanged.
+	wantPoints := [][2]float64{{0.25, 0.25}, {0.5, 0.5}, {0.75, 0.75}}
+	for i, want := range wantPoints {
+		if fake.touchPoints[i] != want {
+			t.Fatalf("touch point %d = %v, want %v", i, fake.touchPoints[i], want)
+		}
+	}
+
+	// Landscape (interface rotated 270, top edge left): points map back to
+	// portrait coordinates via (1-y, x).
+	fake.touchPhases, fake.touchPoints = nil, nil
+	if err := native.HandleControlMessage(ctx, []byte(down), 270); err != nil {
+		t.Fatalf("landscape down: %v", err)
+	}
+	if got := fake.touchPoints[0]; got != [2]float64{0.75, 0.25} {
+		t.Fatalf("landscape point = %v, want {0.75 0.25}", got)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(up), 270); err != nil {
+		t.Fatalf("landscape up: %v", err)
+	}
+
+	// Session cleanup releases a finger still down at its last position.
+	fake.touchPhases, fake.touchPoints = nil, nil
+	if err := native.HandleControlMessage(ctx, []byte(down), 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(move), 0); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if err := native.ReleaseControl(ctx); err != nil {
+		t.Fatalf("ReleaseControl: %v", err)
+	}
+	if err := native.ReleaseControl(ctx); err != nil {
+		t.Fatalf("second ReleaseControl: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(move), 0); err != nil {
+		t.Fatalf("late move: %v", err)
+	}
+	if len(fake.touchPhases) != 3 || fake.touchPhases[2] != nativeTouchUp || fake.touchPoints[2] != [2]float64{0.5, 0.5} {
+		t.Fatalf("release phases=%v points=%v", fake.touchPhases, fake.touchPoints)
+	}
+
+	// A repeated down lifts the stale touch before pressing the new point.
+	fake.touchPhases, fake.touchPoints = nil, nil
+	if err := native.HandleControlMessage(ctx, []byte(down), 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(`{"type":"touch","action":"down","x":300,"y":600,"screenWidth":400,"screenHeight":800}`), 0); err != nil {
+		t.Fatalf("second down: %v", err)
+	}
+	if err := native.HandleControlMessage(ctx, []byte(up), 0); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if len(fake.touchPhases) != 4 || fake.touchPhases[1] != nativeTouchUp || fake.touchPhases[2] != nativeTouchDown {
+		t.Fatalf("repeated down phases=%v", fake.touchPhases)
+	}
+
+	for _, message := range []string{
+		`not json`,
+		`{"type":"key","action":"down"}`,
+		`{"type":"touch","action":"hover","x":1,"y":1,"screenWidth":400,"screenHeight":800}`,
+		`{"type":"touch","action":"down","x":1,"y":1,"screenWidth":0,"screenHeight":800}`,
+	} {
+		if err := native.HandleControlMessage(ctx, []byte(message), 0); err == nil {
+			t.Fatalf("expected error for %s", message)
+		}
 	}
 }
 
@@ -1076,20 +1278,6 @@ func TestNativeTextViewRoleAndFocusedTags(t *testing.T) {
 	}
 	if isNativeTextInputTag("StaticText") || isNativeTextInputTag("TextArea") {
 		t.Fatal("StaticText/legacy TextArea must not be treated as input fields")
-	}
-}
-
-func TestNativeConnectRejectsWDAForwarding(t *testing.T) {
-	stubIOSVersion(t, "27.0")
-	dev := &IOSDevice{udid: "native-connect-27", nativeCtl: &fakeNativeControl{}}
-	if got := dev.connectTransport(); got != "native" {
-		t.Fatalf("connectTransport() = %q, want native", got)
-	}
-	if _, err := dev.AcquireDeviceConnect(); err == nil || !strings.Contains(err.Error(), "native control") {
-		t.Fatalf("AcquireDeviceConnect = %v, want explicit native error", err)
-	}
-	if _, err := dev.Connect("wda"); err == nil || !strings.Contains(err.Error(), "native control") {
-		t.Fatalf("Connect(wda) = %v, want explicit native error", err)
 	}
 }
 
@@ -1114,18 +1302,33 @@ func TestNativeProcessBundleResolutionFallback(t *testing.T) {
 		t.Fatalf("fallback bundle id = %+v, want Demo", processes)
 	}
 	apps, err := parseNativeApps(map[string]interface{}{
-		"CoreDevice.output": map[string]interface{}{
-			"apps": []interface{}{
-				map[string]interface{}{
-					"bundleIdentifier": "com.example.demo",
-					"path":             "/private/var/containers/Bundle/Application/X/Demo.app",
-				},
+		"CoreDevice.output": []interface{}{
+			map[string]interface{}{
+				"bundleIdentifier": "com.example.demo",
+				"path":             "/private/var/containers/Bundle/Application/X/Demo.app",
 			},
 		},
 	})
 	if err != nil || len(apps) != 1 || apps[0].BundleID != "com.example.demo" {
 		t.Fatalf("parseNativeApps = %+v, %v", apps, err)
 	}
+	if got := bundleIDFromExecutablePath("file:///System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN"); got != "" {
+		t.Fatalf("bundleIDFromExecutablePath(dext) = %q, want empty", got)
+	}
+	if got := normalizeNativePath("file:///Applications/Preferences.app/Preferences"); got != "/Applications/Preferences.app/Preferences" {
+		t.Fatalf("normalizeNativePath = %q", got)
+	}
+	input := buildNativeListAppsInput()
+	for _, key := range []string{
+		"includeAppClips", "includeRemovableApps", "includeHiddenApps",
+		"includeInternalApps", "includeDefaultApps", "requireContainerAccess",
+		"includeAppGroupIdentifiers", "includeContainerPaths",
+	} {
+		if _, ok := input[key]; !ok {
+			t.Errorf("listapps input missing %s", key)
+		}
+	}
+	processes[0].Path = "file:///private/var/containers/Bundle/Application/X/Demo.app/Demo"
 	resolved := resolveNativeProcessBundles(processes, apps)
 	if resolved[0].BundleID != "com.example.demo" || resolved[0].BundleIDInferred {
 		t.Fatalf("resolved process = %+v, want com.example.demo from listapps", resolved[0])
@@ -1157,6 +1360,29 @@ func TestNativeDisplaySizeParser(t *testing.T) {
 	w, h, err := parseNativeDisplaySize(resp)
 	if err != nil || w != 393 || h != 852 {
 		t.Fatalf("parseNativeDisplaySize = %d,%d,%v, want 393,852", w, h, err)
+	}
+	// Real iOS 27 responses omit "active" on the primary panel and describe it
+	// with primary + backlightState instead.
+	realResp := map[string]interface{}{
+		"CoreDevice.output": map[string]interface{}{
+			"displays": []interface{}{
+				map[string]interface{}{
+					"primary":        true,
+					"backlightState": "activeOn",
+					"bounds":         []interface{}{[]interface{}{int64(0), int64(0)}, []interface{}{int64(1170), int64(2532)}},
+					"pointScale":     int64(3),
+				},
+				map[string]interface{}{
+					"external":       true,
+					"backlightState": "off",
+					"bounds":         []interface{}{[]interface{}{int64(0), int64(0)}, []interface{}{int64(0), int64(0)}},
+					"pointScale":     int64(1),
+				},
+			},
+		},
+	}
+	if w, h, err := parseNativeDisplaySize(realResp); err != nil || w != 390 || h != 844 {
+		t.Fatalf("parseNativeDisplaySize(real) = %d,%d,%v, want 390,844", w, h, err)
 	}
 }
 

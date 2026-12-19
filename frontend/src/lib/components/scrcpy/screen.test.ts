@@ -91,9 +91,11 @@ test("ios live view streams vphone touches over the screen websocket", async () 
   expect(source).toContain("screenWidth, screenHeight");
   expect(source).toContain("controlSocket.send(JSON.stringify(message))");
   const devicePage = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
-  expect(devicePage).toContain("streamTouch={device?.props.vphone === true}");
+  expect(devicePage).toContain("streamTouch={device?.props.stream_touch === true}");
+  expect(devicePage).toContain("vphone={device?.props.vphone === true}");
   const embedPage = await Bun.file(new URL("../../../routes/device/[id]/embed/+page.svelte", import.meta.url)).text();
-  expect(embedPage).toContain("streamTouch={device.props.vphone === true}");
+  expect(embedPage).toContain("streamTouch={device.props.stream_touch === true}");
+  expect(embedPage).toContain("vphone={device.props.vphone === true}");
 });
 
 // A streaming touch that already sent down must be released when the pointer

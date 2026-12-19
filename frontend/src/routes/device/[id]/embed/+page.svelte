@@ -68,7 +68,8 @@
           <ScreenIos
             {deviceId}
             {control}
-            streamTouch={device.props.vphone === true}
+            streamTouch={device.props.stream_touch === true}
+            vphone={device.props.vphone === true}
             maxFps={15}
             maxSize={1024}
             showToolbar={false}

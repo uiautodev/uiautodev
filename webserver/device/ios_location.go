@@ -3,6 +3,8 @@ package device
 import (
 	"context"
 	"strconv"
+
+	"github.com/uiautodev/uiautodev/webserver/device/iosnative"
 )
 
 // formatLocationPair formats a coordinate the way `simctl location set`
@@ -53,7 +55,11 @@ func (d *IOSDevice) SetLocation(location DeviceLocation) error {
 		if err != nil {
 			return err
 		}
-		return ctl.SetLocation(location)
+		return ctl.SetLocation(iosnative.DeviceLocation{
+			Latitude:  location.Latitude,
+			Longitude: location.Longitude,
+			Altitude:  location.Altitude,
+		})
 	}
 	return d.wdaClient.SetLocation(location)
 }

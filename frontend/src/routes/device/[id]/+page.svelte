@@ -177,7 +177,8 @@
               <ScreenIos
                 {deviceId}
                 control={!readOnly}
-                streamTouch={device?.props.vphone === true}
+                streamTouch={device?.props.stream_touch === true}
+                vphone={device?.props.vphone === true}
                 class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}

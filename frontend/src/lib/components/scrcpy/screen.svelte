@@ -239,6 +239,13 @@
     installFollowGeneration++;
   });
 
+  function installProgressNotice(percent: number) {
+    // Platforms without byte progress keep percent at 0 for the whole install;
+    // only call it pushing once the device upload reports real progress.
+    const key = percent > 0 ? "screen.drop.pushingProgress" : "screen.drop.installingProgress";
+    setInstallNotice("info", $t(key, { values: { percent } }));
+  }
+
   function taskGone(err: unknown): boolean {
     return (err as { response?: { status?: number } })?.response?.status === 404;
   }
@@ -264,7 +271,7 @@
         if (task.progress.stage === "finalizing") {
           setInstallNotice("info", $t("screen.drop.finalizing"));
         } else {
-          setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent: task.progress.percent ?? 0 } }));
+          installProgressNotice(task.progress.percent ?? 0);
         }
       } else if (task.status === "succeeded" || task.status === "failed") {
         return task;
@@ -297,7 +304,7 @@
             if (data.stage === "finalizing") {
               setInstallNotice("info", $t("screen.drop.finalizing"));
             } else {
-              setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent: data.percent ?? 0 } }));
+              installProgressNotice(data.percent ?? 0);
             }
           } else if (data.status === "succeeded") {
             setInstallNotice("success", $t("screen.drop.success", { values: { name: data.fileName || "" } }), true);
@@ -502,7 +509,7 @@
     setInstallNotice("info", $t("screen.drop.installing", { values: { name: file.name } }));
     try {
       const task = await installDeviceApp(deviceId, file, (percent) => {
-        setInstallNotice("info", $t("screen.drop.installingProgress", { values: { percent } }));
+        installProgressNotice(percent);
       });
       const final = await followInstallTask(task.id);
       if (!final) {

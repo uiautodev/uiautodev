@@ -1,0 +1,122 @@
+package android
+
+import (
+	"strings"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+)
+
+const androidSettingsTimeoutMs = 10000
+
+// runAndroidSettingsShell is a seam so tests can observe commands and simulate
+// failures without touching adb.
+var runAndroidSettingsShell = func(d *AndroidDevice, cmd string) (string, error) {
+	return d.RunShell(cmd, androidSettingsTimeoutMs)
+}
+
+func androidSettingsArg(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// SetLanguage sets the system language using the device_config namespace and
+// falls back to the legacy locale property on older Android versions.
+func (d *AndroidDevice) SetLanguage(language string) error {
+	tag, err := core.NormalizeLanguage(language)
+	if err != nil {
+		return err
+	}
+	return d.applyAndroidLocale(tag)
+}
+
+func (d *AndroidDevice) applyAndroidLocale(tag string) error {
+	cmd := "settings put system system_locales " + androidSettingsArg(tag)
+	if _, err := runAndroidSettingsShell(d, cmd); err == nil {
+		return nil
+	}
+	_, err := runAndroidSettingsShell(d, "setprop persist.sys.locale "+androidSettingsArg(tag))
+	return err
+}
+
+// SetCountry updates the region part of the current system locale and the
+// legacy country property.
+func (d *AndroidDevice) SetCountry(country string) error {
+	code, err := core.NormalizeCountry(country)
+	if err != nil {
+		return err
+	}
+	tag := localeWithCountry(d.currentLocaleTag(), code)
+	if err := d.applyAndroidLocale(tag); err != nil {
+		return err
+	}
+	_, _ = runAndroidSettingsShell(d, "setprop persist.sys.country "+code)
+	return nil
+}
+
+// SetTimezone disables automatic timezone updates and applies the new zone,
+// using the alarm service first and falling back to the system property.
+func (d *AndroidDevice) SetTimezone(timezone string) error {
+	name, err := core.NormalizeTimezone(timezone)
+	if err != nil {
+		return err
+	}
+	if _, err := runAndroidSettingsShell(d, "settings put global auto_time_zone 0"); err != nil {
+		return err
+	}
+	cmd := "cmd alarm set-timezone " + androidSettingsArg(name)
+	if _, err := runAndroidSettingsShell(d, cmd); err == nil {
+		return nil
+	}
+	_, err = runAndroidSettingsShell(d, "setprop persist.sys.timezone "+androidSettingsArg(name))
+	return err
+}
+
+func (d *AndroidDevice) currentLocaleTag() string {
+	for _, cmd := range []string{"settings get system system_locales", "getprop persist.sys.locale"} {
+		if out, err := runAndroidSettingsShell(d, cmd); err == nil {
+			if tag := firstLocaleTag(out); tag != "" {
+				return tag
+			}
+		}
+	}
+	return ""
+}
+
+func firstLocaleTag(output string) string {
+	output = strings.ReplaceAll(strings.TrimSpace(output), "_", "-")
+	for _, field := range strings.FieldsFunc(output, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t' || r == '[' || r == ']' || r == '"'
+	}) {
+		if field != "" {
+			return field
+		}
+	}
+	return ""
+}
+
+func localeWithCountry(tag, country string) string {
+	tag = strings.ReplaceAll(tag, "_", "-")
+	if tag == "" {
+		return "en-" + country
+	}
+	parts := strings.Split(tag, "-")
+	if len(parts) > 1 && isRegionSubtag(parts[len(parts)-1]) {
+		parts[len(parts)-1] = country
+		return strings.Join(parts, "-")
+	}
+	return tag + "-" + country
+}
+
+func isRegionSubtag(value string) bool {
+	if len(value) == 2 {
+		return true
+	}
+	if len(value) != 3 {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

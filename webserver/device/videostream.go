@@ -3,18 +3,18 @@ package device
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/uiautodev/uiautodev/webserver/utils"
-
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
+	"github.com/uiautodev/uiautodev/webserver/device/android"
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+	"github.com/uiautodev/uiautodev/webserver/device/ios"
 )
 
 var upgrader = websocket.Upgrader{
@@ -53,7 +53,7 @@ func WSScrcpyHandler(c echo.Context) error {
 	// The scrcpy websocket is bidirectional; a read-only session may watch but
 	// must not inject input events.
 	readOnly := isReadOnlyStream(c.Request().Context())
-	err = handleAndroidScrcpyWebSocket(c.Request().Context(), ws, serial, extraArgs, readOnly)
+	err = android.HandleScrcpyWebSocket(c.Request().Context(), ws, serial, extraArgs, readOnly)
 	if err != nil {
 		slog.Info("scrcpy ws closed", "err", err)
 	}
@@ -73,7 +73,7 @@ func MJPEGHandler(c echo.Context) error {
 
 	switch idInfo.Type {
 	case IOS:
-		return mjpegiOSHandler(c, idInfo)
+		return ios.MJPEGHandler(c, idInfo.Serial)
 	case HarmonyOS:
 		return fmt.Errorf("use /screen/frames for harmony screen stream")
 	default:
@@ -84,34 +84,24 @@ func MJPEGHandler(c echo.Context) error {
 // ScreenStreamCodec selects the frame encoding requested by a screen stream
 // client. Clients that cannot decode video ask for jpeg frames; an empty value
 // keeps the historical JPEG stream for older clients.
-type ScreenStreamCodec string
+type ScreenStreamCodec = core.ScreenStreamCodec
 
 const (
-	ScreenStreamCodecH264 ScreenStreamCodec = "h264"
-	ScreenStreamCodecHEVC ScreenStreamCodec = "hevc"
-	ScreenStreamCodecJPEG ScreenStreamCodec = "jpeg"
+	ScreenStreamCodecH264 = core.ScreenStreamCodecH264
+	ScreenStreamCodecHEVC = core.ScreenStreamCodecHEVC
+	ScreenStreamCodecJPEG = core.ScreenStreamCodecJPEG
 )
 
-type screenStreamCodecKey struct{}
-
 func withScreenStreamCodec(ctx context.Context, codec ScreenStreamCodec) context.Context {
-	return context.WithValue(ctx, screenStreamCodecKey{}, codec)
+	return core.WithScreenStreamCodec(ctx, codec)
 }
-
-func screenStreamCodecFromContext(ctx context.Context) ScreenStreamCodec {
-	codec, _ := ctx.Value(screenStreamCodecKey{}).(ScreenStreamCodec)
-	return codec
-}
-
-type screenStreamBitrateKey struct{}
 
 func withScreenStreamBitrate(ctx context.Context, bitrate uint64) context.Context {
-	return context.WithValue(ctx, screenStreamBitrateKey{}, bitrate)
+	return core.WithScreenStreamBitrate(ctx, bitrate)
 }
 
 func screenStreamBitrateFromContext(ctx context.Context) uint64 {
-	bitrate, _ := ctx.Value(screenStreamBitrateKey{}).(uint64)
-	return bitrate
+	return core.ScreenStreamBitrateFromContext(ctx)
 }
 
 // screenFramesStreamer is implemented by devices that can push raw screen
@@ -248,72 +238,4 @@ func startWebsocketReader(parent context.Context, conn *websocket.Conn, onMessag
 // disconnect.
 func cancelOnWebsocketClose(parent context.Context, conn *websocket.Conn) (context.Context, context.CancelFunc) {
 	return startWebsocketReader(parent, conn, nil)
-}
-
-func mjpegiOSHandler(c echo.Context, idInfo *DeviceIDInfo) error {
-	if isSimulatorUDID(idInfo.Serial) {
-		return simulatorMJPEGHandler(c, idInfo.Serial)
-	}
-	port, err := utils.GetFreePort()
-	if err != nil {
-		return errors.Wrap(err, "failed to get free port")
-	}
-	iosBin, err := IOSPath()
-	if err != nil {
-		return errors.Wrap(err, "failed to get ios binary")
-	}
-	cmd := NewCommand(iosBin, "screenshot", "--udid", idInfo.Serial, "--stream", "--port", strconv.Itoa(port))
-	if err := cmd.Start(); err != nil {
-		return errors.Wrap(err, "failed to start MJPEG stream command")
-	}
-	defer func() {
-		slog.Debug("kill ios mjpeg server", "port", port)
-		cmd.Process.Kill()
-	}()
-	slog.Info("starting MJPEG stream", "device", "i-"+idInfo.Serial, "port", port)
-
-	// Wait until the server is up
-	if err := utils.WaitForPort("127.0.0.1", port, 5*time.Second); err != nil {
-		return errors.Wrap(err, "failed to wait for MJPEG server to start")
-	}
-
-	// Proxy the MJPEG stream to the client
-	mjpegURL := "http://127.0.0.1:" + strconv.Itoa(port)
-	proxyResp, err := http.Get(mjpegURL)
-	if err != nil {
-		return errors.Wrap(err, "failed to connect to MJPEG stream")
-	}
-	defer proxyResp.Body.Close()
-
-	// Set headers for MJPEG streaming
-	c.Response().Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=--BoundaryString")
-	c.Response().Header().Set("Cache-Control", "no-cache")
-	c.Response().Header().Set("Connection", "keep-alive")
-	c.Response().WriteHeader(http.StatusOK)
-
-	// Copy the stream to the client
-	_, err = io.Copy(c.Response(), proxyResp.Body)
-	return err
-}
-
-// simulatorMJPEGHandler proxies the devicekit MJPEG stream of a booted
-// simulator, which serves the JSON-RPC API and the stream on one port.
-func simulatorMJPEGHandler(c echo.Context, udid string) error {
-	device := NewIOSDevice(udid)
-	if err := device.EnsureWDA(); err != nil {
-		return errors.Wrap(err, "ensure simulator runner")
-	}
-	resp, err := device.devicekit.openStream(c.Request().Context(), "/mjpeg")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	c.Response().Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=--BoundaryString")
-	c.Response().Header().Set("Cache-Control", "no-cache")
-	c.Response().Header().Set("Connection", "keep-alive")
-	c.Response().WriteHeader(http.StatusOK)
-
-	_, err = io.Copy(c.Response(), resp.Body)
-	return err
 }

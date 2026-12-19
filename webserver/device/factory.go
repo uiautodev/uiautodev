@@ -1,71 +1,26 @@
 package device
 
 import (
-	"fmt"
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+	_ "github.com/uiautodev/uiautodev/webserver/device/internal/platforms"
 )
 
-// DeviceType represents the type of device
-type DeviceType int
+// DeviceType identifies a device platform.
+type DeviceType = core.DeviceType
 
 const (
-	Android DeviceType = iota
-	IOS
-	HarmonyOS
-	Demo
-	MyT
+	Android   = core.Android
+	IOS       = core.IOS
+	HarmonyOS = core.HarmonyOS
+	Demo      = core.Demo
+	MyT       = core.MyT
 )
 
-// String returns the string representation of DeviceType
-func (dt DeviceType) String() string {
-	switch dt {
-	case Android:
-		return "android"
-	case IOS:
-		return "ios"
-	case HarmonyOS:
-		return "harmony"
-	case Demo:
-		return "demo"
-	case MyT:
-		return "myt"
-	default:
-		return "unknown"
-	}
-}
+type DeviceIDInfo = core.DeviceIDInfo
 
-type DeviceIDInfo struct {
-	Type   DeviceType
-	Name   string
-	Serial string
-}
-
+// ParseDeviceID parses a global device ID into its platform and serial.
 func ParseDeviceID(deviceId string) (*DeviceIDInfo, error) {
-	if len(deviceId) < 2 {
-		return nil, fmt.Errorf("invalid device id")
-	}
-	prefix := deviceId[:2]
-	var deviceType DeviceType
-	switch prefix {
-	case "a-":
-		deviceType = Android
-	case "i-":
-		deviceType = IOS
-	case "h-":
-		deviceType = HarmonyOS
-	case "d-":
-		deviceType = Demo
-	case "m-":
-		deviceType = MyT
-	default:
-		return nil, fmt.Errorf("unknown device platform: %s", prefix)
-	}
-
-	serial := deviceId[2:]
-	return &DeviceIDInfo{
-		Type:   deviceType,
-		Name:   "",
-		Serial: serial,
-	}, nil
+	return core.ParseDeviceID(deviceId)
 }
 
 // RemoteDeviceResolver resolves a device ID that is not handled by the local
@@ -80,7 +35,7 @@ func RegisterRemoteDeviceResolver(resolver RemoteDeviceResolver) {
 	remoteDeviceResolver = resolver
 }
 
-// NewDevice is the factory method that creates devices based on device ID
+// NewDevice creates a device from its global device ID.
 func NewDevice(deviceId string) (*DeviceWrapper, error) {
 	if remoteDeviceResolver != nil {
 		if remoteDevice, ok := remoteDeviceResolver(deviceId); ok {
@@ -91,28 +46,9 @@ func NewDevice(deviceId string) (*DeviceWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
-	var device Device
-	switch idInfo.Type {
-	case Android:
-		device = NewAndroidDevice(idInfo.Serial)
-	case IOS:
-		if IsVPhoneDevice(idInfo.Serial) {
-			device = newVPhoneDevice(idInfo.Serial)
-		} else {
-			device = NewIOSDevice(idInfo.Serial)
-		}
-	case HarmonyOS:
-		device = NewHarmonyOSDevice(idInfo.Serial)
-	case Demo:
-		device = NewDemoDevice(idInfo.Serial)
-	case MyT:
-		mytDevice, err := NewMYTDevice(idInfo.Serial)
-		if err != nil {
-			return nil, err
-		}
-		device = mytDevice
-	default:
-		return nil, fmt.Errorf("unknown device type")
+	dev, err := core.NewPlatformDevice(idInfo.Type, idInfo.Serial)
+	if err != nil {
+		return nil, err
 	}
-	return &DeviceWrapper{Device: device}, nil
+	return &DeviceWrapper{Device: dev}, nil
 }

@@ -44,10 +44,12 @@ func register(e any) {
 	devices.GET("/:device_id", deviceHandler)
 }
 `,
-		"webserver/cluster/master.go": "package cluster\n",
-		"webserver/device/device.go":  "package device\n",
-		"webserver/apidoc/apidoc.go":  "package apidoc\n",
-		"internal/update/update.go":   "package update\n",
+		"webserver/cluster/master.go":              "package cluster\n",
+		"webserver/device/device.go":               "package device\n",
+		"webserver/device/internal/core/core.go":   "package core\n",
+		"webserver/device/internal/uitree/node.go": "package uitree\n",
+		"webserver/apidoc/apidoc.go":               "package apidoc\n",
+		"internal/update/update.go":                "package update\n",
 	}
 	for name, content := range files {
 		path := filepath.Join(root, name)
@@ -330,10 +332,12 @@ func register(e any) {
 // Response: APIResponse<MissingDevice>
 func listHandler(c any) {}
 `,
-		"webserver/cluster/master.go": "package cluster\n",
-		"webserver/device/device.go":  "package device\n",
-		"webserver/apidoc/apidoc.go":  "package apidoc\n",
-		"internal/update/update.go":   "package update\n",
+		"webserver/cluster/master.go":              "package cluster\n",
+		"webserver/device/device.go":               "package device\n",
+		"webserver/device/internal/core/core.go":   "package core\n",
+		"webserver/device/internal/uitree/node.go": "package uitree\n",
+		"webserver/apidoc/apidoc.go":               "package apidoc\n",
+		"internal/update/update.go":                "package update\n",
 	}
 	for name, content := range files {
 		path := filepath.Join(root, name)

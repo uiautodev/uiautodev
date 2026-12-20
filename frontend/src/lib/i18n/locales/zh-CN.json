@@ -608,7 +608,8 @@
       "exitInspect": "退出检查",
       "copied": "已复制",
       "copyFailed": "复制失败",
-      "encoder": "视频编码器"
+      "encoder": "视频编码器",
+      "clarity": "清晰度"
     },
     "status": {
       "disconnected": "已断开",
@@ -650,6 +651,18 @@
       "typeSw": "软件",
       "typeHybrid": "混合",
       "vendor": "厂商",
+      "cancel": "取消",
+      "apply": "应用"
+    },
+    "clarityDialog": {
+      "title": "清晰度",
+      "description": "选择画面清晰度；切换后会重新连接视频流。",
+      "smooth": "流畅",
+      "smoothDetail": "长边 {size} · {fps}fps · {bitrate} Mbps",
+      "standard": "标清",
+      "standardDetail": "长边 {size} · {fps}fps · {bitrate} Mbps",
+      "hd": "原画",
+      "hdDetail": "原画分辨率，不限制分辨率、帧率与码率。",
       "cancel": "取消",
       "apply": "应用"
     }

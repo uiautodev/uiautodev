@@ -49,6 +49,8 @@
   import ButtonTooltip from "./button-tooltip.svelte";
   import CropDialog from "./crop-dialog.svelte";
   import EncoderDialog from "./encoder-dialog.svelte";
+  import ClarityDialog from "./clarity-dialog.svelte";
+  import { clarityBadge, DEFAULT_VIDEO_CLARITY, type VideoClarityId } from "./clarity";
   import ScreenContextMenu from "./screen-context-menu.svelte";
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
   import type { VideoEncoderSelection } from "./types.js";
@@ -84,6 +86,9 @@
     errorMessage?: string;
     videoEncoder?: VideoEncoderSelection | null;
     onVideoEncoderChange?: (value: VideoEncoderSelection | null) => void;
+    clarityPicker?: boolean;
+    videoClarity?: VideoClarityId;
+    onVideoClarityChange?: (value: VideoClarityId) => void;
     [key: string]: any;
   }
 
@@ -132,6 +137,9 @@
     errorMessage = "",
     videoEncoder = null,
     onVideoEncoderChange,
+    clarityPicker = false,
+    videoClarity = DEFAULT_VIDEO_CLARITY,
+    onVideoClarityChange,
     ...restProps
   }: ScreenProps = $props();
 
@@ -380,6 +388,7 @@
   // Mode management
   let cropDialogOpen = $state(false);
   let encoderDialogOpen = $state(false);
+  let clarityDialogOpen = $state(false);
   let screenOn = $state(true);
 
   // The recorder dies with the screen's connection, so an unmounted screen must
@@ -1036,6 +1045,18 @@
       <RotatePhone />
     </ButtonTooltip>
   {/if}
+  {#if clarityPicker}
+    <ButtonTooltip
+      side="right"
+      variant="ghost"
+      size="sm"
+      tooltip={$t("screen.toolbar.clarity")}
+      aria-label={$t("screen.toolbar.clarity")}
+      class={[toolbarButtonClass, "shrink-0 rounded p-0", videoClarity !== DEFAULT_VIDEO_CLARITY && "text-green-500"]}
+      onclick={() => (clarityDialogOpen = true)}>
+      <span class="text-[10px] font-bold leading-none tracking-tight">{clarityBadge(videoClarity)}</span>
+    </ButtonTooltip>
+  {/if}
   {#if encoderPicker}
     <ButtonTooltip
       side="right"
@@ -1272,6 +1293,10 @@
     initialCrop={cropValue}
     onapply={(v) => (cropValue = v)}
     onclear={() => (cropValue = "")} />
+
+  {#if clarityPicker}
+    <ClarityDialog bind:active={clarityDialogOpen} selected={videoClarity} onapply={(value) => onVideoClarityChange?.(value)} />
+  {/if}
 
   {#if encoderPicker}
     <EncoderDialog

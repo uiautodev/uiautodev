@@ -28,6 +28,15 @@ const (
 	vphoneH264Bitrate = 6_000_000
 )
 
+// vphoneH264StreamBitrate returns the requested screen bitrate, or the
+// default when the client did not choose a clarity level.
+func vphoneH264StreamBitrate(ctx context.Context) int {
+	if bitrate := core.ScreenStreamBitrateFromContext(ctx); bitrate > 0 {
+		return int(bitrate)
+	}
+	return vphoneH264Bitrate
+}
+
 // errVPhoneH264NotStarted marks failures that happened before any video
 // message reached the browser, so the caller can still fall back to the
 // screenshot stream on the same websocket.
@@ -321,7 +330,7 @@ func vphoneH264Stream(ctx context.Context, udid string, conn *websocket.Conn, ws
 			Codec:   "h264",
 			Box:     box,
 			FPS:     vphoneH264FPS,
-			Bitrate: vphoneH264Bitrate,
+			Bitrate: vphoneH264StreamBitrate(ctx),
 			Key:     !started,
 		})
 		if err != nil {

@@ -17,6 +17,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 func encodeVPhoneHostScreenMessage(t *testing.T, header any, payload []byte) []byte {
@@ -630,4 +632,10 @@ func TestVPhoneH264ProtocolErrorIsNotAPINotListening(t *testing.T) {
 	assert.ErrorIs(t, err, errVPhoneH264NotStarted)
 	assert.NotErrorIs(t, err, errVPhoneH264APINotListening)
 	assert.Contains(t, err.Error(), "first frame is not a configured key frame")
+}
+
+func TestVPhoneH264StreamBitrate(t *testing.T) {
+	require.Equal(t, vphoneH264Bitrate, vphoneH264StreamBitrate(context.Background()))
+	ctx := core.WithScreenStreamBitrate(context.Background(), 4_000_000)
+	require.Equal(t, 4_000_000, vphoneH264StreamBitrate(ctx))
 }

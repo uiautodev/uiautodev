@@ -341,6 +341,24 @@
         },
         "type": "object"
       },
+      "DeviceSettingsPatchRequest": {
+        "description": "DeviceSettingsPatchRequest updates any subset of the device's system language, country and timezone.",
+        "properties": {
+          "country": {
+            "example": "CN",
+            "type": "string"
+          },
+          "language": {
+            "example": "zh-CN",
+            "type": "string"
+          },
+          "timezone": {
+            "example": "Asia/Shanghai",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "DirectConfig": {
         "description": "DirectConfig holds the master-side connection settings for direct mode. Either an API token or Basic Auth credentials are supported; Token takes precedence when both are set.",
         "properties": {
@@ -5957,6 +5975,109 @@
           }
         },
         "summary": "Captures a PNG screenshot of the device.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/settings": {
+      "patch": {
+        "description": "Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect.",
+        "operationId": "patchApiV1DevicesDeviceIdSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceSettingsPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DeviceSettingsPatchRequest"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Updates the device's system language, country and/or timezone.",
         "tags": [
           "devices"
         ]

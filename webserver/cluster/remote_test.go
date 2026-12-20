@@ -23,3 +23,13 @@ func TestForwardLocationError(t *testing.T) {
 	generic := errors.New("failed to set location: device offline")
 	assert.Equal(t, generic, forwardLocationError(generic))
 }
+
+func TestForwardSettingsError(t *testing.T) {
+	assert.NoError(t, forwardSettingsError(nil))
+
+	unsupported := forwardSettingsError(fmt.Errorf("failed to set language: %s", device.ErrSettingsUnsupported))
+	require.ErrorIs(t, unsupported, device.ErrSettingsUnsupported)
+
+	generic := errors.New("slave offline")
+	assert.Equal(t, generic, forwardSettingsError(generic))
+}

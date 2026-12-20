@@ -664,7 +664,9 @@
       "hd": "原画",
       "hdDetail": "原画分辨率，不限制分辨率、帧率与码率。",
       "cancel": "取消",
-      "apply": "应用"
+      "apply": "应用",
+      "bitrateDetail": "码率 {bitrate} Mbps",
+      "iosHdDetail": "原画画质，码率使用设备默认值。"
     }
   },
   "embed": {

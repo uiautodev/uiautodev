@@ -2,15 +2,16 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Check } from "lucide-svelte";
   import { t } from "svelte-i18n";
-  import { DEFAULT_VIDEO_CLARITY, VIDEO_CLARITIES, type VideoClarityId } from "./clarity";
+  import { DEFAULT_VIDEO_CLARITY, VIDEO_CLARITIES, clarityDetail, type VideoClarityId } from "./clarity";
 
   interface Props {
     active: boolean;
+    platform?: string;
     selected?: VideoClarityId | null;
     onapply?: (value: VideoClarityId) => void;
   }
 
-  let { active = $bindable(false), selected = DEFAULT_VIDEO_CLARITY, onapply }: Props = $props();
+  let { active = $bindable(false), platform = "", selected = DEFAULT_VIDEO_CLARITY, onapply }: Props = $props();
 
   let pending = $state<VideoClarityId>(selected ?? DEFAULT_VIDEO_CLARITY);
 
@@ -33,6 +34,7 @@
 
     <div class="space-y-2">
       {#each VIDEO_CLARITIES as option (option.id)}
+        {@const detail = clarityDetail(option, platform)}
         <button
           type="button"
           class="flex w-full items-start gap-2 rounded-md border p-2 text-left transition-colors hover:bg-muted {pending ===
@@ -47,17 +49,9 @@
           <span class="min-w-0 flex-1">
             <span class="block text-sm font-medium">{$t(`screen.clarityDialog.${option.id}`)}</span>
             <span class="block text-xs text-muted-foreground">
-              {#if option.id === "hd"}
-                {$t("screen.clarityDialog.hdDetail")}
-              {:else}
-                {$t(`screen.clarityDialog.${option.id}Detail`, {
-                  values: {
-                    size: option.maxSize,
-                    fps: option.maxFps,
-                    bitrate: (option.videoBitRate ?? 0) / 1_000_000,
-                  },
-                })}
-              {/if}
+              {$t(detail.key, {
+                values: { size: option.maxSize, fps: option.maxFps, bitrate: detail.bitrate },
+              })}
             </span>
           </span>
           <Check class="mt-0.5 size-4 shrink-0 {pending === option.id ? 'text-primary' : 'invisible'}" />

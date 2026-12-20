@@ -1295,7 +1295,11 @@
     onclear={() => (cropValue = "")} />
 
   {#if clarityPicker}
-    <ClarityDialog bind:active={clarityDialogOpen} selected={videoClarity} onapply={(value) => onVideoClarityChange?.(value)} />
+    <ClarityDialog
+      bind:active={clarityDialogOpen}
+      {platform}
+      selected={videoClarity}
+      onapply={(value) => onVideoClarityChange?.(value)} />
   {/if}
 
   {#if encoderPicker}
@@ -1313,133 +1317,133 @@
   style={wrapperStyle}
   {...restProps}>
   {#if showHeader}
-  <header
-    class="relative flex min-w-0 items-center justify-center gap-1 h-8 overflow-hidden border-b border-slate-200 bg-slate-100 text-sm dark:border-slate-700 dark:bg-slate-800">
-    {#if deviceName}
-      <span class="absolute left-1 truncate max-w-[calc(100%-60px)] pointer-events-none">{deviceName}</span>
-    {/if}
-    <div class="flex items-center gap-1 justify-center">
-      {#if message && status !== ConnectionStatus.Connecting}
-        <span class="truncate text-muted-foreground">{message}</span>
+    <header
+      class="relative flex min-w-0 items-center justify-center gap-1 h-8 overflow-hidden border-b border-slate-200 bg-slate-100 text-sm dark:border-slate-700 dark:bg-slate-800">
+      {#if deviceName}
+        <span class="absolute left-1 truncate max-w-[calc(100%-60px)] pointer-events-none">{deviceName}</span>
       {/if}
-      {#if reconnect}
+      <div class="flex items-center gap-1 justify-center">
+        {#if message && status !== ConnectionStatus.Connecting}
+          <span class="truncate text-muted-foreground">{message}</span>
+        {/if}
+        {#if reconnect}
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <button
+                  {...props}
+                  type="button"
+                  aria-label={$t("screen.status.reconnect", { values: { label: statusLabel } })}
+                  class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  onclick={reconnect}>
+                  {#if status === ConnectionStatus.Disconnected}
+                    <Unlink class={`size-4 ${statusIconClass}`} />
+                  {:else}
+                    <Link
+                      class={`size-4 ${statusIconClass}${
+                        status === ConnectionStatus.Connecting ? " animate-pulse" : ""
+                      }`} />
+                  {/if}
+                </button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content side="bottom">
+              <p>{statusLabel}（点击重连）</p>
+            </Tooltip.Content>
+          </Tooltip.Root>
+        {/if}
+        {#if control}
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <button {...props} type="button" aria-label={modeTooltip} class={modeButtonClass} onclick={onModeClick}>
+                  {#if recording}
+                    <CircleStop class="size-4 animate-pulse" />
+                  {:else if mode === ScreenMode.Readonly}
+                    <Eye class="size-4" />
+                  {:else}
+                    <MousePointer2 class="size-4 text-green-500" />
+                  {/if}
+                </button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content side="bottom">
+              <p>{modeTooltip}</p>
+            </Tooltip.Content>
+          </Tooltip.Root>
+        {/if}
+        {#if screenHandler.setScreenPowerMode}
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <button
+                  {...props}
+                  type="button"
+                  class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  onclick={toggleScreenPower}>
+                  {#if screenOn}
+                    <Lightbulb class="size-4 text-green-500" />
+                  {:else}
+                    <LightbulbOff class="size-4 text-gray-400" />
+                  {/if}
+                </button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content side="bottom">
+              <p>{screenOn ? $t("screen.toolbar.turnScreenOff") : $t("screen.toolbar.turnScreenOn")}</p>
+            </Tooltip.Content>
+          </Tooltip.Root>
+        {/if}
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props })}
               <button
                 {...props}
                 type="button"
-                aria-label={$t("screen.status.reconnect", { values: { label: statusLabel } })}
-                class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                onclick={reconnect}>
-                {#if status === ConnectionStatus.Disconnected}
-                  <Unlink class={`size-4 ${statusIconClass}`} />
+                disabled={!screenHandler.snapshot}
+                aria-pressed={!!deviceStore.dumpImage}
+                class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:pointer-events-none disabled:opacity-50"
+                onclick={toggleFreeze}>
+                {#if deviceStore.freezing}
+                  <Spinner class="size-4" />
+                {:else if deviceStore.dumpImage}
+                  <Snowflake class="size-4 text-green-500" />
                 {:else}
-                  <Link
-                    class={`size-4 ${statusIconClass}${
-                      status === ConnectionStatus.Connecting ? " animate-pulse" : ""
-                    }`} />
+                  <Snowflake class="size-4 text-gray-400" />
                 {/if}
               </button>
             {/snippet}
           </Tooltip.Trigger>
           <Tooltip.Content side="bottom">
-            <p>{statusLabel}（点击重连）</p>
+            <p>{$t("screen.toolbar.freeze")}</p>
           </Tooltip.Content>
         </Tooltip.Root>
-      {/if}
-      {#if control}
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props })}
-              <button {...props} type="button" aria-label={modeTooltip} class={modeButtonClass} onclick={onModeClick}>
-                {#if recording}
-                  <CircleStop class="size-4 animate-pulse" />
-                {:else if mode === ScreenMode.Readonly}
-                  <Eye class="size-4" />
-                {:else}
-                  <MousePointer2 class="size-4 text-green-500" />
-                {/if}
-              </button>
-            {/snippet}
-          </Tooltip.Trigger>
-          <Tooltip.Content side="bottom">
-            <p>{modeTooltip}</p>
-          </Tooltip.Content>
-        </Tooltip.Root>
-      {/if}
-      {#if screenHandler.setScreenPowerMode}
         <Tooltip.Root>
           <Tooltip.Trigger>
             {#snippet child({ props })}
               <button
                 {...props}
                 type="button"
-                class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                onclick={toggleScreenPower}>
-                {#if screenOn}
-                  <Lightbulb class="size-4 text-green-500" />
+                disabled={deviceStore.dumping}
+                aria-pressed={!!deviceStore.node}
+                class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:pointer-events-none disabled:opacity-50"
+                onclick={toggleDumpMode}>
+                {#if deviceStore.dumping}
+                  <Spinner class="size-4" />
+                {:else if deviceStore.node}
+                  <ListTree class="size-4 text-green-500" />
                 {:else}
-                  <LightbulbOff class="size-4 text-gray-400" />
+                  <ListTree class="size-4 text-gray-400" />
                 {/if}
               </button>
             {/snippet}
           </Tooltip.Trigger>
           <Tooltip.Content side="bottom">
-            <p>{screenOn ? $t("screen.toolbar.turnScreenOff") : $t("screen.toolbar.turnScreenOn")}</p>
+            <p>{deviceStore.node ? $t("screen.toolbar.exitInspect") : $t("screen.toolbar.dump")}</p>
           </Tooltip.Content>
         </Tooltip.Root>
-      {/if}
-      <Tooltip.Root>
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <button
-              {...props}
-              type="button"
-              disabled={!screenHandler.snapshot}
-              aria-pressed={!!deviceStore.dumpImage}
-              class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:pointer-events-none disabled:opacity-50"
-              onclick={toggleFreeze}>
-              {#if deviceStore.freezing}
-                <Spinner class="size-4" />
-              {:else if deviceStore.dumpImage}
-                <Snowflake class="size-4 text-green-500" />
-              {:else}
-                <Snowflake class="size-4 text-gray-400" />
-              {/if}
-            </button>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content side="bottom">
-          <p>{$t("screen.toolbar.freeze")}</p>
-        </Tooltip.Content>
-      </Tooltip.Root>
-      <Tooltip.Root>
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <button
-              {...props}
-              type="button"
-              disabled={deviceStore.dumping}
-              aria-pressed={!!deviceStore.node}
-              class="rounded p-0.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:pointer-events-none disabled:opacity-50"
-              onclick={toggleDumpMode}>
-              {#if deviceStore.dumping}
-                <Spinner class="size-4" />
-              {:else if deviceStore.node}
-                <ListTree class="size-4 text-green-500" />
-              {:else}
-                <ListTree class="size-4 text-gray-400" />
-              {/if}
-            </button>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content side="bottom">
-          <p>{deviceStore.node ? $t("screen.toolbar.exitInspect") : $t("screen.toolbar.dump")}</p>
-        </Tooltip.Content>
-      </Tooltip.Root>
-    </div>
-  </header>
+      </div>
+    </header>
   {/if}
   <main class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-gray-200 dark:bg-slate-900">
     <!-- The height chain stays definite so WebKit (the macOS desktop webview)

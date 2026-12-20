@@ -664,7 +664,9 @@
       "hd": "Original",
       "hdDetail": "Original resolution with no resolution, frame rate or bitrate limits.",
       "cancel": "Cancel",
-      "apply": "Apply"
+      "apply": "Apply",
+      "bitrateDetail": "Bitrate {bitrate} Mbps",
+      "iosHdDetail": "Original quality with the device's default bitrate."
     }
   },
   "embed": {

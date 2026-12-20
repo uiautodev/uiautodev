@@ -17,7 +17,7 @@
   import type { DeviceEncoder } from "$lib/api/schemas.js";
   import { registerScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
   import { useLocalStorage } from "$lib/utils/localstorage.svelte";
-  import { DEFAULT_VIDEO_CLARITY, findVideoClarity, type VideoClarityId } from "./clarity";
+  import { DEFAULT_VIDEO_CLARITY, androidStreamLimits, findVideoClarity, type VideoClarityId } from "./clarity";
   import { ConnectionController, ConnectionStatus, type ConnectionState } from "$lib/hooks/connection";
   import { Spinner } from "$lib/components/ui/spinner";
   import { t } from "svelte-i18n";
@@ -176,15 +176,16 @@
   }
 
   let wsURL = $derived.by(() => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({
+      max_size: String(maxSize),
+      max_fps: String(maxFps),
+    });
     if (showToolbar) {
       const clarity = findVideoClarity(savedClarity.current) ?? findVideoClarity(DEFAULT_VIDEO_CLARITY);
-      if (clarity?.maxSize) params.set("max_size", String(clarity.maxSize));
-      if (clarity?.maxFps) params.set("max_fps", String(clarity.maxFps));
-      if (clarity?.videoBitRate) params.set("video_bit_rate", String(clarity.videoBitRate));
-    } else {
-      params.set("max_size", String(maxSize));
-      params.set("max_fps", String(maxFps));
+      const limits = androidStreamLimits(clarity, maxSize, maxFps);
+      params.set("max_size", String(limits.maxSize));
+      params.set("max_fps", String(limits.maxFps));
+      if (limits.videoBitRate) params.set("video_bit_rate", String(limits.videoBitRate));
     }
     const manual = savedEncoder.current;
     const videoCodec = manual?.codec ?? (usesSoftwareDecoder ? "h264" : "");

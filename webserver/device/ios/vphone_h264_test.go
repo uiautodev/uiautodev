@@ -635,7 +635,21 @@ func TestVPhoneH264ProtocolErrorIsNotAPINotListening(t *testing.T) {
 }
 
 func TestVPhoneH264StreamBitrate(t *testing.T) {
-	require.Equal(t, vphoneH264Bitrate, vphoneH264StreamBitrate(context.Background()))
-	ctx := core.WithScreenStreamBitrate(context.Background(), 4_000_000)
-	require.Equal(t, 4_000_000, vphoneH264StreamBitrate(ctx))
+	cases := []struct {
+		name  string
+		input uint64
+		want  int
+	}{
+		{name: "default", input: 0, want: vphoneH264Bitrate},
+		{name: "in range", input: 4_000_000, want: 4_000_000},
+		{name: "below minimum", input: 1, want: vphoneH264BitrateMin},
+		{name: "above maximum", input: 50_000_000, want: vphoneH264BitrateMax},
+		{name: "overflows int", input: ^uint64(0), want: vphoneH264BitrateMax},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := core.WithScreenStreamBitrate(context.Background(), tc.input)
+			require.Equal(t, tc.want, vphoneH264StreamBitrate(ctx))
+		})
+	}
 }

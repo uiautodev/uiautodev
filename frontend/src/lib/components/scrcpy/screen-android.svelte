@@ -17,6 +17,7 @@
   import type { DeviceEncoder } from "$lib/api/schemas.js";
   import { registerScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
   import { useLocalStorage } from "$lib/utils/localstorage.svelte";
+  import { DEFAULT_VIDEO_CLARITY, androidStreamLimits, findVideoClarity, type VideoClarityId } from "./clarity";
   import { ConnectionController, ConnectionStatus, type ConnectionState } from "$lib/hooks/connection";
   import { Spinner } from "$lib/components/ui/spinner";
   import { t } from "svelte-i18n";
@@ -38,9 +39,17 @@
     deviceId: string;
     maxFps?: number;
     maxSize?: number;
+    showToolbar?: boolean;
     [key: string]: any;
   }
-  let { deviceId, control = $bindable(true), maxFps = 30, maxSize = 2048, ...restProps }: Props = $props();
+  let {
+    deviceId,
+    control = $bindable(true),
+    maxFps = 30,
+    maxSize = 2048,
+    showToolbar = true,
+    ...restProps
+  }: Props = $props();
 
   const supportedKeys = [
     AndroidKeyCode.AndroidHome,
@@ -55,6 +64,7 @@
   let cropValue = $state("");
   let desiredScreenOn = true;
   const savedEncoder = useLocalStorage<VideoEncoderSelection | null>(`uiautodev:video-encoder:${deviceId}`, null);
+  const savedClarity = useLocalStorage<VideoClarityId>(`uiautodev:video-clarity:${deviceId}`, DEFAULT_VIDEO_CLARITY);
   // Without WebCodecs (e.g. a non-secure HTTP origin), the TinyH264 software
   // decoder is used. It only supports Baseline profile, so try hardware H.264
   // encoders first, then fall back to hybrid/software encoders.
@@ -133,6 +143,10 @@
     baselinePass = true;
   }
 
+  function setVideoClarity(value: VideoClarityId) {
+    savedClarity.current = value;
+  }
+
   function tryNextEncoder(): boolean {
     if (!encoderCandidates) {
       return false;
@@ -166,6 +180,13 @@
       max_size: String(maxSize),
       max_fps: String(maxFps),
     });
+    if (showToolbar) {
+      const clarity = findVideoClarity(savedClarity.current) ?? findVideoClarity(DEFAULT_VIDEO_CLARITY);
+      const limits = androidStreamLimits(clarity, maxSize, maxFps);
+      params.set("max_size", String(limits.maxSize));
+      params.set("max_fps", String(limits.maxFps));
+      if (limits.videoBitRate) params.set("video_bit_rate", String(limits.videoBitRate));
+    }
     const manual = savedEncoder.current;
     const videoCodec = manual?.codec ?? (usesSoftwareDecoder ? "h264" : "");
     if (manual) {
@@ -480,8 +501,12 @@
     statusDetail={streamMessage}
     {reconnect}
     encoderPicker
+    clarityPicker={showToolbar}
+    {showToolbar}
     errorMessage={encoderError ? $t("screen.encoderUnsupported") : ""}
     videoEncoder={savedEncoder.current}
     onVideoEncoderChange={setVideoEncoder}
+    videoClarity={savedClarity.current}
+    onVideoClarityChange={setVideoClarity}
     {...restProps} />
 {/if}

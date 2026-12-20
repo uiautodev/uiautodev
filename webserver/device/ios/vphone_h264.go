@@ -24,9 +24,28 @@ import (
 // --api-listen, and every request needs the API token.
 
 const (
-	vphoneH264FPS     = 60
-	vphoneH264Bitrate = 6_000_000
+	vphoneH264FPS        = 60
+	vphoneH264Bitrate    = 6_000_000
+	vphoneH264BitrateMin = 500_000
+	vphoneH264BitrateMax = 20_000_000
 )
+
+// vphoneH264StreamBitrate returns the requested screen bitrate, or the
+// default when the client did not choose a clarity level. It clamps to the
+// same 500k-20M range as the native iOS stream so an oversized ?bitrate=
+// cannot overflow int or reach the host encoder.
+func vphoneH264StreamBitrate(ctx context.Context) int {
+	bitrate := core.ScreenStreamBitrateFromContext(ctx)
+	if bitrate == 0 {
+		return vphoneH264Bitrate
+	}
+	if bitrate < vphoneH264BitrateMin {
+		bitrate = vphoneH264BitrateMin
+	} else if bitrate > vphoneH264BitrateMax {
+		bitrate = vphoneH264BitrateMax
+	}
+	return int(bitrate)
+}
 
 // errVPhoneH264NotStarted marks failures that happened before any video
 // message reached the browser, so the caller can still fall back to the
@@ -321,7 +340,7 @@ func vphoneH264Stream(ctx context.Context, udid string, conn *websocket.Conn, ws
 			Codec:   "h264",
 			Box:     box,
 			FPS:     vphoneH264FPS,
-			Bitrate: vphoneH264Bitrate,
+			Bitrate: vphoneH264StreamBitrate(ctx),
 			Key:     !started,
 		})
 		if err != nil {

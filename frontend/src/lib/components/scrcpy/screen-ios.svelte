@@ -9,6 +9,8 @@
   } from "$lib/hooks/connection";
   import Screen from "./screen.svelte";
   import { getKeyName } from "./keymap";
+  import { useLocalStorage } from "$lib/utils/localstorage.svelte";
+  import { DEFAULT_VIDEO_CLARITY, findVideoClarity, type VideoClarityId } from "./clarity";
   import type { ScreenHandler } from "./types";
   import { isWebCodecsUsable } from "./webcodecs";
   import {
@@ -20,7 +22,7 @@
     type ScrcpyInjectKeyCodeControlMessage,
   } from "@yume-chan/scrcpy";
 
-  let { deviceId, streamTouch = false, vphone = false, ...restProps } = $props();
+  let { deviceId, streamTouch = false, vphone = false, showToolbar = true, ...restProps } = $props();
 
   let screenWidth = $state(200);
   let screenHeight = $state(400);
@@ -30,6 +32,23 @@
   });
 
   const framesURL = `${baseWSURL}/stream/devices/${deviceId}/screen/frames`;
+  const savedClarity = useLocalStorage<VideoClarityId>(`uiautodev:video-clarity:${deviceId}`, DEFAULT_VIDEO_CLARITY);
+  const clarityOption = $derived(findVideoClarity(savedClarity.current) ?? findVideoClarity(DEFAULT_VIDEO_CLARITY));
+  const streamBitrate = $derived(clarityOption?.videoBitRate ?? 0);
+  const wsURL = $derived.by(() => {
+    if (!streamBitrate) return framesURL;
+    return `${framesURL}?bitrate=${streamBitrate}`;
+  });
+
+  function setVideoClarity(value: VideoClarityId) {
+    savedClarity.current = value;
+  }
+
+  function framesSocketURL(codec: string): string {
+    const params = new URLSearchParams({ codec });
+    if (streamBitrate) params.set("bitrate", String(streamBitrate));
+    return `${framesURL}?${params.toString()}`;
+  }
 
   function decodeBase64(value: string): Uint8Array {
     return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
@@ -174,7 +193,7 @@
           const codec = forceJpeg || !isWebCodecsUsable() ? "jpeg" : vphone ? "h264" : "hevc";
           // WebCodecs avoids server-side JPEG transcoding: vphone streams
           // H.264 from its host, physical iOS streams HEVC from the device.
-          const socket = new WebSocket(`${framesURL}?codec=${codec}`);
+          const socket = new WebSocket(framesSocketURL(codec));
           socket.binaryType = "arraybuffer";
           let opened = false;
 
@@ -444,6 +463,11 @@
   {screenHeight}
   {deviceId}
   platform="ios"
+  {wsURL}
+  clarityPicker={showToolbar}
+  {showToolbar}
+  videoClarity={savedClarity.current}
+  onVideoClarityChange={setVideoClarity}
   status={connection.status}
   retrySeconds={connection.retrySeconds}
   {reconnect}

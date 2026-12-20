@@ -1,8 +1,12 @@
 package android
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
+	"github.com/codeskyblue/go-adbkit/adb"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
@@ -11,7 +15,33 @@ const androidSettingsTimeoutMs = 10000
 // runAndroidSettingsShell is a seam so tests can observe commands and simulate
 // failures without touching adb.
 var runAndroidSettingsShell = func(d *AndroidDevice, cmd string) (string, error) {
-	return d.RunShell(cmd, androidSettingsTimeoutMs)
+	ctx, cancel := context.WithTimeout(context.Background(), androidSettingsTimeoutMs*time.Millisecond)
+	defer cancel()
+	result, err := d.getAdbkitDevice().RunCommandV2Context(ctx, cmd)
+	return androidSettingsShellResult(result, err)
+}
+
+// androidSettingsShellResult turns a shell v2 result into stdout/error. Legacy
+// shell commands do not report a remote exit status, so a rejected `settings put`
+// or unknown `cmd` would otherwise look like success.
+func androidSettingsShellResult(result *adb.ShellV2Result, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if result == nil {
+		return "", fmt.Errorf("empty shell result")
+	}
+	if result.ExitCode != 0 {
+		message := strings.TrimSpace(string(result.Stderr))
+		if message == "" {
+			message = strings.TrimSpace(string(result.Stdout))
+		}
+		if message == "" {
+			return "", fmt.Errorf("shell command exited with status %d", result.ExitCode)
+		}
+		return "", fmt.Errorf("shell command exited with status %d: %s", result.ExitCode, message)
+	}
+	return string(result.Stdout), nil
 }
 
 func androidSettingsArg(value string) string {
@@ -24,6 +54,9 @@ func (d *AndroidDevice) SetLanguage(language string) error {
 	tag, err := core.NormalizeLanguage(language)
 	if err != nil {
 		return err
+	}
+	if !isAndroidEmulatorSerial(d.serial) {
+		return core.ErrSettingsUnsupported
 	}
 	return d.applyAndroidLocale(tag)
 }
@@ -44,6 +77,9 @@ func (d *AndroidDevice) SetCountry(country string) error {
 	if err != nil {
 		return err
 	}
+	if !isAndroidEmulatorSerial(d.serial) {
+		return core.ErrSettingsUnsupported
+	}
 	tag := localeWithCountry(d.currentLocaleTag(), code)
 	if err := d.applyAndroidLocale(tag); err != nil {
 		return err
@@ -58,6 +94,9 @@ func (d *AndroidDevice) SetTimezone(timezone string) error {
 	name, err := core.NormalizeTimezone(timezone)
 	if err != nil {
 		return err
+	}
+	if !isAndroidEmulatorSerial(d.serial) {
+		return core.ErrSettingsUnsupported
 	}
 	if _, err := runAndroidSettingsShell(d, "settings put global auto_time_zone 0"); err != nil {
 		return err
@@ -82,12 +121,15 @@ func (d *AndroidDevice) currentLocaleTag() string {
 }
 
 func firstLocaleTag(output string) string {
-	output = strings.ReplaceAll(strings.TrimSpace(output), "_", "-")
+	output = strings.TrimSpace(output)
 	for _, field := range strings.FieldsFunc(output, func(r rune) bool {
 		return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t' || r == '[' || r == ']' || r == '"'
 	}) {
-		if field != "" {
-			return field
+		if field == "" || strings.EqualFold(field, "null") {
+			continue
+		}
+		if tag, err := core.NormalizeLanguage(field); err == nil {
+			return tag
 		}
 	}
 	return ""

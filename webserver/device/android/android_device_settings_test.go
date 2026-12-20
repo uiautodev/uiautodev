@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codeskyblue/go-adbkit/adb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 func stubAndroidSettingsShell(t *testing.T, fn func(*AndroidDevice, string) (string, error)) *[]string {
@@ -64,6 +66,58 @@ func TestAndroidSetCountryUpdatesLocaleAndLegacyProperty(t *testing.T) {
 	joined := strings.Join(*cmds, "\n")
 	assert.Contains(t, joined, "put system system_locales 'en-CN'")
 	assert.Contains(t, joined, "setprop persist.sys.country CN")
+}
+
+func TestAndroidSettingsShellResultMapsExitCodeToError(t *testing.T) {
+	out, err := androidSettingsShellResult(&adb.ShellV2Result{
+		Stderr:   []byte("Permission denied\n"),
+		ExitCode: 1,
+	}, nil)
+	assert.Empty(t, out)
+	require.ErrorContains(t, err, "status 1")
+	require.ErrorContains(t, err, "Permission denied")
+
+	out, err = androidSettingsShellResult(&adb.ShellV2Result{
+		Stdout:   []byte("cmd: not found\n"),
+		ExitCode: 127,
+	}, nil)
+	assert.Empty(t, out)
+	require.ErrorContains(t, err, "status 127")
+	require.ErrorContains(t, err, "cmd: not found")
+
+	out, err = androidSettingsShellResult(&adb.ShellV2Result{
+		Stdout:   []byte("zh-CN\n"),
+		ExitCode: 0,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN\n", out)
+}
+
+func TestAndroidSetCountryIgnoresNullLocale(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case strings.Contains(cmd, "get system system_locales"):
+			return "null\n", nil
+		case strings.Contains(cmd, "getprop persist.sys.locale"):
+			return "zh-CN\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "emulator-5554"}
+	require.NoError(t, d.SetCountry("US"))
+	joined := strings.Join(*cmds, "\n")
+	assert.Contains(t, joined, "getprop persist.sys.locale")
+	assert.Contains(t, joined, "put system system_locales 'zh-US'")
+	assert.NotContains(t, joined, "null-")
+}
+
+func TestAndroidDeviceSettingsUnsupportedOnRealDevice(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, nil)
+	d := &AndroidDevice{serial: "R58M1234567"}
+	require.ErrorIs(t, d.SetLanguage("zh-CN"), core.ErrSettingsUnsupported)
+	require.ErrorIs(t, d.SetCountry("CN"), core.ErrSettingsUnsupported)
+	require.ErrorIs(t, d.SetTimezone("Asia/Shanghai"), core.ErrSettingsUnsupported)
+	assert.Empty(t, *cmds)
 }
 
 func TestAndroidSetCountryFallsBackToEnglishLocale(t *testing.T) {

@@ -68,9 +68,27 @@ func TestRequestIPTrustsForwardedHeadersFromTrustedProxy(t *testing.T) {
 		"X-Forwarded-For": "198.51.100.9",
 	}).String())
 
-	// Chained proxies: the rightmost entry is the one the trusted proxy added.
+	// Chained proxies: entries are walked from the right and trusted proxy hops
+	// are skipped, so the lease binds to the client, not an intermediate proxy.
 	assert.Equal(t, "198.51.100.9", requestIPFrom("127.0.0.1:1000", map[string]string{
 		"X-Forwarded-For": "203.0.113.5, 198.51.100.9",
+	}).String())
+
+	// A client-supplied prefix is never trusted: with two trusted proxies the
+	// chain looks like "spoofed, client, inner-proxy"; skipping trusted hops
+	// from the right yields the real client address.
+	withTestTrustedProxies(t, []*net.IPNet{
+		mustCIDR(t, "127.0.0.1/32"),
+		mustCIDR(t, "10.0.0.0/8"),
+	})
+	assert.Equal(t, "198.51.100.9", requestIPFrom("127.0.0.1:1000", map[string]string{
+		"X-Forwarded-For": "203.0.113.5, 198.51.100.9, 10.0.0.2",
+	}).String())
+
+	// When every entry is a trusted proxy, the leftmost (furthest) wins.
+	withTestTrustedProxies(t, []*net.IPNet{mustCIDR(t, "127.0.0.1/32"), mustCIDR(t, "::1/128")})
+	assert.Equal(t, "127.0.0.1", requestIPFrom("127.0.0.1:1000", map[string]string{
+		"X-Forwarded-For": "127.0.0.1, 127.0.0.1",
 	}).String())
 
 	// Bracketed IPv6 entries parse without the brackets.
@@ -81,6 +99,12 @@ func TestRequestIPTrustsForwardedHeadersFromTrustedProxy(t *testing.T) {
 	// X-Real-IP is honored when X-Forwarded-For is absent.
 	assert.Equal(t, "198.51.100.9", requestIPFrom("127.0.0.1:1000", map[string]string{
 		"X-Real-IP": "198.51.100.9",
+	}).String())
+
+	// A malformed X-Forwarded-For entry from a trusted peer makes the chain
+	// untrustworthy; the socket peer is the only identity left.
+	assert.Equal(t, "127.0.0.1", requestIPFrom("127.0.0.1:1000", map[string]string{
+		"X-Forwarded-For": "198.51.100.9, garbage",
 	}).String())
 
 	// IPv6 proxies are trusted on their own merits.

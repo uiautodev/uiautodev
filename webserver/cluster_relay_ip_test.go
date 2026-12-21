@@ -1,44 +1,63 @@
 package webserver
 
 import (
+	"bytes"
+	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/uiautodev/uiautodev/webserver/cluster"
 )
 
-// TestSetAccessConfigUpdatesRelayTrustedProxies verifies the hook that keeps
-// the cluster relay's trusted proxy list in sync with access.auth:
-// saving a new trusted_proxies widens what X-Forwarded-For the relay accepts
-// without a restart.
+// TestSetAccessConfigUpdatesRelayTrustedProxies verifies the server wiring that
+// keeps the cluster relay's trusted proxy list in sync with access.auth: the
+// list is installed at startup and a PUT /api/v1/access/config refreshes it
+// through the setAccessConfig hook without a restart.
 func TestSetAccessConfigUpdatesRelayTrustedProxies(t *testing.T) {
 	useTempConfig(t)
-
-	// Before any server start, the relay defaults to loopback.
-	if !cluster.TrustedProxyIP(net.ParseIP("127.0.0.1")) {
-		t.Fatalf("loopback must be trusted by default")
-	}
-	if cluster.TrustedProxyIP(net.ParseIP("10.0.0.9")) {
-		t.Fatalf("10.0.0.9 must not be trusted by default")
-	}
-
-	cfg := defaultAccessConfig()
-	cfg.Auth.TrustedProxies = []string{"10.0.0.0/8"}
-	saved, err := setAccessConfig(cfg)
-	if err != nil {
-		t.Fatalf("save config: %v", err)
-	}
-
-	// The hook set by the server installation is not active in this test, so
-	// simulate what CreateEchoServerWithConfig installs.
-	cluster.SetTrustedProxies(compileTrustedProxies(saved.Auth.TrustedProxies))
 	t.Cleanup(func() { cluster.SetTrustedProxies(nil) })
 
-	if !cluster.TrustedProxyIP(net.ParseIP("10.0.0.9")) {
-		t.Fatalf("configured CIDR must be trusted after the access config update")
+	// Startup reads trusted_proxies from the persisted access config.
+	initial := defaultAccessConfig()
+	initial.Auth.TrustedProxies = []string{"10.0.0.0/8"}
+	if _, err := setAccessConfig(initial); err != nil {
+		t.Fatalf("save initial config: %v", err)
 	}
-	if cluster.TrustedProxyIP(net.ParseIP("192.0.2.9")) {
-		t.Fatalf("foreign CIDR must stay untrusted")
+	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true})
+
+	if !cluster.TrustedProxyIP(net.ParseIP("10.0.0.9")) {
+		t.Fatalf("configured CIDR must be trusted after server start")
+	}
+	if cluster.TrustedProxyIP(net.ParseIP("127.0.0.1")) {
+		t.Fatalf("loopback must not be trusted when trusted_proxies omits it")
+	}
+
+	// Updating trusted_proxies through the HTTP API must refresh the relay
+	// list via the hook installed by CreateEchoServerWithConfig.
+	next := defaultAccessConfig()
+	next.Auth.TrustedProxies = []string{"192.0.2.0/24"}
+	body, err := json.Marshal(next)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/access/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT access config failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if !cluster.TrustedProxyIP(net.ParseIP("192.0.2.7")) {
+		t.Fatalf("new trusted CIDR must be installed without a restart")
+	}
+	if cluster.TrustedProxyIP(net.ParseIP("10.0.0.9")) {
+		t.Fatalf("previous trusted CIDR must be dropped after the update")
+	}
+	if cluster.TrustedProxyIP(net.ParseIP("127.0.0.1")) {
+		t.Fatalf("loopback must stay untrusted after the update")
 	}
 }
 

@@ -118,7 +118,7 @@ adb devices
 注意：
 
 - ADB over TCP 是明文协议；请通过防火墙、`allowed_cidrs`、短 TTL 控制暴露面。
-- 默认 `allow_same_ip_only` 只允许发起 `/connect` 请求的同一来源 IP 连接 relay。回环地址按同一台机器处理：请求经 `localhost`（`::1`）进来、adb 走 `127.0.0.1` 连 relay 也能通过；非回环地址仍然要求精确同 IP。`X-Forwarded-For` / `X-Real-IP` 只有在直连对端属于 `access.auth.trusted_proxies`（默认仅回环）时才会被采信，经反代部署时请让反代透传真实客户端 IP，否则 relay 会记下反代的地址。
+- 默认 `allow_same_ip_only` 只允许发起 `/connect` 请求的同一来源 IP 连接 relay。回环地址按同一台机器处理：请求经 `localhost`（`::1`）进来、adb 走 `127.0.0.1` 连 relay 也能通过；非回环地址仍然要求精确同 IP。`X-Forwarded-For` / `X-Real-IP` 只有在直连对端属于 `access.auth.trusted_proxies`（默认仅回环）时才会被采信；多级可信反代时从右向左跳过可信代理，取第一个非可信地址作为客户端 IP。反代不在本机时（Docker 网桥、独立主机、CDN 等），除了让反代透传 `X-Forwarded-For` / `X-Real-IP`，还需要把反代的 IP/CIDR 加入 `access.auth.trusted_proxies`，否则转发头会被忽略，relay 会把来源记成反代地址；该配置修改后即时生效。
 - 如果浏览器与 adb 客户端出口 IP 不同，请配置 `allowed_cidrs` 或关闭该限制。
 - Master 如果部署在 Nginx/Caddy 后面，反向代理只负责 HTTPS/WSS；ADB relay 的原始 TCP 端口需要单独放行，不能只开 443。
 - Nginx 代理隧道时需支持 WebSocket Upgrade、较长的 `proxy_read_timeout`，并关闭 buffering。

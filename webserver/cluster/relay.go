@@ -606,21 +606,31 @@ func defaultTrustedProxyNets() []*net.IPNet {
 // when the direct peer is a trusted proxy (access.auth.trusted_proxies, loopback
 // by default). Forwarded headers from any other peer are ignored: a caller
 // could otherwise forge them to widen the relay's same-IP restriction. For an
-// X-Forwarded-For chain the rightmost address appended by a trusted proxy wins,
-// matching what the proxy actually observed.
+// X-Forwarded-For chain the list is walked from the right, skipping trusted
+// proxy hops; the first untrusted address is the client the outermost trusted
+// proxy observed. If every hop is trusted the leftmost (furthest) address is
+// returned as a best-effort client IP.
 func forwardedRequestIP(c echo.Context) net.IP {
 	peer := peerIP(c.Request().RemoteAddr)
 	if peer == nil || !trustedProxyIP(peer) {
 		return nil
 	}
 	if values := c.Request().Header.Values("X-Forwarded-For"); len(values) > 0 {
-		ips := strings.Split(strings.Join(values, ","), ",")
-		for i := len(ips) - 1; i >= 0; i-- {
-			if ip := parseHeaderIP(ips[i]); ip != nil {
+		entries := strings.Split(strings.Join(values, ","), ",")
+		var leftmost net.IP
+		for i := len(entries) - 1; i >= 0; i-- {
+			ip := parseHeaderIP(entries[i])
+			if ip == nil {
+				// A malformed entry poisons the chain: the peer address is the
+				// only identity left that no client could forge.
+				return nil
+			}
+			leftmost = ip
+			if !trustedProxyIP(ip) {
 				return ip
 			}
 		}
-		return nil
+		return leftmost
 	}
 	if value := c.Request().Header.Get("X-Real-IP"); value != "" {
 		return parseHeaderIP(value)

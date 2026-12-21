@@ -76,13 +76,20 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   JSON-RPC 和 MJPEG，设置里的 MJPEG 端口对模拟器不生效。
 - 真机 iOS 27 及以上会自动使用系统原生控制服务（`remoteAXService`、CoreDevice HID /
   AppService / 剪贴板 / 定位），无需安装或签名 WebDriverAgent，但需要在设备上开启
-  Developer Mode 并挂载对应 iOS 27 / Xcode 27 的 Developer Disk Image（DDI）；原生服务
-  初始化失败时会直接给出提示，不会静默回退到 WDA。原生定位只支持经纬度，传入 altitude
-  会返回明确的不支持错误；这类设备也不提供 `/connect` 的 WDA 转发端点。真机 iOS 26 及
-  更早版本（以及无法识别系统版本时）仍然使用 WebDriverAgent（`ios` 辅助程序），模拟器
-  不影响原有真机流程。这类真机的实时画面走 CoreDevice 屏幕流（HEVC RTP）：浏览器支持
-  WebCodecs HEVC 时直接解码原始流，不依赖 `ffmpeg` 等外部程序；不支持时回退到服务端
-  截图流；屏幕流不可用时也会自动回退到截图轮询。
+  Developer Mode。当 RSD 里缺少 `coredevice.appservice` 等开发服务（即还没装
+  Developer Disk Image）而设备又暴露了 `cryptexd` 远端服务时，会自动下载固定的
+  `ddi-27C47` Cryptex1 DDI 并缓存到 XDG 数据目录（`$XDG_DATA_HOME/uiautodev/ios-ddi/`，
+  Windows 为 `%LOCALAPPDATA%\uiautodev\ios-ddi\`）：下载优先走公共镜像、超时回退直连
+  GitHub；BuildManifest.plist 按内置 SHA-256 校验，其余四个负载文件按 manifest 声明的
+  SHA-384 校验；并发请求只会触发一次下载与安装。资产经 Apple TSS 签发 Cryptex1 票据后由设备
+  的 `cryptexd` 安装，重启后仍然有效（cryptex 持久化，无需重复安装）。安装失败（例如
+  Developer Mode 未开或无法访问 gs.apple.com）会直接报错，不会回退到 WDA。原生定位只
+  支持经纬度，传入 altitude 会返回明确的不支持错误；这类设备也不提供 `/connect` 的
+  WDA 转发端点。真机 iOS 26 及更早版本（以及无法识别系统版本时）仍然使用
+  WebDriverAgent（`ios` 辅助程序），模拟器不影响原有真机流程。这类真机的实时画面走
+  CoreDevice 屏幕流（HEVC RTP）：浏览器支持 WebCodecs HEVC 时直接解码原始流，不依赖
+  `ffmpeg` 等外部程序；不支持时回退到服务端截图流；屏幕流不可用时也会自动回退到截图
+  轮询。
 
 ## vphone 虚拟 iPhone
 

@@ -81,15 +81,25 @@ WebDriverAgent, Xcode build or code signing is involved.
 - Physical devices running iOS 27 or later automatically use the system's native control
   services (`remoteAXService`, CoreDevice HID / AppService / pasteboard / location), so no
   WebDriverAgent install or code signing is needed. The device must have Developer Mode
-  enabled and the matching iOS 27 / Xcode 27 Developer Disk Image (DDI) mounted; if native
-  control fails to initialize the error is reported directly instead of silently falling
-  back to WDA. Native location simulation takes latitude/longitude only and returns an
-  explicit unsupported error when altitude is supplied; these devices also expose no
-  WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these devices use
-  the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw
-  stream directly without external programs such as `ffmpeg`; otherwise the server falls
-  back to a screenshot stream. If the media stream is unavailable the device also falls
-  back to screenshot polling.
+  enabled. When the RSD handshake lacks the developer services such as
+  `coredevice.appservice` — the Developer Disk Image is not installed — while the device
+  exposes the `cryptexd` remote service, uiautodev automatically downloads the pinned
+  `ddi-27C47` Cryptex1 DDI and caches it under the XDG data directory
+  (`$XDG_DATA_HOME/uiautodev/ios-ddi/`, `%LOCALAPPDATA%\uiautodev\ios-ddi\` on Windows):
+  downloads prefer public mirrors and fall back to GitHub on timeout;
+  BuildManifest.plist is checked against a built-in SHA-256 and the other four payload
+  files against the SHA-384 digests the manifest declares; concurrent requests trigger
+  only one download and install.
+  The assets are signed by Apple TSS (a Cryptex1 ticket) and installed by the device's
+  `cryptexd`; the cryptex is persisted, so it survives device reboots without reinstalling.
+  A failed install (Developer Mode off, gs.apple.com unreachable) is reported directly and
+  never falls back to WDA. Native location simulation takes latitude/longitude only and
+  returns an explicit unsupported error when altitude is supplied; these devices also
+  expose no WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these
+  devices use the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC
+  decode the raw stream directly without external programs such as `ffmpeg`; otherwise the
+  server falls back to a screenshot stream. If the media stream is unavailable the device
+  also falls back to screenshot polling.
   Physical devices on iOS 26 or earlier (or with an unknown OS version) still use
   WebDriverAgent (the `ios` helper); the simulator path does not change it.
 

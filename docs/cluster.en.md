@@ -118,7 +118,8 @@ adb devices
 Notes:
 
 - ADB over TCP is a plain text protocol; limit exposure with firewalls, `allowed_cidrs` and short TTLs.
-- By default `allow_same_ip_only` only allows the source IP that issued the `/connect` request to connect to the relay; if the browser and the adb client use different egress IPs, configure `allowed_cidrs` or turn the restriction off.
+- By default `allow_same_ip_only` only allows the source IP that issued the `/connect` request to connect to the relay. Loopback addresses count as the same machine: a request that arrived over `localhost` (`::1`) still passes when adb dials the relay on `127.0.0.1`; non-loopback leases still require an exact IP match. `X-Forwarded-For` / `X-Real-IP` are honored only when the direct peer belongs to `access.auth.trusted_proxies` (loopback by default). Behind a reverse proxy, make it forward the real client IP; otherwise the relay records the proxy's address.
+- If the browser and the adb client use different egress IPs, configure `allowed_cidrs` or turn the restriction off.
 - If the master sits behind Nginx/Caddy, the reverse proxy only handles HTTPS/WSS; the raw TCP ports of the ADB relay must be opened separately, port 443 alone is not enough.
 - When proxying the tunnel with Nginx, support the WebSocket Upgrade header, a long `proxy_read_timeout`, and disable buffering.
 

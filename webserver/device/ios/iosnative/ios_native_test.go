@@ -1622,7 +1622,44 @@ func TestNativeStreamAppsUsesSideChannel(t *testing.T) {
 	}
 }
 
-func TestNativeStreamAppsFallsBackToListApps(t *testing.T) {
+type blockingNativeXPCConn struct {
+	mu         sync.Mutex
+	sent       []map[string]interface{}
+	closed     chan struct{}
+	closeOnce  sync.Once
+	closeCalls int
+}
+
+func newBlockingNativeXPCConn() *blockingNativeXPCConn {
+	return &blockingNativeXPCConn{closed: make(chan struct{})}
+}
+
+func (f *blockingNativeXPCConn) Send(data map[string]interface{}, _ ...uint32) error {
+	f.mu.Lock()
+	f.sent = append(f.sent, data)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *blockingNativeXPCConn) ReceiveOnServerClientStream() (map[string]interface{}, error) {
+	<-f.closed
+	return nil, errors.New("connection closed")
+}
+
+func (f *blockingNativeXPCConn) ReceiveOnClientServerStream() (map[string]interface{}, error) {
+	<-f.closed
+	return nil, errors.New("connection closed")
+}
+
+func (f *blockingNativeXPCConn) Close() error {
+	f.mu.Lock()
+	f.closeCalls++
+	f.mu.Unlock()
+	f.closeOnce.Do(func() { close(f.closed) })
+	return nil
+}
+
+func TestNativeStreamAppsFailuresInvalidateConnection(t *testing.T) {
 	cases := []struct {
 		name          string
 		sendErrs      []error
@@ -1630,7 +1667,7 @@ func TestNativeStreamAppsFallsBackToListApps(t *testing.T) {
 	}{
 		{
 			name:     "send failure",
-			sendErrs: []error{errors.New("stream unsupported"), nil},
+			sendErrs: []error{errors.New("stream send failed")},
 		},
 		{
 			name:          "stream receive failure",
@@ -1648,41 +1685,159 @@ func TestNativeStreamAppsFallsBackToListApps(t *testing.T) {
 				"CoreDevice.error": "unknown feature",
 			}}},
 		},
+		{
+			name: "malformed status",
+			sideResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+				"unexpected": "response",
+			}}},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeNativeXPCConn{
 				sendErrs:      tc.sendErrs,
 				sideResponses: tc.sideResponses,
-				mainResponses: []fakeXPCResponse{{msg: map[string]interface{}{
-					"CoreDevice.output": map[string]interface{}{
-						"applicationList": []interface{}{
-							map[string]interface{}{"bundleIdentifier": "com.example.old", "bundlePath": "/Applications/Old.app"},
-						},
-					},
-				}}},
 			}
-			conn := &nativeCoreDeviceConn{conn: fake, deviceID: "device-uuid"}
+			invalidations := 0
+			conn := &nativeCoreDeviceConn{
+				conn:         fake,
+				deviceID:     "device-uuid",
+				onInvalidate: func() { invalidations++ },
+			}
 			apps, err := conn.listApps()
-			if err != nil {
-				t.Fatalf("listApps fallback: %v", err)
+			if err == nil {
+				t.Fatalf("listApps = %+v, want stream error", apps)
 			}
-			if len(apps) != 1 || apps[0].BundleID != "com.example.old" || apps[0].Path != "/Applications/Old.app" {
-				t.Fatalf("apps = %+v", apps)
+			if len(fake.sent) != 1 || fake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+				t.Fatalf("sent = %+v, want only streamapplist", fake.sent)
 			}
-			if len(fake.sent) != 2 {
-				t.Fatalf("sent %d requests, want stream then listapps", len(fake.sent))
+			if fake.mainCalls != 0 {
+				t.Fatalf("old listapps called %d times after stream failure", fake.mainCalls)
 			}
-			if fake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
-				t.Fatalf("first request = %v", fake.sent[0]["CoreDevice.featureIdentifier"])
-			}
-			if fake.sent[1]["CoreDevice.featureIdentifier"] != nativeFeatureListApps {
-				t.Fatalf("fallback request = %v", fake.sent[1]["CoreDevice.featureIdentifier"])
-			}
-			if fake.mainCalls != 1 {
-				t.Fatalf("old listapps receive calls = %d, want 1", fake.mainCalls)
+			if fake.closeCalls != 1 || invalidations != 1 {
+				t.Fatalf("close calls = %d invalidations = %d, want 1 each", fake.closeCalls, invalidations)
 			}
 		})
+	}
+}
+
+type fakeFeatureRSD struct {
+	fakeRSDPorts
+	features []string
+}
+
+func (f fakeFeatureRSD) GetFeatures(string) []string { return f.features }
+
+func TestNativeDeviceSupportsStreamAppsFromFeatures(t *testing.T) {
+	if !nativeDeviceSupportsStreamApps(ios.DeviceEntry{Rsd: fakeRSDPorts{}}) {
+		t.Fatal("unknown RSD feature metadata should allow streamapplist")
+	}
+	if !nativeDeviceSupportsStreamApps(ios.DeviceEntry{Rsd: fakeFeatureRSD{}}) {
+		t.Fatal("empty RSD feature list should allow streamapplist")
+	}
+	if !nativeDeviceSupportsStreamApps(ios.DeviceEntry{Rsd: fakeFeatureRSD{features: []string{nativeFeatureStreamAppList}}}) {
+		t.Fatal("advertised streamapplist should be enabled")
+	}
+	if nativeDeviceSupportsStreamApps(ios.DeviceEntry{Rsd: fakeFeatureRSD{features: []string{"com.apple.other"}}}) {
+		t.Fatal("feature list without streamapplist should disable streaming")
+	}
+}
+
+func TestNativeStreamAppsTimeoutInvalidatesConnection(t *testing.T) {
+	origTimeout := nativeAppListTimeout
+	nativeAppListTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { nativeAppListTimeout = origTimeout })
+
+	fake := newBlockingNativeXPCConn()
+	invalidations := 0
+	conn := &nativeCoreDeviceConn{
+		conn:         fake,
+		deviceID:     "device-uuid",
+		onInvalidate: func() { invalidations++ },
+	}
+	start := time.Now()
+	apps, err := conn.listApps()
+	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("listApps = %+v, %v, want deadline exceeded", apps, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timed out listApps returned after %v", elapsed)
+	}
+	if len(fake.sent) != 1 || fake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+		t.Fatalf("sent = %+v", fake.sent)
+	}
+	fake.mu.Lock()
+	closeCalls := fake.closeCalls
+	fake.mu.Unlock()
+	if closeCalls != 1 || invalidations != 1 {
+		t.Fatalf("close calls = %d invalidations = %d, want 1 each", closeCalls, invalidations)
+	}
+}
+
+func TestNativeStreamAppsFallbackWhenUnsupported(t *testing.T) {
+	oldFake := &fakeNativeXPCConn{}
+	newFake := &fakeNativeXPCConn{
+		mainResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+			"CoreDevice.output": map[string]interface{}{
+				"applicationList": []interface{}{
+					map[string]interface{}{"bundleIdentifier": "com.example.old", "bundlePath": "/Applications/Old.app"},
+				},
+			},
+		}}},
+	}
+	conn := &nativeCoreDeviceConn{
+		conn:            oldFake,
+		deviceID:        "device-uuid",
+		open:            func() (nativeXPCConnection, error) { return newFake, nil },
+		streamSupported: func() bool { return false },
+	}
+	apps, err := conn.listApps()
+	if err != nil {
+		t.Fatalf("listApps fallback: %v", err)
+	}
+	if len(apps) != 1 || apps[0].BundleID != "com.example.old" || apps[0].Path != "/Applications/Old.app" {
+		t.Fatalf("apps = %+v", apps)
+	}
+	if len(oldFake.sent) != 0 || oldFake.closeCalls != 1 {
+		t.Fatalf("old connection sent=%d closeCalls=%d, want 0 and 1", len(oldFake.sent), oldFake.closeCalls)
+	}
+	if len(newFake.sent) != 1 || newFake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureListApps {
+		t.Fatalf("new connection sent = %+v, want listapps", newFake.sent)
+	}
+	if newFake.mainCalls != 1 || newFake.closeCalls != 0 {
+		t.Fatalf("new connection mainCalls=%d closeCalls=%d", newFake.mainCalls, newFake.closeCalls)
+	}
+}
+
+func TestNativeListAppsFallbackTimesOut(t *testing.T) {
+	origTimeout := nativeAppListTimeout
+	nativeAppListTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { nativeAppListTimeout = origTimeout })
+
+	oldFake := &fakeNativeXPCConn{}
+	hang := newBlockingNativeXPCConn()
+	conn := &nativeCoreDeviceConn{
+		conn:            oldFake,
+		deviceID:        "device-uuid",
+		open:            func() (nativeXPCConnection, error) { return hang, nil },
+		streamSupported: func() bool { return false },
+	}
+	start := time.Now()
+	apps, err := conn.listApps()
+	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("listApps = %+v, %v, want deadline exceeded", apps, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timed out fallback returned after %v", elapsed)
+	}
+	if oldFake.closeCalls != 1 {
+		t.Fatalf("old closeCalls = %d, want 1", oldFake.closeCalls)
+	}
+	hang.mu.Lock()
+	closeCalls := hang.closeCalls
+	hang.mu.Unlock()
+	if closeCalls != 1 {
+		t.Fatalf("fallback closeCalls = %d, want 1", closeCalls)
 	}
 }
 

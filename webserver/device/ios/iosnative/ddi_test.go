@@ -376,6 +376,134 @@ func (f *fakeCryptexMounter) UnmountImage() error {
 
 func (f *fakeCryptexMounter) Close() error { return f.closeErr }
 
+func TestEnsureDDIInstallTimesOut(t *testing.T) {
+	resetDDIHooks(t)
+	origTimeout := ddiInstallTimeout
+	ddiInstallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { ddiInstallTimeout = origTimeout })
+
+	ddiEnsureTunnel = func(string) error { return nil }
+	ddiGetDevice = func(string) (ios.DeviceEntry, error) {
+		return deviceWithServices(t, map[string]int{nativeAXServiceName: 1}), nil
+	}
+	ddiRestoreDir = func(context.Context) (string, error) { return "/restore", nil }
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) {
+		return &fakeCryptexMounter{
+			cryptexes: func() []imagemounter.RemoteCryptex { return nil },
+			mount: func(string) error {
+				<-release
+				return nil
+			},
+		}, nil
+	}
+
+	start := time.Now()
+	err := EnsureDDI("udid")
+	if err == nil {
+		t.Fatalf("EnsureDDI succeeded although MountImage hung")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("EnsureDDI took %s to honor the 50ms install timeout", time.Since(start))
+	}
+	for _, want := range []string{"timed out", "cryptexd"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("timeout error %q does not mention %s", err, want)
+		}
+	}
+	if ddiRecentlyFailed("udid") {
+		t.Fatalf("install timeout was put into the long retry backoff")
+	}
+}
+
+func TestEnsureDDITransientFailuresRetryImmediately(t *testing.T) {
+	cases := []struct {
+		name    string
+		install func(t *testing.T, device ios.DeviceEntry) func() int
+	}{
+		{
+			name: "tunnel",
+			install: func(t *testing.T, device ios.DeviceEntry) func() int {
+				ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+				calls := 0
+				ddiEnsureTunnel = func(string) error {
+					calls++
+					if calls == 1 {
+						return errors.New("tunnel refused")
+					}
+					return nil
+				}
+				return func() int { return calls }
+			},
+		},
+		{
+			name: "device lookup",
+			install: func(t *testing.T, device ios.DeviceEntry) func() int {
+				ddiEnsureTunnel = func(string) error { return nil }
+				calls := 0
+				ddiGetDevice = func(string) (ios.DeviceEntry, error) {
+					calls++
+					if calls == 1 {
+						return ios.DeviceEntry{}, errors.New("RSD handshake timed out")
+					}
+					return device, nil
+				}
+				return func() int { return calls }
+			},
+		},
+		{
+			name: "asset download",
+			install: func(t *testing.T, device ios.DeviceEntry) func() int {
+				ddiEnsureTunnel = func(string) error { return nil }
+				ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+				calls := 0
+				ddiRestoreDir = func(context.Context) (string, error) {
+					calls++
+					if calls == 1 {
+						return "", errors.New("mirror timeout")
+					}
+					return "/restore", nil
+				}
+				return func() int { return calls }
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetDDIHooks(t)
+			device := deviceWithServices(t, map[string]int{nativeAXServiceName: 1})
+			ddiRestoreDir = func(context.Context) (string, error) { return "/restore", nil }
+			ddiCryptexVersion = func(string) (imagemounter.RemoteCryptex, error) {
+				return imagemounter.RemoteCryptex{Identifier: ddiCryptexIdentifier, Version: "27.3.47.0"}, nil
+			}
+			ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) {
+				return &fakeCryptexMounter{
+					cryptexes: func() []imagemounter.RemoteCryptex {
+						return []imagemounter.RemoteCryptex{{Identifier: ddiCryptexIdentifier, Version: "27.3.47.0"}}
+					},
+				}, nil
+			}
+			calls := tc.install(t, device)
+
+			if err := EnsureDDI("udid"); err == nil {
+				t.Fatalf("first EnsureDDI succeeded although %s failed", tc.name)
+			}
+			if ddiRecentlyFailed("udid") {
+				t.Fatalf("%s failure was put into the retry backoff", tc.name)
+			}
+			if err := EnsureDDI("udid"); err != nil {
+				t.Fatalf("second EnsureDDI after a transient %s failure: %v", tc.name, err)
+			}
+			if calls() != 2 {
+				t.Fatalf("%s hook called %d times, want 2", tc.name, calls())
+			}
+		})
+	}
+}
+
 func TestEnsureReturnsDDIFailureReason(t *testing.T) {
 	resetDDIHooks(t)
 

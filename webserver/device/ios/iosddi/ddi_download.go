@@ -241,12 +241,13 @@ func fetchAssets(ctx context.Context) (fetchResult, error) {
 	}
 	defer os.RemoveAll(staging)
 
-	digests, err := downloadAll(ctx, staging)
-	if err != nil {
+	if _, err := downloadAll(ctx, staging); err != nil {
 		return fetchResult{}, err
 	}
-	if err := checkManifest(filepath.Join(staging, "BuildManifest.plist"), digests); err != nil {
-		return fetchResult{}, err
+	if ok, err := validateCache(staging); err != nil {
+		return fetchResult{}, fmt.Errorf("verify downloaded DDI assets: %w", err)
+	} else if !ok {
+		return fetchResult{}, errors.New("downloaded DDI assets failed verification")
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fetchResult{}, fmt.Errorf("replace cache directory: %w", err)
@@ -287,31 +288,39 @@ func validateCache(dir string) (bool, error) {
 	return true, nil
 }
 
-// downloadAll fetches every pinned asset from the first source that serves
-// it, into destDir.
+// downloadAll fetches the pinned manifest and then every payload, verifying
+// each source's response against the pinned hashes so a mirror serving wrong
+// content is skipped in favour of the next source.
 func downloadAll(ctx context.Context, destDir string) (map[string][]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 
-	digests := make(map[string][]byte, len(cryptexAssets))
+	manifestPath := filepath.Join(destDir, "BuildManifest.plist")
+	if err := downloadManifest(ctx, manifestPath); err != nil {
+		return nil, err
+	}
+	digests, err := readManifestDigests(manifestPath)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range cryptexAssets {
-		want, err := downloadOne(ctx, a.file, filepath.Join(destDir, a.file))
-		if err != nil {
-			return nil, err
+		if a.manifestKey == "" {
+			continue
 		}
-		if a.manifestKey != "" {
-			digests[a.manifestKey] = want
+		want, ok := digests[a.manifestKey]
+		if !ok {
+			return nil, fmt.Errorf("manifest has no digest for %s", a.file)
+		}
+		if err := downloadOne(ctx, a.file, filepath.Join(destDir, a.file), want); err != nil {
+			return nil, err
 		}
 	}
 	return digests, nil
 }
 
-// downloadOne fetches one asset through the mirror chain and returns its
-// SHA-384 digest. The last source is the rawBaseURL itself: a mirror
-// override list replaces everything before it, and the direct raw URL stays
-// reachable as the final fallback. The digest comes from hashing the file we
-// wrote, so what is checked is exactly what landed on disk.
-func downloadOne(ctx context.Context, file, destPath string) ([]byte, error) {
+// sourceURLs returns the mirror rewrites of the pinned URL followed by the
+// direct raw URL as the final fallback.
+func sourceURLs(file string) []string {
 	urls := make([]string, 0, len(mirrors)+1)
 	remote := rawBaseURL + file
 	for _, mirror := range mirrors {
@@ -320,24 +329,51 @@ func downloadOne(ctx context.Context, file, destPath string) ([]byte, error) {
 	if len(urls) == 0 || urls[len(urls)-1] != remote {
 		urls = append(urls, remote)
 	}
+	return urls
+}
 
+// downloadFromSources fetches file into destPath, running verify after each
+// source and moving to the next source when verification fails.
+func downloadFromSources(ctx context.Context, file, destPath string, verify func(string) error) error {
 	var failures []string
-	for _, source := range urls {
+	for _, source := range sourceURLs(file) {
 		slog.Info("downloading Cryptex1 DDI asset", "file", file, "url", source)
 		sourceCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
 		err := fetchToFile(sourceCtx, source, destPath)
 		cancel()
 		if err == nil {
-			digest, err := fileSHA384(destPath)
-			if err == nil {
-				return digest, nil
-			}
-			err = fmt.Errorf("hash download: %w", err)
+			err = verify(destPath)
+		}
+		if err == nil {
+			return nil
 		}
 		slog.Warn("Cryptex1 DDI asset download failed, trying next source", "url", source, "error", err)
 		failures = append(failures, fmt.Sprintf("%s: %v", source, err))
 	}
-	return nil, fmt.Errorf("download %s: %s", file, strings.Join(failures, "; "))
+	return fmt.Errorf("download %s: %s", file, strings.Join(failures, "; "))
+}
+
+// downloadManifest fetches BuildManifest.plist and accepts only the pinned
+// bytes, so a mirror returning an HTML error page is skipped.
+func downloadManifest(ctx context.Context, destPath string) error {
+	return downloadFromSources(ctx, "BuildManifest.plist", destPath, func(path string) error {
+		sum, err := fileSHA256(path)
+		if err != nil {
+			return fmt.Errorf("hash download: %w", err)
+		}
+		if !strings.EqualFold(sum, manifestSHA256) {
+			return fmt.Errorf("BuildManifest SHA-256 is %s, want the pinned %s", sum, manifestSHA256)
+		}
+		return nil
+	})
+}
+
+// downloadOne fetches one payload through the mirror chain and verifies it
+// against the digest declared in the pinned manifest.
+func downloadOne(ctx context.Context, file, destPath string, want []byte) error {
+	return downloadFromSources(ctx, file, destPath, func(path string) error {
+		return checkFileSHA384(path, want)
+	})
 }
 
 // fetchToFile streams one URL to destPath without size or content checks;
@@ -373,32 +409,6 @@ func fetchToFile(ctx context.Context, url, destPath string) error {
 	if err != nil {
 		os.Remove(destPath)
 		return fmt.Errorf("write download: %w", err)
-	}
-	return nil
-}
-
-// checkManifest verifies the downloaded manifest is the pinned build and that
-// every payload digest matches what was written.
-func checkManifest(manifestPath string, digests map[string][]byte) error {
-	sum, err := fileSHA256(manifestPath)
-	if err != nil {
-		return fmt.Errorf("hash BuildManifest: %w", err)
-	}
-	if !strings.EqualFold(sum, manifestSHA256) {
-		return fmt.Errorf("BuildManifest SHA-256 is %s, want the pinned %s", sum, manifestSHA256)
-	}
-	digestsFromManifest, err := readManifestDigests(manifestPath)
-	if err != nil {
-		return err
-	}
-	for key, got := range digests {
-		want, ok := digestsFromManifest[key]
-		if !ok {
-			return fmt.Errorf("manifest has no digest for %s", key)
-		}
-		if !bytes.Equal(want, got) {
-			return fmt.Errorf("digest of %s does not match the build manifest", key)
-		}
 	}
 	return nil
 }

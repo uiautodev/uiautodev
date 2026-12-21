@@ -23,10 +23,10 @@ const ddiCryptexService = "com.apple.security.cryptexd.remote"
 // Developer Disk Image cryptex.
 const ddiCryptexIdentifier = "com.apple.MobileAsset.DDI"
 
-// ddiInstallTimeout bounds one automatic install: the DDI download is cached
-// and the payload upload plus Apple's TSS signing take well under a minute
-// on a healthy setup, but slow tunnels and slow mirrors exist.
-const ddiInstallTimeout = 10 * time.Minute
+// ddiInstallTimeout bounds one automatic install, including the tunnel,
+// download, Apple TSS request and cryptexd upload. A device that stops
+// responding must not hold the native client locks forever.
+var ddiInstallTimeout = 10 * time.Minute
 
 // ddiRetryInterval is how long a failed automatic install is remembered.
 // Without it every tap would re-attempt a multi-minute download on a device
@@ -58,6 +58,50 @@ var (
 // ErrDDIIneligible reports that this device cannot receive the automatic DDI
 // install at all, so callers must not count the attempt as retryable.
 var ErrDDIIneligible = errors.New("device is not eligible for an automatic Cryptex1 DDI install")
+
+// errDDITransient marks failures that are not a reproducible device-side
+// install rejection: tunnel hiccups, RSD lookup errors, download failures and
+// timeouts. These must be retryable immediately rather than hidden behind the
+// backoff that protects the device from repeated installs.
+var errDDITransient = errors.New("transient DDI install failure")
+
+func ddiTransient(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errDDITransient, err)
+}
+
+// ddiCallWithContext runs an operation that go-ios does not accept a context
+// for and returns when it finishes or the install deadline expires.
+func ddiCallWithContext[T any](ctx context.Context, op string, fn func() (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, fmt.Errorf("%s: %w", op, err)
+	}
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := fn()
+		done <- result{value: value, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.value, res.err
+	case <-ctx.Done():
+		return zero, fmt.Errorf("%s timed out: %w", op, ctx.Err())
+	}
+}
+
+func ddiRunWithContext(ctx context.Context, op string, fn func() error) error {
+	_, err := ddiCallWithContext(ctx, op, func() (struct{}, error) {
+		return struct{}{}, fn()
+	})
+	return err
+}
 
 var (
 	ddiMu             sync.Mutex
@@ -148,7 +192,7 @@ func EnsureDDI(udid string) error {
 
 	ddiMu.Lock()
 	if err != nil {
-		if !errors.Is(err, ErrDDIIneligible) {
+		if !errors.Is(err, ErrDDIIneligible) && !errors.Is(err, errDDITransient) {
 			ddiAttempts[udid] = time.Now().Add(ddiRetryInterval)
 			ddiFailureReasons[udid] = err
 		}
@@ -168,12 +212,12 @@ func ensureDDIOnce(udid string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ddiInstallTimeout)
 	defer cancel()
 
-	if err := ddiEnsureTunnel(udid); err != nil {
-		return fmt.Errorf("DDI install needs the userspace tunnel: %w", err)
+	if err := ddiRunWithContext(ctx, "EnsureTunnel", func() error { return ddiEnsureTunnel(udid) }); err != nil {
+		return ddiTransient(fmt.Errorf("DDI install needs the userspace tunnel: %w", err))
 	}
-	device, err := ddiGetDevice(udid)
+	device, err := ddiCallWithContext(ctx, "GetDeviceWithRsd", func() (ios.DeviceEntry, error) { return ddiGetDevice(udid) })
 	if err != nil {
-		return fmt.Errorf("DDI install could not resolve the device over RSD: %w", err)
+		return ddiTransient(fmt.Errorf("DDI install could not resolve the device over RSD: %w", err))
 	}
 	if len(MissingNativeServices(device)) == 0 {
 		// The trigger is a handshake without the DDI services; a complete
@@ -184,18 +228,20 @@ func ensureDDIOnce(udid string) error {
 		return fmt.Errorf("%w: %s does not advertise %s", ErrDDIIneligible, udid, ddiCryptexService)
 	}
 
-	mounter, err := ddiNewCryptexMounter(device)
+	mounter, err := ddiCallWithContext(ctx, "NewCryptexMounter", func() (ddiCryptexMounter, error) {
+		return ddiNewCryptexMounter(device)
+	})
 	if err != nil {
-		return fmt.Errorf("DDI install could not reach cryptexd: %w", err)
+		return ddiTransient(fmt.Errorf("DDI install could not reach cryptexd: %w", err))
 	}
 	defer mounter.Close()
 
 	restoreDir, err := ddiRestoreDir(ctx)
 	if err != nil {
-		return fmt.Errorf("DDI install could not fetch the pinned Cryptex1 assets: %w", err)
+		return ddiTransient(fmt.Errorf("DDI install could not fetch the pinned Cryptex1 assets: %w", err))
 	}
 
-	installed, err := mounter.ListCryptexes()
+	installed, err := ddiCallWithContext(ctx, "ListCryptexes", mounter.ListCryptexes)
 	if err == nil {
 		for _, cryptex := range installed {
 			if cryptex.Identifier != ddiCryptexIdentifier {
@@ -203,7 +249,7 @@ func ensureDDIOnce(udid string) error {
 			}
 			want, err := ddiCryptexVersion(restoreDir)
 			if err != nil {
-				return fmt.Errorf("DDI install could not read the cached Cryptex1 version: %w", err)
+				return ddiTransient(fmt.Errorf("DDI install could not read the cached Cryptex1 version: %w", err))
 			}
 			if cryptex.Version == want.Version {
 				slog.Info("Developer Disk Image cryptex already installed", "device", udid, "version", cryptex.Version)
@@ -213,18 +259,26 @@ func ensureDDIOnce(udid string) error {
 			// services prove it is not the one this iOS build needs. Replace
 			// it with the pinned version instead of skipping forever.
 			slog.Info("upgrading Cryptex1 Developer Disk Image", "device", udid, "installed", cryptex.Version, "want", want.Version)
-			if err := mounter.UnmountImage(); err != nil {
+			if err := ddiRunWithContext(ctx, "UnmountImage", mounter.UnmountImage); err != nil {
+				if ctx.Err() != nil {
+					return ddiTransient(fmt.Errorf("could not remove the old Developer Disk Image cryptex for %s: %w", udid, err))
+				}
 				return fmt.Errorf("could not remove the old Developer Disk Image cryptex for %s: %w", udid, err)
 			}
 			break
 		}
+	} else if ctx.Err() != nil {
+		return ddiTransient(fmt.Errorf("DDI install timed out listing installed cryptexes: %w", err))
 	} else {
 		slog.Debug("listing installed cryptexes failed; installing anyway", "device", udid, "error", err)
 	}
 
 	slog.Info("installing Cryptex1 Developer Disk Image", "device", udid, "restoreDir", restoreDir)
 	start := time.Now()
-	if err := mounter.MountImage(restoreDir); err != nil {
+	if err := ddiRunWithContext(ctx, "MountImage", func() error { return mounter.MountImage(restoreDir) }); err != nil {
+		if ctx.Err() != nil {
+			return ddiTransient(fmt.Errorf("cryptexd install timed out for %s: %w", udid, err))
+		}
 		return fmt.Errorf("cryptexd install failed for %s: %w", udid, err)
 	}
 	slog.Info("Cryptex1 Developer Disk Image installed", "device", udid, "took", time.Since(start).Round(time.Second))

@@ -429,6 +429,68 @@ func TestEnsureAssetsFallsBackFromSlowMirror(t *testing.T) {
 	}
 }
 
+func TestEnsureAssetsFallsBackFromWrongContentMirror(t *testing.T) {
+	// A mirror that returns HTTP 200 with wrong payload bytes must be
+	// skipped in favour of the next source instead of failing the fetch.
+	good := newTestServer(t, nil)
+	useTestServer(t, good)
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if filepath.Base(r.URL.Path) == "BuildManifest.plist" {
+			resp, err := http.Get(good.URL + "/BuildManifest.plist")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			defer resp.Body.Close()
+			w.Write(readAll(t, resp.Body))
+			return
+		}
+		w.Write([]byte("<html>rate limited</html>"))
+	}))
+	t.Cleanup(bad.Close)
+
+	origMirrors := mirrors
+	mirrors = []func(string) string{
+		func(u string) string { return bad.URL + "/" + filepath.Base(u) },
+		func(u string) string { return good.URL + "/" + filepath.Base(u) },
+	}
+	t.Cleanup(func() { mirrors = origMirrors })
+
+	res, err := EnsureAssets(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureAssets with a wrong-content first mirror: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(res.dir, "Image.dmg"))
+	if err != nil {
+		t.Fatalf("read repaired Image.dmg: %v", err)
+	}
+	if string(body) != "fake-ddi-image-payload" {
+		t.Fatalf("Image.dmg was not re-fetched from the good source: %q", body)
+	}
+}
+
+func TestEnsureAssetsFallsBackFromWrongManifestMirror(t *testing.T) {
+	good := newTestServer(t, nil)
+	useTestServer(t, good)
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<html>rate limited</html>"))
+	}))
+	t.Cleanup(bad.Close)
+
+	origMirrors := mirrors
+	mirrors = []func(string) string{
+		func(u string) string { return bad.URL + "/" + filepath.Base(u) },
+		func(u string) string { return good.URL + "/" + filepath.Base(u) },
+	}
+	t.Cleanup(func() { mirrors = origMirrors })
+
+	if _, err := EnsureAssets(context.Background()); err != nil {
+		t.Fatalf("EnsureAssets with a wrong-content first manifest: %v", err)
+	}
+}
+
 func TestEnsureAssetsConcurrentCallersShareOneRun(t *testing.T) {
 	var fetches atomic.Int32
 	inner := newTestServer(t, nil)

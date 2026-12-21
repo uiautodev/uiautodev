@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -369,8 +370,17 @@ func (r *relay) allowed(addr net.Addr) bool {
 	if allowLoopback && ip.IsLoopback() {
 		return true
 	}
-	if r.manager.cfg.AllowSameIPOnly && sameIP != nil && sameIP.Equal(ip) {
-		return true
+	if r.manager.cfg.AllowSameIPOnly && sameIP != nil {
+		// adb dials the relay over IPv4 loopback (127.0.0.1) even when the
+		// HTTP /connect request arrived over IPv6 (::1), and both identify the
+		// same machine. Only loopback addresses are interchangeable; a public
+		// lease stays pinned to the exact requester IP.
+		if loopbackSameHost(sameIP, ip) {
+			return true
+		}
+		if sameIP.Equal(ip) {
+			return true
+		}
 	}
 	for _, network := range nets {
 		if network.Contains(ip) {
@@ -556,19 +566,111 @@ func (m *Master) slaveDisconnect(ctx context.Context, slaveID, localID string) e
 }
 
 func requestIP(c echo.Context) net.IP {
-	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
-		value := strings.TrimSpace(c.Request().Header.Get(header))
-		if value == "" {
-			continue
+	if ip := forwardedRequestIP(c); ip != nil {
+		return ip
+	}
+	return peerIP(c.Request().RemoteAddr)
+}
+
+// trustedProxiesNets is the compiled access.auth.trusted_proxies list. The
+// webserver package installs it at startup; cluster cannot import webserver
+// (the import would be circular), so the list crosses a setter instead.
+var trustedProxiesNets atomic.Pointer[[]*net.IPNet]
+
+// SetTrustedProxies replaces the trusted proxy networks used to decide whether
+// X-Forwarded-For / X-Real-IP may be honored when recording a relay lease's
+// source IP. Passing nil restores the loopback default; an empty non-nil slice
+// disables forwarded headers entirely (an explicitly empty trusted_proxies).
+func SetTrustedProxies(nets []*net.IPNet) {
+	trustedProxiesNets.Store(&nets)
+}
+
+// trustedProxies returns the installed trusted proxy networks, defaulting to
+// loopback (a reverse proxy on the same host) when none were installed.
+func trustedProxies() []*net.IPNet {
+	if stored := trustedProxiesNets.Load(); stored != nil && *stored != nil {
+		return *stored
+	}
+	return defaultTrustedProxyNets()
+}
+
+// defaultTrustedProxyNets trusts loopback so a reverse proxy on the same host
+// keeps forwarding the real client IP to the relay.
+func defaultTrustedProxyNets() []*net.IPNet {
+	_, network, _ := net.ParseCIDR("127.0.0.1/32")
+	_, loopback6, _ := net.ParseCIDR("::1/128")
+	return []*net.IPNet{network, loopback6}
+}
+
+// forwardedRequestIP resolves the client IP from X-Forwarded-For / X-Real-IP
+// when the direct peer is a trusted proxy (access.auth.trusted_proxies, loopback
+// by default). Forwarded headers from any other peer are ignored: a caller
+// could otherwise forge them to widen the relay's same-IP restriction. For an
+// X-Forwarded-For chain the rightmost address appended by a trusted proxy wins,
+// matching what the proxy actually observed.
+func forwardedRequestIP(c echo.Context) net.IP {
+	peer := peerIP(c.Request().RemoteAddr)
+	if peer == nil || !trustedProxyIP(peer) {
+		return nil
+	}
+	if values := c.Request().Header.Values("X-Forwarded-For"); len(values) > 0 {
+		ips := strings.Split(strings.Join(values, ","), ",")
+		for i := len(ips) - 1; i >= 0; i-- {
+			if ip := parseHeaderIP(ips[i]); ip != nil {
+				return ip
+			}
 		}
-		if idx := strings.IndexByte(value, ','); idx >= 0 {
-			value = value[:idx]
-		}
-		if ip := net.ParseIP(strings.TrimSpace(value)); ip != nil {
-			return ip
+		return nil
+	}
+	if value := c.Request().Header.Get("X-Real-IP"); value != "" {
+		return parseHeaderIP(value)
+	}
+	return nil
+}
+
+// parseHeaderIP parses a single X-Forwarded-For list entry, which may wrap an
+// IPv6 address in brackets.
+func parseHeaderIP(value string) net.IP {
+	value = strings.TrimSpace(value)
+	value = strings.TrimPrefix(value, "[")
+	value = strings.TrimSuffix(value, "]")
+	return net.ParseIP(value)
+}
+
+// peerIP extracts the host part of an address in host:port form.
+func peerIP(addr string) net.IP {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return net.ParseIP(host)
+}
+
+// trustedProxyIP reports whether the direct peer belongs to the trusted proxy
+// list of the access configuration.
+func trustedProxyIP(ip net.IP) bool {
+	for _, network := range trustedProxies() {
+		if network.Contains(ip) {
+			return true
 		}
 	}
-	return net.ParseIP(c.RealIP())
+	return false
+}
+
+// TrustedProxyIP reports whether the IP belongs to the cluster relay's
+// installed trusted proxy list. It mirrors trustedProxyIP for the webserver
+// package, which installs the list at startup.
+func TrustedProxyIP(ip net.IP) bool {
+	return trustedProxyIP(ip)
+}
+
+// loopbackSameHost reports whether both addresses are loopback. Loopback
+// addresses identify the local machine regardless of family, so ::1 and
+// 127.0.0.1 are the same host even though net.IP.Equal treats them as
+// different addresses. It must only be used to relax the same-IP rule for the
+// loopback pair; public addresses never compare equal through it.
+func loopbackSameHost(a, b net.IP) bool {
+	return a != nil && b != nil && a.IsLoopback() && b.IsLoopback()
 }
 
 func hostWithoutPort(host string) string {

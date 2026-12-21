@@ -574,7 +574,7 @@ func (d *IOSDevice) ensureNativeControl() error {
 		return err
 	}
 	if err := ctl.Ensure(); err != nil {
-		return fmt.Errorf("iOS 27+ native control is unavailable for %s: enable Developer Mode and mount the iOS 27 / Xcode 27 Developer Disk Image (DDI), then retry: %w", d.udid, err)
+		return fmt.Errorf("iOS 27+ native control is unavailable for %s: enable Developer Mode and install the Developer Disk Image (the Cryptex1 DDI is fetched and installed automatically when possible), then retry: %w", d.udid, err)
 	}
 	return nil
 }

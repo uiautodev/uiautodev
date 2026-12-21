@@ -60,6 +60,7 @@ var (
 	nativeGetDevice       = func(udid string) (ios.DeviceEntry, error) { return GetDeviceWithRsd(udid) }
 	nativeAXSnapshotFunc  = nativeAXSnapshot
 	nativeDisplaySizeFunc = func(n *iosNativeClient) (int, int, error) { return n.displayScreenSize() }
+	nativeEnsureDDI       = EnsureDDI
 
 	nativeClientsMu sync.Mutex
 	nativeClients   = map[string]*iosNativeClient{}
@@ -153,16 +154,23 @@ func (n *iosNativeClient) ensureDeviceLocked() (*ios.DeviceEntry, error) {
 	if !device.SupportsRsd() {
 		return nil, fmt.Errorf("device %s does not expose RSD developer services", n.udid)
 	}
-	for _, service := range []string{
-		nativeAXServiceName,
-		nativeAppServiceName,
-		nativeDisplayServiceName,
-		nativePasteboardService,
-		nativeUniversalHIDName,
-		nativeIndigoHIDName,
-	} {
-		if port := device.Rsd.GetPort(service); port <= 0 {
-			return nil, fmt.Errorf("device %s does not advertise %s", n.udid, service)
+	missing := MissingNativeServices(device)
+	if len(missing) > 0 {
+		// The missing services come from the Developer Disk Image. On iOS 27+
+		// the device receives it as a cryptex through cryptexd, which is
+		// still advertised — install it once and look the handshake up again.
+		// When the install is impossible (no cryptexd, offline, Developer
+		// Mode off) the error carries the reason; WDA is never a fallback
+		// for iOS 27+ native control.
+		if err := nativeEnsureDDI(n.udid); err != nil {
+			return nil, fmt.Errorf("device %s does not advertise %s: %w (%s)", n.udid, missing[0], err, ddiInstallHint(missing))
+		}
+		device, err = nativeGetDevice(n.udid)
+		if err != nil {
+			return nil, err
+		}
+		if missing := MissingNativeServices(device); len(missing) > 0 {
+			return nil, fmt.Errorf("device %s does not advertise %s after the DDI install (%s)", n.udid, missing[0], ddiInstallHint(missing))
 		}
 	}
 	n.device = device

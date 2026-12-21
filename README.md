@@ -271,4 +271,4 @@ go generate ./webserver
 
 ## LICENSE
 
-本项目采用 [MIT License](LICENSE)。
+本项目采用 [MITNC-1.0 License](LICENSE)。

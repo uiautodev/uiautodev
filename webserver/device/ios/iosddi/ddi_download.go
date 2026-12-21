@@ -3,6 +3,7 @@
 package iosddi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -62,8 +63,6 @@ var cryptexAssets = []asset{
 // out of the manifest's ~141 per-device identities. The key sits on the
 // identity itself; the identity's Manifest then carries the four payload
 // entries.
-const cryptexIdentityKey = "Cryptex1,ChipID"
-
 // cryptexIdentitySelector reads the identity-level key from a decoded
 // manifest identity. The typed decode collapses identities to their
 // Manifest map, so the selector inspects the payload keys instead: the
@@ -99,7 +98,12 @@ var mirrors = []func(url string) string{
 const downloadTimeout = 5 * time.Minute
 
 // rawBaseURL is a variable so tests can point the fetcher at a local server.
-var rawBaseURL = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/" + pinnedRef + "/"
+var rawBaseURL = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/" + pinnedRef + "/PersonalizedImages/Xcode_iOS_DDI_Cryptex/"
+
+// sourceTimeout bounds one attempt against one mirror so a hanging mirror
+// falls back to the next source instead of consuming the whole download
+// deadline.
+var sourceTimeout = 60 * time.Second
 
 // ddiCacheDir is overridable in tests; production resolves it through XDG.
 var ddiCacheDir = func() string {
@@ -180,6 +184,13 @@ func EnsureAssets(ctx context.Context) (fetchResult, error) {
 		<-call.done
 		return call.res, call.err
 	}
+	// A caller can pass the lock-free cache check above just before another
+	// caller publishes the cache; re-check under the lock so it reuses the
+	// published result instead of starting a second download.
+	if dir, ok := validCache(); ok {
+		ddiMu.Unlock()
+		return fetchResult{dir: dir}, nil
+	}
 	call := &ddiCall{done: make(chan struct{})}
 	ddiInflight = call
 	ddiMu.Unlock()
@@ -243,9 +254,6 @@ func fetchAssets(ctx context.Context) (fetchResult, error) {
 	if err := os.Rename(staging, dir); err != nil {
 		return fetchResult{}, fmt.Errorf("install cache directory: %w", err)
 	}
-	// The rename promoted staging; cancel the deferred cleanup so it does
-	// not delete the live cache.
-	staging = ""
 	slog.Info("Cryptex1 DDI assets cached", "build", pinnedBuild, "dir", dir)
 	return fetchResult{dir: dir, didFetch: true}, nil
 }
@@ -316,7 +324,9 @@ func downloadOne(ctx context.Context, file, destPath string) ([]byte, error) {
 	var failures []string
 	for _, source := range urls {
 		slog.Info("downloading Cryptex1 DDI asset", "file", file, "url", source)
-		err := fetchToFile(ctx, source, destPath)
+		sourceCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		err := fetchToFile(sourceCtx, source, destPath)
+		cancel()
 		if err == nil {
 			digest, err := fileSHA384(destPath)
 			if err == nil {
@@ -386,7 +396,7 @@ func checkManifest(manifestPath string, digests map[string][]byte) error {
 		if !ok {
 			return fmt.Errorf("manifest has no digest for %s", key)
 		}
-		if !equalFoldBytes(want, got) {
+		if !bytes.Equal(want, got) {
 			return fmt.Errorf("digest of %s does not match the build manifest", key)
 		}
 	}
@@ -434,7 +444,7 @@ func checkFileSHA384(path string, want []byte) error {
 	if err != nil {
 		return err
 	}
-	if !equalFoldBytes(want, got) {
+	if !bytes.Equal(want, got) {
 		return fmt.Errorf("SHA-384 of %s does not match the build manifest", filepath.Base(path))
 	}
 	return nil
@@ -462,20 +472,6 @@ func fileHash(path string, h hash.Hash) ([]byte, error) {
 		return nil, fmt.Errorf("hash %s: %w", filepath.Base(path), err)
 	}
 	return h.Sum(nil), nil
-}
-
-// equalFoldBytes compares digest bytes case-insensitively, because Apple
-// writes them as raw bytes while tools quote them hex-encoded.
-func equalFoldBytes(want, got []byte) bool {
-	if len(want) != len(got) {
-		return false
-	}
-	for i := range want {
-		if want[i] != got[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // EnsureState reports diagnostics for the pinned revision and whether the

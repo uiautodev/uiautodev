@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"howett.net/plist"
 )
@@ -170,11 +171,15 @@ func pinManifest(t *testing.T, manifest []byte) {
 // the shape of a mirror URL rewrite.
 func redirectFetcher(t *testing.T, server *httptest.Server) {
 	t.Helper()
-	origMirrors := mirrors
+	origMirrors, origBase := mirrors, rawBaseURL
+	rawBaseURL = server.URL + "/"
 	mirrors = []func(string) string{
-		func(u string) string { return server.URL + strings.TrimPrefix(u, "https://raw.githubusercontent.com") },
+		func(u string) string { return server.URL + "/" + filepath.Base(u) },
 	}
-	t.Cleanup(func() { mirrors = origMirrors })
+	t.Cleanup(func() {
+		mirrors = origMirrors
+		rawBaseURL = origBase
+	})
 }
 
 func resetInflight() {
@@ -338,7 +343,7 @@ func TestEnsureAssetsFallsBackPastDeadMirror(t *testing.T) {
 	origMirrors := mirrors
 	mirrors = []func(string) string{
 		func(string) string { return dead.URL + "/prefixed" },
-		func(u string) string { return server.URL + strings.TrimPrefix(u, "https://raw.githubusercontent.com") },
+		func(u string) string { return server.URL + "/" + filepath.Base(u) },
 	}
 	t.Cleanup(func() { mirrors = origMirrors })
 
@@ -360,12 +365,16 @@ func TestEnsureAssetsFailsWhenEverySourceIsDown(t *testing.T) {
 	server := newTestServer(t, nil)
 	useTestServer(t, server)
 
-	origMirrors := mirrors
+	origMirrors, origBase := mirrors, rawBaseURL
 	mirrors = []func(string) string{
 		func(string) string { return dead.URL + "/one" },
 		func(string) string { return dead.URL + "/two" },
 	}
-	t.Cleanup(func() { mirrors = origMirrors })
+	rawBaseURL = dead.URL + "/"
+	t.Cleanup(func() {
+		mirrors = origMirrors
+		rawBaseURL = origBase
+	})
 
 	_, err := EnsureAssets(context.Background())
 	if err == nil {
@@ -378,13 +387,46 @@ func TestEnsureAssetsFailsWhenEverySourceIsDown(t *testing.T) {
 	// A failed run must release the in-flight slot so a later call retries
 	// instead of hanging on the shared channel.
 	mirrors = origMirrors
+	rawBaseURL = origBase
 	if _, err := EnsureAssets(context.Background()); err != nil {
 		t.Fatalf("EnsureAssets after a failed run: %v", err)
 	}
 }
 
-func TestEnsureAssetsSharesOneDownload(t *testing.T) {
-	// Superseded by TestEnsureAssetsConcurrentCallersShareOneRun; kept out.
+func TestEnsureAssetsFallsBackFromSlowMirror(t *testing.T) {
+	// A mirror that accepts the connection but never responds must time out
+	// per source and fall through to the next working source.
+	var slowHits atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slowHits.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+
+	server := newTestServer(t, nil)
+	useTestServer(t, server)
+
+	origMirrors, origTimeout := mirrors, sourceTimeout
+	sourceTimeout = 100 * time.Millisecond
+	mirrors = []func(string) string{
+		func(string) string { return slow.URL + "/prefixed" },
+		func(u string) string { return server.URL + "/" + filepath.Base(u) },
+	}
+	t.Cleanup(func() {
+		mirrors = origMirrors
+		sourceTimeout = origTimeout
+	})
+
+	res, err := EnsureAssets(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureAssets with a hanging first mirror: %v", err)
+	}
+	if !res.didFetch {
+		t.Fatalf("expected a fetch")
+	}
+	if slowHits.Load() == 0 {
+		t.Fatalf("the slow mirror was never tried")
+	}
 }
 
 func TestEnsureAssetsConcurrentCallersShareOneRun(t *testing.T) {
@@ -402,6 +444,7 @@ func TestEnsureAssetsConcurrentCallersShareOneRun(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	useTestServer(t, server)
+	fetches.Store(0)
 
 	const callers = 8
 	results := make(chan error, callers)
@@ -418,14 +461,20 @@ func TestEnsureAssetsConcurrentCallersShareOneRun(t *testing.T) {
 	}
 	if n := fetches.Load(); n == 0 {
 		t.Fatalf("no fetch happened")
+	} else if want := int32(len(cryptexAssets)); n != want {
+		t.Fatalf("concurrent callers fetched %d assets, want one run of %d", n, want)
 	}
 	// After the shared run completed, a warm cache serves without the
 	// network, proving the losers reused the published result.
-	origMirrors := mirrors
+	origMirrors, origBase := mirrors, rawBaseURL
 	mirrors = []func(string) string{
 		func(string) string { return "http://127.0.0.1:1/definitely-down" },
 	}
-	t.Cleanup(func() { mirrors = origMirrors })
+	rawBaseURL = "http://127.0.0.1:1/definitely-down/"
+	t.Cleanup(func() {
+		mirrors = origMirrors
+		rawBaseURL = origBase
+	})
 	res, err := EnsureAssets(context.Background())
 	if err != nil {
 		t.Fatalf("EnsureAssets after the shared run: %v", err)
@@ -501,24 +550,5 @@ func TestManifestDigestsFromRealShape(t *testing.T) {
 	}
 	if _, err := readManifestDigests(path); err == nil {
 		t.Fatalf("readManifestDigests accepted a manifest without a Cryptex1 identity")
-	}
-}
-
-// TestManifestDigestsAgainstPinnedManifest decodes the production manifest
-// shape (with its real 141 identities) into readManifestDigests. Skipped
-// unless the cached manifest file exists, so the unit suite stays hermetic.
-func TestManifestDigestsAgainstPinnedManifest(t *testing.T) {
-	const cachedManifest = "/private/var/folders/td/skdhngq17h9cb5t_bl5t2_8w0000gn/T/opencode/pinky-cryptex/bm.plist"
-	if _, err := os.Stat(cachedManifest); err != nil {
-		t.Skip("production BuildManifest sample not present")
-	}
-	digests, err := readManifestDigests(cachedManifest)
-	if err != nil {
-		t.Fatalf("readManifestDigests on the production manifest: %v", err)
-	}
-	for _, key := range []string{cryptexDmgManifestKey, cryptexTrustCacheManifestKey, cryptexInfoPlistManifestKey, cryptexVolumeManifestKey} {
-		if len(digests[key]) != 48 {
-			t.Errorf("digest for %s is %d bytes, want 48 (SHA-384)", key, len(digests[key]))
-		}
 	}
 }

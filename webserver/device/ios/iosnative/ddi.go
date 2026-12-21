@@ -60,7 +60,13 @@ var ErrDDIIneligible = errors.New("device is not eligible for an automatic Crypt
 var (
 	ddiMu       sync.Mutex
 	ddiAttempts = map[string]time.Time{}
+	ddiInstalls = map[string]*ddiInstallCall{}
 )
+
+type ddiInstallCall struct {
+	done chan struct{}
+	err  error
+}
 
 // MissingNativeServices returns the RSD developer services this device's
 // handshake does not advertise. An empty slice means every native control
@@ -94,46 +100,58 @@ func nativeRequiredServices() []string {
 func ddiRecentlyFailed(udid string) bool {
 	ddiMu.Lock()
 	defer ddiMu.Unlock()
+	return ddiRecentlyFailedLocked(udid)
+}
+
+func ddiRecentlyFailedLocked(udid string) bool {
 	until, ok := ddiAttempts[udid]
 	return ok && time.Now().Before(until)
 }
 
-func ddiMarkFailure(udid string) {
-	ddiMu.Lock()
-	defer ddiMu.Unlock()
-	ddiAttempts[udid] = time.Now().Add(ddiRetryInterval)
-}
-
-func ddiClearFailure(udid string) {
-	ddiMu.Lock()
-	defer ddiMu.Unlock()
-	delete(ddiAttempts, udid)
-}
-
 // EnsureDDI installs the pinned Cryptex1 Developer Disk Image on an iOS 27+
-// device whose RSD handshake is missing native control services. The device
-// must advertise cryptexd — the service that receives the install — and the
-// userspace tunnel must be reachable. A device that already reports an
-// installed DDI cryptex short-circuits without contacting Apple's signing
-// server. Failures are remembered for ddiRetryInterval so a broken device
-// does not pay a multi-minute attempt on every request; an ineligible device
-// (no cryptexd service) is not counted, so fixing it takes effect at once.
+// device whose RSD handshake is missing native control services. A device
+// that already advertises every service returns nil without contacting
+// cryptexd. The device must advertise cryptexd — the service that receives
+// the install — and the userspace tunnel must be reachable. A device that
+// already reports an installed DDI cryptex short-circuits without contacting
+// Apple's signing server. Failures are remembered for ddiRetryInterval so a
+// broken device does not pay a multi-minute attempt on every request; an
+// ineligible device (no cryptexd service) is not counted, so fixing it takes
+// effect at once. Concurrent calls for the same device share one attempt.
 //
 // There is deliberately no WebDriverAgent fallback: iOS 27+ devices are
 // native-control only by design, and a failed install must surface its
 // reason instead of switching automation stacks.
 func EnsureDDI(udid string) error {
-	if ddiRecentlyFailed(udid) {
+	ddiMu.Lock()
+	if call, ok := ddiInstalls[udid]; ok {
+		ddiMu.Unlock()
+		<-call.done
+		return call.err
+	}
+	if ddiRecentlyFailedLocked(udid) {
+		ddiMu.Unlock()
 		return fmt.Errorf("Cryptex1 DDI install for %s failed recently; retrying in %s", udid, ddiRetryInterval)
 	}
-	if err := ensureDDIOnce(udid); err != nil {
+	call := &ddiInstallCall{done: make(chan struct{})}
+	ddiInstalls[udid] = call
+	ddiMu.Unlock()
+
+	err := ensureDDIOnce(udid)
+
+	ddiMu.Lock()
+	if err != nil {
 		if !errors.Is(err, ErrDDIIneligible) {
-			ddiMarkFailure(udid)
+			ddiAttempts[udid] = time.Now().Add(ddiRetryInterval)
 		}
-		return err
+	} else {
+		delete(ddiAttempts, udid)
 	}
-	ddiClearFailure(udid)
-	return nil
+	call.err = err
+	delete(ddiInstalls, udid)
+	close(call.done)
+	ddiMu.Unlock()
+	return err
 }
 
 // ensureDDIOnce runs one install attempt, bounded by ddiInstallTimeout.
@@ -147,6 +165,11 @@ func ensureDDIOnce(udid string) error {
 	device, err := ddiGetDevice(udid)
 	if err != nil {
 		return fmt.Errorf("DDI install could not resolve the device over RSD: %w", err)
+	}
+	if len(MissingNativeServices(device)) == 0 {
+		// The trigger is a handshake without the DDI services; a complete
+		// device must not touch cryptexd even if someone calls EnsureDDI.
+		return nil
 	}
 	if device.Rsd == nil || device.Rsd.GetPort(ddiCryptexService) <= 0 {
 		return fmt.Errorf("%w: %s does not advertise %s", ErrDDIIneligible, udid, ddiCryptexService)

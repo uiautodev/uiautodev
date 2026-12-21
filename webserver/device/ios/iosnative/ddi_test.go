@@ -21,6 +21,7 @@ func resetDDIHooks(t *testing.T) {
 		ddiEnsureTunnel, ddiGetDevice, ddiRestoreDir, ddiNewCryptexMounter, nativeEnsureDDI = origTunnel, origDevice, origDir, origMounter, origEnsure
 		ddiMu.Lock()
 		ddiAttempts = map[string]time.Time{}
+		ddiInstalls = map[string]*ddiInstallCall{}
 		ddiMu.Unlock()
 		nativeClientsMu.Lock()
 		nativeClients = map[string]*iosNativeClient{}
@@ -102,9 +103,9 @@ func TestEnsureDDIInstallsOnceAndVerifies(t *testing.T) {
 	resetDDIHooks(t)
 
 	ddiEnsureTunnel = func(string) error { return nil }
+	// The device is missing the DDI-provided services, so EnsureDDI runs.
 	device := deviceWithServices(t, map[string]int{
-		nativeAXServiceName: 1, nativeAppServiceName: 2, nativeDisplayServiceName: 3,
-		nativePasteboardService: 4, nativeUniversalHIDName: 5, nativeIndigoHIDName: 6,
+		nativeAXServiceName: 1,
 	})
 	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
 	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
@@ -142,8 +143,7 @@ func TestEnsureDDIAlreadyInstalledSkipsInstall(t *testing.T) {
 
 	ddiEnsureTunnel = func(string) error { return nil }
 	device := deviceWithServices(t, map[string]int{
-		nativeAXServiceName: 1, nativeAppServiceName: 2, nativeDisplayServiceName: 3,
-		nativePasteboardService: 4, nativeUniversalHIDName: 5, nativeIndigoHIDName: 6,
+		nativeAXServiceName: 1,
 	})
 	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
 	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
@@ -169,8 +169,7 @@ func TestEnsureDDIFailureEntersBackoff(t *testing.T) {
 
 	ddiEnsureTunnel = func(string) error { return nil }
 	device := deviceWithServices(t, map[string]int{
-		nativeAXServiceName: 1, nativeAppServiceName: 2, nativeDisplayServiceName: 3,
-		nativePasteboardService: 4, nativeUniversalHIDName: 5, nativeIndigoHIDName: 6,
+		nativeAXServiceName: 1,
 	})
 	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
 	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
@@ -211,6 +210,82 @@ func TestEnsureDDIRequiresTunnel(t *testing.T) {
 	err := EnsureDDI("udid")
 	if err == nil || !strings.Contains(err.Error(), "userspace tunnel") {
 		t.Fatalf("EnsureDDI without a tunnel = %v", err)
+	}
+}
+
+func TestEnsureDDISkipsWhenServicesComplete(t *testing.T) {
+	resetDDIHooks(t)
+
+	ddiEnsureTunnel = func(string) error { return nil }
+	device := deviceWithServices(t, map[string]int{
+		nativeAXServiceName: 1, nativeAppServiceName: 2, nativeDisplayServiceName: 3,
+		nativePasteboardService: 4, nativeUniversalHIDName: 5, nativeIndigoHIDName: 6,
+	})
+	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+	ddiRestoreDir = func(_ context.Context) (string, error) {
+		t.Fatalf("RestoreDir called although every RSD service is present")
+		return "", nil
+	}
+	ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) {
+		t.Fatalf("cryptexd was contacted although every RSD service is present")
+		return nil, nil
+	}
+
+	if err := EnsureDDI("udid"); err != nil {
+		t.Fatalf("EnsureDDI on a complete device: %v", err)
+	}
+}
+
+func TestEnsureDDIConcurrentCallsInstallOnce(t *testing.T) {
+	resetDDIHooks(t)
+
+	ddiEnsureTunnel = func(string) error { return nil }
+	device := deviceWithServices(t, map[string]int{
+		nativeAXServiceName: 1,
+	})
+	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var installs int
+	var mu sync.Mutex
+	ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) {
+		return &fakeCryptexMounter{
+			cryptexes: func() []imagemounter.RemoteCryptex { return nil },
+			mount: func(string) error {
+				mu.Lock()
+				installs++
+				mu.Unlock()
+				once.Do(func() { close(started) })
+				<-release
+				return nil
+			},
+		}, nil
+	}
+
+	const callers = 8
+	results := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			results <- EnsureDDI("udid")
+		}()
+	}
+	<-started
+	// Give the other callers time to reach EnsureDDI and wait on the
+	// in-flight install instead of starting their own.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	for i := 0; i < callers; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent EnsureDDI: %v", err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if installs != 1 {
+		t.Fatalf("concurrent EnsureDDI ran %d installs, want 1", installs)
 	}
 }
 

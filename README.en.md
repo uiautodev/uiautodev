@@ -86,9 +86,10 @@ WebDriverAgent, Xcode build or code signing is involved.
   exposes the `cryptexd` remote service, uiautodev automatically downloads the pinned
   `ddi-27C47` Cryptex1 DDI and caches it under the XDG data directory
   (`$XDG_DATA_HOME/uiautodev/ios-ddi/`, `%LOCALAPPDATA%\uiautodev\ios-ddi\` on Windows):
-  downloads prefer public mirrors and fall back to GitHub on timeout; the BuildManifest is
-  checked against a built-in SHA-256 and every one of the five files against the SHA-384
-  digest the manifest declares; concurrent requests trigger only one download and install.
+  downloads prefer public mirrors and fall back to GitHub on timeout;
+  BuildManifest.plist is checked against a built-in SHA-256 and the other four payload
+  files against the SHA-384 digests the manifest declares; concurrent requests trigger
+  only one download and install.
   The assets are signed by Apple TSS (a Cryptex1 ticket) and installed by the device's
   `cryptexd`; the cryptex is persisted, so it survives device reboots without reinstalling.
   A failed install (Developer Mode off, gs.apple.com unreachable) is reported directly and

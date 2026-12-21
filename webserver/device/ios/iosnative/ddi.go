@@ -39,6 +39,7 @@ const ddiRetryInterval = 5 * time.Minute
 type ddiCryptexMounter interface {
 	ListCryptexes() ([]imagemounter.RemoteCryptex, error)
 	MountImage(imagePath string) error
+	UnmountImage() error
 	Close() error
 }
 
@@ -48,6 +49,7 @@ var (
 	ddiEnsureTunnel      = func(udid string) error { return EnsureTunnel(udid) }
 	ddiGetDevice         = func(udid string) (ios.DeviceEntry, error) { return GetDeviceWithRsd(udid) }
 	ddiRestoreDir        = iosddi.RestoreDir
+	ddiCryptexVersion    = imagemounter.CryptexImageVersion
 	ddiNewCryptexMounter = func(device ios.DeviceEntry) (ddiCryptexMounter, error) {
 		return imagemounter.NewCryptexDeveloperDiskImageMounter(device)
 	}
@@ -58,9 +60,10 @@ var (
 var ErrDDIIneligible = errors.New("device is not eligible for an automatic Cryptex1 DDI install")
 
 var (
-	ddiMu       sync.Mutex
-	ddiAttempts = map[string]time.Time{}
-	ddiInstalls = map[string]*ddiInstallCall{}
+	ddiMu             sync.Mutex
+	ddiAttempts       = map[string]time.Time{}
+	ddiFailureReasons = map[string]error{}
+	ddiInstalls       = map[string]*ddiInstallCall{}
 )
 
 type ddiInstallCall struct {
@@ -130,7 +133,11 @@ func EnsureDDI(udid string) error {
 		return call.err
 	}
 	if ddiRecentlyFailedLocked(udid) {
+		reason := ddiFailureReasons[udid]
 		ddiMu.Unlock()
+		if reason != nil {
+			return fmt.Errorf("Cryptex1 DDI install for %s failed recently (%v); retrying in %s", udid, reason, ddiRetryInterval)
+		}
 		return fmt.Errorf("Cryptex1 DDI install for %s failed recently; retrying in %s", udid, ddiRetryInterval)
 	}
 	call := &ddiInstallCall{done: make(chan struct{})}
@@ -143,9 +150,11 @@ func EnsureDDI(udid string) error {
 	if err != nil {
 		if !errors.Is(err, ErrDDIIneligible) {
 			ddiAttempts[udid] = time.Now().Add(ddiRetryInterval)
+			ddiFailureReasons[udid] = err
 		}
 	} else {
 		delete(ddiAttempts, udid)
+		delete(ddiFailureReasons, udid)
 	}
 	call.err = err
 	delete(ddiInstalls, udid)
@@ -189,10 +198,25 @@ func ensureDDIOnce(udid string) error {
 	installed, err := mounter.ListCryptexes()
 	if err == nil {
 		for _, cryptex := range installed {
-			if cryptex.Identifier == ddiCryptexIdentifier {
+			if cryptex.Identifier != ddiCryptexIdentifier {
+				continue
+			}
+			want, err := ddiCryptexVersion(restoreDir)
+			if err != nil {
+				return fmt.Errorf("DDI install could not read the cached Cryptex1 version: %w", err)
+			}
+			if cryptex.Version == want.Version {
 				slog.Info("Developer Disk Image cryptex already installed", "device", udid, "version", cryptex.Version)
 				return nil
 			}
+			// The device already has a DDI cryptex, but the missing RSD
+			// services prove it is not the one this iOS build needs. Replace
+			// it with the pinned version instead of skipping forever.
+			slog.Info("upgrading Cryptex1 Developer Disk Image", "device", udid, "installed", cryptex.Version, "want", want.Version)
+			if err := mounter.UnmountImage(); err != nil {
+				return fmt.Errorf("could not remove the old Developer Disk Image cryptex for %s: %w", udid, err)
+			}
+			break
 		}
 	} else {
 		slog.Debug("listing installed cryptexes failed; installing anyway", "device", udid, "error", err)

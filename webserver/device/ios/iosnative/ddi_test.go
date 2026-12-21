@@ -16,11 +16,12 @@ import (
 // after a test.
 func resetDDIHooks(t *testing.T) {
 	t.Helper()
-	origTunnel, origDevice, origDir, origMounter, origEnsure := ddiEnsureTunnel, ddiGetDevice, ddiRestoreDir, ddiNewCryptexMounter, nativeEnsureDDI
+	origTunnel, origDevice, origDir, origVersion, origMounter, origEnsure := ddiEnsureTunnel, ddiGetDevice, ddiRestoreDir, ddiCryptexVersion, ddiNewCryptexMounter, nativeEnsureDDI
 	t.Cleanup(func() {
-		ddiEnsureTunnel, ddiGetDevice, ddiRestoreDir, ddiNewCryptexMounter, nativeEnsureDDI = origTunnel, origDevice, origDir, origMounter, origEnsure
+		ddiEnsureTunnel, ddiGetDevice, ddiRestoreDir, ddiCryptexVersion, ddiNewCryptexMounter, nativeEnsureDDI = origTunnel, origDevice, origDir, origVersion, origMounter, origEnsure
 		ddiMu.Lock()
 		ddiAttempts = map[string]time.Time{}
+		ddiFailureReasons = map[string]error{}
 		ddiInstalls = map[string]*ddiInstallCall{}
 		ddiMu.Unlock()
 		nativeClientsMu.Lock()
@@ -147,13 +148,20 @@ func TestEnsureDDIAlreadyInstalledSkipsInstall(t *testing.T) {
 	})
 	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
 	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
+	ddiCryptexVersion = func(string) (imagemounter.RemoteCryptex, error) {
+		return imagemounter.RemoteCryptex{Identifier: ddiCryptexIdentifier, Version: "27.3.47.0"}, nil
+	}
 
 	mounter := &fakeCryptexMounter{
 		cryptexes: func() []imagemounter.RemoteCryptex {
-			return []imagemounter.RemoteCryptex{{Identifier: "com.apple.MobileAsset.DDI", Version: "27.5.x"}}
+			return []imagemounter.RemoteCryptex{{Identifier: "com.apple.MobileAsset.DDI", Version: "27.3.47.0"}}
 		},
 		mount: func(string) error {
-			t.Fatalf("MountImage ran although the DDI cryptex was already installed")
+			t.Fatalf("MountImage ran although the pinned DDI cryptex was already installed")
+			return nil
+		},
+		unmount: func() error {
+			t.Fatalf("UnmountImage ran although the pinned DDI cryptex was already installed")
 			return nil
 		},
 	}
@@ -161,6 +169,49 @@ func TestEnsureDDIAlreadyInstalledSkipsInstall(t *testing.T) {
 
 	if err := EnsureDDI("udid"); err != nil {
 		t.Fatalf("EnsureDDI with the DDI already installed: %v", err)
+	}
+}
+
+func TestEnsureDDIUpgradesOutdatedCryptex(t *testing.T) {
+	resetDDIHooks(t)
+
+	ddiEnsureTunnel = func(string) error { return nil }
+	device := deviceWithServices(t, map[string]int{
+		nativeAXServiceName: 1,
+	})
+	ddiGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+	ddiRestoreDir = func(_ context.Context) (string, error) { return "/restore", nil }
+	ddiCryptexVersion = func(restoreDir string) (imagemounter.RemoteCryptex, error) {
+		if restoreDir != "/restore" {
+			t.Fatalf("CryptexImageVersion called with %q, want /restore", restoreDir)
+		}
+		return imagemounter.RemoteCryptex{Identifier: ddiCryptexIdentifier, Version: "27.3.47.0"}, nil
+	}
+
+	unmounts, mounts := 0, 0
+	mounter := &fakeCryptexMounter{
+		cryptexes: func() []imagemounter.RemoteCryptex {
+			return []imagemounter.RemoteCryptex{{Identifier: ddiCryptexIdentifier, Version: "26.0.old"}}
+		},
+		unmount: func() error {
+			unmounts++
+			return nil
+		},
+		mount: func(string) error {
+			if unmounts != 1 {
+				t.Fatalf("MountImage ran before the outdated cryptex was unmounted")
+			}
+			mounts++
+			return nil
+		},
+	}
+	ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) { return mounter, nil }
+
+	if err := EnsureDDI("udid"); err != nil {
+		t.Fatalf("EnsureDDI with an outdated DDI cryptex: %v", err)
+	}
+	if unmounts != 1 || mounts != 1 {
+		t.Fatalf("unmounts=%d mounts=%d, want one unmount and one mount", unmounts, mounts)
 	}
 }
 
@@ -185,10 +236,14 @@ func TestEnsureDDIFailureEntersBackoff(t *testing.T) {
 		t.Fatalf("first EnsureDDI = %v, want the install failure", first)
 	}
 
-	// The retry window suppresses a second full attempt.
+	// The retry window suppresses a second full attempt but keeps the
+	// underlying failure reason visible to the caller.
 	second := EnsureDDI("udid")
 	if second == nil || !strings.Contains(second.Error(), "failed recently") {
 		t.Fatalf("second EnsureDDI = %v, want the backoff message", second)
+	}
+	if !strings.Contains(second.Error(), "not eligible for the requested build") {
+		t.Fatalf("second EnsureDDI = %v, want the original failure reason", second)
 	}
 
 	// An expired window retries.
@@ -302,6 +357,7 @@ func TestEnsureDDIInstallHintNamesNeeds(t *testing.T) {
 type fakeCryptexMounter struct {
 	cryptexes func() []imagemounter.RemoteCryptex
 	mount     func(imagePath string) error
+	unmount   func() error
 	closeErr  error
 }
 
@@ -311,7 +367,46 @@ func (f *fakeCryptexMounter) ListCryptexes() ([]imagemounter.RemoteCryptex, erro
 
 func (f *fakeCryptexMounter) MountImage(imagePath string) error { return f.mount(imagePath) }
 
+func (f *fakeCryptexMounter) UnmountImage() error {
+	if f.unmount != nil {
+		return f.unmount()
+	}
+	return nil
+}
+
 func (f *fakeCryptexMounter) Close() error { return f.closeErr }
+
+func TestEnsureReturnsDDIFailureReason(t *testing.T) {
+	resetDDIHooks(t)
+
+	ddiEnsureTunnel = func(string) error { return nil }
+	ddiGetDevice = func(string) (ios.DeviceEntry, error) {
+		return deviceWithServices(t, map[string]int{nativeAXServiceName: 1}), nil
+	}
+	ddiRestoreDir = func(context.Context) (string, error) { return "/restore", nil }
+	ddiNewCryptexMounter = func(ios.DeviceEntry) (ddiCryptexMounter, error) {
+		return &fakeCryptexMounter{
+			cryptexes: func() []imagemounter.RemoteCryptex { return nil },
+			mount:     func(string) error { return errors.New("Apple TSS is unreachable") },
+		}, nil
+	}
+
+	nativeEnsureTunnel = func(string) error { return nil }
+	origDevice := nativeGetDevice
+	nativeGetDevice = func(string) (ios.DeviceEntry, error) {
+		return deviceWithServices(t, map[string]int{nativeAXServiceName: 1}), nil
+	}
+	t.Cleanup(func() { nativeGetDevice = origDevice })
+
+	client := &iosNativeClient{udid: "ddi-reason"}
+	err := client.Ensure()
+	if err == nil {
+		t.Fatalf("Ensure succeeded although the DDI install failed")
+	}
+	if !strings.Contains(err.Error(), "Apple TSS is unreachable") {
+		t.Fatalf("Ensure error = %v, want the underlying DDI failure reason", err)
+	}
+}
 
 func TestEnsureDeviceLockedTriggersDDIOnMissingServices(t *testing.T) {
 	resetDDIHooks(t)

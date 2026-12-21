@@ -80,8 +80,8 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   Developer Disk Image）而设备又暴露了 `cryptexd` 远端服务时，会自动下载固定的
   `ddi-27C47` Cryptex1 DDI 并缓存到 XDG 数据目录（`$XDG_DATA_HOME/uiautodev/ios-ddi/`，
   Windows 为 `%LOCALAPPDATA%\uiautodev\ios-ddi\`）：下载优先走公共镜像、超时回退直连
-  GitHub；BuildManifest 按内置 SHA-256 校验，五个文件再按 manifest 里的 SHA-384 逐一
-  校验；并发请求只会触发一次下载与安装。资产经 Apple TSS 签发 Cryptex1 票据后由设备
+  GitHub；BuildManifest.plist 按内置 SHA-256 校验，其余四个负载文件按 manifest 声明的
+  SHA-384 校验；并发请求只会触发一次下载与安装。资产经 Apple TSS 签发 Cryptex1 票据后由设备
   的 `cryptexd` 安装，重启后仍然有效（cryptex 持久化，无需重复安装）。安装失败（例如
   Developer Mode 未开或无法访问 gs.apple.com）会直接报错，不会回退到 WDA。原生定位只
   支持经纬度，传入 altitude 会返回明确的不支持错误；这类设备也不提供 `/connect` 的

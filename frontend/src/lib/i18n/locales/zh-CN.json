@@ -492,7 +492,7 @@
     },
     "clipboard": {
       "title": "剪贴板",
-      "label": "要写入剪贴板的文本",
+      "placeholder": "要写入剪贴板的文本",
       "read": "读取剪贴板",
       "write": "设置剪贴板",
       "copy": "复制到本机",

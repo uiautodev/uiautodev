@@ -8,6 +8,7 @@
   import type { DeviceClipboard, DeviceClipboardImage } from "$lib/api/schemas";
 
   const { deviceId, platform = "", ...restProps } = $props();
+  const clipboardTextId = $props.id();
 
   const localClipboard = new UseClipboard({ delay: 1500 });
   // Only Android can host clipboard images through MediaStore; HarmonyOS
@@ -167,11 +168,11 @@
       </div>
     {:else}
       <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium" for="device-clipboard-text">
+        <label class="text-sm font-medium" for={clipboardTextId}>
           {$t("device.clipboard.label")}
         </label>
         <Textarea
-          id="device-clipboard-text"
+          id={clipboardTextId}
           bind:value={text}
           class="min-h-20"
           aria-label={$t("device.clipboard.label")} />

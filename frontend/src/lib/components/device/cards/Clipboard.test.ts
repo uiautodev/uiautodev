@@ -12,14 +12,17 @@ test("clipboard card renders read, label, textarea and set in order", async () =
   expect(label).toBeGreaterThan(read);
   expect(textarea).toBeGreaterThan(label);
   expect(write).toBeGreaterThan(textarea);
-  expect(source).toContain('for="device-clipboard-text"');
-  expect(source).toContain('id="device-clipboard-text"');
+  expect(source).toContain("const clipboardTextId = $props.id();");
+  expect(source).toContain("for={clipboardTextId}");
+  expect(source).toContain("id={clipboardTextId}");
 });
 
 test("set clipboard stays disabled until there is content", async () => {
   const source = await Bun.file(new URL("./Clipboard.svelte", import.meta.url)).text();
-  expect(source).toContain("disabled={loading || !deviceId || (!text && !image)}");
-  expect(source).toContain('variant="secondary"');
+  const start = source.indexOf("onclick={writeToDevice}");
+  const writeButton = source.slice(start, source.indexOf("</Button>", start));
+  expect(writeButton).toContain('$t("device.clipboard.write")');
+  expect(writeButton).toContain("disabled={loading || !deviceId || (!text && !image)}");
 });
 
 test("clipboard keeps image and copy-to-computer actions", async () => {

@@ -283,6 +283,7 @@ func (n *iosNativeClient) appService() (*nativeCoreDeviceConn, error) {
 		return nil, err
 	}
 	conn.onInvalidate = func() { n.dropAppConn(conn) }
+	conn.onReconnect = func() { n.attachAppConn(conn) }
 	n.appConn = conn
 	return conn, nil
 }
@@ -291,6 +292,14 @@ func (n *iosNativeClient) dropAppConn(conn *nativeCoreDeviceConn) {
 	n.coreMu.Lock()
 	if n.appConn == conn {
 		n.appConn = nil
+	}
+	n.coreMu.Unlock()
+}
+
+func (n *iosNativeClient) attachAppConn(conn *nativeCoreDeviceConn) {
+	n.coreMu.Lock()
+	if n.appConn == nil {
+		n.appConn = conn
 	}
 	n.coreMu.Unlock()
 }
@@ -654,36 +663,15 @@ type nativeXPCConnection interface {
 	Close() error
 }
 
-type nativeFeatureProvider interface {
-	GetFeatures(service string) []string
-}
-
-func nativeDeviceSupportsStreamApps(device ios.DeviceEntry) bool {
-	provider, ok := device.Rsd.(nativeFeatureProvider)
-	if !ok {
-		return true
-	}
-	features := provider.GetFeatures(nativeAppServiceName)
-	if len(features) == 0 {
-		return true
-	}
-	for _, feature := range features {
-		if feature == nativeFeatureStreamAppList {
-			return true
-		}
-	}
-	return false
-}
-
 type nativeCoreDeviceConn struct {
 	connMu   sync.RWMutex
 	conn     nativeXPCConnection
 	deviceID string
 	callMu   sync.Mutex
 
-	open            func() (nativeXPCConnection, error)
-	streamSupported func() bool
-	onInvalidate    func()
+	open         func() (nativeXPCConnection, error)
+	onInvalidate func()
+	onReconnect  func()
 
 	invalidateMu sync.Mutex
 	invalidated  bool
@@ -706,7 +694,6 @@ func newNativeCoreDeviceConn(device ios.DeviceEntry, service string) (*nativeCor
 			}
 			return ios.ConnectToXpcServiceTunnelIface(device, service)
 		},
-		streamSupported: func() bool { return nativeDeviceSupportsStreamApps(device) },
 	}, nil
 }
 
@@ -722,27 +709,43 @@ func (c *nativeCoreDeviceConn) setConn(conn nativeXPCConnection) {
 	c.connMu.Unlock()
 }
 
+func (c *nativeCoreDeviceConn) takeConn() nativeXPCConnection {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	conn := c.conn
+	c.conn = nil
+	return conn
+}
+
 func (c *nativeCoreDeviceConn) Close() error {
-	conn := c.currentConn()
+	conn := c.takeConn()
 	if conn == nil {
 		return nil
 	}
 	return conn.Close()
 }
 
-func (c *nativeCoreDeviceConn) invalidate() {
+func (c *nativeCoreDeviceConn) isInvalidated() bool {
 	c.invalidateMu.Lock()
+	defer c.invalidateMu.Unlock()
+	return c.invalidated
+}
+
+func (c *nativeCoreDeviceConn) invalidate() {
+	// Keep invalidateMu until the old connection is drained so a concurrent
+	// reconnect cannot adopt it or replace a freshly opened connection.
+	c.invalidateMu.Lock()
+	defer c.invalidateMu.Unlock()
 	if c.invalidated {
-		c.invalidateMu.Unlock()
 		return
 	}
 	c.invalidated = true
-	cb := c.onInvalidate
-	c.invalidateMu.Unlock()
-	if cb != nil {
-		cb()
+	if c.onInvalidate != nil {
+		c.onInvalidate()
 	}
-	_ = c.Close()
+	if conn := c.takeConn(); conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func (c *nativeCoreDeviceConn) call(feature string, input map[string]interface{}) (map[string]interface{}, error) {
@@ -922,11 +925,16 @@ func (c *nativeCoreDeviceConn) streamListApps(ctx context.Context) ([]nativeApp,
 	}
 }
 
-func (c *nativeCoreDeviceConn) reconnect() error {
+// reconnectIfInvalidated rebuilds the XPC connection only after invalidate
+// closed it. The replacement is opened before any old handle is released.
+func (c *nativeCoreDeviceConn) reconnectIfInvalidated() error {
+	if !c.isInvalidated() {
+		return nil
+	}
 	c.callMu.Lock()
 	defer c.callMu.Unlock()
-	if old := c.currentConn(); old != nil {
-		_ = old.Close()
+	if !c.isInvalidated() {
+		return nil
 	}
 	if c.open == nil {
 		return errors.New("CoreDevice connection cannot be recreated")
@@ -935,32 +943,41 @@ func (c *nativeCoreDeviceConn) reconnect() error {
 	if err != nil {
 		return fmt.Errorf("reconnect CoreDevice service: %w", err)
 	}
-	c.setConn(conn)
 	c.invalidateMu.Lock()
+	old := c.currentConn()
+	c.setConn(conn)
 	c.invalidated = false
+	cb := c.onReconnect
 	c.invalidateMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	if cb != nil {
+		cb()
+	}
 	return nil
 }
 
 func (c *nativeCoreDeviceConn) listApps() ([]nativeApp, error) {
-	if c.streamSupported != nil && !c.streamSupported() {
-		return c.listAppsLegacy()
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), nativeAppListTimeout)
-	defer cancel()
 	apps, err := c.streamListApps(ctx)
-	if err != nil {
-		c.invalidate()
-		return nil, err
+	cancel()
+	if err == nil {
+		return apps, nil
+	}
+	c.invalidate()
+	slog.Debug("native streamapplist failed; falling back to listapps", "error", err)
+	if rerr := c.reconnectIfInvalidated(); rerr != nil {
+		return nil, fmt.Errorf("streamapplist failed (%v); reconnect for listapps fallback: %w", err, rerr)
+	}
+	apps, legacyErr := c.listAppsLegacy()
+	if legacyErr != nil {
+		return nil, fmt.Errorf("streamapplist failed (%v); listapps fallback: %w", err, legacyErr)
 	}
 	return apps, nil
 }
 
 func (c *nativeCoreDeviceConn) listAppsLegacy() ([]nativeApp, error) {
-	if err := c.reconnect(); err != nil {
-		c.invalidate()
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), nativeAppListTimeout)
 	defer cancel()
 	resp, err := c.callWithContext(ctx, nativeFeatureListApps, buildNativeListAppsInput())

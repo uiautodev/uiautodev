@@ -15,6 +15,7 @@ import (
 	"github.com/danielpaulus/go-ios/ios/coredevice"
 	"github.com/danielpaulus/go-ios/ios/instruments"
 	"github.com/danielpaulus/go-ios/ios/xpc"
+	"github.com/google/uuid"
 	"howett.net/plist"
 )
 
@@ -29,6 +30,7 @@ const (
 	nativeFeatureLaunchApp      = "com.apple.coredevice.feature.launchapplication"
 	nativeFeatureListProcesses  = "com.apple.coredevice.feature.listprocesses"
 	nativeFeatureListApps       = "com.apple.coredevice.feature.listapps"
+	nativeFeatureStreamAppList  = "com.apple.coredevice.feature.streamapplist"
 	nativeFeatureSendSignal     = "com.apple.coredevice.feature.sendsignaltoprocess"
 	nativeFeatureGetDisplayInfo = "com.apple.coredevice.feature.getdisplayinfo"
 )
@@ -635,8 +637,15 @@ func buildCoreDeviceListProcessesRequest(deviceID string) map[string]interface{}
 	return coredevice.BuildRequest(deviceID, nativeFeatureListProcesses, nil)
 }
 
+type nativeXPCConnection interface {
+	Send(data map[string]interface{}, flags ...uint32) error
+	ReceiveOnServerClientStream() (map[string]interface{}, error)
+	ReceiveOnClientServerStream() (map[string]interface{}, error)
+	Close() error
+}
+
 type nativeCoreDeviceConn struct {
-	conn     *xpc.Connection
+	conn     nativeXPCConnection
 	deviceID string
 	callMu   sync.Mutex
 }
@@ -714,7 +723,96 @@ func buildNativeListAppsInput() map[string]interface{} {
 	}
 }
 
+// buildNativeStreamAppsRequest wraps the app filters in the side-channel
+// container iOS 27's streamapplist feature expects.
+func buildNativeStreamAppsRequest(deviceID string, sideChannel uuid.UUID) map[string]interface{} {
+	return map[string]interface{}{
+		"CoreDevice.CoreDeviceDDIProtocolVersion": int64(2),
+		"CoreDevice.action":                       map[string]interface{}{},
+		"CoreDevice.coreDeviceVersion": map[string]interface{}{
+			"components":              []interface{}{uint64(629), uint64(3)},
+			"originalComponentsCount": int64(2),
+			"stringValue":             "629.3",
+		},
+		"CoreDevice.deviceIdentifier":  deviceID,
+		"CoreDevice.featureIdentifier": nativeFeatureStreamAppList,
+		"CoreDevice.input": map[string]interface{}{
+			"actualInput": buildNativeListAppsInput(),
+			"streamProxy": map[string]interface{}{"sideChannel": sideChannel},
+		},
+		"CoreDevice.invocationIdentifier": newNativeUUID(),
+	}
+}
+
+func parseNativeStreamStatus(resp map[string]interface{}, sideChannel string) (bool, []interface{}, error) {
+	msgSideChannel := ""
+	switch id := resp["XPCSideChannel.uniqueIdentifier"].(type) {
+	case string:
+		msgSideChannel = id
+	case uuid.UUID:
+		msgSideChannel = id.String()
+	}
+	if msgSideChannel != "" && !strings.EqualFold(msgSideChannel, sideChannel) {
+		return false, nil, nil
+	}
+	if len(resp) == 0 {
+		return false, nil, nil
+	}
+	if e, ok := resp["CoreDevice.error"]; ok {
+		return false, nil, fmt.Errorf("CoreDevice %s failed: %v", nativeFeatureStreamAppList, e)
+	}
+	status, ok := resp["CoreDevice.XPCMessageKey.sideChannelStatus"].(map[string]interface{})
+	if !ok {
+		return false, nil, fmt.Errorf("CoreDevice %s stream response has no sideChannelStatus", nativeFeatureStreamAppList)
+	}
+	if e, ok := status["receivedError"]; ok {
+		return false, nil, fmt.Errorf("CoreDevice %s stream receivedError: %v", nativeFeatureStreamAppList, e)
+	}
+	if _, ok := status["finishStreaming"]; ok {
+		return true, nil, nil
+	}
+	pushing, ok := status["pushing"].(map[string]interface{})
+	if !ok {
+		return false, nil, fmt.Errorf("CoreDevice %s stream status has neither pushing nor finishStreaming", nativeFeatureStreamAppList)
+	}
+	elements, ok := pushing["elements"].([]interface{})
+	if !ok {
+		return false, nil, fmt.Errorf("CoreDevice %s stream pushing has no elements", nativeFeatureStreamAppList)
+	}
+	return false, elements, nil
+}
+
+func (c *nativeCoreDeviceConn) streamListApps() ([]nativeApp, error) {
+	sideChannel := uuid.New()
+	req := buildNativeStreamAppsRequest(c.deviceID, sideChannel)
+	c.callMu.Lock()
+	defer c.callMu.Unlock()
+	if err := c.conn.Send(req, xpc.HeartbeatRequestFlag); err != nil {
+		return nil, fmt.Errorf("send %s: %w", nativeFeatureStreamAppList, err)
+	}
+	var raw []interface{}
+	for {
+		resp, err := c.conn.ReceiveOnClientServerStream()
+		if err != nil {
+			return nil, fmt.Errorf("receive %s: %w", nativeFeatureStreamAppList, err)
+		}
+		done, elements, err := parseNativeStreamStatus(resp, sideChannel.String())
+		if err != nil {
+			return nil, err
+		}
+		raw = append(raw, elements...)
+		if done {
+			return parseNativeAppEntries(raw), nil
+		}
+	}
+}
+
 func (c *nativeCoreDeviceConn) listApps() ([]nativeApp, error) {
+	apps, err := c.streamListApps()
+	if err == nil {
+		return apps, nil
+	}
+	slog.Debug("native streamapplist failed; falling back to listapps", "error", err)
 	resp, err := c.call(nativeFeatureListApps, buildNativeListAppsInput())
 	if err != nil {
 		return nil, err
@@ -781,26 +879,15 @@ func nativeAppListFromMap(m map[string]interface{}) []interface{} {
 	return nil
 }
 
-func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
-	var raw []interface{}
-	if output, ok := resp["CoreDevice.output"]; ok {
-		switch t := output.(type) {
-		case []interface{}:
-			raw = t
-		case map[string]interface{}:
-			raw = nativeAppListFromMap(t)
-		}
-	}
-	if raw == nil {
-		raw = nativeAppListFromMap(resp)
-	}
-	if raw == nil {
-		return nil, errors.New("CoreDevice listapps response has no apps")
-	}
+func parseNativeAppEntries(raw []interface{}) []nativeApp {
 	apps := make([]nativeApp, 0, len(raw))
 	for _, item := range raw {
 		appMap, ok := item.(map[string]interface{})
 		if !ok {
+			continue
+		}
+		if nested := nativeAppListFromMap(appMap); nested != nil {
+			apps = append(apps, parseNativeAppEntries(nested)...)
 			continue
 		}
 		bundle, _ := appMap["bundleIdentifier"].(string)
@@ -819,7 +906,26 @@ func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
 		}
 		apps = append(apps, nativeApp{BundleID: bundle, Path: path})
 	}
-	return apps, nil
+	return apps
+}
+
+func parseNativeApps(resp map[string]interface{}) ([]nativeApp, error) {
+	var raw []interface{}
+	if output, ok := resp["CoreDevice.output"]; ok {
+		switch t := output.(type) {
+		case []interface{}:
+			raw = t
+		case map[string]interface{}:
+			raw = nativeAppListFromMap(t)
+		}
+	}
+	if raw == nil {
+		raw = nativeAppListFromMap(resp)
+	}
+	if raw == nil {
+		return nil, errors.New("CoreDevice listapps response has no apps")
+	}
+	return parseNativeAppEntries(raw), nil
 }
 
 func normalizeNativePath(path string) string {

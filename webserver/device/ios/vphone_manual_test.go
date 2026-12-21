@@ -153,18 +153,3 @@ func lookupVPhoneTestUDID(t *testing.T) string {
 	}
 	return udid
 }
-
-// TestVPhoneAutoDetect finds the local vphone machine without configuration,
-// for the one-off real-machine verification.
-func TestVPhoneAutoDetect(t *testing.T) {
-	machines, err := listVPhoneMachines(context.Background())
-	if err != nil {
-		t.Skipf("vphone-launchpad is not installed: %v", err)
-	}
-	if len(machines) == 0 {
-		t.Skip("no vphone machines")
-	}
-	for _, machine := range machines {
-		t.Logf("machine: %s udid=%s device=%s ios=%s", machine.Name, machine.UDID, machine.RestoreInfo.Device, machine.RestoreInfo.IOS.Version)
-	}
-}

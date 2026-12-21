@@ -1432,3 +1432,485 @@ func TestNativeASCIIFallbackMapping(t *testing.T) {
 		t.Fatal("non-ASCII text must not use HID ASCII fallback")
 	}
 }
+
+type fakeXPCResponse struct {
+	msg map[string]interface{}
+	err error
+}
+
+type fakeNativeXPCConn struct {
+	mu            sync.Mutex
+	sent          []map[string]interface{}
+	sendErrs      []error
+	sideResponses []fakeXPCResponse
+	mainResponses []fakeXPCResponse
+	sideCalls     int
+	mainCalls     int
+	closeCalls    int
+}
+
+func (f *fakeNativeXPCConn) Send(data map[string]interface{}, _ ...uint32) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, data)
+	if len(f.sendErrs) == 0 {
+		return nil
+	}
+	err := f.sendErrs[0]
+	f.sendErrs = f.sendErrs[1:]
+	return err
+}
+
+func (f *fakeNativeXPCConn) pop(responses *[]fakeXPCResponse) (map[string]interface{}, error) {
+	if len(*responses) == 0 {
+		return nil, errors.New("unexpected xpc receive")
+	}
+	resp := (*responses)[0]
+	*responses = (*responses)[1:]
+	return resp.msg, resp.err
+}
+
+func (f *fakeNativeXPCConn) ReceiveOnServerClientStream() (map[string]interface{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mainCalls++
+	return f.pop(&f.mainResponses)
+}
+
+func (f *fakeNativeXPCConn) ReceiveOnClientServerStream() (map[string]interface{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sideCalls++
+	return f.pop(&f.sideResponses)
+}
+
+func (f *fakeNativeXPCConn) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeCalls++
+	return nil
+}
+
+func nativeStreamStatus(status map[string]interface{}) map[string]interface{} {
+	return map[string]interface{}{
+		"CoreDevice.XPCMessageKey.sideChannelStatus": status,
+	}
+}
+
+func TestNativeStreamAppsRequestAndParsing(t *testing.T) {
+	sideChannel := uuid.New()
+	req := buildNativeStreamAppsRequest("device-uuid", sideChannel)
+	if req["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+		t.Fatalf("feature = %v", req["CoreDevice.featureIdentifier"])
+	}
+	if req["CoreDevice.CoreDeviceDDIProtocolVersion"] != int64(2) {
+		t.Fatalf("protocol = %v, want 2", req["CoreDevice.CoreDeviceDDIProtocolVersion"])
+	}
+	if action, ok := req["CoreDevice.action"].(map[string]interface{}); !ok || len(action) != 0 {
+		t.Fatalf("action = %v, want empty dictionary", req["CoreDevice.action"])
+	}
+	version, ok := req["CoreDevice.coreDeviceVersion"].(map[string]interface{})
+	if !ok || version["stringValue"] != "629.3" {
+		t.Fatalf("version = %v", req["CoreDevice.coreDeviceVersion"])
+	}
+	if _, ok := version["components"].([]interface{}); !ok {
+		t.Fatalf("version components = %T", version["components"])
+	}
+	input, ok := req["CoreDevice.input"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("input = %T", req["CoreDevice.input"])
+	}
+	actual, ok := input["actualInput"].(map[string]interface{})
+	if !ok || actual["includeRemovableApps"] != true || actual["includeAppClips"] != false {
+		t.Fatalf("actualInput = %v", input["actualInput"])
+	}
+	proxy, ok := input["streamProxy"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("streamProxy = %T", input["streamProxy"])
+	}
+	if got, ok := proxy["sideChannel"].(uuid.UUID); !ok || got != sideChannel {
+		t.Fatalf("sideChannel = %#v, want UUID %s", proxy["sideChannel"], sideChannel)
+	}
+
+	done, elements, err := parseNativeStreamStatus(nativeStreamStatus(map[string]interface{}{
+		"pushing": map[string]interface{}{
+			"elements": []interface{}{map[string]interface{}{"bundleIdentifier": "com.example.one"}},
+		},
+	}), sideChannel.String())
+	if err != nil || done || len(elements) != 1 {
+		t.Fatalf("pushing status = done %v elements %v err %v", done, elements, err)
+	}
+	done, elements, err = parseNativeStreamStatus(nativeStreamStatus(map[string]interface{}{
+		"finishStreaming": map[string]interface{}{},
+	}), sideChannel.String())
+	if err != nil || !done || len(elements) != 0 {
+		t.Fatalf("finish status = done %v elements %v err %v", done, elements, err)
+	}
+	done, _, err = parseNativeStreamStatus(map[string]interface{}{}, sideChannel.String())
+	if err != nil || done {
+		t.Fatalf("empty ack = done %v err %v", done, err)
+	}
+	mismatch := nativeStreamStatus(map[string]interface{}{"finishStreaming": map[string]interface{}{}})
+	mismatch["XPCSideChannel.uniqueIdentifier"] = uuid.New().String()
+	done, elements, err = parseNativeStreamStatus(mismatch, sideChannel.String())
+	if err != nil || done || elements != nil {
+		t.Fatalf("mismatched side channel = done %v elements %v err %v", done, elements, err)
+	}
+	matched := nativeStreamStatus(map[string]interface{}{"finishStreaming": map[string]interface{}{}})
+	matched["XPCSideChannel.uniqueIdentifier"] = strings.ToUpper(sideChannel.String())
+	done, _, err = parseNativeStreamStatus(matched, sideChannel.String())
+	if err != nil || !done {
+		t.Fatalf("case-folded side channel = done %v err %v", done, err)
+	}
+	for name, resp := range map[string]map[string]interface{}{
+		"receivedError": nativeStreamStatus(map[string]interface{}{"receivedError": "denied"}),
+		"deviceError":   {"CoreDevice.error": "unsupported"},
+		"missingStatus": {"unexpected": "response"},
+	} {
+		if _, _, err := parseNativeStreamStatus(resp, sideChannel.String()); err == nil {
+			t.Errorf("%s status should fail", name)
+		}
+	}
+}
+
+func TestNativeStreamAppsUsesSideChannel(t *testing.T) {
+	fake := &fakeNativeXPCConn{
+		sideResponses: []fakeXPCResponse{
+			{msg: nativeStreamStatus(map[string]interface{}{
+				"pushing": map[string]interface{}{
+					"elements": []interface{}{
+						map[string]interface{}{"bundleIdentifier": "com.example.one", "path": "/Applications/One.app"},
+					},
+				},
+			})},
+			{msg: map[string]interface{}{}},
+			{msg: nativeStreamStatus(map[string]interface{}{
+				"pushing": map[string]interface{}{
+					"elements": []interface{}{
+						map[string]interface{}{
+							"applicationList": []interface{}{
+								map[string]interface{}{"bundleIdentifier": "com.example.two", "path": "/Applications/Two.app"},
+							},
+						},
+					},
+				},
+			})},
+			{msg: nativeStreamStatus(map[string]interface{}{
+				"finishStreaming": map[string]interface{}{},
+			})},
+		},
+		mainResponses: []fakeXPCResponse{{err: errors.New("old listapps must not be called")}},
+	}
+	conn := &nativeCoreDeviceConn{conn: fake, deviceID: "device-uuid"}
+	apps, err := conn.listApps()
+	if err != nil {
+		t.Fatalf("listApps: %v", err)
+	}
+	if len(apps) != 2 || apps[0].BundleID != "com.example.one" || apps[1].BundleID != "com.example.two" {
+		t.Fatalf("apps = %+v", apps)
+	}
+	if fake.mainCalls != 0 {
+		t.Fatalf("old listapps called %d times on successful stream", fake.mainCalls)
+	}
+	if len(fake.sent) != 1 || fake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+		t.Fatalf("sent = %+v", fake.sent)
+	}
+	input := fake.sent[0]["CoreDevice.input"].(map[string]interface{})
+	proxy := input["streamProxy"].(map[string]interface{})
+	if _, ok := proxy["sideChannel"].(uuid.UUID); !ok {
+		t.Fatalf("sideChannel type = %T, want UUID", proxy["sideChannel"])
+	}
+}
+
+type blockingNativeXPCConn struct {
+	mu         sync.Mutex
+	sent       []map[string]interface{}
+	closed     chan struct{}
+	closeOnce  sync.Once
+	closeCalls int
+}
+
+func newBlockingNativeXPCConn() *blockingNativeXPCConn {
+	return &blockingNativeXPCConn{closed: make(chan struct{})}
+}
+
+func (f *blockingNativeXPCConn) Send(data map[string]interface{}, _ ...uint32) error {
+	f.mu.Lock()
+	f.sent = append(f.sent, data)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *blockingNativeXPCConn) ReceiveOnServerClientStream() (map[string]interface{}, error) {
+	<-f.closed
+	return nil, errors.New("connection closed")
+}
+
+func (f *blockingNativeXPCConn) ReceiveOnClientServerStream() (map[string]interface{}, error) {
+	<-f.closed
+	return nil, errors.New("connection closed")
+}
+
+func (f *blockingNativeXPCConn) Close() error {
+	f.mu.Lock()
+	f.closeCalls++
+	f.mu.Unlock()
+	f.closeOnce.Do(func() { close(f.closed) })
+	return nil
+}
+
+func TestNativeStreamAppsFailuresFallBackToListApps(t *testing.T) {
+	cases := []struct {
+		name          string
+		sendErrs      []error
+		sideResponses []fakeXPCResponse
+	}{
+		{
+			name:     "send failure",
+			sendErrs: []error{errors.New("stream send failed")},
+		},
+		{
+			name:          "stream receive failure",
+			sideResponses: []fakeXPCResponse{{err: errors.New("stream closed")}},
+		},
+		{
+			name: "received error status",
+			sideResponses: []fakeXPCResponse{{msg: nativeStreamStatus(map[string]interface{}{
+				"receivedError": "denied",
+			})}},
+		},
+		{
+			name: "device error",
+			sideResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+				"CoreDevice.error": "unknown feature",
+			}}},
+		},
+		{
+			name: "malformed status",
+			sideResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+				"unexpected": "response",
+			}}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			streamFake := &fakeNativeXPCConn{
+				sendErrs:      tc.sendErrs,
+				sideResponses: tc.sideResponses,
+			}
+			legacyFake := &fakeNativeXPCConn{
+				mainResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+					"CoreDevice.output": map[string]interface{}{
+						"applicationList": []interface{}{
+							map[string]interface{}{"bundleIdentifier": "com.example.old", "bundlePath": "/Applications/Old.app"},
+						},
+					},
+				}}},
+			}
+			invalidations := 0
+			reconnects := 0
+			conn := &nativeCoreDeviceConn{
+				conn:         streamFake,
+				deviceID:     "device-uuid",
+				open:         func() (nativeXPCConnection, error) { return legacyFake, nil },
+				onInvalidate: func() { invalidations++ },
+				onReconnect:  func() { reconnects++ },
+			}
+			apps, err := conn.listApps()
+			if err != nil {
+				t.Fatalf("listApps fallback: %v", err)
+			}
+			if len(apps) != 1 || apps[0].BundleID != "com.example.old" || apps[0].Path != "/Applications/Old.app" {
+				t.Fatalf("apps = %+v", apps)
+			}
+			if len(streamFake.sent) != 1 || streamFake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+				t.Fatalf("stream sent = %+v", streamFake.sent)
+			}
+			if streamFake.mainCalls != 0 || streamFake.closeCalls != 1 {
+				t.Fatalf("stream mainCalls=%d closeCalls=%d, want 0 and 1", streamFake.mainCalls, streamFake.closeCalls)
+			}
+			if len(legacyFake.sent) != 1 || legacyFake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureListApps {
+				t.Fatalf("legacy sent = %+v, want listapps", legacyFake.sent)
+			}
+			if legacyFake.mainCalls != 1 || legacyFake.closeCalls != 0 {
+				t.Fatalf("legacy mainCalls=%d closeCalls=%d, want 1 and 0", legacyFake.mainCalls, legacyFake.closeCalls)
+			}
+			if invalidations != 1 || reconnects != 1 {
+				t.Fatalf("invalidations=%d reconnects=%d, want 1 each", invalidations, reconnects)
+			}
+		})
+	}
+}
+
+func TestNativeCoreDeviceConnChecksRealRsdProviders(t *testing.T) {
+	jsonRSD, err := ios.NewRsdPortProvider(strings.NewReader(`{"Services":{}}`))
+	if err != nil {
+		t.Fatalf("NewRsdPortProvider: %v", err)
+	}
+	providers := map[string]ios.RsdPortProvider{
+		"handshake": ios.RsdHandshakeResponse{},
+		"json":      jsonRSD,
+	}
+	for name, rsd := range providers {
+		if _, err := newNativeCoreDeviceConn(ios.DeviceEntry{Rsd: rsd}, nativeAppServiceName); err == nil ||
+			!strings.Contains(err.Error(), "does not advertise") {
+			t.Fatalf("%s provider connection error = %v, want missing service", name, err)
+		}
+	}
+}
+
+func TestNativeStreamAppsTimeoutFallsBackToListApps(t *testing.T) {
+	origTimeout := nativeAppListTimeout
+	nativeAppListTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { nativeAppListTimeout = origTimeout })
+
+	streamFake := newBlockingNativeXPCConn()
+	legacyFake := &fakeNativeXPCConn{
+		mainResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+			"CoreDevice.output": map[string]interface{}{
+				"applicationList": []interface{}{
+					map[string]interface{}{"bundleIdentifier": "com.example.old", "bundlePath": "/Applications/Old.app"},
+				},
+			},
+		}}},
+	}
+	invalidations := 0
+	reconnects := 0
+	conn := &nativeCoreDeviceConn{
+		conn:         streamFake,
+		deviceID:     "device-uuid",
+		open:         func() (nativeXPCConnection, error) { return legacyFake, nil },
+		onInvalidate: func() { invalidations++ },
+		onReconnect:  func() { reconnects++ },
+	}
+	start := time.Now()
+	apps, err := conn.listApps()
+	if err != nil {
+		t.Fatalf("listApps after stream timeout: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timed out stream fallback returned after %v", elapsed)
+	}
+	if len(apps) != 1 || apps[0].BundleID != "com.example.old" {
+		t.Fatalf("apps = %+v", apps)
+	}
+	streamFake.mu.Lock()
+	streamSent := append([]map[string]interface{}(nil), streamFake.sent...)
+	streamCloseCalls := streamFake.closeCalls
+	streamFake.mu.Unlock()
+	if len(streamSent) != 1 || streamSent[0]["CoreDevice.featureIdentifier"] != nativeFeatureStreamAppList {
+		t.Fatalf("stream sent = %+v", streamSent)
+	}
+	if streamCloseCalls != 1 {
+		t.Fatalf("stream closeCalls = %d, want 1", streamCloseCalls)
+	}
+	if len(legacyFake.sent) != 1 || legacyFake.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureListApps || legacyFake.mainCalls != 1 {
+		t.Fatalf("legacy sent=%+v mainCalls=%d", legacyFake.sent, legacyFake.mainCalls)
+	}
+	if invalidations != 1 || reconnects != 1 {
+		t.Fatalf("invalidations=%d reconnects=%d, want 1 each", invalidations, reconnects)
+	}
+}
+
+func TestNativeStreamAppsFallbackTimesOut(t *testing.T) {
+	origTimeout := nativeAppListTimeout
+	nativeAppListTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { nativeAppListTimeout = origTimeout })
+
+	streamFake := &fakeNativeXPCConn{
+		sideResponses: []fakeXPCResponse{{err: errors.New("stream closed")}},
+	}
+	hang := newBlockingNativeXPCConn()
+	invalidations := 0
+	reconnects := 0
+	conn := &nativeCoreDeviceConn{
+		conn:         streamFake,
+		deviceID:     "device-uuid",
+		open:         func() (nativeXPCConnection, error) { return hang, nil },
+		onInvalidate: func() { invalidations++ },
+		onReconnect:  func() { reconnects++ },
+	}
+	start := time.Now()
+	apps, err := conn.listApps()
+	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("listApps = %+v, %v, want deadline exceeded", apps, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timed out fallback returned after %v", elapsed)
+	}
+	if streamFake.closeCalls != 1 {
+		t.Fatalf("stream closeCalls = %d, want 1", streamFake.closeCalls)
+	}
+	hang.mu.Lock()
+	fallbackSent := append([]map[string]interface{}(nil), hang.sent...)
+	fallbackCloseCalls := hang.closeCalls
+	hang.mu.Unlock()
+	if len(fallbackSent) != 1 || fallbackSent[0]["CoreDevice.featureIdentifier"] != nativeFeatureListApps {
+		t.Fatalf("fallback sent = %+v", fallbackSent)
+	}
+	if fallbackCloseCalls != 1 {
+		t.Fatalf("fallback closeCalls = %d, want 1", fallbackCloseCalls)
+	}
+	if invalidations != 2 || reconnects != 1 {
+		t.Fatalf("invalidations=%d reconnects=%d, want 2 and 1", invalidations, reconnects)
+	}
+}
+
+func TestNativeListAppsLegacyUsesCurrentConnection(t *testing.T) {
+	current := &fakeNativeXPCConn{
+		mainResponses: []fakeXPCResponse{{msg: map[string]interface{}{
+			"CoreDevice.output": map[string]interface{}{
+				"apps": []interface{}{
+					map[string]interface{}{"bundleIdentifier": "com.example.current", "path": "/Applications/Current.app"},
+				},
+			},
+		}}},
+	}
+	openCalls := 0
+	conn := &nativeCoreDeviceConn{
+		conn:     current,
+		deviceID: "device-uuid",
+		open: func() (nativeXPCConnection, error) {
+			openCalls++
+			return nil, errors.New("reconnect must not run")
+		},
+	}
+	apps, err := conn.listAppsLegacy()
+	if err != nil {
+		t.Fatalf("listAppsLegacy: %v", err)
+	}
+	if len(apps) != 1 || apps[0].BundleID != "com.example.current" {
+		t.Fatalf("apps = %+v", apps)
+	}
+	if openCalls != 0 || len(current.sent) != 1 || current.sent[0]["CoreDevice.featureIdentifier"] != nativeFeatureListApps {
+		t.Fatalf("openCalls=%d sent=%+v", openCalls, current.sent)
+	}
+	if current.mainCalls != 1 || current.closeCalls != 0 {
+		t.Fatalf("mainCalls=%d closeCalls=%d", current.mainCalls, current.closeCalls)
+	}
+}
+
+func TestParseNativeAppsSharedFields(t *testing.T) {
+	raw := []interface{}{
+		map[string]interface{}{"bundleIdentifier": "com.example.one", "path": "/Applications/One.app"},
+		map[string]interface{}{"CFBundleIdentifier": "com.example.two", "bundlePath": "/Applications/Two.app"},
+	}
+	for _, key := range []string{"apps", "applicationList", "applications"} {
+		apps, err := parseNativeApps(map[string]interface{}{
+			"CoreDevice.output": map[string]interface{}{key: raw},
+		})
+		if err != nil || len(apps) != 2 {
+			t.Fatalf("parseNativeApps(%s) = %+v, %v", key, apps, err)
+		}
+		apps, err = parseNativeApps(map[string]interface{}{key: raw})
+		if err != nil || len(apps) != 2 {
+			t.Fatalf("parseNativeApps top-level %s = %+v, %v", key, apps, err)
+		}
+	}
+	nested := parseNativeAppEntries([]interface{}{
+		map[string]interface{}{"applicationList": raw},
+	})
+	if len(nested) != 2 || nested[0].BundleID != "com.example.one" || nested[1].Path != "/Applications/Two.app" {
+		t.Fatalf("nested entries = %+v", nested)
+	}
+}

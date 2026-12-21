@@ -492,9 +492,9 @@
     },
     "clipboard": {
       "title": "Clipboard",
-      "placeholder": "Enter text to write to the device",
-      "read": "Read from device",
-      "write": "Write to device",
+      "placeholder": "Text to put on the clipboard",
+      "read": "Read clipboard",
+      "write": "Set clipboard",
       "copy": "Copy to computer",
       "working": "Working...",
       "readSuccess": "Read the device clipboard",

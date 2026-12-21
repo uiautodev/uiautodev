@@ -140,6 +140,20 @@
     <Card.Title>{$t("device.clipboard.title")}</Card.Title>
   </Card.Header>
   <Card.Content class="flex flex-col gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" onclick={readFromDevice} disabled={loading || !deviceId}>
+        {loading ? $t("device.clipboard.working") : $t("device.clipboard.read")}
+      </Button>
+      {#if supportsImages}
+        <Button
+          onclick={() => fileInput?.click()}
+          disabled={loading || !deviceId}
+          variant="ghost"
+          size="sm">
+          {$t("device.clipboard.chooseImage")}
+        </Button>
+      {/if}
+    </div>
     {#if image}
       <div class="flex flex-col gap-2">
         <img
@@ -152,27 +166,24 @@
         </div>
       </div>
     {:else}
-      <Textarea
-        bind:value={text}
-        class="min-h-20"
-        placeholder={$t("device.clipboard.placeholder")}
-        aria-label={$t("device.clipboard.title")} />
+      <div class="flex flex-col gap-2">
+        <label class="text-sm font-medium" for="device-clipboard-text">
+          {$t("device.clipboard.label")}
+        </label>
+        <Textarea
+          id="device-clipboard-text"
+          bind:value={text}
+          class="min-h-20"
+          aria-label={$t("device.clipboard.label")} />
+      </div>
     {/if}
-    <div class="flex flex-wrap gap-2">
-      <Button onclick={readFromDevice} disabled={loading || !deviceId}>
-        {loading ? $t("device.clipboard.working") : $t("device.clipboard.read")}
-      </Button>
-      <Button onclick={writeToDevice} disabled={loading || !deviceId} variant="secondary">
+    <div class="flex flex-wrap items-center gap-2">
+      <Button onclick={writeToDevice} disabled={loading || !deviceId || (!text && !image)}>
         {$t("device.clipboard.write")}
       </Button>
-      <Button onclick={copyToHost} disabled={!text && !image} variant="outline">
+      <Button onclick={copyToHost} disabled={!text && !image} variant="ghost" size="sm">
         {$t("device.clipboard.copy")}
       </Button>
-      {#if supportsImages}
-        <Button onclick={() => fileInput?.click()} disabled={loading || !deviceId} variant="outline">
-          {$t("device.clipboard.chooseImage")}
-        </Button>
-      {/if}
     </div>
     <input
       bind:this={fileInput}

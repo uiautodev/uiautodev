@@ -492,9 +492,9 @@
     },
     "clipboard": {
       "title": "剪贴板",
-      "placeholder": "输入要写入设备的文本",
-      "read": "读取设备",
-      "write": "写入设备",
+      "label": "要写入剪贴板的文本",
+      "read": "读取剪贴板",
+      "write": "设置剪贴板",
       "copy": "复制到本机",
       "working": "处理中...",
       "readSuccess": "已读取设备剪贴板",

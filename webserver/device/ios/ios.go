@@ -748,39 +748,69 @@ func (d *IOSDevice) ClearText() error {
 	return d.wdaClient.ClearText()
 }
 
-// iosRecentsHomeInterval is the gap between the two Home presses that open the
-// app switcher. It is a variable so tests can shrink it.
-var iosRecentsHomeInterval = 150 * time.Millisecond
+// iosHomePressInterval is the minimum gap between two Home presses. Recents
+// uses two Home presses separated by this interval to open the app switcher.
+// It is a variable so tests can shrink it.
+var iosHomePressInterval = 150 * time.Millisecond
 
-// iosRecentsLocks serializes the double-Home recents sequence per device
-// serial. Every request builds a fresh IOSDevice, so the lock is shared across
-// instances instead of living on the struct.
-var iosRecentsLocks sync.Map // serial -> *sync.Mutex
-
-func (d *IOSDevice) recentsLock() *sync.Mutex {
-	lock, _ := iosRecentsLocks.LoadOrStore(d.udid, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+// iosHomePressState serializes Home presses per device serial and remembers
+// when the last one completed so adjacent presses stay separated. Every request
+// builds a fresh IOSDevice, so the state is shared across instances.
+type iosHomePressState struct {
+	mu   sync.Mutex
+	last time.Time
 }
 
-// PressKey presses one key. iOS has no reliable recents key, so recents is
-// sent as two Home presses in quick succession to open the app switcher.
-func (d *IOSDevice) PressKey(keyName core.KeyName, metaState core.MetaState) error {
-	if keyName != core.KeyRecents {
-		return d.pressKeyOnce(keyName, metaState)
+var iosHomePressStates sync.Map // serial -> *iosHomePressState
+
+func (d *IOSDevice) homePressState() *iosHomePressState {
+	state, _ := iosHomePressStates.LoadOrStore(d.udid, &iosHomePressState{})
+	return state.(*iosHomePressState)
+}
+
+// pressHomeLocked waits for the per-device interval after the previous Home
+// press, then presses Home. The caller must hold state.mu.
+func (d *IOSDevice) pressHomeLocked(state *iosHomePressState) error {
+	if !state.last.IsZero() {
+		if wait := iosHomePressInterval - time.Since(state.last); wait > 0 {
+			time.Sleep(wait)
+		}
 	}
-	if metaState != core.MetaNone {
-		return fmt.Errorf("hardware button %s does not support modifiers on iOS", keyName)
-	}
-	mu := d.recentsLock()
-	mu.Lock()
-	defer mu.Unlock()
 	if err := d.pressKeyOnce(core.KeyHome, core.MetaNone); err != nil {
 		return err
 	}
-	// Measure the interval from the end of the first press so a slow backend
-	// request cannot shrink the gap between the two Home presses.
-	time.Sleep(iosRecentsHomeInterval)
-	return d.pressKeyOnce(core.KeyHome, core.MetaNone)
+	state.last = time.Now()
+	return nil
+}
+
+// PressKey presses one key. iOS has no reliable recents key, so recents is
+// sent as two Home presses in quick succession to open the app switcher. All
+// Home presses share the per-device lock and spacing so concurrent or
+// consecutive sequences cannot overlap or trigger an accidental double press.
+func (d *IOSDevice) PressKey(keyName core.KeyName, metaState core.MetaState) error {
+	switch keyName {
+	case core.KeyRecents:
+		if metaState != core.MetaNone {
+			return fmt.Errorf("hardware button %s does not support modifiers on iOS", keyName)
+		}
+		state := d.homePressState()
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		if err := d.pressHomeLocked(state); err != nil {
+			return err
+		}
+		return d.pressHomeLocked(state)
+	case core.KeyHome:
+		if metaState != core.MetaNone {
+			return d.pressKeyOnce(keyName, metaState)
+		}
+		state := d.homePressState()
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return d.pressHomeLocked(state)
+	default:
+		return d.pressKeyOnce(keyName, metaState)
+	}
 }
 
 func (d *IOSDevice) pressKeyOnce(keyName core.KeyName, metaState core.MetaState) error {

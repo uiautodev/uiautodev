@@ -111,9 +111,9 @@ func TestIOSInfoKeyCapabilities(t *testing.T) {
 
 func TestIOSPressKeyRecentsDoublePressesHome(t *testing.T) {
 	stubPhysicalIOSVersion(t, "27.0")
-	origInterval := iosRecentsHomeInterval
-	iosRecentsHomeInterval = 30 * time.Millisecond
-	t.Cleanup(func() { iosRecentsHomeInterval = origInterval })
+	origInterval := iosHomePressInterval
+	iosHomePressInterval = 30 * time.Millisecond
+	t.Cleanup(func() { iosHomePressInterval = origInterval })
 
 	fake := &fakeKeyNativeControl{firstDelay: 60 * time.Millisecond}
 	device := &IOSDevice{udid: "udid-recents-interval", nativeCtl: fake}
@@ -131,8 +131,8 @@ func TestIOSPressKeyRecentsDoublePressesHome(t *testing.T) {
 	// The interval starts after the first press finishes, so a slow first
 	// request does not shorten the gap between the two Home presses.
 	gap := fake.presses[1].start.Sub(fake.presses[0].end)
-	if gap < iosRecentsHomeInterval*3/4 {
-		t.Errorf("gap between home presses = %v, want at least %v after first press", gap, iosRecentsHomeInterval)
+	if gap < iosHomePressInterval*3/4 {
+		t.Errorf("gap between home presses = %v, want at least %v after first press", gap, iosHomePressInterval)
 	}
 }
 
@@ -148,11 +148,41 @@ func TestIOSPressKeyRecentsRejectsModifiers(t *testing.T) {
 	}
 }
 
+func TestIOSPressKeyHomePressesStaySeparated(t *testing.T) {
+	stubPhysicalIOSVersion(t, "27.0")
+	origInterval := iosHomePressInterval
+	iosHomePressInterval = 25 * time.Millisecond
+	t.Cleanup(func() { iosHomePressInterval = origInterval })
+
+	fake := &fakeKeyNativeControl{}
+	device := &IOSDevice{udid: "udid-home-spacing", nativeCtl: fake}
+	if err := device.PressKey(core.KeyHome, core.MetaNone); err != nil {
+		t.Fatalf("PressKey(home) error: %v", err)
+	}
+	if err := device.PressKey(core.KeyRecents, core.MetaNone); err != nil {
+		t.Fatalf("PressKey(recents) error: %v", err)
+	}
+	if len(fake.presses) != 3 {
+		t.Fatalf("got %d presses, want 3: %+v", len(fake.presses), fake.presses)
+	}
+	for i, press := range fake.presses {
+		if press.key != iosnative.KeyHome {
+			t.Errorf("press %d = %s, want home", i, press.key)
+		}
+	}
+	for i := 1; i < len(fake.presses); i++ {
+		gap := fake.presses[i].start.Sub(fake.presses[i-1].end)
+		if gap < iosHomePressInterval*3/4 {
+			t.Errorf("gap before press %d = %v, want at least %v", i, gap, iosHomePressInterval)
+		}
+	}
+}
+
 func TestIOSPressKeyRecentsSerializesPerSerial(t *testing.T) {
 	stubPhysicalIOSVersion(t, "27.0")
-	origInterval := iosRecentsHomeInterval
-	iosRecentsHomeInterval = 0
-	t.Cleanup(func() { iosRecentsHomeInterval = origInterval })
+	origInterval := iosHomePressInterval
+	iosHomePressInterval = 0
+	t.Cleanup(func() { iosHomePressInterval = origInterval })
 
 	fake := &fakeKeyNativeControl{
 		firstEntered: make(chan struct{}),
@@ -165,12 +195,17 @@ func TestIOSPressKeyRecentsSerializesPerSerial(t *testing.T) {
 	errs := make(chan error, 2)
 	go func() { errs <- first.PressKey(core.KeyRecents, core.MetaNone) }()
 	<-fake.firstEntered
-	go func() { errs <- second.PressKey(core.KeyRecents, core.MetaNone) }()
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		errs <- second.PressKey(core.KeyRecents, core.MetaNone)
+	}()
+	<-started
 
 	select {
 	case <-fake.overlap:
 		t.Fatal("recents sequences overlapped on the same device")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
 	}
 	close(fake.releaseFirst)
 	for i := 0; i < 2; i++ {
@@ -185,6 +220,50 @@ func TestIOSPressKeyRecentsSerializesPerSerial(t *testing.T) {
 		if press.key != iosnative.KeyHome {
 			t.Errorf("press %d = %s, want home", i, press.key)
 		}
+	}
+}
+
+func TestIOSPressKeyHomeWaitsForRecentsSequence(t *testing.T) {
+	stubPhysicalIOSVersion(t, "27.0")
+	origInterval := iosHomePressInterval
+	iosHomePressInterval = 20 * time.Millisecond
+	t.Cleanup(func() { iosHomePressInterval = origInterval })
+
+	fake := &fakeKeyNativeControl{
+		firstEntered: make(chan struct{}),
+		releaseFirst: make(chan struct{}),
+		overlap:      make(chan struct{}),
+	}
+	const udid = "udid-home-waits"
+	recents := &IOSDevice{udid: udid, nativeCtl: fake}
+	home := &IOSDevice{udid: udid, nativeCtl: fake}
+	errs := make(chan error, 2)
+	go func() { errs <- recents.PressKey(core.KeyRecents, core.MetaNone) }()
+	<-fake.firstEntered
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		errs <- home.PressKey(core.KeyHome, core.MetaNone)
+	}()
+	<-started
+
+	select {
+	case <-fake.overlap:
+		t.Fatal("home press overlapped the recents sequence")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(fake.releaseFirst)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("PressKey error: %v", err)
+		}
+	}
+	if len(fake.presses) != 3 {
+		t.Fatalf("got %d presses, want 3", len(fake.presses))
+	}
+	gap := fake.presses[2].start.Sub(fake.presses[1].end)
+	if gap < iosHomePressInterval*3/4 {
+		t.Errorf("gap after recents = %v, want at least %v", gap, iosHomePressInterval)
 	}
 }
 

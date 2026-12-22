@@ -32,8 +32,7 @@ func TestDeviceListStreamInvalidPlatform(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream/devices?platform=bogus", nil))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "invalid platform filter")
-	assert.Contains(t, rec.Body.String(), "android, ios, harmony, demo")
-	assert.NotContains(t, rec.Body.String(), "myt")
+	assert.Contains(t, rec.Body.String(), "android, ios, harmony, demo, myt")
 }
 
 func TestDeviceListStreamPushesInitialListAndSkipsUnchanged(t *testing.T) {

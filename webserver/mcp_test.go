@@ -149,6 +149,7 @@ func TestMcpListDevicesHandler(t *testing.T) {
 		{name: "no platforms arg", wantKeys: []string{"android", "ios", "harmony", "demo"}},
 		{name: "subset of platforms", platforms: []any{"ios", "harmony"}, wantKeys: []string{"ios", "harmony"}},
 		{name: "android includes myt", platforms: []any{"android"}, wantKeys: []string{"android"}},
+		{name: "myt deprecated alias", platforms: []any{"myt"}, wantKeys: []string{"android"}},
 		{name: "duplicate platforms", platforms: []any{"android", "android"}, wantKeys: []string{"android"}},
 		{name: "huawei alias maps to harmony", platforms: []any{"huawei"}, wantKeys: []string{"harmony"}},
 		{name: "unknown platform", platforms: []any{"windows"}, wantErr: true},

@@ -39,16 +39,16 @@ func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[s
 		}
 	}
 	if master := getActiveClusterMaster(); master != nil {
-		allowed := make(map[string]bool, len(types))
-		for _, deviceType := range types {
-			allowed[deviceType.Platform()] = true
-		}
 		for _, dev := range master.RemoteDevices("") {
 			if !dev.SlaveOnline || dev.Disabled {
 				continue
 			}
 			platform := device.NormalizePlatform(dev.Platform)
-			if allowed[platform] && filter.Allowed(dev.ID) {
+			kind := dev.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindFromProps(platform, dev.ID, dev.Props)
+			}
+			if remoteDeviceMatchesTypes(types, platform, kind) && filter.Allowed(dev.ID) {
 				out[platform] = append(out[platform], dev.ID)
 			}
 		}

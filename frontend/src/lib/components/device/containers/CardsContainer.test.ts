@@ -62,6 +62,8 @@ test("the terminal tab is offered for remote android, harmony and myt devices", 
 test("MYT cloud phones are identified by device_type under the android platform", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
   expect(source).toContain('const isMyT = $derived(deviceType === "myt" || platform === "myt");');
+  expect(source).toContain('const pluginPlatform = $derived(isMyT ? "myt" : platform);');
+  expect(source).toContain("platform: pluginPlatform");
   expect(source).toContain("supportsDeviceLocation(platform, deviceId, props, deviceType)");
   expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props, deviceType)");
   expect(source).toContain("{#if isMyT}");

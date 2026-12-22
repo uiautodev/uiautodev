@@ -19,7 +19,7 @@ func TestDevicesHandlerInvalidPlatform(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices?platform=bogus", nil))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), `invalid platform filter \"bogus\": valid platforms are android, ios, harmony, demo`)
+	assert.Contains(t, rec.Body.String(), `invalid platform filter \"bogus\": valid platforms are android, ios, harmony, demo, myt`)
 }
 
 func TestDeviceTypesForPlatform(t *testing.T) {
@@ -28,7 +28,8 @@ func TestDeviceTypesForPlatform(t *testing.T) {
 	assert.Equal(t, []device.DeviceType{device.Android, device.MyT}, types)
 
 	types, ok = deviceTypesForPlatform("myt")
-	assert.False(t, ok)
+	require.True(t, ok)
+	assert.Equal(t, []device.DeviceType{device.MyT}, types)
 
 	types, ok = deviceTypesForPlatform("ios")
 	require.True(t, ok)
@@ -75,6 +76,24 @@ func TestBuildDeviceListClassifiesMyTUnderAndroid(t *testing.T) {
 	assert.Equal(t, "android", devices[1].Platform)
 	assert.Equal(t, device.DeviceKindMyT, devices[1].DeviceType)
 	assert.Equal(t, "m-192.168.10.200:cloud1", devices[1].ID)
+
+	mytTypes, ok := deviceTypesForPlatform("myt")
+	require.True(t, ok)
+	mytDevices, err := buildDeviceList(c, mytTypes)
+	require.NoError(t, err)
+	require.Len(t, mytDevices, 1)
+	assert.Equal(t, "android", mytDevices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, mytDevices[0].DeviceType)
+	assert.Equal(t, "m-192.168.10.200:cloud1", mytDevices[0].ID)
+}
+
+func TestRemoteDeviceMatchesTypes(t *testing.T) {
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.MyT}, "android", device.DeviceKindMyT))
+	assert.False(t, remoteDeviceMatchesTypes([]device.DeviceType{device.MyT}, "android", device.DeviceKindEmulator))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android, device.MyT}, "android", device.DeviceKindMyT))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android}, "android", device.DeviceKindPhysical))
+	assert.False(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android}, "android", device.DeviceKindMyT))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.IOS}, "ios", device.DeviceKindVPhone))
 }
 
 func TestDevicesHandlerReturnsEmptyArrayWhenNoDevices(t *testing.T) {

@@ -855,7 +855,13 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		// the cluster inventory endpoint.
 	}
 
-	for _, platform := range []string{"android", "ios", "harmony", "demo"} {
+	platforms := []string{"android", "ios", "harmony", "demo"}
+	if info.NodeID == "" {
+		// Slaves predating #209 only report MYT cloud phones for platform=myt.
+		// Newer slaves reject it with 400, which the loop below skips.
+		platforms = append(platforms, "myt")
+	}
+	for _, platform := range platforms {
 		var devices []Device
 		err := m.getJSON(ctx, slaveID, "/api/v1/devices?platform="+platform+querySuffix, &devices)
 		if err != nil {

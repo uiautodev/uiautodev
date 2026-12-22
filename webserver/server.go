@@ -59,8 +59,12 @@ type APIDevice struct {
 
 // deviceTypesForPlatform resolves a platform filter to the device types it
 // covers. MYT cloud phones run Android and are exposed with platform android
-// and device_type myt, so the android filter includes them.
+// and device_type myt, so the android filter includes them. The legacy myt
+// filter is still accepted as a deprecated alias that returns only MYT phones.
 func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
+	if platform == device.MyT.String() {
+		return []device.DeviceType{device.MyT}, true
+	}
 	for _, deviceType := range allDeviceTypes() {
 		if deviceType == device.MyT || deviceType.Platform() != platform {
 			continue
@@ -77,17 +81,35 @@ func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
 // and lists the accepted values so API consumers and AI agents can retry.
 func invalidPlatformFilterMessage(platform string) string {
 	types := allDeviceTypes()
-	names := make([]string, 0, len(types))
-	seen := make(map[string]bool, len(types))
-	for _, deviceType := range types {
-		name := deviceType.Platform()
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		names = append(names, name)
+	names := make([]string, len(types))
+	for i, deviceType := range types {
+		names[i] = deviceType.String()
 	}
 	return fmt.Sprintf("invalid platform filter %q: valid platforms are %s", platform, strings.Join(names, ", "))
+}
+
+// remoteDeviceMatchesTypes reports whether a remote device belongs to one of
+// the requested backend device types. Platform alone cannot distinguish the
+// legacy myt filter from android because MYT cloud phones now report platform
+// android with device_type myt.
+func remoteDeviceMatchesTypes(deviceTypes []device.DeviceType, platform string, kind device.DeviceKind) bool {
+	for _, deviceType := range deviceTypes {
+		switch deviceType {
+		case device.Android:
+			if platform == device.Android.Platform() && kind != device.DeviceKindMyT {
+				return true
+			}
+		case device.MyT:
+			if kind == device.DeviceKindMyT {
+				return true
+			}
+		default:
+			if platform == deviceType.Platform() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // deviceManagerForType is a test seam for enumerating local devices.
@@ -167,22 +189,18 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 		}
 	}
 	if master != nil {
-		allowedRemote := make(map[string]bool, len(deviceTypes))
-		for _, deviceType := range deviceTypes {
-			allowedRemote[deviceType.Platform()] = true
-		}
 		for _, remote := range master.RemoteDevicesFiltered("", visited) {
 			props := remote.Props
 			if props == nil {
 				props = map[string]any{}
 			}
 			platform := device.NormalizePlatform(remote.Platform)
-			if !allowedRemote[platform] || !filter.Allowed(remote.ID) {
-				continue
-			}
 			kind := remote.DeviceType
 			if kind == "" {
 				kind = device.DeviceKindFromProps(platform, remote.ID, props)
+			}
+			if !remoteDeviceMatchesTypes(deviceTypes, platform, kind) || !filter.Allowed(remote.ID) {
+				continue
 			}
 			dev := APIDevice{
 				Platform:    platform,
@@ -222,9 +240,11 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 
 // Lists connected devices, optionally filtered by platform. MYT cloud phones
 // run Android and are returned by the android filter with device_type "myt".
+// The legacy myt filter is accepted as a deprecated alias that returns only
+// MYT cloud phones.
 //
-// Request: query `platform`: `android`, `ios`, `harmony` or `demo`
-// Params: query platform: string enum(android,ios,harmony,demo) "Optional platform filter."
+// Request: query `platform`: `android`, `ios`, `harmony`, `demo` or deprecated alias `myt`
+// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter; myt is a deprecated alias that returns only MYT cloud phones."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")

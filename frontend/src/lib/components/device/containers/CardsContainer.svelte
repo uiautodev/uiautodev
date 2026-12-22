@@ -31,6 +31,9 @@
   // rewrites the global device ID to the slave-local ID before forwarding.
   const terminalEnabled = $derived(platform === "android" || platform === "harmony" || platform === "myt");
   const isMyT = $derived(deviceType === "myt" || platform === "myt");
+  // MYT cloud phones report platform "android" now, but plugins still declare
+  // platforms with the concrete type ("myt") so keep filtering by that.
+  const pluginPlatform = $derived(isMyT ? "myt" : platform);
 
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
@@ -90,7 +93,7 @@
   });
 
   async function loadPlugins() {
-    const query = new URLSearchParams({ platform, enabled: "enabled" });
+    const query = new URLSearchParams({ platform: pluginPlatform, enabled: "enabled" });
     const res = await api.get(`/api/v1/plugins?${query.toString()}`);
     allPlugins = res.data ?? [];
   }

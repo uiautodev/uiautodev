@@ -13,24 +13,19 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/adrg/xdg"
 	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/instruments"
 	"github.com/danielpaulus/go-ios/ios/tunnel"
 	"github.com/gorilla/websocket"
 	"github.com/pkg/errors"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
-	"github.com/uiautodev/uiautodev/webserver/device/internal/executil"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/mjpeg"
 	"github.com/uiautodev/uiautodev/webserver/device/ios/iosnative"
-	"github.com/uiautodev/uiautodev/webserver/utils"
 )
 
 // Default WebDriverAgent settings. They can be overridden per device through
@@ -92,129 +87,8 @@ func resolveIOSConfig(udid string) IOSConfig {
 	return cfg
 }
 
-var iosTunnelCmd *exec.Cmd
-
-// iosTunnelMu serializes starting the userspace tunnel. The tunnel is machine
-// wide (a single port/pair-record path shared by every device), so concurrent
-// EnsureWDA calls for different devices must not start it more than once.
-var iosTunnelMu sync.Mutex
-
-// EnsureIOSUserspaceTunnelForDevice ensures the userspace tunnel is running and
-// exposes an RSD entry for the given device. A listening HTTP API is not enough:
-// a stale tunnel process can keep the port open while no tunnel exists.
-func EnsureIOSUserspaceTunnelForDevice(udid string) error {
-	if CheckIOSUserspaceTunnelForDevice(udid) {
-		return nil
-	}
-
-	iosTunnelMu.Lock()
-	defer iosTunnelMu.Unlock()
-
-	if CheckIOSUserspaceTunnelForDevice(udid) {
-		return nil
-	}
-
-	// The tunnel API is up but does not know this device: restart the stale
-	// agent before starting a fresh tunnel.
-	if CheckIOSUserspaceTunnel() {
-		slog.Info("iOS userspace tunnel is stale, restarting...", "device", udid)
-		stopIOSUserspaceTunnel()
-	}
-
-	if err := startIOSUserspaceTunnel(); err != nil {
-		return err
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if CheckIOSUserspaceTunnelForDevice(udid) {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("iOS userspace tunnel did not expose device %s within timeout", udid)
-}
-
-// EnsureIOSUserspaceTunnel checks if the iOS userspace tunnel is running by testing
-// if port 127.0.0.1:60105 is listening. If not running, it will start the tunnel in background.
-// Returns an error if the tunnel cannot be started.
-func EnsureIOSUserspaceTunnel() error {
-	if CheckIOSUserspaceTunnel() {
-		return nil
-	}
-
-	iosTunnelMu.Lock()
-	defer iosTunnelMu.Unlock()
-
-	if CheckIOSUserspaceTunnel() {
-		return nil
-	}
-	return startIOSUserspaceTunnel()
-}
-
-func startIOSUserspaceTunnel() error {
-	slog.Info("iOS userspace tunnel not running, starting...")
-	pairRecordPath := filepath.Join(xdg.DataHome, "uiautodev", "ios-pair-records")
-	if err := os.MkdirAll(pairRecordPath, 0700); err != nil {
-		return fmt.Errorf("failed to create pair-record directory: %w", err)
-	}
-	if err := os.Chmod(pairRecordPath, 0700); err != nil {
-		return fmt.Errorf("failed to chmod pair-record directory: %w", err)
-	}
-	iosBin, err := IOSPath()
-	if err != nil {
-		return fmt.Errorf("failed to get ios binary: %w", err)
-	}
-	iosTunnelCmd = executil.NewCommand(iosBin, "tunnel", "start", "--userspace", "--pair-record-path="+pairRecordPath)
-	if err := utils.StartBackgroundProcess(iosTunnelCmd); err != nil {
-		return fmt.Errorf("failed to start iOS userspace tunnel: %w", err)
-	}
-	if err := utils.WaitForPort("127.0.0.1", ios.HttpApiPort(), 15*time.Second); err != nil {
-		return fmt.Errorf("iOS userspace tunnel did not start within timeout: %w", err)
-	}
-	time.Sleep(2 * time.Second)
-	slog.Info("iOS userspace tunnel started successfully")
-	return nil
-}
-
-func stopIOSUserspaceTunnel() {
-	if iosTunnelCmd != nil && iosTunnelCmd.Process != nil {
-		_ = iosTunnelCmd.Process.Kill()
-	}
-	iosBin, err := IOSPath()
-	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = executil.NewCommandContext(ctx, iosBin, "tunnel", "stopagent").Run()
-		cancel()
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if !CheckIOSUserspaceTunnel() {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// CheckIOSUserspaceTunnelForDevice reports whether the tunnel API has a tunnel
-// entry for the device.
-func CheckIOSUserspaceTunnelForDevice(udid string) bool {
-	info, err := tunnel.TunnelInfoForDevice(udid, ios.HttpApiHost(), ios.HttpApiPort())
-	return err == nil && strings.TrimSpace(info.Address) != ""
-}
-
-// CheckIOSUserspaceTunnel checks if the iOS userspace tunnel is running by testing
-// if port 127.0.0.1:60105 is listening.
-func CheckIOSUserspaceTunnel() bool {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", ios.HttpApiPort()), 1*time.Second)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
-}
-
 // getDeviceWithRsdProvider attempts to get a device with RSD provider for iOS 17+
-// Note: make sure 'ios tunnel start --userspace' is running before calling this method
+// Call EnsureIOSUserspaceTunnelForDevice first so the tunnel is running.
 func getDeviceWithRsdProvider(udid string) (ios.DeviceEntry, error) {
 	device, err := ios.GetDevice(udid)
 	if err != nil {
@@ -645,7 +519,7 @@ func (d *IOSDevice) ensureWDA() error {
 		return nil
 	}
 
-	// A successful `ios launch` is enough to make WDA available once the user
+	// A successful launch request is enough to make WDA available once the user
 	// unlocks the device. Do not launch it again while it is waiting for that
 	// confirmation. Only relaunch if WDA had previously been reachable.
 	if status.launched {
@@ -730,20 +604,25 @@ func (d *IOSDevice) ensureSimulatorRunner() error {
 }
 
 func (d *IOSDevice) launchWDA() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	iosBin, err := IOSPath()
+	device, err := getDeviceWithRsdProvider(d.udid)
 	if err != nil {
-		return err
+		return errors.Wrap(err, "launchWDA")
 	}
-	cmd := executil.NewCommandContext(ctx, iosBin, "launch", "--udid", d.udid,
-		"--env", fmt.Sprintf("USE_PORT=%d", d.wdaPort),
-		"--env", fmt.Sprintf("MJPEG_SERVER_PORT=%d", d.mjpegPort),
-		d.wdaBundle)
-	output, err := cmd.CombinedOutput()
+	control, err := instruments.NewProcessControl(device)
 	if err != nil {
-		return errors.Wrapf(err, "launchWDA: %s", strings.TrimSpace(string(output)))
+		return errors.Wrap(err, "launchWDA: connect to instruments process control")
 	}
+	defer control.Close()
+
+	env := map[string]any{
+		"USE_PORT":          strconv.Itoa(d.wdaPort),
+		"MJPEG_SERVER_PORT": strconv.Itoa(d.mjpegPort),
+	}
+	pid, err := control.LaunchAppWithArgs(d.wdaBundle, []interface{}{}, env, map[string]any{})
+	if err != nil {
+		return errors.Wrap(err, "launchWDA")
+	}
+	slog.Info("iOS WebDriverAgent launch requested", "device", d.udid, "bundle", d.wdaBundle, "pid", pid)
 	return nil
 }
 
@@ -883,8 +762,8 @@ func (d *IOSDevice) Screenshot() (image.Image, error) {
 	if d.usesIOSNativeControl() {
 		return d.nativeScreenshot()
 	}
-	slog.Debug("Taking screenshot using CLI for iOS device", "device", d.udid)
-	return d.screenshotWithCli()
+	slog.Debug("Taking screenshot using Instruments for iOS device", "device", d.udid)
+	return d.screenshotWithInstruments()
 }
 
 func (d *IOSDevice) nativeScreenshot() (image.Image, error) {
@@ -902,39 +781,26 @@ func (d *IOSDevice) nativeScreenshot() (image.Image, error) {
 	return img, nil
 }
 
-func (d *IOSDevice) screenshotWithCli() (image.Image, error) {
+func (d *IOSDevice) screenshotWithInstruments() (image.Image, error) {
 	if err := EnsureIOSUserspaceTunnelForDevice(d.udid); err != nil {
 		return nil, errors.Wrap(err, "Screenshot")
 	}
-	// Create temp file for screenshot
-	tmpFile, err := os.CreateTemp("", "ios_screenshot_*.png")
+	device, err := getDeviceWithRsdProvider(d.udid)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create temp file: %w", err)
+		return nil, errors.Wrap(err, "Screenshot")
 	}
-	tmpPath := tmpFile.Name()
-	tmpFile.Close()
-	defer os.Remove(tmpPath)
-
-	// Run ios screenshot command with 3 seconds timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	iosBin, err := IOSPath()
+	shots, err := instruments.NewScreenshotService(device)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrap(err, "Screenshot: start instruments screenshot service")
 	}
-	cmd := executil.NewCommandContext(ctx, iosBin, "screenshot", "--udid="+d.udid, "--output="+tmpPath)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("ios screenshot failed: %w, output: %s", err, string(output))
-	}
-
-	data, err := os.ReadFile(tmpPath)
+	defer shots.Close()
+	data, err := shots.TakeScreenshot()
 	if err != nil {
-		return nil, fmt.Errorf("failed to read screenshot file: %w", err)
+		return nil, errors.Wrap(err, "Screenshot: take screenshot")
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode screenshot: %w", err)
+		return nil, errors.Wrap(err, "decode screenshot")
 	}
 	return img, nil
 }

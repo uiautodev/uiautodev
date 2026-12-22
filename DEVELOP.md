@@ -110,7 +110,7 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 `S3_*` / `R2_*` 环境变量，没有时从 `~/.config/rclone/rclone.conf` 的 `r2` remote 读取，所以本机不需要装 rclone。
 构建所需的 `binaries/` 用 `scripts/download-binaries.sh all` 拉取（本地构建会自动调用，CI 同样使用该脚本），
 从 `https://dl.uiauto.dev/binaries` 下载，不接触存储凭据。脚本会在 `binaries/<target>/.stamp` 里记录
-缓存格式版本、adb/ios/hdc 的版本号和每个文件的 sha256，版本与内容都没变时直接复用、不重复下载；
+缓存格式版本、adb/hdc 的版本号和每个文件的 sha256，版本与内容都没变时直接复用、不重复下载；
 解压先落到 `binaries/` 下的临时目录再整体 `mv` 就位，`.stamp` 也先写临时文件再 `mv`，并用
 `binaries/.lock` 串行化并发构建；命中缓存时 darwin 会补回被复制或恢复丢失的可执行位。改动下载/解压
 逻辑（新增辅助程序、换归档布局等）时要同步递增脚本里的 `CACHE_VERSION`，让旧缓存整体失效。需要强制
@@ -122,12 +122,11 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 | 辅助程序 | 归档 |
 |------|------|
 | adb | `adb/36.0.2/adb-darwin.zip`、`adb/36.0.2/adb-windows-amd64.zip` |
-| ios | `ios/2025.10.20/ios-darwin.zip`、`ios/2025.10.20/ios-windows-amd64.zip` |
 | hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`、`hdc/3.1.0b/hdc-darwin-amd64.zip`、`hdc/3.1.0b/hdc-windows-amd64.zip` |
 
 `scripts/download-binaries.sh` 会拉取并解压这些归档（macOS 目标会把两个架构的 hdc
 用 lipo 合并成 universal）。更新归档时上传到**新的**版本目录，并同步修改
-`webserver/device/{adb,ios,hdc}_binary.go` 里的 `*RemoteVersion` 与对应的
+`webserver/device/{adb,hdc}_binary.go` 里的 `*RemoteVersion` 与对应的
 `*ArchiveSHA256`（用 `shasum -a 256` 计算），否则已安装的客户端会因为校验失败而拒绝
 使用新归档。已经发布的版本目录不要覆盖：sha256 是写死在代码里的。
 
@@ -185,7 +184,7 @@ export APPLE_ID=you@example.com APPLE_APP_PASSWORD=xxx APPLE_TEAM_ID=TEAMID
 ./scripts/macos-sign.sh notarize "dist/UiautodevDesktop-mac-<version>.dmg"
 ```
 
-没有证书时会退化为 ad-hoc 签名：能修复因为内置 adb/ios 被改动导致的“包已损坏”，
+没有证书时会退化为 ad-hoc 签名：能修复因为内置 adb/hdc 被改动导致的“包已损坏”，
 但下载后仍会被 Gatekeeper 拦截，需要公证才能彻底解决。临时绕过可执行：
 
 ```sh

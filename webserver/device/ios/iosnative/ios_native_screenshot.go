@@ -8,8 +8,8 @@ import (
 )
 
 // nativeScreenshotClient keeps one Instruments screenshot channel per device.
-// Opening the channel and spawning the helper CLI on every frame dominates the
-// old screenshot path; reusing it gives several screenshots per second.
+// Opening the channel on every frame dominates the screenshot path; reusing it
+// gives several screenshots per second.
 type nativeScreenshotClient struct {
 	udid string
 

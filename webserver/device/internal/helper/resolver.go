@@ -120,9 +120,9 @@ func helperCacheDir(name, version string) (string, error) {
 }
 
 // pruneHelperVersions removes cached copies of other versions once the current
-// one is usable. ios unpacks to ~55 MiB and adb to ~18 MiB, so a long-lived
-// server would otherwise keep one full copy per bumped *RemoteVersion. Failures
-// only cost disk space and are ignored.
+// one is usable. adb unpacks to ~18 MiB, so a long-lived server would otherwise
+// keep one full copy per bumped *RemoteVersion. Failures only cost disk space
+// and are ignored.
 func pruneHelperVersions(name, keep string) {
 	dir, err := helperCacheDir(name, keep)
 	if err != nil {

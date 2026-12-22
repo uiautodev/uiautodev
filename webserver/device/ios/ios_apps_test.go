@@ -8,12 +8,19 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/danielpaulus/go-ios/ios/installationproxy"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
-func TestParseIOSAppList(t *testing.T) {
-	output := "com.example.one 1.0\ncom.example.two 2.0\n\ncom.example.one 1.0\n"
-	apps := parseIOSAppList(output)
+func TestIOSAppBundleIDs(t *testing.T) {
+	infos := []installationproxy.AppInfo{
+		{installationproxy.CFBundleIdentifier: "com.example.two"},
+		{installationproxy.CFBundleIdentifier: "com.example.one"},
+		{installationproxy.CFBundleIdentifier: ""},
+		{installationproxy.CFBundleIdentifier: "bad bundle"},
+		{installationproxy.CFBundleIdentifier: "com.example.one"},
+	}
+	apps := iosAppBundleIDs(infos)
 	want := []string{"com.example.one", "com.example.two"}
 	if len(apps) != len(want) {
 		t.Fatalf("got %v, want %v", apps, want)
@@ -22,6 +29,13 @@ func TestParseIOSAppList(t *testing.T) {
 		if apps[i] != want[i] {
 			t.Fatalf("got %v, want %v", apps, want)
 		}
+	}
+}
+
+func TestIOSListAppsRejectsInvalidScope(t *testing.T) {
+	d := &IOSDevice{udid: "test-udid"}
+	if _, err := d.ListApps(core.AppScope("invalid")); err == nil {
+		t.Fatal("expected an invalid app scope error")
 	}
 }
 

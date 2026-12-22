@@ -50,7 +50,6 @@ var (
 	CheckVPhoneRunning                = ios.CheckVPhoneRunning
 	EnsureIOSUserspaceTunnel          = ios.EnsureIOSUserspaceTunnel
 	EnsureIOSUserspaceTunnelForDevice = ios.EnsureIOSUserspaceTunnelForDevice
-	IOSPath                           = ios.IOSPath
 	IsVPhoneDevice                    = ios.IsVPhoneDevice
 	NewIOSDevice                      = ios.NewIOSDevice
 	NewVPhoneClient                   = ios.NewVPhoneClient

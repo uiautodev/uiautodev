@@ -784,6 +784,14 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if store == nil {
 		store = newClusterStore()
 	}
+	// The cluster relay honors X-Forwarded-For only from these proxies when it
+	// records the source IP of a /connect request. Installing them here keeps
+	// the relay in sync with the identity middleware's trusted proxy list, and
+	// a later PUT /api/v1/access/config refreshes it through the hook.
+	cluster.SetTrustedProxies(compileTrustedProxies(getAccessConfig().Auth.TrustedProxies))
+	setAccessConfigHook(func(cfg AccessConfig) {
+		cluster.SetTrustedProxies(compileTrustedProxies(cfg.Auth.TrustedProxies))
+	})
 	master := cluster.NewMaster(store, cluster.MasterConfig{
 		Version:        version.Version,
 		NodeID:         resolveNodeID(config.NodeID),

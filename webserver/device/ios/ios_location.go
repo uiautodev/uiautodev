@@ -32,12 +32,13 @@ func simulatorClearLocation(udid string) error {
 }
 
 // ensureIOSWDAForLocation is a seam so dispatch tests can verify which iOS
-// location paths wait for WebDriverAgent.
+// location paths wait for vphone connectivity.
 var ensureIOSWDAForLocation = func(d *IOSDevice) error { return d.EnsureWDA() }
 
 // SetLocation simulates a location on vphone, an iOS simulator or a physical
-// iPhone. iOS simulators use simctl directly so they do not need the devicekit
-// runner; physical devices go through WebDriverAgent.
+// iPhone. Simulators use simctl, vphone uses its machine socket, and physical
+// devices use go-ios (native control on iOS 27+, RSD instruments on iOS
+// 17-26, lockdown simulatelocation on iOS 16 and earlier) instead of WDA.
 func (d *IOSDevice) SetLocation(location core.DeviceLocation) error {
 	if d.vphone {
 		if err := ensureIOSWDAForLocation(d); err != nil {
@@ -48,10 +49,11 @@ func (d *IOSDevice) SetLocation(location core.DeviceLocation) error {
 	if d.simulator {
 		return simulatorSetLocation(d.udid, location)
 	}
-	if err := ensureIOSWDAForLocation(d); err != nil {
-		return err
+	if location.Altitude != nil {
+		return core.ErrLocationAltitudeUnsupported
 	}
-	if d.usesIOSNativeControl() {
+	switch resolvePhysicalLocationPath(d.udid, physicalIOSVersion(d.udid)) {
+	case iosPhysicalLocationNative:
 		ctl, err := d.requireNativeControl()
 		if err != nil {
 			return err
@@ -59,10 +61,12 @@ func (d *IOSDevice) SetLocation(location core.DeviceLocation) error {
 		return ctl.SetLocation(iosnative.DeviceLocation{
 			Latitude:  location.Latitude,
 			Longitude: location.Longitude,
-			Altitude:  location.Altitude,
 		})
+	case iosPhysicalLocationRSD:
+		return sharedRSDLocationSession(d.udid).SetLocation(location.Latitude, location.Longitude)
+	default:
+		return sharedSimLocationState(d.udid).SetLocation(d.udid, location.Latitude, location.Longitude)
 	}
-	return d.wdaClient.SetLocation(location)
 }
 
 // ClearLocation stops simulating the location on vphone, an iOS simulator or
@@ -77,15 +81,16 @@ func (d *IOSDevice) ClearLocation() error {
 	if d.simulator {
 		return simulatorClearLocation(d.udid)
 	}
-	if err := ensureIOSWDAForLocation(d); err != nil {
-		return err
-	}
-	if d.usesIOSNativeControl() {
+	switch resolvePhysicalLocationPath(d.udid, physicalIOSVersion(d.udid)) {
+	case iosPhysicalLocationNative:
 		ctl, err := d.requireNativeControl()
 		if err != nil {
 			return err
 		}
 		return ctl.ClearLocation()
+	case iosPhysicalLocationRSD:
+		return sharedRSDLocationSession(d.udid).ClearLocation()
+	default:
+		return sharedSimLocationState(d.udid).ClearLocation(d.udid)
 	}
-	return d.wdaClient.ClearLocation()
 }

@@ -416,6 +416,27 @@ func storedAccessConfig() AccessConfig {
 	return normalized
 }
 
+// accessConfigUpdatedHook runs after every successful setAccessConfig. The
+// cluster master installs it so relay lease IPs follow trusted_proxies changes
+// without a restart.
+var accessConfigUpdatedHook atomic.Value // stores func(AccessConfig)
+
+// setAccessConfigHook installs the post-update hook. Passing nil removes it.
+func setAccessConfigHook(fn func(AccessConfig)) {
+	if fn == nil {
+		accessConfigUpdatedHook.Store(func(AccessConfig) {})
+		return
+	}
+	accessConfigUpdatedHook.Store(fn)
+}
+
+// runAccessConfigUpdatedHook invokes the installed hook if any.
+func runAccessConfigUpdatedHook(cfg AccessConfig) {
+	if fn, ok := accessConfigUpdatedHook.Load().(func(AccessConfig)); ok && fn != nil {
+		fn(cfg)
+	}
+}
+
 // setAccessConfig validates and persists the access configuration, then updates
 // the in-memory cache without a restart.
 func setAccessConfig(cfg AccessConfig) (AccessConfig, error) {
@@ -429,6 +450,7 @@ func setAccessConfig(cfg AccessConfig) (AccessConfig, error) {
 		return AccessConfig{}, err
 	}
 	accessConfigCache.Store(&normalized)
+	runAccessConfigUpdatedHook(normalized)
 	return normalized, nil
 }
 

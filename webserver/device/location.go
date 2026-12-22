@@ -5,8 +5,9 @@ import "github.com/uiautodev/uiautodev/webserver/device/internal/core"
 type DeviceLocation = core.DeviceLocation
 
 var (
-	ErrLocationUnsupported      = core.ErrLocationUnsupported
-	ErrLocationClearUnsupported = core.ErrLocationClearUnsupported
+	ErrLocationUnsupported         = core.ErrLocationUnsupported
+	ErrLocationClearUnsupported    = core.ErrLocationClearUnsupported
+	ErrLocationAltitudeUnsupported = core.ErrLocationAltitudeUnsupported
 )
 
 // LocationDevice is implemented by devices that can simulate a geographic

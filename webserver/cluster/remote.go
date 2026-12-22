@@ -256,7 +256,7 @@ func forwardLocationError(err error) error {
 		return nil
 	}
 	message := err.Error()
-	for _, known := range []error{device.ErrLocationUnsupported, device.ErrLocationClearUnsupported} {
+	for _, known := range []error{device.ErrLocationUnsupported, device.ErrLocationClearUnsupported, device.ErrLocationAltitudeUnsupported} {
 		if strings.Contains(message, known.Error()) {
 			return known
 		}

@@ -26,11 +26,32 @@ import (
 // different devices must not start it more than once.
 var iosTunnelMu sync.Mutex
 
+// iosTunnelController is the subset of tunnel.TunnelManager this package uses.
+// Keeping it as an interface lets tests inject a fake manager without touching
+// real devices.
+type iosTunnelController interface {
+	UpdateTunnels(ctx context.Context) error
+	Close() error
+	FirstUpdateCompleted() bool
+	FindTunnel(udid string) (tunnel.Tunnel, error)
+	ListTunnels() ([]tunnel.Tunnel, error)
+	RemoveTunnel(ctx context.Context, serialNumber string) error
+}
+
+var (
+	iosTunnelPairRecordDir = func() string {
+		return filepath.Join(xdg.DataHome, "uiautodev", "ios-pair-records")
+	}
+	newIOSTunnelManager = func(pairRecords tunnel.PairRecordManager, userspace bool, udid string, basePort int) iosTunnelController {
+		return tunnel.NewTunnelManagerForDevice(pairRecords, userspace, udid, basePort)
+	}
+)
+
 // iosTunnelState is the process-wide tunnel agent singleton. A nil state means
 // this process has not started its own tunnel; an external legacy agent may
 // still be holding the HTTP API port in that case.
 type iosTunnelState struct {
-	manager    *tunnel.TunnelManager
+	manager    iosTunnelController
 	server     *http.Server
 	listener   net.Listener
 	cancel     context.CancelFunc
@@ -143,7 +164,7 @@ func startIOSUserspaceTunnelLocked() error {
 	}
 
 	slog.Info("iOS userspace tunnel not running, starting in-process...")
-	pairRecordPath := filepath.Join(xdg.DataHome, "uiautodev", "ios-pair-records")
+	pairRecordPath := iosTunnelPairRecordDir()
 	if err := os.MkdirAll(pairRecordPath, 0700); err != nil {
 		return fmt.Errorf("failed to create pair-record directory: %w", err)
 	}
@@ -155,7 +176,7 @@ func startIOSUserspaceTunnelLocked() error {
 		return fmt.Errorf("failed to create iOS pair record manager: %w", err)
 	}
 
-	manager := tunnel.NewTunnelManagerForDevice(pairRecords, true, "", ios.HttpApiPort())
+	manager := newIOSTunnelManager(pairRecords, true, "", ios.HttpApiPort())
 	host := ios.HttpApiHost()
 	port := ios.HttpApiPort()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -198,7 +219,7 @@ func startIOSUserspaceTunnelLocked() error {
 	return nil
 }
 
-func updateIOSTunnelsLoop(ctx context.Context, manager *tunnel.TunnelManager) {
+func updateIOSTunnelsLoop(ctx context.Context, manager iosTunnelController) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -254,10 +275,10 @@ func stopIOSUserspaceTunnelLocked() {
 		state.cancel()
 	}
 	if state.updateDone != nil {
-		select {
-		case <-state.updateDone:
-		case <-time.After(5 * time.Second):
-		}
+		// Wait for the update loop to finish its current UpdateTunnels call
+		// before closing the manager: a tunnel published after Close would
+		// leak along with its userspace listener port.
+		<-state.updateDone
 	}
 	if state.manager != nil {
 		if err := state.manager.Close(); err != nil {
@@ -286,7 +307,7 @@ func stopIOSUserspaceTunnelLocked() {
 // iosTunnelInfoMux serves the tunnel information HTTP API on ios.HttpApiPort,
 // matching go-ios's agent endpoints. Unlike go-ios's ServeTunnelInfo it must
 // never exit the host process on /shutdown.
-func iosTunnelInfoMux(manager *tunnel.TunnelManager, shutdown func()) http.Handler {
+func iosTunnelInfoMux(manager iosTunnelController, shutdown func()) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

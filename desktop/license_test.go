@@ -20,19 +20,20 @@ func repoFile(name string) string {
 	return filepath.Join("..", name)
 }
 
-// TestLicenseMetadata guards the MIT migration: the generated Info.plist and
-// info.json are rewritten from build/config.yml by update:build-assets, so a
-// stale config would quietly restore the old dual-license wording.
+// TestLicenseMetadata guards the license metadata packaged with the app:
+// LICENSE and README must carry the current MITNC-1.0 terms, while the
+// generated Info.plist and info.json are rewritten from build/config.yml by
+// update:build-assets, so a stale config would quietly restore old wording.
 func TestLicenseMetadata(t *testing.T) {
 	license, err := os.ReadFile(repoFile("LICENSE"))
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(license), "MIT License"), "LICENSE must start with the MIT template")
+	assert.True(t, strings.HasPrefix(string(license), "MIT + NO CLAUDE License (MITNC-1.0)"), "LICENSE must start with the MITNC-1.0 template")
+	assert.Contains(t, string(license), "SPDX-License-Identifier: LicenseRef-MITNC-1.0")
 	assert.Contains(t, string(license), "Permission is hereby granted, free of charge")
-	assert.NotContains(t, strings.ToLower(string(license)), "commercial")
 
 	readme, err := os.ReadFile(repoFile("README.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(readme), "MIT License")
+	assert.Contains(t, string(readme), "MITNC-1.0 License")
 	assert.NotContains(t, string(readme), "双授权")
 
 	var pkg struct {

@@ -3,13 +3,11 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import Textarea from "$lib/components/ui/textarea/textarea.svelte";
-  import { UseClipboard } from "$lib/hooks/use-clipboard.svelte";
   import { t } from "svelte-i18n";
   import type { DeviceClipboard, DeviceClipboardImage } from "$lib/api/schemas";
 
   const { deviceId, platform = "", ...restProps } = $props();
 
-  const localClipboard = new UseClipboard({ delay: 1500 });
   // Only Android can host clipboard images through MediaStore; HarmonyOS
   // testhelper exposes text only.
   const supportsImages = $derived(platform === "android");
@@ -56,7 +54,6 @@
     try {
       const content = await getClipboard(deviceId);
       applyContent(content);
-      status = content.kind === "image" ? $t("device.clipboard.readImageSuccess") : $t("device.clipboard.readSuccess");
     } catch (err) {
       error = $t("device.clipboard.readFailed", { values: { error: errorMessage(err) } });
     } finally {
@@ -81,30 +78,6 @@
       error = $t("device.clipboard.writeFailed", { values: { error: errorMessage(err) } });
     } finally {
       loading = false;
-    }
-  }
-
-  async function copyImageToHost(content: DeviceClipboardImage) {
-    if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
-      throw new Error("clipboard images are not supported by this browser");
-    }
-    const blob = await (await fetch(`data:${content.mime};base64,${content.data}`)).blob();
-    await navigator.clipboard.write([new ClipboardItem({ [content.mime]: blob })]);
-  }
-
-  async function copyToHost() {
-    error = "";
-    status = "";
-    try {
-      if (image) {
-        await copyImageToHost(image);
-        status = $t("device.clipboard.copiedImage");
-        return;
-      }
-      const result = await localClipboard.copy(text);
-      status = result === "success" ? $t("device.clipboard.copied") : $t("device.clipboard.copyFailed");
-    } catch {
-      error = image ? $t("device.clipboard.copyImageFailed") : $t("device.clipboard.copyFailed");
     }
   }
 
@@ -175,9 +148,6 @@
     <div class="flex flex-wrap items-center gap-2">
       <Button onclick={writeToDevice} disabled={loading || !deviceId || (!text && !image)}>
         {$t("device.clipboard.write")}
-      </Button>
-      <Button onclick={copyToHost} disabled={!text && !image} variant="ghost" size="sm">
-        {$t("device.clipboard.copy")}
       </Button>
     </div>
     <input

@@ -495,12 +495,8 @@
       "placeholder": "Text to put on the clipboard",
       "read": "Read clipboard",
       "write": "Set clipboard",
-      "copy": "Copy to computer",
       "working": "Working...",
-      "readSuccess": "Read the device clipboard",
       "writeSuccess": "Wrote the device clipboard",
-      "copied": "Copied to the computer",
-      "copyFailed": "Failed to copy to the computer",
       "readFailed": "Read failed: {error}",
       "writeFailed": "Write failed: {error}",
       "chooseImage": "Choose image",
@@ -508,10 +504,7 @@
       "removeImage": "Remove image",
       "invalidImage": "Choose an image file",
       "imageTooLarge": "The image must be 10 MB or smaller",
-      "readImageSuccess": "Read the device clipboard image",
-      "writeImageSuccess": "Wrote the device clipboard image",
-      "copiedImage": "Copied the image to the computer",
-      "copyImageFailed": "Failed to copy the image to the computer"
+      "writeImageSuccess": "Wrote the device clipboard image"
     },
     "location": {
       "title": "Location",

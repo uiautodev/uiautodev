@@ -1460,15 +1460,34 @@ type presencePutRequest struct {
 	Mode     DeviceAccessMode `json:"mode,omitempty"`
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
-	// explicit lease on the device. Empty applies the default 12h lease when
-	// the session has never had a lease; an existing lease is kept.
+	// explicit lease on the device. Empty applies the default 12h lease for
+	// API token/MCP control acquires that never had a lease; an existing
+	// lease is kept and browser/anonymous/read-only callers stay on
+	// idle_timeout.
 	TTL string `json:"ttl,omitempty" example:"30m"`
 }
 
-// defaultLeaseTTL is the lease applied to an explicit API acquire that omits
-// ttl for a session that never had a lease, so callers get a full day's usable
-// device by default instead of dropping to idle_timeout after a few minutes.
+// defaultLeaseTTL is the lease applied to an API token or MCP control acquire
+// that omits ttl for a session that never had a lease, so API callers get a
+// full day's usable device by default instead of dropping to idle_timeout after
+// a few minutes. Browser/anonymous callers and read-only observers stay on
+// idle_timeout so page heartbeats cannot pin devices for half a day.
 const defaultLeaseTTL = 12 * time.Hour
+
+// defaultLeaseFor returns the default lease for an explicit presence request:
+// only API token / MCP control acquisitions get defaultLeaseTTL; browser,
+// trusted-proxy, login, anonymous and read-only sessions keep idle_timeout.
+func defaultLeaseFor(identity *requestIdentity, mode DeviceAccessMode) time.Duration {
+	if identity == nil || mode != AccessModeControl {
+		return 0
+	}
+	switch identity.Source {
+	case AuthSourceToken, AuthSourceMCP:
+		return defaultLeaseTTL
+	default:
+		return 0
+	}
+}
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
 // to control a device (anonymous included) could pin it forever when takeover
@@ -1513,7 +1532,7 @@ func presenceEnabled() bool {
 // 503; renewing an existing session still succeeds so a heartbeat survives a
 // temporary inventory failure.
 //
-// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h)}
+// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h for API token/MCP control)}
 // Response: APIResponse{data: Occupancy}
 func presencePutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
@@ -1556,7 +1575,7 @@ func presencePutHandler(c echo.Context) error {
 			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
 		}
 	}
-	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl, defaultLeaseTTL)
+	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl, defaultLeaseFor(identity, req.Mode))
 	if perr != nil {
 		return writePresenceError(c, perr)
 	}
@@ -1609,7 +1628,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 // reject the whole request with 404 and an inventory failure with 503 before
 // any session is acquired.
 //
-// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h)}}}
+// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h for API token/MCP control)}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
@@ -1695,7 +1714,7 @@ func presenceBatchPutHandler(c echo.Context) error {
 	}
 	result := make(map[string]Occupancy, len(entries))
 	for _, entry := range entries {
-		occ, perr := presenceManagerInstance.acquireWithDefault(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl, defaultLeaseTTL)
+		occ, perr := presenceManagerInstance.acquireWithDefault(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl, defaultLeaseFor(identity, entry.mode))
 		if perr != nil {
 			result[entry.deviceID] = perr.Occupancy
 			continue

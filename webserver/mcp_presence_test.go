@@ -262,6 +262,23 @@ func TestMCPAcquireDeviceTTL(t *testing.T) {
 	assert.WithinDuration(t, before.Add(12*time.Hour), *occ.ExpiresAt, time.Minute)
 }
 
+// TestMCPImplicitAcquireHasNoDefaultLease pins the boundary that only explicit
+// acquire_device applies the 12h API default: implicit control acquired by
+// other MCP tools stays on idle_timeout.
+func TestMCPImplicitAcquireHasNoDefaultLease(t *testing.T) {
+	isolateConfig(t)
+	useSyntheticDevices(t)
+	const deviceID = "a-mcp-implicit-default"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
+	before := time.Now()
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	require.Nil(t, perr)
+	require.NotNil(t, occ.ExpiresAt)
+	assert.WithinDuration(t, before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration()), *occ.ExpiresAt, time.Minute)
+}
+
 func TestMCPAcquireTool(t *testing.T) {
 	isolateConfig(t)
 	useSyntheticDevices(t)

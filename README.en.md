@@ -223,7 +223,7 @@ When several people share one server, uiautodev can reuse the identity provided 
 - Occupancy is renewed by activity and released after the idle timeout; takeover permission is No takeover, Admin only, or Allow everyone
 - Observers can watch the screen, take screenshots and read the UI tree, but cannot control the device
 - Configure it under Settings → Access & Presence, or edit `config.json` directly
-- For CI that needs a stable device endpoint (adb for Android, WDA/devicekit for iOS): `PUT .../presence` to claim the device (a 12h lease by default, overridable with `ttl` and capped at 24h, that survives the idle timeout), `GET .../connect` for the address (unchanged while occupied), renew it more often than `idle_timeout`, then `DELETE .../presence` to release. See [Using a device from CI](docs/access-and-presence.md#ci-中使用设备) for the full script
+- For CI that needs a stable device endpoint (adb for Android, WDA/devicekit for iOS): `PUT .../presence` to claim the device (API token control claims get a 12h lease by default, overridable with `ttl` and capped at 24h, that survives the idle timeout), `GET .../connect` for the address (unchanged while occupied), renew it more often than `idle_timeout`, then `DELETE .../presence` to release. See [Using a device from CI](docs/access-and-presence.md#ci-中使用设备) for the full script
 
 The desktop app is a single-user client and always runs without device presence; its settings page hides the presence options. The feature only applies to a standalone server. See [docs/access-and-presence.md](docs/access-and-presence.md) for the full reference (configuration, permission matrix, oauth2-proxy example).
 

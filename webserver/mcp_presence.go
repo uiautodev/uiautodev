@@ -216,8 +216,9 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	takeover, _ := req.GetArguments()[argTakeover].(bool)
 
 	// The lease ttl is optional and shared with the HTTP presence API: a Go
-	// duration string such as "2h". Omitting it applies defaultLeaseTTL to a
-	// session that never had a lease and keeps an existing lease unchanged.
+	// duration string such as "2h". Omitting it applies defaultLeaseTTL to an
+	// API token/MCP control session that never had a lease and keeps an
+	// existing lease unchanged; read-only acquisitions get no default lease.
 	var ttl time.Duration
 	if raw, ok := req.GetArguments()[argTTL]; ok {
 		text, ok := raw.(string)
@@ -252,7 +253,7 @@ func mcpAcquireDeviceHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 			return mcpPresenceErrorResult(perr), nil
 		}
 	}
-	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, mode, takeover, mcpRemote, mcpUA, ttl, defaultLeaseTTL)
+	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, mode, takeover, mcpRemote, mcpUA, ttl, defaultLeaseFor(identity, mode))
 	if perr != nil {
 		return mcpPresenceErrorResult(perr), nil
 	}
@@ -280,7 +281,7 @@ func registerMCPPresenceTools(
 	deviceIDOption func() mcp.ToolOption,
 ) {
 	addTool(mcp.NewTool(toolAcquireDevice,
-		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens may take over the current controller under the admin and all takeover policies, while other identities may take over only when the takeover policy is all. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\", capped at 24h, default 12h) sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl applies the default 12h lease when the session has never had a lease and keeps an existing lease unchanged (an expired lease falls back to the idle rule, not to 12h)."),
+		mcp.WithDescription("Acquires a device for this MCP session before controlling it. Control tools fail with device_busy when another user holds the device; admin tokens may take over the current controller under the admin and all takeover policies, while other identities may take over only when the takeover policy is all. Read-only tools acquire automatically, so call this explicitly when you need control or want to observe a busy device. An optional ttl (a duration string such as \"2h\", capped at 24h, default 12h for API token/MCP control) sets an explicit lease: the session is not reaped for idleness before the lease expires, then the idle_timeout rule applies again; omitting ttl applies the default 12h lease to an API token/MCP control session that has never had a lease and keeps an existing lease unchanged (an expired lease falls back to the idle rule, not to 12h); read-only acquisitions get no default lease."),
 		deviceIDOption(),
 		mcp.WithString(argMode,
 			mcp.Enum(string(AccessModeControl), string(AccessModeReadOnly)),
@@ -290,7 +291,7 @@ func registerMCPPresenceTools(
 			mcp.Description("Take the device over from the current controller. Honored for admin tokens when the takeover policy is admin or all, and for every identity when the takeover policy is all."),
 		),
 		mcp.WithString(argTTL,
-			mcp.Description("Explicit lease for this session, as a Go duration string such as \"2h\" or \"30m\". Inside the lease the session survives idle_timeout; after it expires the idle rule applies again. Capped at 24h. Omit to use the default 12h lease when the session has never had a lease; an existing lease is kept (an expired lease falls back to the idle rule, not to 12h)."),
+			mcp.Description("Explicit lease for this session, as a Go duration string such as \"2h\" or \"30m\". Inside the lease the session survives idle_timeout; after it expires the idle rule applies again. Capped at 24h. Omit to use the default 12h lease for an API token/MCP control session that has never had a lease; existing leases are kept (an expired lease falls back to the idle rule, not to 12h) and read-only acquisitions get no default lease."),
 		),
 	), mcpAcquireDeviceHandler)
 

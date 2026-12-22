@@ -999,6 +999,103 @@ func TestDirectSlaveOfflineCallback(t *testing.T) {
 	}
 }
 
+func TestLegacyPushSnapshotNormalizesMyTDevice(t *testing.T) {
+	const (
+		slaveID = "legacymyt"
+		secret  = "legacy-myt-secret" // pragma: allowlist secret
+		localID = "m-192.168.10.200:cloud1"
+	)
+	store := newMemoryStore()
+	require.NoError(t, store.SaveSlave(SlaveRecord{
+		ID:        slaveID,
+		Name:      "legacy-myt",
+		TokenHash: HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+	master := NewMaster(store, MasterConfig{
+		Version: "test",
+		Relay:   ADBRelayConfig{Bind: "127.0.0.1", PortRange: [2]int{0, 0}},
+	})
+	defer master.Close()
+
+	e := echo.New()
+	master.RegisterRoutes(e, nil)
+	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
+		return c.NoContent(http.StatusNotImplemented)
+	})
+	e.Use(master.DeviceRouteMiddleware())
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	handler := http.NewServeMux()
+	handler.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		// Legacy push slave: MYT devices still report platform "myt" and have
+		// no device_type field.
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 0,
+			"data": Snapshot{Devices: []Device{{
+				ID:       localID,
+				Platform: "myt",
+				Props:    map[string]any{"serial": "MYT-1"},
+			}}},
+		})
+	})
+	handler.HandleFunc("/api/v1/devices/"+localID+"/connect", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"type":      "tcp",
+				"transport": "adb",
+				"endpoint":  "192.168.10.200:30200",
+			},
+		})
+	})
+	agent, err := NewAgent(AgentConfig{
+		MasterURL: server.URL,
+		Token:     NewToken(slaveID, secret),
+		Name:      "legacy-myt",
+	}, handler)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent.Start(ctx)
+	defer agent.Stop()
+
+	globalID := GlobalDeviceID(slaveID, localID)
+	waitFor(t, 5*time.Second, func() bool {
+		_, ok := master.Device(globalID)
+		return ok
+	})
+
+	dev, ok := master.Device(globalID)
+	require.True(t, ok)
+	assert.Equal(t, "android", dev.Platform)
+	assert.Equal(t, device.DeviceKindMyT, dev.DeviceType)
+
+	remoteDevices := master.RemoteDevices("")
+	require.Len(t, remoteDevices, 1)
+	assert.Equal(t, "android", remoteDevices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, remoteDevices[0].DeviceType)
+
+	// MYT devices proxy the slave's direct connect endpoint unchanged instead
+	// of building an ADB relay on the master.
+	resp, err := http.Get(server.URL + "/api/v1/devices/" + globalID + "/connect")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var envelope struct {
+		Code int `json:"code"`
+		Data struct {
+			Endpoint  string `json:"endpoint"`
+			Transport string `json:"transport"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+	assert.Equal(t, 0, envelope.Code)
+	assert.Equal(t, "192.168.10.200:30200", envelope.Data.Endpoint)
+	assert.Equal(t, "adb", envelope.Data.Transport)
+}
+
 func TestDeviceUnavailableUsesCachedSnapshot(t *testing.T) {
 	master := NewMaster(newMemoryStore(), MasterConfig{Relay: ADBRelayConfig{Bind: "127.0.0.1", PortRange: [2]int{0, 0}}})
 	defer master.Close()

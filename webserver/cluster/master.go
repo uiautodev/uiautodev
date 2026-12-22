@@ -751,6 +751,7 @@ func (m *Master) refreshSnapshot(slaveID string) {
 		return
 	}
 	snapshot.UpdatedAt = time.Now()
+	normalizeSnapshot(&snapshot)
 	state.snapshot = snapshot
 	state.lastSeen = time.Now()
 	if direct {
@@ -854,7 +855,7 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		// the cluster inventory endpoint.
 	}
 
-	for _, platform := range []string{"android", "ios", "harmony", "demo", "myt"} {
+	for _, platform := range []string{"android", "ios", "harmony", "demo"} {
 		var devices []Device
 		err := m.getJSON(ctx, slaveID, "/api/v1/devices?platform="+platform+querySuffix, &devices)
 		if err != nil {
@@ -882,8 +883,8 @@ func appendDirectDevices(snapshot *Snapshot, devices []Device, ownChain string, 
 		if dev.Remote && !includeNested {
 			continue
 		}
-		// Newer slaves return MYT cloud phones for both the android and myt
-		// platform queries, so skip IDs already collected from an earlier one.
+		// Slaves may report the same device from more than one platform query
+		// (e.g. MYT cloud phones under android), so skip IDs already collected.
 		if seen[dev.ID] {
 			continue
 		}
@@ -900,6 +901,17 @@ func appendDirectDevices(snapshot *Snapshot, devices []Device, ownChain string, 
 			Disabled:   dev.Disabled,
 			Chain:      chain,
 		})
+	}
+}
+
+// normalizeSnapshot fills in platform and device_type for snapshots from
+// legacy slaves, including push-mode snapshots that bypass appendDirectDevices.
+func normalizeSnapshot(snapshot *Snapshot) {
+	for i := range snapshot.Devices {
+		dev := &snapshot.Devices[i]
+		kind := normalizeDeviceType(dev.Platform, dev.DeviceType, dev.ID, dev.Props)
+		dev.Platform = device.NormalizePlatform(dev.Platform)
+		dev.DeviceType = kind
 	}
 }
 

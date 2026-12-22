@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -358,12 +359,17 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 		})
 	}
 	mux := http.NewServeMux()
+	var mytQueries atomic.Int32
 	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, map[string]any{"version": "test"})
 	})
 	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
 		platform := r.URL.Query().Get("platform")
-		// Newer slaves return MYT devices for both the android and myt filters.
+		if platform == "myt" {
+			mytQueries.Add(1)
+		}
+		// A legacy slave may return MYT devices for both the android and myt
+		// filters; the master must not poll the removed myt platform anymore.
 		if platform == "android" || platform == "myt" {
 			writeData(w, []map[string]any{{
 				"platform": "myt",
@@ -394,4 +400,5 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 	assert.Equal(t, GlobalDeviceID(record.ID, "m-127.0.0.1:cloud1"), devices[0].ID)
 	assert.Equal(t, "android", devices[0].Platform)
 	assert.Equal(t, device.DeviceKindMyT, devices[0].DeviceType)
+	assert.Equal(t, int32(0), mytQueries.Load(), "direct snapshot polling must not request the removed myt platform")
 }

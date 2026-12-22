@@ -753,23 +753,44 @@ func (d *IOSDevice) ClearText() error {
 // It is a variable so tests can shrink it.
 var iosHomePressInterval = 150 * time.Millisecond
 
+// iosHomePressLockTimeout bounds how long a key request waits for another
+// Home/recents sequence on the same device, so a stuck device I/O call cannot
+// queue requests forever. It is a variable so tests can shrink it.
+var iosHomePressLockTimeout = 30 * time.Second
+
 // iosHomePressState serializes Home presses per device serial and remembers
 // when the last one completed so adjacent presses stay separated. Every request
 // builds a fresh IOSDevice, so the state is shared across instances.
 type iosHomePressState struct {
-	mu   sync.Mutex
+	sem  chan struct{}
 	last time.Time
 }
 
 var iosHomePressStates sync.Map // serial -> *iosHomePressState
 
 func (d *IOSDevice) homePressState() *iosHomePressState {
-	state, _ := iosHomePressStates.LoadOrStore(d.udid, &iosHomePressState{})
+	state, _ := iosHomePressStates.LoadOrStore(d.udid, &iosHomePressState{sem: make(chan struct{}, 1)})
 	return state.(*iosHomePressState)
 }
 
+func (s *iosHomePressState) release() {
+	<-s.sem
+}
+
+func (d *IOSDevice) lockHomePress() (*iosHomePressState, error) {
+	state := d.homePressState()
+	timer := time.NewTimer(iosHomePressLockTimeout)
+	defer timer.Stop()
+	select {
+	case state.sem <- struct{}{}:
+		return state, nil
+	case <-timer.C:
+		return nil, fmt.Errorf("timed out after %v waiting for another Home or recents press on %s", iosHomePressLockTimeout, d.udid)
+	}
+}
+
 // pressHomeLocked waits for the per-device interval after the previous Home
-// press, then presses Home. The caller must hold state.mu.
+// press, then presses Home. The caller must hold the home press state.
 func (d *IOSDevice) pressHomeLocked(state *iosHomePressState) error {
 	if !state.last.IsZero() {
 		if wait := iosHomePressInterval - time.Since(state.last); wait > 0 {
@@ -793,9 +814,11 @@ func (d *IOSDevice) PressKey(keyName core.KeyName, metaState core.MetaState) err
 		if metaState != core.MetaNone {
 			return fmt.Errorf("hardware button %s does not support modifiers on iOS", keyName)
 		}
-		state := d.homePressState()
-		state.mu.Lock()
-		defer state.mu.Unlock()
+		state, err := d.lockHomePress()
+		if err != nil {
+			return err
+		}
+		defer state.release()
 		if err := d.pressHomeLocked(state); err != nil {
 			return err
 		}
@@ -804,9 +827,11 @@ func (d *IOSDevice) PressKey(keyName core.KeyName, metaState core.MetaState) err
 		if metaState != core.MetaNone {
 			return d.pressKeyOnce(keyName, metaState)
 		}
-		state := d.homePressState()
-		state.mu.Lock()
-		defer state.mu.Unlock()
+		state, err := d.lockHomePress()
+		if err != nil {
+			return err
+		}
+		defer state.release()
 		return d.pressHomeLocked(state)
 	default:
 		return d.pressKeyOnce(keyName, metaState)

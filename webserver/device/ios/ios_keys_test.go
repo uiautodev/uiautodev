@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -264,6 +265,48 @@ func TestIOSPressKeyHomeWaitsForRecentsSequence(t *testing.T) {
 	gap := fake.presses[2].start.Sub(fake.presses[1].end)
 	if gap < iosHomePressInterval*3/4 {
 		t.Errorf("gap after recents = %v, want at least %v", gap, iosHomePressInterval)
+	}
+}
+
+func TestIOSPressKeyHomeLockTimeout(t *testing.T) {
+	stubPhysicalIOSVersion(t, "27.0")
+	origInterval := iosHomePressInterval
+	iosHomePressInterval = 0
+	t.Cleanup(func() { iosHomePressInterval = origInterval })
+	origTimeout := iosHomePressLockTimeout
+	iosHomePressLockTimeout = 30 * time.Millisecond
+	t.Cleanup(func() { iosHomePressLockTimeout = origTimeout })
+
+	fake := &fakeKeyNativeControl{
+		firstEntered: make(chan struct{}),
+		releaseFirst: make(chan struct{}),
+	}
+	device := &IOSDevice{udid: "udid-home-lock-timeout", nativeCtl: fake}
+	recentsErr := make(chan error, 1)
+	go func() { recentsErr <- device.PressKey(core.KeyRecents, core.MetaNone) }()
+	<-fake.firstEntered
+
+	// Non-Home keys do not wait for the Home press lock.
+	if err := device.PressKey(core.KeyPower, core.MetaNone); err != nil {
+		t.Fatalf("PressKey(power) while recents is blocked: %v", err)
+	}
+	err := device.PressKey(core.KeyHome, core.MetaNone)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("PressKey(home) error = %v, want a readable timeout", err)
+	}
+	fake.mu.Lock()
+	pressesWhileBlocked := len(fake.presses)
+	fake.mu.Unlock()
+	if pressesWhileBlocked != 1 {
+		t.Fatalf("got %d presses while recents blocked, want only the power press", pressesWhileBlocked)
+	}
+
+	close(fake.releaseFirst)
+	if err := <-recentsErr; err != nil {
+		t.Fatalf("PressKey(recents) error: %v", err)
+	}
+	if err := device.PressKey(core.KeyHome, core.MetaNone); err != nil {
+		t.Fatalf("PressKey(home) after recents finished: %v", err)
 	}
 }
 

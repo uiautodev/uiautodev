@@ -36,7 +36,7 @@ func (d *AndroidDevice) OpenURL(rawURL string) error {
 	}
 	// am start exits successfully even when no activity handles the intent, so
 	// the command output is the only failure signal.
-	if failure := core.AndroidLaunchFailure(output); failure != "" {
+	if failure := core.AndroidOpenURLFailure(output); failure != "" {
 		return fmt.Errorf("failed to open url: %s", failure)
 	}
 	return nil

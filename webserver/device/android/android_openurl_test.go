@@ -35,6 +35,19 @@ func TestAndroidOpenURL(t *testing.T) {
 	assert.Equal(t, `am start -a android.intent.action.VIEW -d https://example.com/a\?x=1\&y=2`, got)
 }
 
+func TestAndroidOpenURLAllowsErrorTextInURL(t *testing.T) {
+	original := runOpenURLShell
+	t.Cleanup(func() { runOpenURLShell = original })
+
+	rawURL := "https://example.com/search?q=Error:foo&m=Exception%20occurred%20while%20executing"
+	runOpenURLShell = func(_ *AndroidDevice, _ string) (string, error) {
+		return "Starting: Intent { act=android.intent.action.VIEW dat=" + rawURL + " }", nil
+	}
+
+	device := &AndroidDevice{serial: "test"}
+	require.NoError(t, device.OpenURL(rawURL))
+}
+
 func TestAndroidOpenURLRejectsInvalidURL(t *testing.T) {
 	original := runOpenURLShell
 	t.Cleanup(func() { runOpenURLShell = original })

@@ -35,7 +35,7 @@ func (d *MYTDevice) OpenURL(rawURL string) error {
 	if code != 0 {
 		return fmt.Errorf("failed to open url: %s", strings.TrimSpace(output))
 	}
-	if failure := core.AndroidLaunchFailure(output); failure != "" {
+	if failure := core.AndroidOpenURLFailure(output); failure != "" {
 		return fmt.Errorf("failed to open url: %s", failure)
 	}
 	return nil

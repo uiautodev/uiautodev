@@ -31,3 +31,19 @@ func ValidateOpenURL(rawURL string) error {
 	}
 	return nil
 }
+
+// AndroidOpenURLFailure returns the trimmed output when an `am start` VIEW
+// intent reported a failure. A successful `am start` echoes the intent,
+// including the URL, on a "Starting: Intent" line; that line is ignored so a
+// URL containing text such as "Error:" is not mistaken for a failure.
+func AndroidOpenURLFailure(output string) string {
+	lines := strings.Split(output, "\n")
+	remaining := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "Starting: Intent") {
+			continue
+		}
+		remaining = append(remaining, line)
+	}
+	return AndroidLaunchFailure(strings.Join(remaining, "\n"))
+}

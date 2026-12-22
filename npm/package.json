@@ -27,7 +27,7 @@
     "automation",
     "device"
   ],
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "homepage": "https://github.com/uiautodev/uiautodev/tree/master/npm#readme",
   "repository": {
     "type": "git",

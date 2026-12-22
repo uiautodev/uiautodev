@@ -293,4 +293,4 @@ See [DEVELOP.md](DEVELOP.md) for building, debugging, packaging, signing and rel
 
 ## LICENSE
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MITNC-1.0 License](LICENSE).

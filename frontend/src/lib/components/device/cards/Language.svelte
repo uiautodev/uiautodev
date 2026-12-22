@@ -60,13 +60,14 @@
 
   async function applyLanguage() {
     if (!deviceId || !selected || applying) return;
+    const target = selected;
     applying = true;
     error = "";
     status = "";
     try {
-      await setDeviceLanguage(deviceId, selected);
+      await setDeviceLanguage(deviceId, target);
       readGeneration += 1;
-      current = selected;
+      current = target;
       currentUnavailable = false;
       status = $t("device.language.success");
     } catch (err) {

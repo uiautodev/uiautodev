@@ -2,7 +2,6 @@ package ios
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
@@ -19,15 +18,26 @@ func (d *IOSDevice) GetLanguage() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), simulatorToolTimeout)
 	defer cancel()
-	out, err := runSimctl(ctx, "spawn", d.udid, "defaults", "read", ".GlobalPreferences", "AppleLanguages")
-	if err != nil {
-		return "", err
+	if out, err := runSimctl(ctx, "spawn", d.udid, "defaults", "read", ".GlobalPreferences", "AppleLanguages"); err == nil {
+		if tag := firstSimulatorLanguage(string(out)); tag != "" {
+			return tag, nil
+		}
 	}
-	tag := firstSimulatorLanguage(string(out))
-	if tag == "" {
-		return "", fmt.Errorf("failed to read current language")
+	if tag := simulatorLanguageFromLocale(d.simulatorLocale(ctx)); tag != "" {
+		return tag, nil
 	}
-	return tag, nil
+	return "en-US", nil
+}
+
+func simulatorLanguageFromLocale(locale string) string {
+	locale = strings.TrimSpace(locale)
+	if idx := strings.IndexByte(locale, '@'); idx >= 0 {
+		locale = locale[:idx]
+	}
+	if tag, err := core.NormalizeLanguage(locale); err == nil {
+		return tag
+	}
+	return firstSimulatorLanguage(locale)
 }
 
 func firstSimulatorLanguage(output string) string {

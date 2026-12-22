@@ -5,7 +5,9 @@ import { expect, test } from "bun:test";
 test("language card shows current language and applies the selected one", async () => {
   const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
   expect(source).toContain("getDeviceLanguage(deviceId)");
-  expect(source).toContain("setDeviceLanguage(deviceId, selected)");
+  expect(source).toContain("const target = selected");
+  expect(source).toContain("setDeviceLanguage(deviceId, target)");
+  expect(source).toContain("current = target");
   expect(source).toContain('$t("device.language.current"');
   expect(source).toContain("filteredLanguages");
   expect(source).toContain("Command.Root shouldFilter={false}");

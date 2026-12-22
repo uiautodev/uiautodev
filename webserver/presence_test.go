@@ -597,6 +597,45 @@ func TestPresenceHeartbeatKeepsLeaseDeadline(t *testing.T) {
 	}
 }
 
+// TestPresenceDefaultLeaseNotAppliedToExistingExpiredLease: the 12h API
+// default only seeds a session that never had a lease. A heartbeat that omits
+// ttl must not turn an expired explicit short lease into a fresh 12h lease;
+// after expiry the session falls back to lastSeen + idle_timeout.
+func TestPresenceDefaultLeaseNotAppliedToExistingExpiredLease(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	leaseUntil := now.Add(30 * time.Minute)
+	if _, err := manager.acquireWithDefault("a-1", alice, AccessModeControl, false, "ip", "ua", 30*time.Minute, defaultLeaseTTL); err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+
+	later := leaseUntil.Add(5 * time.Minute)
+	manager.now = func() time.Time { return later }
+	occ, err := manager.acquireWithDefault("a-1", alice, AccessModeControl, false, "ip", "ua", 0, defaultLeaseTTL)
+	if err != nil {
+		t.Fatalf("heartbeat failed: %v", err)
+	}
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(later.Add(time.Minute)) {
+		t.Fatalf("expired lease must fall back to idle rule, got %+v", occ.ExpiresAt)
+	}
+	if _, ok := manager.Mode("a-1", alice.SessionID); !ok {
+		t.Fatalf("heartbeat should keep the session alive via lastSeen")
+	}
+	manager.sweep(later.Add(61 * time.Second))
+	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
+		t.Fatalf("session must be reaped one idle timeout after the expired lease")
+	}
+}
+
 // TestPresenceLeaseRenewedByExplicitTTL: passing ttl again moves the deadline;
 // that is the only way to extend a lease.
 func TestPresenceLeaseRenewedByExplicitTTL(t *testing.T) {

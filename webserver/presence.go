@@ -321,9 +321,10 @@ func (m *PresenceManager) acquire(
 }
 
 // acquireWithDefault is acquire with a fallback lease defaultTTL used when the
-// caller omitted ttl and the session has no active lease (new session, no
-// lease yet, or an expired one). An active lease is kept unchanged, so a
-// heartbeat neither extends nor clears a lease the caller asked for earlier.
+// caller omitted ttl and the session has never had a lease (new session or
+// LeaseUntil zero). An existing lease - active or already expired - is kept
+// unchanged, so a heartbeat neither extends nor clears a lease the caller asked
+// for earlier and an expired lease falls back to the idle_timeout rule.
 // Internal acquires pass defaultTTL=0 to keep the plain idle_timeout behavior.
 func (m *PresenceManager) acquireWithDefault(
 	deviceID string,
@@ -466,7 +467,7 @@ func (m *PresenceManager) acquireWithDefault(
 		existing.Remote = remote
 		existing.UA = ua
 		effectiveTTL := ttl
-		if effectiveTTL <= 0 && !existing.LeaseUntil.After(now) {
+		if effectiveTTL <= 0 && existing.LeaseUntil.IsZero() {
 			effectiveTTL = defaultTTL
 		}
 		if effectiveTTL > 0 {
@@ -1460,13 +1461,13 @@ type presencePutRequest struct {
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
 	// explicit lease on the device. Empty applies the default 12h lease when
-	// the session has no active lease; an active lease is kept.
+	// the session has never had a lease; an existing lease is kept.
 	TTL string `json:"ttl,omitempty" example:"30m"`
 }
 
 // defaultLeaseTTL is the lease applied to an explicit API acquire that omits
-// ttl and has no active lease yet, so callers get a full day's usable device
-// by default instead of dropping to idle_timeout after a few minutes.
+// ttl for a session that never had a lease, so callers get a full day's usable
+// device by default instead of dropping to idle_timeout after a few minutes.
 const defaultLeaseTTL = 12 * time.Hour
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed

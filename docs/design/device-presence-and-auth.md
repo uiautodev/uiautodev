@@ -326,7 +326,7 @@ type evictionRecord struct {
 1. 设备维度 HTTP 请求：`/api/v1/devices/:id/*`、`/stream/devices/:id/*`、`/proxy/devices/:id/*` 命中后刷新 `LastSeen`。
 2. 显式心跳：设备页每 30 秒 `PUT /api/v1/devices/:id/presence`；多设备页用批量 `PUT /api/v1/presence`，不用 N 个请求。
 3. WebSocket：流建立和断开时刷新 `LastSeen`；有流注册期间会话不参与空闲回收（持续出画面但没有任何 HTTP 请求也算活跃）。被抢占或 `DELETE .../presence` 释放时通过 `Kick` 主动关闭（关闭码 4001，reason 带原因）。
-4. 显式租约 `ttl`：`PUT .../presence` 请求体或 MCP `acquire_device` 的 `ttl` 参数（Go duration 字符串，如 `2h`）把会话的 `LeaseUntil` 设为 `now + ttl`。省略 `ttl` 时，没有有效租约的会话（新建或租约已过期）使用默认的 12 小时租约；已有有效租约的会话沿用当前租约——心跳既不续租也不清除租约，只有再次显式携带 `ttl` 才能改变；非法、非正数或超过 24 小时上限返回 400（MCP 为工具错误）。
+4. 显式租约 `ttl`：`PUT .../presence` 请求体或 MCP `acquire_device` 的 `ttl` 参数（Go duration 字符串，如 `2h`）把会话的 `LeaseUntil` 设为 `now + ttl`。省略 `ttl` 时，从未有过租约的会话（新建或此前未设置过 `ttl`）使用默认的 12 小时租约；已有租约的会话沿用当前租约（即使已过期也不会被心跳重置为 12h）——心跳既不续租也不清除租约，只有再次显式携带 `ttl` 才能改变；非法、非正数或超过 24 小时上限返回 400（MCP 为工具错误）。
 
 页面不可见（`visibilitychange`）时停止心跳；会话仍持有租约（默认 12h）时租约期内不会回收，租约到期后再按空闲超时自然生效。
 
@@ -345,7 +345,7 @@ if now < LeaseUntil:   不回收（哪怕没有任何请求、心跳或流）
 else:                 now - LastSeen > idle 才回收
 ```
 
-即租约期内不因空闲回收，租约到期后回到普通空闲规则。`Occupancy.expires_at` 把调用方自己会话的这个期限返回给客户端（无会话时省略），便于决定何时续租。租约到期后客户端若持续心跳，会话因 `LastSeen` 刷新继续存活，这是「到期后按空闲规则回收」的预期语义。
+即租约期内不因空闲回收，租约到期后回到普通空闲规则。`Occupancy.expires_at` 把调用方自己会话的这个期限返回给客户端（无会话时省略），便于决定何时续租。租约到期后客户端若持续心跳，会话因 `LastSeen` 刷新继续存活，这是「到期后按空闲规则回收」的预期语义；心跳省略 `ttl` 不会把已过期的租约重新套上默认 12h，只有再次显式携带 `ttl` 才会建立新租约。
 
 `ttl` 默认 12 小时（`defaultLeaseTTL`），显式传值时上限为 24 小时（`maxLeaseTTL`）：没有上限时，任何能占用设备的身份（包括匿名）都能在 `none` 时把设备钉死到几乎永久，崩溃的 CI 也不会再被空闲清扫兜底；超过上限返回 400。运维估算自动释放时间时必须用 `max(租约截止, LastSeen + idle_timeout)`，`idle_timeout` 只对没有有效租约的会话是上限。
 
@@ -460,7 +460,7 @@ CI 不新增端点，复用显式占用接口：
 | PUT | `/api/v1/devices/:device_id/presence` | 单设备续期/获取，body `{"mode":"control","takeover":false,"ttl":"2h"}` |
 | DELETE | `/api/v1/devices/:device_id/presence` | 释放自己的会话 |
 
-`ttl` 为可选的 Go duration 字符串（如 `2h`、`30m`），建立或续签该会话的显式租约；省略时无有效租约的会话默认建立 12h 租约、已有有效租约沿用当前租约，非法、非正数或超过 24 小时上限返回 400。有活跃 WebSocket 流时 `expires_at` 省略。
+`ttl` 为可选的 Go duration 字符串（如 `2h`、`30m`），建立或续签该会话的显式租约；省略时从未有过租约的会话默认建立 12h 租约、已有租约沿用当前租约（过期后回到空闲规则），非法、非正数或超过 24 小时上限返回 400。有活跃 WebSocket 流时 `expires_at` 省略。
 
 响应统一为 `{"devices": {"<id>": Occupancy}}`（单设备接口直接返回 `Occupancy`）。
 
@@ -677,5 +677,5 @@ type Notice struct {
 - `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只在已有会话时续期，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 - 浏览器首次导航（`Accept: text/html`）会生成 32 位随机 `ua_sid` 并写入 cookie；无 cookie 的脚本请求继续按 `IP + User-Agent` 哈希兜底，保证同一脚本身份稳定。
 - 空闲超时直接释放设备；只有显式 `DELETE .../presence` 才走 10 秒宽限期。
-- MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，`acquire_device` 可带 `ttl` 建立与 HTTP API 相同的显式租约（省略时默认 12h），其他设备工具在读/控制两类上自动申请会话（不带 `ttl`，沿用当前租约），语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。
+- MCP 复用 named API token 身份（`token:<id>`，显示名为 token 名称），每个 token 有独立身份；`acquire_device` / `release_device` 工具用于显式申请/释放设备，`acquire_device` 可带 `ttl` 建立与 HTTP API 相同的显式租约（省略时对从未有过租约的会话默认 12h，已有租约沿用且过期后回到空闲规则），其他设备工具在读/控制两类上自动申请会话（不带 `ttl`，沿用当前租约），语义与 HTTP 一致。旧的全局 `mcp_token`（固定 `mcp:admin` 身份）已由该模型取代。
 - 所有 MCP 来源（token、登录、可信代理、匿名）都会把 `identityMiddleware` 解析出的身份写入工具处理器的 context，避免登录/匿名请求绕过占用与只读检查。

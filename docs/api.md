@@ -2185,4 +2185,4 @@ presencePutRequest is the body of the single-device presence endpoint.
 | --- | --- | --- | --- |
 | `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
 | `takeover` | boolean | no |  |
-| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty applies the default 12h lease when the session has no active lease; an active lease is kept. |
+| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty applies the default 12h lease when the session has never had a lease; an existing lease is kept. |

@@ -27,7 +27,7 @@ import (
 // mediaTunnel is a private userspace CoreDeviceProxy tunnel with UDP support.
 // The shared go-ios tunnel only forwards TCP, which is enough for RSD/RPC
 // services but cannot receive the display service's RTP stream. Keeping our own
-// extra tunnel lets video flow without touching the shared tunnel process.
+// extra tunnel lets video flow without touching the shared tunnel.
 type mediaTunnel struct {
 	conn     io.ReadWriteCloser
 	stack    *stack.Stack

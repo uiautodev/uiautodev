@@ -33,7 +33,7 @@
 
 ## 设备辅助程序
 
-`adb`、`ios`、`hdc` 三个辅助程序在桌面端随安装包附带（macOS 放在 app 的
+`adb`、`hdc` 两个辅助程序在桌面端随安装包附带（macOS 放在 app 的
 `Contents/MacOS/`，Windows 放在 `tools/` 目录），不需要额外下载；macOS 的 `hdc`
 会合并成 universal 二进制。
 
@@ -43,7 +43,6 @@
 | 辅助程序 | 平台归档 |
 |------|------|
 | adb | `adb/36.0.2/adb-darwin.zip`、`adb/36.0.2/adb-windows-amd64.zip` |
-| ios | `ios/2025.10.20/ios-darwin.zip`、`ios/2025.10.20/ios-windows-amd64.zip` |
 | hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`、`hdc/3.1.0b/hdc-darwin-amd64.zip`、`hdc/3.1.0b/hdc-windows-amd64.zip` |
 
 缓存目录为 `~/Library/Application Support/uiautodev/<helper>/<版本>/`（Windows 为
@@ -51,7 +50,7 @@
 旧版本的缓存目录会被清理。如果系统 PATH 里已经有对应程序，会优先使用 PATH 里的版本；
 Linux 服务端暂不托管 adb，需要自行安装。
 
-每个归档的 sha256 固定写在代码里（`webserver/device/{adb,ios,hdc}_binary.go` 的
+每个归档的 sha256 固定写在代码里（`webserver/device/{adb,hdc}_binary.go` 的
 `*ArchiveSHA256`），校验不通过不会解压或执行；解压后的单文件和总大小都有上限，避免
 恶意或损坏的归档写满磁盘。下载超时为 2 分钟，失败后回退到 PATH 并在 5 分钟后自动重试，
 不需要重启服务。
@@ -89,8 +88,9 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   自动重建并重试一次），iOS 16 及以下走 lockdown simulatelocation（版本未知时会重试查询并先探测
   RSD 再回退）；真机定位只支持经纬度，传入 altitude 会返回 400 不支持错误，清除失败会返回错误，
   下一次请求会重新建立连接并重试。除模拟定位外，
-  真机 iOS 26 及更早版本（以及无法识别系统版本时）的其它自动化仍然使用 WebDriverAgent
-  （`ios` 辅助程序），模拟器不影响原有真机流程。这类真机的实时画面走
+  真机 iOS 26 及更早版本（以及无法识别系统版本时）的其它自动化仍然使用 WebDriverAgent：
+  隧道、应用列表与安装卸载、启动 WDA、截图和 MJPEG 都通过 go-ios 库在进程内完成，
+  不再依赖外部 `ios` 辅助程序；模拟器不影响原有真机流程。这类真机的实时画面走
   CoreDevice 屏幕流（HEVC RTP）：浏览器支持 WebCodecs HEVC 时直接解码原始流，不依赖
   `ffmpeg` 等外部程序；不支持时回退到服务端截图流；屏幕流不可用时也会自动回退到截图
   轮询。

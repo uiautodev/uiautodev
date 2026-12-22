@@ -63,4 +63,4 @@ https://www.yuque.com/codeskyblue/uiautodev
 
 ## License
 
-Released under the [MIT License](https://github.com/uiautodev/uiautodev/blob/master/LICENSE).
+Released under the [MITNC-1.0 License](https://github.com/uiautodev/uiautodev/blob/master/LICENSE).

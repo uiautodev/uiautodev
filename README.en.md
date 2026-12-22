@@ -31,7 +31,7 @@ Pushing an `x.y.z` tag builds and publishes the desktop app and server via `.git
 
 ## Device helper binaries
 
-The desktop app ships the `adb`, `ios` and `hdc` helpers (under `Contents/MacOS/` on
+The desktop app ships the `adb` and `hdc` helpers (under `Contents/MacOS/` on
 macOS and in the `tools/` directory on Windows), so no extra download is needed there.
 The macOS `hdc` is merged into a universal binary during packaging.
 
@@ -43,7 +43,6 @@ cached:
 | Helper | Archives |
 |------|------|
 | adb | `adb/36.0.2/adb-darwin.zip`, `adb/36.0.2/adb-windows-amd64.zip` |
-| ios | `ios/2025.10.20/ios-darwin.zip`, `ios/2025.10.20/ios-windows-amd64.zip` |
 | hdc | `hdc/3.1.0b/hdc-darwin-arm64.zip`, `hdc/3.1.0b/hdc-darwin-amd64.zip`, `hdc/3.1.0b/hdc-windows-amd64.zip` |
 
 The cache lives in `~/Library/Application Support/uiautodev/<helper>/<version>/`
@@ -53,7 +52,7 @@ current one resolves. A helper already present on the system PATH takes preceden
 Linux servers still need to install `adb` themselves.
 
 Each archive's sha256 is pinned in code (`*ArchiveSHA256` in
-`webserver/device/{adb,ios,hdc}_binary.go`); a mismatch is never unpacked or executed, and
+`webserver/device/{adb,hdc}_binary.go`); a mismatch is never unpacked or executed, and
 both per-file and total unpacked size are capped so a corrupt or hostile archive cannot
 fill the disk. Downloads time out after two minutes; on failure the helper falls back to
 PATH and the download is retried after five minutes without restarting the server.
@@ -106,7 +105,9 @@ WebDriverAgent, Xcode build or code signing is involved.
   screenshot stream. If the media stream is unavailable the device also falls back to
   screenshot polling.
   Apart from simulated location, physical devices on iOS 26 or earlier (or with an unknown OS
-  version) still use WebDriverAgent (the `ios` helper); the simulator path does not change it.
+  version) still use WebDriverAgent: the tunnel, app listing and install/uninstall, WDA launch,
+  screenshots and MJPEG all run in-process through the go-ios library, with no external `ios`
+  helper binary; the simulator path does not change it.
 
 ## vphone virtual iPhones
 
@@ -297,4 +298,4 @@ See [DEVELOP.md](DEVELOP.md) for building, debugging, packaging, signing and rel
 
 ## LICENSE
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MITNC-1.0 License](LICENSE).

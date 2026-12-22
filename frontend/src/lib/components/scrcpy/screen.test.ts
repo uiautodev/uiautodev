@@ -93,9 +93,25 @@ test("ios live view streams vphone touches over the screen websocket", async () 
   const devicePage = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
   expect(devicePage).toContain("streamTouch={device?.props.stream_touch === true}");
   expect(devicePage).toContain("vphone={device?.props.vphone === true}");
+  expect(devicePage).toContain("recents={device?.props.recents === true}");
+  expect(devicePage).toContain("powerButton={device?.props.power_button === true}");
   const embedPage = await Bun.file(new URL("../../../routes/device/[id]/embed/+page.svelte", import.meta.url)).text();
   expect(embedPage).toContain("streamTouch={device.props.stream_touch === true}");
   expect(embedPage).toContain("vphone={device.props.vphone === true}");
+  expect(embedPage).toContain("recents={device.props.recents === true}");
+  expect(embedPage).toContain("powerButton={device.props.power_button === true}");
+});
+
+// iOS has no dedicated recents key, so the toolbar exposes recents and power
+// only when the backend reports those capabilities, and recents is sent as a
+// double Home press by the backend.
+test("ios screen enables recents and power from device capability props", async () => {
+  const source = await Bun.file(new URL("./screen-ios.svelte", import.meta.url)).text();
+  expect(source).toContain("recents = false");
+  expect(source).toContain("powerButton = false");
+  expect(source).toContain("AndroidKeyCode.AndroidAppSwitch");
+  expect(source).toContain("AndroidKeyCode.Power");
+  expect(source).toContain("{supportedKeys}");
 });
 
 // A streaming touch that already sent down must be released when the pointer

@@ -94,6 +94,9 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   CoreDevice 屏幕流（HEVC RTP）：浏览器支持 WebCodecs HEVC 时直接解码原始流，不依赖
   `ffmpeg` 等外部程序；不支持时回退到服务端截图流；屏幕流不可用时也会自动回退到截图
   轮询。
+- iOS 工具栏的「最近任务」键在全部 iOS 后端（iOS 27 原生控制 / 模拟器 / vphone / 旧真机 WDA）
+  通过连按两次 Home（间隔约 150ms）打开应用切换器；「电源」键仅在 iOS 27 真机、模拟器和
+  vphone 上启用，旧真机保持禁用。
 
 ## vphone 虚拟 iPhone
 

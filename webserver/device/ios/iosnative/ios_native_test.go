@@ -685,6 +685,27 @@ func TestNativeHIDReports(t *testing.T) {
 	_ = fmt.Sprintf
 }
 
+func TestNativeIndigoButtons(t *testing.T) {
+	cases := []struct {
+		key        KeyName
+		page, code uint16
+	}{
+		{KeyHome, 12, 0x40},
+		{KeyVolumeUp, 12, 0xE9},
+		{KeyVolumeDown, 12, 0xEA},
+		{KeyPower, 12, 0x30},
+	}
+	for _, tc := range cases {
+		page, code, ok := nativeIndigoButton(tc.key)
+		if !ok || page != tc.page || code != tc.code {
+			t.Errorf("nativeIndigoButton(%s) = %d/%#x/%v, want %d/%#x", tc.key, page, code, ok, tc.page, tc.code)
+		}
+	}
+	if _, _, ok := nativeIndigoButton(KeyRecents); ok {
+		t.Error("recents should not map to an Indigo button")
+	}
+}
+
 func TestBuildAXRequestArchive(t *testing.T) {
 	raw, err := buildAXRequestArchive(nativeAXRequestAttributes, []int64{nativeAXAttrLabelPlain, nativeAXAttrFrame, nativeAXAttrChildren}, 51, 700)
 	if err != nil {

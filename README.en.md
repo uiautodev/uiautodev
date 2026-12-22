@@ -108,6 +108,10 @@ WebDriverAgent, Xcode build or code signing is involved.
   version) still use WebDriverAgent: the tunnel, app listing and install/uninstall, WDA launch,
   screenshots and MJPEG all run in-process through the go-ios library, with no external `ios`
   helper binary; the simulator path does not change it.
+- In the iOS toolbar, Recents opens the app switcher by pressing Home twice (~150 ms apart) on
+  every iOS backend (iOS 27 native control, simulators, vphone and older physical devices via
+  WDA); Power is enabled only on iOS 27 physical devices, simulators and vphone, and stays
+  disabled on older physical devices.
 
 ## vphone virtual iPhones
 

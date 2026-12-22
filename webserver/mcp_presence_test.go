@@ -207,8 +207,9 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 }
 
 // TestMCPAcquireDeviceTTL covers the ttl argument of acquire_device: a valid
-// duration establishes the same lease as the HTTP API, an omitted ttl keeps the
-// current lease, and invalid values are rejected as tool errors.
+// duration establishes the same lease as the HTTP API, an omitted ttl keeps an
+// active lease (or applies the default 12h lease to a fresh session), and
+// invalid values are rejected as tool errors.
 func TestMCPAcquireDeviceTTL(t *testing.T) {
 	isolateConfig(t)
 	useSyntheticDevices(t)
@@ -248,6 +249,34 @@ func TestMCPAcquireDeviceTTL(t *testing.T) {
 		_, err = mcpAcquireDeviceHandler(ctx, req)
 		require.Errorf(t, err, "ttl %v must be rejected", raw)
 	}
+
+	// A fresh acquire without ttl gets the default 12h lease.
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	before = time.Now()
+	req.Params.Arguments = map[string]any{argDeviceID: deviceID}
+	result, err = mcpAcquireDeviceHandler(ctx, req)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	occ = presenceManagerInstance.Occupancy(deviceID, &admin.Identity, admin.SessionID)
+	require.NotNil(t, occ.ExpiresAt)
+	assert.WithinDuration(t, before.Add(12*time.Hour), *occ.ExpiresAt, time.Minute)
+}
+
+// TestMCPImplicitAcquireHasNoDefaultLease pins the boundary that only explicit
+// acquire_device applies the 12h API default: implicit control acquired by
+// other MCP tools stays on idle_timeout.
+func TestMCPImplicitAcquireHasNoDefaultLease(t *testing.T) {
+	isolateConfig(t)
+	useSyntheticDevices(t)
+	const deviceID = "a-mcp-implicit-default"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	admin := testMCPIdentity(testMCPAdminID, "sess-admin")
+	before := time.Now()
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, true)
+	require.Nil(t, perr)
+	require.NotNil(t, occ.ExpiresAt)
+	assert.WithinDuration(t, before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration()), *occ.ExpiresAt, time.Minute)
 }
 
 func TestMCPAcquireTool(t *testing.T) {

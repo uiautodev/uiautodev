@@ -100,7 +100,7 @@
 - 只有当前存在的设备才能建立新的占用会话：设备页首次请求、单个/批量 `PUT .../presence` 和 MCP `acquire_device` 都会在创建会话前校验设备，不存在的设备返回 404 `device_not_found`。集群设备还要求所属 Slave 在线且设备本身可用，Master 缓存里保留的离线子节点设备同样返回 404，不会因为快照还存在就被重新占用。Slave 掉线时 Master 会立即释放其缓存设备上的已有会话并关闭对应 WebSocket，打开的设备页不能再通过心跳续期；Slave 恢复后由后续请求重新建立。枚举设备失败（adb/usbmuxd/hdc 或 master 快照）返回 503 `device_inventory_unavailable`，不与“设备不存在”混淆。本地设备或在线集群设备上的已有会话心跳仍不做完整校验，平台列表暂时失败时不会误释放正在使用的设备。
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
 - 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的本地转发端口（Android 的 adbkit 或 iOS 的 WDA/devicekit 转发端口；不执行 `adb disconnect`）。集群设备的 Slave 掉线时立即释放，不等待空闲或租约到期。
-- 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl` 表示沿用当前租约：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能延长。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
+- 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl`（或传空字符串）时，只有 **API token / MCP 身份的控制占用**在会话从未有过租约（新建会话或此前未设置过 `ttl`）时默认建立 12 小时租约；已有租约的会话沿用当前租约（即使租约已过期也不会被心跳重置为 12h）：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能改变。浏览器 cookie、可信代理、登录和匿名身份，以及只读观察者（`mode=observe`/`readonly`）不应用默认租约，仍按 `idle_timeout` 回收；页面每 30 秒的心跳不会把会话钉住 12 小时。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；如果同设备上还有别的身份在观察，宽限到期只关闭离开身份的转发端口，不会断开仍在使用的观察者。释放会同时关闭该会话的 WebSocket 流。
 - 设备列表操作列在持有控制会话（`mine` / `shared`）时显示「停用」按钮：直接调用 `DELETE .../presence` 释放当前会话，仅在状态为 `mine` 时就地清空该行占用，`shared` 保留原状态等待服务端推送。只读、被他人占用或桌面端无占用时不显示。释放失败时保留当前页面并提示错误。设备页头部不再显示「停用」按钮，返回设备列表或关闭页面时由页面卸载释放会话。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
@@ -140,8 +140,8 @@ DEVICE=a-1234567890
 TOKEN=your-ci-token
 
 # 1. 占用设备并声明租约；被他人控制时返回 423，可带 takeover:true 抢占。
-#    ttl 是显式租约：租约期内即使不心跳也不会因 idle_timeout 被回收，
-#    到期后按 lastSeen + idle_timeout 的空闲规则回收。
+#    ttl 是显式租约（API token 控制占用省略时默认 12h）：租约期内即使
+#    不心跳也不会因 idle_timeout 被回收，到期后按 lastSeen + idle_timeout 的空闲规则回收。
 curl -fsS -X PUT "$BASE/api/v1/devices/$DEVICE/presence" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -174,12 +174,13 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 
 注意事项：
 
-- 未申请租约时，`idle_timeout` 仍是资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`；示例的 30s 对最小 `1m` 配置也安全）。申请了 `ttl` 租约后以租约为准：租约期内即使完全没有请求也不会回收。
-- `ttl` 本身有 24 小时上限（超过返回 400），但租约仍然可以远长于 `idle_timeout`。运维估算设备何时自动释放时，要按 `max(租约截止, lastSeen + idle_timeout)` 计算，而不是只看 `idle_timeout`；进程崩溃且从未申请租约的会话才会按 `idle_timeout` 自动回收。
-- 需要「不心跳也保住设备」的场景（例如长跑任务不想维护续期进程）用 `ttl` 声明显式租约：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
+- 没有任何有效租约时（隐式占用、页面占用、只读观察者或从未申请），`idle_timeout` 仍是资源上限：超过该时间没有任何请求、心跳或 WebSocket 流，会话会被回收，端口随之关闭。续期间隔必须小于该值（默认 `10m`；示例的 30s 对最小 `1m` 配置也安全）。申请了 `ttl` 租约（或 API token / MCP 控制占用的默认 12h 租约）后以租约为准：租约期内即使完全没有请求也不会回收。
+- `ttl` 本身有 24 小时上限（超过返回 400），但租约仍然可以远长于 `idle_timeout`。API token / MCP 控制占用省略 `ttl` 时默认建立 12 小时租约；运维估算设备何时自动释放时，要按 `max(租约截止, lastSeen + idle_timeout)` 计算，而不是只看 `idle_timeout`。
+- 需要自定义占用时长时用 `ttl` 声明显式租约（API token / MCP 控制占用省略即默认 12h）：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
 - CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
-- 进程崩溃或没发 `DELETE` 时，占用只能等 `idle_timeout` 回收，或由其他用户按抢占权限抢占。
+- 进程崩溃或没发 `DELETE` 时，有租约的占用要等到 `max(租约截止, lastSeen + idle_timeout)` 才回收（API token / MCP 控制占用默认带 12 小时租约，显式 `ttl` 按该值）；页面占用、隐式自动占用、只读观察者以及从未有过租约的会话仍只等 `idle_timeout`。也可由其他用户按抢占权限抢占。
+- 默认 12h 租约只作用于显式占用接口（`PUT .../presence`、`PUT /api/v1/presence`、MCP `acquire_device`）的 API token / MCP 控制请求；其他 MCP 工具隐式自动占用和 HTTP 被动自动占用不套用默认租约，仍按 `idle_timeout` 回收。
 
 ## 观察者权限
 
@@ -214,7 +215,7 @@ MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
 - 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（抢占权限为 `admin`/`all` 时管理员 token 会直接抢占并升级只读会话；其他身份只有在 `all` 时通过显式 `acquire_device(takeover=true)` 抢占）。
-- `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 沿用当前租约，非法取值返回工具错误。
+- `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 时，仅控制模式且调用方为 API token / MCP 身份、会话从未有过租约时默认建立 12h 租约，已有租约沿用当前租约（过期后回到空闲规则）；只读模式和匿名/登录/代理身份不应用默认租约，其他工具隐式自动占用仍按 `idle_timeout` 回收，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 设备环境控制工具：`set_location` / `clear_location`，以及 `set_language` / `set_country` / `set_timezone`。它们都是控制类工具，会复用占用检查。定位支持 Android 模拟器、iOS 模拟器/真机/vphone 和 MYT 云手机（Android 模拟器与 MYT 不支持清除定位；iOS 真机定位不依赖 WDA，iOS 27+ 走原生控制定位、iOS 17–26 走 RSD 隧道 instruments、iOS 16 及以下走 lockdown simlocation，仅支持经纬度，传入 altitude 返回不支持错误（HTTP 接口为 400），清除失败会返回错误且下一次请求会重新建连重试）；语言、国家和时区目前支持 Android 与 iOS 模拟器，其他平台返回不支持。模拟器上的语言、国家和时区改动可能需要重启应用或重启设备后生效。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。

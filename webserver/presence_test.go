@@ -597,6 +597,45 @@ func TestPresenceHeartbeatKeepsLeaseDeadline(t *testing.T) {
 	}
 }
 
+// TestPresenceDefaultLeaseNotAppliedToExistingExpiredLease: the 12h API
+// default only seeds a session that never had a lease. A heartbeat that omits
+// ttl must not turn an expired explicit short lease into a fresh 12h lease;
+// after expiry the session falls back to lastSeen + idle_timeout.
+func TestPresenceDefaultLeaseNotAppliedToExistingExpiredLease(t *testing.T) {
+	manager := newTestPresenceManager(t)
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+
+	cfg := defaultAccessConfig()
+	cfg.Presence.IdleTimeout = IdleTimeout1m
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	alice := testIdentity("anon:alice", "sess-a")
+	leaseUntil := now.Add(30 * time.Minute)
+	if _, err := manager.acquireWithDefault("a-1", alice, AccessModeControl, false, "ip", "ua", 30*time.Minute, defaultLeaseTTL); err != nil {
+		t.Fatalf("acquire with ttl failed: %v", err)
+	}
+
+	later := leaseUntil.Add(5 * time.Minute)
+	manager.now = func() time.Time { return later }
+	occ, err := manager.acquireWithDefault("a-1", alice, AccessModeControl, false, "ip", "ua", 0, defaultLeaseTTL)
+	if err != nil {
+		t.Fatalf("heartbeat failed: %v", err)
+	}
+	if occ.ExpiresAt == nil || !occ.ExpiresAt.Equal(later.Add(time.Minute)) {
+		t.Fatalf("expired lease must fall back to idle rule, got %+v", occ.ExpiresAt)
+	}
+	if _, ok := manager.Mode("a-1", alice.SessionID); !ok {
+		t.Fatalf("heartbeat should keep the session alive via lastSeen")
+	}
+	manager.sweep(later.Add(61 * time.Second))
+	if _, ok := manager.Mode("a-1", alice.SessionID); ok {
+		t.Fatalf("session must be reaped one idle timeout after the expired lease")
+	}
+}
+
 // TestPresenceLeaseRenewedByExplicitTTL: passing ttl again moves the deadline;
 // that is the only way to extend a lease.
 func TestPresenceLeaseRenewedByExplicitTTL(t *testing.T) {
@@ -1181,7 +1220,8 @@ func TestPresenceBatchPutRejectsUnknownDevice(t *testing.T) {
 
 // TestPresencePutWithTTL covers the ttl field of the presence API: a valid Go
 // duration establishes a lease reported back as expires_at, invalid or
-// non-positive values are rejected with 400, and omitting ttl keeps the lease.
+// non-positive values are rejected with 400, and omitting ttl keeps an active
+// lease (browser sessions get no default lease).
 func TestPresencePutWithTTL(t *testing.T) {
 	useTempConfig(t)
 	useSyntheticDevices(t)
@@ -1256,6 +1296,79 @@ func TestPresencePutWithTTL(t *testing.T) {
 	}
 }
 
+// TestPresencePutDefaultLeaseTTL pins the 12h default lease for an API token
+// acquire that omits ttl (or sends an empty ttl), and checks that browser
+// cookies, anonymous callers and read-only observers do not receive it: they
+// stay on idle_timeout so page heartbeats cannot pin devices for 12h.
+func TestPresencePutDefaultLeaseTTL(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const deviceID = "a-1-default-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+	token, err := createAPIToken("presence-default-ttl", TokenRoleUser)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+
+	browserPut := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("User-Agent", "browser-a")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("browser-a"))
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	tokenPut := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token.Token)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	assertExpiresNear := func(occ Occupancy, want time.Time, label string) {
+		t.Helper()
+		if occ.ExpiresAt == nil {
+			t.Fatalf("%s: expected expires_at", label)
+		}
+		if occ.ExpiresAt.Before(want.Add(-time.Second)) || occ.ExpiresAt.After(want.Add(time.Second)) {
+			t.Fatalf("%s: expected expires_at near %v, got %v", label, want, occ.ExpiresAt)
+		}
+	}
+
+	for _, body := range []string{`{"mode":"control"}`, `{"mode":"control","ttl":""}`} {
+		presenceManagerInstance.ReleaseDevice(deviceID)
+		before := time.Now()
+		occ := decodeOccupancy(t, tokenPut(body))
+		assertExpiresNear(occ, before.Add(12*time.Hour), "API token "+body)
+	}
+
+	// A browser cookie / anonymous heartbeat gets no default lease.
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	before := time.Now()
+	occ := decodeOccupancy(t, browserPut(`{"mode":"control"}`))
+	assertExpiresNear(occ, before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration()), "browser control")
+	// A second heartbeat still stays on the idle rule, not a 12h lease.
+	before = time.Now()
+	occ = decodeOccupancy(t, browserPut(`{"mode":"control"}`))
+	assertExpiresNear(occ, before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration()), "browser heartbeat")
+
+	// An API token read-only observer also gets no default lease.
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	before = time.Now()
+	occ = decodeOccupancy(t, tokenPut(`{"mode":"readonly"}`))
+	if occ.State != OccupancyReadOnly {
+		t.Fatalf("expected readonly observer, got %s", occ.State)
+	}
+	assertExpiresNear(occ, before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration()), "token readonly")
+}
+
 // TestPresenceBatchPutWithTTL applies the same ttl validation to the batch
 // endpoint and reports the lease of every acquired device.
 func TestPresenceBatchPutWithTTL(t *testing.T) {
@@ -1295,6 +1408,61 @@ func TestPresenceBatchPutWithTTL(t *testing.T) {
 
 	if rec := batch(`{"devices":{"` + deviceID + `":{"ttl":"2h0"}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for an invalid batch ttl, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A fresh API token batch acquire without ttl gets the default 12h lease;
+	// a browser batch heartbeat stays on idle_timeout.
+	const defaultID = "a-1-batch-default-ttl"
+	const browserDefaultID = "a-1-batch-browser-default"
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(defaultID)
+		presenceManagerInstance.ReleaseDevice(browserDefaultID)
+	})
+	token, err := createAPIToken("batch-default-ttl", TokenRoleUser)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+	tokenBatch := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token.Token)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	before := time.Now()
+	rec = tokenBatch(`{"devices":{"` + defaultID + `":{"mode":"control"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for default batch ttl, got %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode batch default response: %v", err)
+	}
+	occ = body.Data.Devices[defaultID]
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at for default batch lease, got %s", rec.Body.String())
+	}
+	wantDefault := before.Add(12 * time.Hour)
+	if occ.ExpiresAt.Before(wantDefault.Add(-time.Second)) || occ.ExpiresAt.After(wantDefault.Add(time.Second)) {
+		t.Fatalf("expected default 12h lease, got %v", occ.ExpiresAt)
+	}
+
+	before = time.Now()
+	rec = batch(`{"devices":{"` + browserDefaultID + `":{"mode":"control"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for browser batch, got %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode browser batch response: %v", err)
+	}
+	occ = body.Data.Devices[browserDefaultID]
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at for browser batch, got %s", rec.Body.String())
+	}
+	wantIdle := before.Add(defaultAccessConfig().Presence.IdleTimeout.Duration())
+	if occ.ExpiresAt.Before(wantIdle.Add(-time.Second)) || occ.ExpiresAt.After(wantIdle.Add(time.Second)) {
+		t.Fatalf("browser batch heartbeat must stay on idle timeout, got %v", occ.ExpiresAt)
 	}
 }
 

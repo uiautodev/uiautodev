@@ -85,20 +85,29 @@ func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any
 func (d *remoteDevice) Info() device.DeviceInfo {
 	var data device.DeviceInfo
 	if err := d.doJSON(context.Background(), http.MethodGet, "/api/v1/devices/"+d.localID, nil, &data); err != nil {
-		return device.DeviceInfo{ID: d.globalID, Platform: platformFromID(d.localID)}
+		platform, kind := platformFromID(d.localID), deviceKindFromID(d.localID)
+		return device.DeviceInfo{ID: d.globalID, Platform: platform, DeviceType: kind}
 	}
 	if data.Platform == "" {
 		data.Platform = platformFromID(d.localID)
+	}
+	data.Platform = device.NormalizePlatform(data.Platform)
+	if data.DeviceType == "" {
+		data.DeviceType = device.DeviceKindFromProps(data.Platform, d.localID, data.Props)
+	}
+	if data.DeviceType == "" {
+		data.DeviceType = deviceKindFromID(d.localID)
 	}
 	disabled := data.Disabled
 	if !d.master.slaveOnline(d.slaveID) {
 		disabled = true
 	}
 	return device.DeviceInfo{
-		Platform: data.Platform,
-		ID:       d.globalID,
-		Props:    data.Props,
-		Disabled: disabled,
+		Platform:   data.Platform,
+		DeviceType: data.DeviceType,
+		ID:         d.globalID,
+		Props:      data.Props,
+		Disabled:   disabled,
 	}
 }
 
@@ -116,7 +125,21 @@ func platformFromID(localID string) string {
 	case "d-":
 		return "demo"
 	case "m-":
-		return "myt"
+		return "android"
+	default:
+		return ""
+	}
+}
+
+func deviceKindFromID(localID string) device.DeviceKind {
+	if len(localID) < 2 {
+		return ""
+	}
+	switch localID[:2] {
+	case "m-":
+		return device.DeviceKindMyT
+	case "d-":
+		return device.DeviceKindDemo
 	default:
 		return ""
 	}

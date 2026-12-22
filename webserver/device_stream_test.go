@@ -32,7 +32,8 @@ func TestDeviceListStreamInvalidPlatform(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream/devices?platform=bogus", nil))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "invalid platform filter")
-	assert.Contains(t, rec.Body.String(), "android, ios, harmony, demo, myt")
+	assert.Contains(t, rec.Body.String(), "android, ios, harmony, demo")
+	assert.NotContains(t, rec.Body.String(), "myt")
 }
 
 func TestDeviceListStreamPushesInitialListAndSkipsUnchanged(t *testing.T) {
@@ -223,7 +224,7 @@ func TestDeviceListStreamAndroidWakesOnMyTChange(t *testing.T) {
 		}
 		return []APIDevice{
 			{Platform: "android", ID: "a-one"},
-			{Platform: "myt", ID: "m-192.168.10.200:cloud1"},
+			{Platform: "android", DeviceType: device.DeviceKindMyT, ID: "m-192.168.10.200:cloud1"},
 		}, nil
 	}
 	defer func() {
@@ -254,5 +255,6 @@ func TestDeviceListStreamAndroidWakesOnMyTChange(t *testing.T) {
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
 	require.NoError(t, conn.ReadJSON(&second))
 	require.Len(t, second.Devices, 2)
-	assert.Equal(t, "myt", second.Devices[1].Platform)
+	assert.Equal(t, "android", second.Devices[1].Platform)
+	assert.Equal(t, device.DeviceKindMyT, second.Devices[1].DeviceType)
 }

@@ -20,6 +20,7 @@ func TestDemoDevice(t *testing.T) {
 
 	info := d.Info()
 	assert.Equal(t, "demo", info.Platform)
+	assert.Equal(t, core.DeviceKindDemo, info.DeviceType)
 	assert.Equal(t, "d-demo", info.ID)
 	assert.Equal(t, "demo", info.Props["serial"])
 	assert.Equal(t, "14", info.Props["os_version"])

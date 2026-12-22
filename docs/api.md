@@ -37,7 +37,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PATCH | `/api/v1/cluster/slaves/:slave_id` | Updates a registered cluster slave. |
 | POST | `/api/v1/cluster/slaves/:slave_id/rotate-token` | Rotates a push slave token and returns the new secret once. |
 | GET | `/api/v1/config` | Returns the server configuration and version metadata. |
-| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt". |
+| GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. MYT cloud phones run Android and are returned by the android filter with device_type "myt". |
 | GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
 | POST | `/api/v1/devices/:device_id/actions/clear_text` | Clears the focused text field on the device. |
 | POST | `/api/v1/devices/:device_id/actions/input_text` | Types text into the focused field. |
@@ -122,7 +122,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/users/:id/token` | Resets the token of an authenticated user to a freshly generated value. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
 | GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
-| GET | `/stream/devices` | Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt". |
+| GET | `/stream/devices` | Streams device list changes over a WebSocket. MYT cloud phones run Android and are streamed by the android filter with device_type "myt". |
 | GET | `/stream/devices/:device_id/screen/frames` | Streams encoded screen frames over a WebSocket. |
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
 | GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
@@ -270,12 +270,12 @@ Returns the server configuration and version metadata.
 
 #### `GET /api/v1/devices`
 
-Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays "myt".
+Lists connected devices, optionally filtered by platform. MYT cloud phones run Android and are returned by the android filter with device_type "myt".
 
 Parameters:
-- `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
+- `platform` (query): string (one of android, ios, harmony, demo) — Optional platform filter.
 
-- Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
+- Request: query `platform`: `android`, `ios`, `harmony` or `demo`
 - Response: APIResponse{data: []APIDevice}
 
 #### `GET /api/v1/devices/:device_id`
@@ -1095,12 +1095,12 @@ Serves the generated OpenAPI 3.1 document as application/json.
 
 #### `GET /stream/devices`
 
-Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays "myt".
+Streams device list changes over a WebSocket. MYT cloud phones run Android and are streamed by the android filter with device_type "myt".
 
 Parameters:
-- `platform` (query): string (one of android, ios, harmony, demo, myt) — Optional platform filter.
+- `platform` (query): string (one of android, ios, harmony, demo) — Optional platform filter.
 
-- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
+- Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo`
 - Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 
 #### `GET /stream/devices/:device_id/screen/frames`
@@ -1155,6 +1155,7 @@ Parameters:
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `chain` | []string | no | Chain lists the cluster node IDs the device came through (see cluster.Device.Chain); it is used to display nested aggregation and to stop cycles. |
+| `device_type` | [DeviceKind](#devicekind) | no |  |
 | `disabled` | boolean | yes |  |
 | `id` | string | yes |  |
 | `meta` | [DeviceMeta](#devicemeta) | no |  |
@@ -1314,6 +1315,25 @@ DeviceFileList is the directory listing payload returned by the files API.
 | --- | --- | --- | --- |
 | `files` | [][DeviceFile](#devicefile) | yes |  |
 | `path` | string | yes |  |
+
+### `DeviceKind`
+
+DeviceKind identifies the concrete kind of a device, exposed as device_type.
+
+```json
+{
+  "description": "DeviceKind identifies the concrete kind of a device, exposed as device_type.",
+  "enum": [
+    "physical",
+    "emulator",
+    "simulator",
+    "vphone",
+    "demo",
+    "myt"
+  ],
+  "type": "string"
+}
+```
 
 ### `DeviceLocation`
 
@@ -2107,6 +2127,7 @@ Device is a device as reported by a slave, or the master's view of it.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `chain` | []string | no | Chain lists the node IDs a device passed through, ordered from the node the device is attached to up to the node that reported it. Masters use it to drop devices that already exist upstream when nested aggregation is enabled, so a cyclic master/slave topology cannot loop forever. |
+| `device_type` | [DeviceKind](#devicekind) | no |  |
 | `disabled` | boolean | yes |  |
 | `id` | string | yes |  |
 | `platform` | string | yes |  |

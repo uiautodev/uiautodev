@@ -70,8 +70,9 @@ func NewDemoDevice(serial string) *DemoDevice {
 
 func (d *DemoDevice) Info() core.DeviceInfo {
 	return core.DeviceInfo{
-		Platform: "demo",
-		ID:       "d-" + d.serial,
+		Platform:   "demo",
+		DeviceType: core.DeviceKindDemo,
+		ID:         "d-" + d.serial,
 		Props: map[string]interface{}{
 			"serial":     d.serial,
 			"model":      "Demo Phone",

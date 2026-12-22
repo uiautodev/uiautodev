@@ -19,6 +19,12 @@ func isAndroidEmulatorSerial(serial string) bool {
 	return strings.HasPrefix(serial, "emulator-")
 }
 
+// IsEmulatorSerial reports whether an adb serial belongs to an Android
+// emulator.
+func IsEmulatorSerial(serial string) bool {
+	return isAndroidEmulatorSerial(serial)
+}
+
 // androidGeoFixArgs builds the `adb emu` arguments for `geo fix`. The emulator
 // takes longitude before latitude and an optional altitude.
 func androidGeoFixArgs(location core.DeviceLocation) []string {

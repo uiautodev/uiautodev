@@ -11,7 +11,7 @@
   } from "../location-support";
   import { t } from "svelte-i18n";
 
-  const { deviceId, platform = "", ...restProps } = $props();
+  const { deviceId, platform = "", deviceType = "", ...restProps } = $props();
 
   let latitude = $state<string | number>("");
   let longitude = $state<string | number>("");
@@ -21,7 +21,7 @@
 
   // Android emulators accept `adb emu geo fix` and MYT cloud phones expose a
   // set command, but neither platform has a command to clear the location.
-  const canClear = $derived(supportsLocationClear(platform));
+  const canClear = $derived(supportsLocationClear(platform, deviceType));
 
   function errorMessage(err: unknown): string {
     const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;

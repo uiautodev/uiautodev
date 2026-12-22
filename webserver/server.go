@@ -38,15 +38,16 @@ type APIResponse struct {
 }
 
 type APIDevice struct {
-	Platform    string         `json:"platform" example:"android"`
-	ID          string         `json:"id" example:"emulator-5554"`
-	Props       map[string]any `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
-	Disabled    bool           `json:"disabled"`
-	Meta        *DeviceMeta    `json:"meta,omitempty"`
-	SlaveID     string         `json:"slave_id,omitempty" example:"slave-1"`
-	SlaveName   string         `json:"slave_name,omitempty" example:"Office Mac mini"`
-	Remote      bool           `json:"remote"`
-	SlaveOnline bool           `json:"slave_online"`
+	Platform    string            `json:"platform" example:"android"`
+	DeviceType  device.DeviceKind `json:"device_type,omitempty" example:"myt"`
+	ID          string            `json:"id" example:"emulator-5554"`
+	Props       map[string]any    `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
+	Disabled    bool              `json:"disabled"`
+	Meta        *DeviceMeta       `json:"meta,omitempty"`
+	SlaveID     string            `json:"slave_id,omitempty" example:"slave-1"`
+	SlaveName   string            `json:"slave_name,omitempty" example:"Office Mac mini"`
+	Remote      bool              `json:"remote"`
+	SlaveOnline bool              `json:"slave_online"`
 	// Chain lists the cluster node IDs the device came through (see
 	// cluster.Device.Chain); it is used to display nested aggregation and to
 	// stop cycles.
@@ -57,11 +58,11 @@ type APIDevice struct {
 }
 
 // deviceTypesForPlatform resolves a platform filter to the device types it
-// covers. MYT cloud phones run Android, so the android filter includes them
-// while each returned device keeps its own platform ("myt").
+// covers. MYT cloud phones run Android and are exposed with platform android
+// and device_type myt, so the android filter includes them.
 func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
 	for _, deviceType := range allDeviceTypes() {
-		if deviceType.String() != platform {
+		if deviceType == device.MyT || deviceType.Platform() != platform {
 			continue
 		}
 		if deviceType == device.Android {
@@ -76,9 +77,15 @@ func deviceTypesForPlatform(platform string) ([]device.DeviceType, bool) {
 // and lists the accepted values so API consumers and AI agents can retry.
 func invalidPlatformFilterMessage(platform string) string {
 	types := allDeviceTypes()
-	names := make([]string, len(types))
-	for i, deviceType := range types {
-		names[i] = deviceType.String()
+	names := make([]string, 0, len(types))
+	seen := make(map[string]bool, len(types))
+	for _, deviceType := range types {
+		name := deviceType.Platform()
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
 	}
 	return fmt.Sprintf("invalid platform filter %q: valid platforms are %s", platform, strings.Join(names, ", "))
 }
@@ -133,6 +140,7 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 				continue
 			}
 			disabled := false
+			kind := device.DeviceKindForSerial(deviceType, serial)
 			if deviceType == device.MyT {
 				// MYT device IDs use the full container hash; props.serial and
 				// cloud_id come from the cached cloud-phone inventory.
@@ -142,9 +150,12 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 						props = info.Props
 					}
 					disabled = info.Disabled
+					if info.DeviceType != "" {
+						kind = info.DeviceType
+					}
 				}
 			}
-			dev := APIDevice{Platform: deviceType.String(), ID: id, Props: props, Disabled: disabled}
+			dev := APIDevice{Platform: deviceType.Platform(), DeviceType: kind, ID: id, Props: props, Disabled: disabled}
 			if nodeID != "" {
 				dev.Chain = []string{nodeID}
 			}
@@ -158,18 +169,24 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 	if master != nil {
 		allowedRemote := make(map[string]bool, len(deviceTypes))
 		for _, deviceType := range deviceTypes {
-			allowedRemote[deviceType.String()] = true
+			allowedRemote[deviceType.Platform()] = true
 		}
 		for _, remote := range master.RemoteDevicesFiltered("", visited) {
-			if !allowedRemote[remote.Platform] || !filter.Allowed(remote.ID) {
-				continue
-			}
 			props := remote.Props
 			if props == nil {
 				props = map[string]any{}
 			}
+			platform := device.NormalizePlatform(remote.Platform)
+			if !allowedRemote[platform] || !filter.Allowed(remote.ID) {
+				continue
+			}
+			kind := remote.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindFromProps(platform, remote.ID, props)
+			}
 			dev := APIDevice{
-				Platform:    remote.Platform,
+				Platform:    platform,
+				DeviceType:  kind,
 				ID:          remote.ID,
 				Props:       props,
 				Disabled:    remote.Disabled,
@@ -203,11 +220,11 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 	dev.Occupancy = &occ
 }
 
-// Lists connected devices, optionally filtered by platform. The android
-// filter also returns MYT cloud phones, whose platform stays "myt".
+// Lists connected devices, optionally filtered by platform. MYT cloud phones
+// run Android and are returned by the android filter with device_type "myt".
 //
-// Request: query `platform`: `android`, `ios`, `harmony`, `demo` or `myt`
-// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
+// Request: query `platform`: `android`, `ios`, `harmony` or `demo`
+// Params: query platform: string enum(android,ios,harmony,demo) "Optional platform filter."
 // Response: APIResponse{data: []APIDevice}
 func devicesHandler(c echo.Context) error {
 	platformFilter := c.QueryParam("platform")
@@ -322,8 +339,14 @@ func deviceInfoHandler(c echo.Context) error {
 			if props == nil {
 				props = map[string]any{}
 			}
+			platform := device.NormalizePlatform(remote.Platform)
+			kind := remote.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindFromProps(platform, remote.ID, props)
+			}
 			apiDevice := APIDevice{
-				Platform:    remote.Platform,
+				Platform:    platform,
+				DeviceType:  kind,
 				ID:          remote.ID,
 				Props:       props,
 				Disabled:    remote.Disabled,
@@ -358,13 +381,17 @@ func deviceInfoHandler(c echo.Context) error {
 	}
 
 	deviceIDInfo, _ := device.ParseDeviceID(deviceId)
-	info.Platform = deviceIDInfo.Type.String()
+	info.Platform = deviceIDInfo.Type.Platform()
+	if info.DeviceType == "" {
+		info.DeviceType = device.DeviceKindForSerial(deviceIDInfo.Type, deviceIDInfo.Serial)
+	}
 
 	apiDevice := APIDevice{
-		Platform: info.Platform,
-		ID:       info.ID,
-		Props:    info.Props,
-		Disabled: info.Disabled,
+		Platform:   info.Platform,
+		DeviceType: info.DeviceType,
+		ID:         info.ID,
+		Props:      info.Props,
+		Disabled:   info.Disabled,
 	}
 	if metas, err := getDeviceMetas(); err == nil {
 		if meta, ok := metas[deviceId]; ok {

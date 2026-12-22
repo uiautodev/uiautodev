@@ -20,6 +20,7 @@ test("physical devices, vphone and other platforms do not support language setti
   expect(supportsDeviceLanguage("android", "a-R58M12345", { serial: "R58M12345" })).toBe(false);
   expect(supportsDeviceLanguage("harmony", "h-123", {})).toBe(false);
   expect(supportsDeviceLanguage("myt", "m-192.168.10.200:cloud1", {})).toBe(false);
+  expect(supportsDeviceLanguage("android", "m-192.168.10.200:cloud1", {}, "myt")).toBe(false);
   expect(supportsDeviceLanguage("demo", "d-demo", {})).toBe(false);
 });
 

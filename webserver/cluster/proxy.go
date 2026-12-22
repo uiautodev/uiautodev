@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 // DeviceRouteMiddleware routes requests for remote devices to their slave. It
@@ -46,7 +47,7 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 					// MYT devices expose a direct external host:adbPort endpoint;
 					// proxy the slave response unchanged instead of building a
 					// relay on the master/slave host.
-					if dev, found := m.Device(deviceID); found && dev.Platform == "myt" {
+					if dev, found := m.Device(deviceID); found && dev.DeviceType == device.DeviceKindMyT {
 						return m.proxy(c, slaveID, localID, deviceID)
 					}
 					return m.handleRemoteConnect(c, slaveID, localID)

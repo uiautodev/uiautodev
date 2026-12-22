@@ -10,17 +10,20 @@ export function supportsDeviceLocation(
   platform: string,
   deviceId: string,
   props?: Record<string, any>,
+  deviceType?: string,
 ): boolean {
-  if (platform === "ios" || platform === "myt") return true;
+  if (deviceType === "myt" || platform === "myt") return true;
+  if (platform === "ios") return true;
   if (platform !== "android") return false;
-  if (props?.emulator === true) return true;
+  if (deviceType === "emulator" || props?.emulator === true) return true;
   const serial = typeof props?.serial === "string" ? props.serial : "";
   return serial.startsWith("emulator-") || deviceId.includes("emulator-");
 }
 
 /** Whether the platform can clear a simulated location after setting it. */
-export function supportsLocationClear(platform: string): boolean {
-  return platform !== "android" && platform !== "myt";
+export function supportsLocationClear(platform: string, deviceType?: string): boolean {
+  if (deviceType === "myt" || platform === "myt") return false;
+  return platform !== "android";
 }
 
 export interface LocationPreset {

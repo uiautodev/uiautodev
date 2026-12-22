@@ -34,14 +34,14 @@ test("the active tab is revealed after restoring a plugin tab", async () => {
 test("the location card is only offered on supported devices", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
   expect(source).toContain('import Location from "../cards/Location.svelte";');
-  expect(source).toContain("supportsDeviceLocation(platform, deviceId, props)");
+  expect(source).toContain("supportsDeviceLocation(platform, deviceId, props, deviceType)");
   expect(source).toContain("if (locationSupported) cards.push(Location);");
 });
 
 test("the language card is only offered on supported devices", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
   expect(source).toContain('import Language from "../cards/Language.svelte";');
-  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props)");
+  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props, deviceType)");
   expect(source).toContain("if (languageSupported) cards.push(Language);");
 });
 
@@ -57,4 +57,12 @@ test("the terminal tab is offered for remote android, harmony and myt devices", 
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
   expect(source).toContain('platform === "android" || platform === "harmony" || platform === "myt"');
   expect(source).not.toContain("&& !remote");
+});
+
+test("MYT cloud phones are identified by device_type under the android platform", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+  expect(source).toContain('const isMyT = $derived(deviceType === "myt" || platform === "myt");');
+  expect(source).toContain("supportsDeviceLocation(platform, deviceId, props, deviceType)");
+  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props, deviceType)");
+  expect(source).toContain("{#if isMyT}");
 });

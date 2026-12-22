@@ -22,7 +22,7 @@ test("manual coordinates and set button share one non-truncating row", async () 
 
 test("clear is hidden on platforms without a clear command", async () => {
   const source = await Bun.file(new URL("./Location.svelte", import.meta.url)).text();
-  expect(source).toContain("supportsLocationClear(platform)");
+  expect(source).toContain("supportsLocationClear(platform, deviceType)");
   expect(source).toContain("{#if canClear}");
 });
 

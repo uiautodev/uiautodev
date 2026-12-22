@@ -21,6 +21,7 @@ func TestVPhoneRealMachine(t *testing.T) {
 		device := NewVPhoneDevice(udid)
 		info := device.Info()
 		require.Equal(t, "ios", info.Platform)
+		require.Equal(t, core.DeviceKindVPhone, info.DeviceType)
 		require.Equal(t, "i-"+udid, info.ID)
 		require.Equal(t, true, info.Props["vphone"])
 		require.NotEmpty(t, info.Props["name"])

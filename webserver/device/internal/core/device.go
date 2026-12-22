@@ -10,12 +10,35 @@ type Screen struct {
 	ID string `json:"id" example:"0"`
 }
 
+// DeviceKind identifies the concrete kind of a device, exposed as device_type.
+type DeviceKind string
+
+const (
+	DeviceKindPhysical  DeviceKind = "physical"
+	DeviceKindEmulator  DeviceKind = "emulator"
+	DeviceKindSimulator DeviceKind = "simulator"
+	DeviceKindVPhone    DeviceKind = "vphone"
+	DeviceKindDemo      DeviceKind = "demo"
+	DeviceKindMyT       DeviceKind = "myt"
+)
+
+// Valid reports whether the kind is one of the known concrete device kinds.
+func (k DeviceKind) Valid() bool {
+	switch k {
+	case DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindDemo, DeviceKindMyT:
+		return true
+	default:
+		return false
+	}
+}
+
 // DeviceInfo represents the device information returned by the API
 type DeviceInfo struct {
-	Platform string                 `json:"platform"`
-	ID       string                 `json:"id"`
-	Props    map[string]interface{} `json:"props"`
-	Disabled bool                   `json:"disabled"`
+	Platform   string                 `json:"platform"`
+	DeviceType DeviceKind             `json:"device_type,omitempty"`
+	ID         string                 `json:"id"`
+	Props      map[string]interface{} `json:"props"`
+	Disabled   bool                   `json:"disabled"`
 }
 
 type DeviceConnectInfo struct {

@@ -9,7 +9,7 @@
   import * as Command from "$lib/components/ui/command/index.js";
   import { DEVICE_LANGUAGES } from "../language-support";
 
-  const { deviceId, platform = "", ...restProps } = $props();
+  const { deviceId, platform = "", deviceType = "", ...restProps } = $props();
 
   let open = $state(false);
   let query = $state("");

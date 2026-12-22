@@ -8,7 +8,7 @@
   import { Spinner } from "$lib/components/ui/spinner/index.js";
   import { t } from "svelte-i18n";
 
-  const { deviceId, platform = "", ...restProps } = $props();
+  const { deviceId, platform = "", deviceType = "", ...restProps } = $props();
 
   const extension = $derived(appPackageExtension(platform));
   const accept = $derived(extension || undefined);

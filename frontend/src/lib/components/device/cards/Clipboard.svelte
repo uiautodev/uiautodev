@@ -7,12 +7,12 @@
   import { t } from "svelte-i18n";
   import type { DeviceClipboard, DeviceClipboardImage } from "$lib/api/schemas";
 
-  const { deviceId, platform = "", ...restProps } = $props();
+  const { deviceId, platform = "", deviceType = "", ...restProps } = $props();
 
   const localClipboard = new UseClipboard({ delay: 1500 });
   // Only Android can host clipboard images through MediaStore; HarmonyOS
-  // testhelper exposes text only.
-  const supportsImages = $derived(platform === "android");
+  // testhelper exposes text only and MYT cloud phones are text only.
+  const supportsImages = $derived(platform === "android" && deviceType !== "myt");
 
   let text = $state("");
   let image = $state<DeviceClipboardImage | null>(null);

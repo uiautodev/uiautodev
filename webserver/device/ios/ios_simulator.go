@@ -55,6 +55,11 @@ func isSimulatorUDID(udid string) bool {
 	return simulatorUUIDPattern.MatchString(udid)
 }
 
+// IsSimulatorUDID reports whether a serial is an iOS simulator UUID.
+func IsSimulatorUDID(udid string) bool {
+	return isSimulatorUDID(udid)
+}
+
 // simctlDeviceList is the subset of `simctl list devices -j` we need.
 type simctlDeviceList struct {
 	Devices map[string][]simctlDevice `json:"devices"`

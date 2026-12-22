@@ -262,11 +262,18 @@ func (d *IOSDevice) Info() core.DeviceInfo {
 			props["power_button"] = true
 		}
 	}
+	kind := core.DeviceKindPhysical
+	if d.vphone {
+		kind = core.DeviceKindVPhone
+	} else if d.simulator {
+		kind = core.DeviceKindSimulator
+	}
 	return core.DeviceInfo{
-		Platform: "ios",
-		ID:       "i-" + d.udid,
-		Props:    props,
-		Disabled: false,
+		Platform:   "ios",
+		DeviceType: kind,
+		ID:         "i-" + d.udid,
+		Props:      props,
+		Disabled:   false,
 	}
 }
 

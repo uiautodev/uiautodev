@@ -42,6 +42,14 @@ test("demo devices keep the demo type", () => {
 test("MYT cloud phones have the myt device type", () => {
   expect(deviceType("myt", {})).toBe("myt");
   expect(deviceType("myt", { serial: "192.168.10.200:cloud1" })).toBe("myt");
+  expect(deviceType("android", { serial: "cloud1" }, "m-192.168.10.200:cloud1")).toBe("myt");
+  expect(deviceType("android", {}, "m-192.168.10.200:cloud1", "myt")).toBe("myt");
+});
+
+test("reported device_type takes precedence over derived type", () => {
+  expect(deviceType("android", { emulator: true }, "a-1", "myt")).toBe("myt");
+  expect(deviceType("ios", { vphone: true }, "i-1", "vphone")).toBe("vphone");
+  expect(deviceType("android", { emulator: true }, "a-1", "bogus")).toBe("emulator");
 });
 
 test("platforms without subtype markers fall back to the platform name", () => {

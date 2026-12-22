@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 const (
@@ -50,14 +52,15 @@ type RawTarget struct {
 
 // Device is a device as reported by a slave, or the master's view of it.
 type Device struct {
-	ID          string         `json:"id" example:"emulator-5554"`
-	Platform    string         `json:"platform" example:"android"`
-	Props       map[string]any `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
-	Disabled    bool           `json:"disabled"`
-	SlaveID     string         `json:"slave_id,omitempty" example:"slave-1"`
-	SlaveName   string         `json:"slave_name,omitempty" example:"Office Mac mini"`
-	Remote      bool           `json:"remote,omitempty"`
-	SlaveOnline bool           `json:"slave_online,omitempty"`
+	ID          string            `json:"id" example:"emulator-5554"`
+	Platform    string            `json:"platform" example:"android"`
+	DeviceType  device.DeviceKind `json:"device_type,omitempty" example:"myt"`
+	Props       map[string]any    `json:"props" example:"{\"serial\":\"emulator-5554\",\"model\":\"Pixel 7\"}"`
+	Disabled    bool              `json:"disabled"`
+	SlaveID     string            `json:"slave_id,omitempty" example:"slave-1"`
+	SlaveName   string            `json:"slave_name,omitempty" example:"Office Mac mini"`
+	Remote      bool              `json:"remote,omitempty"`
+	SlaveOnline bool              `json:"slave_online,omitempty"`
 	// Chain lists the node IDs a device passed through, ordered from the node
 	// the device is attached to up to the node that reported it. Masters use it
 	// to drop devices that already exist upstream when nested aggregation is

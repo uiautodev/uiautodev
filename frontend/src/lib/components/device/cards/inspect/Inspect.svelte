@@ -15,6 +15,7 @@
   import { createLayoutStore } from "$lib/stores/layout.svelte";
   import { tick } from "svelte";
   import { t } from "svelte-i18n";
+  import { deviceType } from "$lib/utils/device-type";
 
   let isDumping = $derived(deviceStore.dumping);
   let isExporting = $state(false);
@@ -48,10 +49,15 @@
   }
 
   // The dump method only varies on Android (and the demo); other platforms
-  // have a single path.
-  let showBackendSelect = $derived(
-    deviceStore.deviceInfo?.platform === "android" || deviceStore.deviceInfo?.platform === "demo",
-  );
+  // have a single path, and MYT cloud phones run Android but use their own RPA
+  // tree endpoint.
+  let showBackendSelect = $derived.by(() => {
+    const info = deviceStore.deviceInfo;
+    if (!info) return false;
+    if (info.platform === "demo") return true;
+    if (info.platform !== "android") return false;
+    return deviceType(info.platform, info.props, info.id, info.device_type) !== "myt";
+  });
   const dumpBackendLabels: Record<DumpBackend, { label: string; short: string }> = {
     a11y: { label: "device.inspect.dumpBackendA11y", short: "a11y" },
     yadb: { label: "device.inspect.dumpBackendYadb", short: "yadb" },

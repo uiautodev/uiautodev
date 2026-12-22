@@ -19,7 +19,7 @@ func TestDevicesHandlerInvalidPlatform(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices?platform=bogus", nil))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), `invalid platform filter \"bogus\": valid platforms are android, ios, harmony, demo, myt`)
+	assert.Contains(t, rec.Body.String(), `invalid platform filter \"bogus\": valid platforms are android, ios, harmony, demo`)
 }
 
 func TestDeviceTypesForPlatform(t *testing.T) {
@@ -28,8 +28,7 @@ func TestDeviceTypesForPlatform(t *testing.T) {
 	assert.Equal(t, []device.DeviceType{device.Android, device.MyT}, types)
 
 	types, ok = deviceTypesForPlatform("myt")
-	require.True(t, ok)
-	assert.Equal(t, []device.DeviceType{device.MyT}, types)
+	assert.False(t, ok)
 
 	types, ok = deviceTypesForPlatform("ios")
 	require.True(t, ok)
@@ -71,8 +70,10 @@ func TestBuildDeviceListClassifiesMyTUnderAndroid(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, devices, 2)
 	assert.Equal(t, "android", devices[0].Platform)
+	assert.Equal(t, device.DeviceKindPhysical, devices[0].DeviceType)
 	assert.Equal(t, "a-SERIAL1", devices[0].ID)
-	assert.Equal(t, "myt", devices[1].Platform)
+	assert.Equal(t, "android", devices[1].Platform)
+	assert.Equal(t, device.DeviceKindMyT, devices[1].DeviceType)
 	assert.Equal(t, "m-192.168.10.200:cloud1", devices[1].ID)
 }
 

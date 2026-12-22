@@ -893,13 +893,28 @@ func appendDirectDevices(snapshot *Snapshot, devices []Device, ownChain string, 
 			chain = []string{ownChain}
 		}
 		snapshot.Devices = append(snapshot.Devices, Device{
-			ID:       dev.ID,
-			Platform: dev.Platform,
-			Props:    dev.Props,
-			Disabled: dev.Disabled,
-			Chain:    chain,
+			ID:         dev.ID,
+			Platform:   device.NormalizePlatform(dev.Platform),
+			DeviceType: normalizeDeviceType(dev.Platform, dev.DeviceType, dev.ID, dev.Props),
+			Props:      dev.Props,
+			Disabled:   dev.Disabled,
+			Chain:      chain,
 		})
 	}
+}
+
+// normalizeDeviceType fills in the concrete device kind for peers that predate
+// the device_type field, so legacy MYT devices still report platform android
+// and device_type myt.
+func normalizeDeviceType(platform string, kind device.DeviceKind, id string, props map[string]any) device.DeviceKind {
+	if kind != "" {
+		return kind
+	}
+	normalized := device.NormalizePlatform(platform)
+	if normalized != platform {
+		return device.DeviceKindMyT
+	}
+	return device.DeviceKindFromProps(normalized, id, props)
 }
 
 // RemoteDevices returns the aggregated devices of all online slaves.
@@ -1084,7 +1099,8 @@ func (m *Master) Device(globalID string) (Device, bool) {
 	}
 	return Device{
 		ID:          globalID,
-		Platform:    data.Platform,
+		Platform:    device.NormalizePlatform(data.Platform),
+		DeviceType:  normalizeDeviceType(data.Platform, data.DeviceType, localID, data.Props),
 		Props:       data.Props,
 		Disabled:    data.Disabled,
 		SlaveID:     record.ID,

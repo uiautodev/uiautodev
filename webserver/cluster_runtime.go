@@ -168,11 +168,16 @@ func buildClusterSnapshot() cluster.Snapshot {
 			if _, ok := props["serial"]; !ok {
 				props["serial"] = serial
 			}
+			kind := info.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindForSerial(deviceType, serial)
+			}
 			devices = append(devices, cluster.Device{
-				ID:       id,
-				Platform: deviceType.String(),
-				Props:    props,
-				Disabled: info.Disabled,
+				ID:         id,
+				Platform:   deviceType.Platform(),
+				DeviceType: kind,
+				Props:      props,
+				Disabled:   info.Disabled,
 			})
 		}
 	}

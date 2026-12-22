@@ -18,6 +18,7 @@
     isDevicePropsLoading,
   } from "$lib/stores/device-props.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
+  import { deviceType } from "$lib/utils/device-type";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Eye } from "lucide-svelte";
 
@@ -30,9 +31,14 @@
     });
     // The master keeps devices of an offline slave in the list. Group control
     // cannot stream or acquire them, so keep them out of the selection. MYT
-    // cloud phones are returned by the android filter but stream over their
-    // own protocol, not scrcpy, so keep them out of group control too.
-    return res.data.filter((device: APIDevice) => isDeviceAvailable(device) && device.platform === "android");
+    // cloud phones run Android but stream over their own protocol, not scrcpy,
+    // so keep them out of group control too.
+    return res.data.filter(
+      (device: APIDevice) =>
+        isDeviceAvailable(device) &&
+        device.platform === "android" &&
+        deviceType(device.platform, deviceProps(device), device.id, device.device_type) !== "myt",
+    );
   }
 
   async function refreshDevices() {

@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 func TestNormalizeDirectURL(t *testing.T) {
@@ -391,5 +392,6 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 	devices := master.RemoteDevices("")
 	require.Len(t, devices, 1, "MYT device returned by both platform queries must not be duplicated")
 	assert.Equal(t, GlobalDeviceID(record.ID, "m-127.0.0.1:cloud1"), devices[0].ID)
-	assert.Equal(t, "myt", devices[0].Platform)
+	assert.Equal(t, "android", devices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, devices[0].DeviceType)
 }

@@ -52,7 +52,7 @@ func (d *IOSDevice) SetLocation(location core.DeviceLocation) error {
 	if location.Altitude != nil {
 		return core.ErrLocationAltitudeUnsupported
 	}
-	switch physicalLocationPath(physicalIOSVersion(d.udid)) {
+	switch resolvePhysicalLocationPath(d.udid, physicalIOSVersion(d.udid)) {
 	case iosPhysicalLocationNative:
 		ctl, err := d.requireNativeControl()
 		if err != nil {
@@ -81,7 +81,7 @@ func (d *IOSDevice) ClearLocation() error {
 	if d.simulator {
 		return simulatorClearLocation(d.udid)
 	}
-	switch physicalLocationPath(physicalIOSVersion(d.udid)) {
+	switch resolvePhysicalLocationPath(d.udid, physicalIOSVersion(d.udid)) {
 	case iosPhysicalLocationNative:
 		ctl, err := d.requireNativeControl()
 		if err != nil {

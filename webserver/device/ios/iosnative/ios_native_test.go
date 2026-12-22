@@ -612,7 +612,7 @@ func TestNativeLocationRebuildsConnectionOnce(t *testing.T) {
 	}
 }
 
-func TestNativeLocationClearFailureRetainsPendingState(t *testing.T) {
+func TestNativeLocationClearFailureRetriesOnNextRequest(t *testing.T) {
 	origEnsure := nativeEnsureTunnel
 	origGetDevice := nativeGetDevice
 	origLoc := newNativeLocationService
@@ -643,23 +643,14 @@ func TestNativeLocationClearFailureRetainsPendingState(t *testing.T) {
 	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737}); err != nil {
 		t.Fatalf("SetLocation: %v", err)
 	}
-	if !client.locationPendingClear {
-		t.Fatal("SetLocation did not mark pending clear")
-	}
 	if err := client.ClearLocation(); err == nil {
 		t.Fatal("ClearLocation unexpectedly succeeded while offline")
-	}
-	if !client.locationPendingClear {
-		t.Fatal("failed ClearLocation dropped pending-clear state")
 	}
 	if factoryCalls != 2 || active.stopCalls != 1 || failOne.stopCalls != 1 {
 		t.Fatalf("first clear calls=%d active=%d fail=%d", factoryCalls, active.stopCalls, failOne.stopCalls)
 	}
 	if err := client.ClearLocation(); err != nil {
 		t.Fatalf("retry ClearLocation: %v", err)
-	}
-	if client.locationPendingClear {
-		t.Fatal("successful retry left pending-clear state")
 	}
 	if factoryCalls != 3 || recovered.stopCalls != 1 {
 		t.Fatalf("retry clear calls=%d recovered stop=%d", factoryCalls, recovered.stopCalls)

@@ -5204,7 +5204,7 @@
     },
     "/api/v1/devices/{device_id}/location": {
       "delete": {
-        "description": "A failed clear keeps the pending-clear state so a later request retries instead of reporting success.",
+        "description": "A failed clear returns an error; a later request reconnects and retries instead of reporting success.",
         "operationId": "deleteApiV1DevicesDeviceIdLocation",
         "parameters": [
           {
@@ -5269,7 +5269,7 @@
         ]
       },
       "put": {
-        "description": "Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Connection failures are rebuilt and retried once.",
+        "description": "Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Unknown versions retry the lookup and probe RSD before falling back. Connection failures are rebuilt and retried once.",
         "operationId": "putApiV1DevicesDeviceIdLocation",
         "parameters": [
           {

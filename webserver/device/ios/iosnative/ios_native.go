@@ -103,12 +103,9 @@ type iosNativeClient struct {
 	displayConn *nativeCoreDeviceConn
 	locMu       sync.Mutex
 	location    nativeLocationService
-	// locationPendingClear stays set after a failed clear so the next request
-	// retries instead of treating a missing cached service as cleared.
-	locationPendingClear bool
-	pbMu                 sync.Mutex
-	pb                   *nativePasteboardClient
-	axMu                 sync.Mutex
+	pbMu        sync.Mutex
+	pb          *nativePasteboardClient
+	axMu        sync.Mutex
 
 	touchMu   sync.Mutex
 	touchDown bool
@@ -243,10 +240,7 @@ func (n *iosNativeClient) resetStateLocked() []error {
 		n.location = nil
 		if err := svc.StopSimulateLocation(); err != nil {
 			errs = append(errs, err)
-			n.locationPendingClear = true
 			svc.Close()
-		} else {
-			n.locationPendingClear = false
 		}
 	}
 	n.locMu.Unlock()
@@ -1265,9 +1259,6 @@ func (n *iosNativeClient) SetLocation(location DeviceLocation) error {
 	}); err != nil {
 		return fmt.Errorf("simulate location: %w", err)
 	}
-	n.locMu.Lock()
-	n.locationPendingClear = true
-	n.locMu.Unlock()
 	return nil
 }
 
@@ -1277,15 +1268,11 @@ func (n *iosNativeClient) ClearLocation() error {
 	if err := n.withLocationServiceLocked(func(svc nativeLocationService) error {
 		return svc.StopSimulateLocation()
 	}); err != nil {
-		n.locMu.Lock()
-		n.locationPendingClear = true
-		n.locMu.Unlock()
 		return fmt.Errorf("clear location: %w", err)
 	}
 	n.locMu.Lock()
 	// StopSimulateLocation closes its DTX connection on success.
 	n.location = nil
-	n.locationPendingClear = false
 	n.locMu.Unlock()
 	return nil
 }

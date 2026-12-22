@@ -97,9 +97,10 @@ WebDriverAgent, Xcode build or code signing is involved.
   `/connect`. Physical-device location simulation no longer depends on WebDriverAgent: iOS 27+
   uses native control location, iOS 17-26 uses a go-ios instruments session over the RSD tunnel
   (cached per UDID and serialized, rebuilt and retried once when the connection fails), and
-  iOS 16 and earlier uses lockdown simulatelocation. Physical devices support latitude and
-  longitude only and return HTTP 400 when altitude is supplied; a failed clear keeps its
-  pending-clear state so it can be retried. Live screen frames on these devices use the
+  iOS 16 and earlier uses lockdown simulatelocation (unknown versions retry the lookup and probe
+  RSD before falling back). Physical devices support latitude and longitude only and return
+  HTTP 400 when altitude is supplied; a failed clear returns an error and the next request
+  reconnects and retries. Live screen frames on these devices use the
   CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw stream
   directly without external programs such as `ffmpeg`; otherwise the server falls back to a
   screenshot stream. If the media stream is unavailable the device also falls back to

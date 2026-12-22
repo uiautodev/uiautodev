@@ -273,12 +273,10 @@ func TestIOSPhysicalLocationDispatchRSDCachesSession(t *testing.T) {
 	assert.Equal(t, 2, svc.startCalls)
 	assert.InDelta(t, 1.0, svc.lat, 1e-9)
 	assert.InDelta(t, 2.0, svc.lon, 1e-9)
-	assert.True(t, sharedRSDLocationSession(udid).pendingClear)
 	assert.NotSame(t, sharedRSDLocationSession(udid), sharedRSDLocationSession("other-udid"))
 
 	require.NoError(t, device.ClearLocation())
 	assert.Equal(t, 1, svc.stopCalls)
-	assert.False(t, sharedRSDLocationSession(udid).pendingClear)
 }
 
 func TestRSDLocationRebuildsConnectionOnceOnSet(t *testing.T) {
@@ -321,7 +319,7 @@ func TestRSDLocationRebuildsConnectionOnceOnSet(t *testing.T) {
 	assert.InDelta(t, 31.2304, healthy.lat, 1e-9)
 }
 
-func TestRSDLocationClearFailureKeepsPendingState(t *testing.T) {
+func TestRSDLocationClearFailureRetriesOnNextRequest(t *testing.T) {
 	udid := "00008110-000A1C2E0A8880DD"
 	setPhysicalIOSVersionForTest(t, udid, "18.2")
 	origEnsureTunnel := ensureIOSLocationTunnel
@@ -360,12 +358,10 @@ func TestRSDLocationClearFailureKeepsPendingState(t *testing.T) {
 	assert.Equal(t, 2, factoryCalls)
 	assert.Equal(t, 1, active.stopCalls)
 	assert.Equal(t, 1, failOne.stopCalls)
-	assert.True(t, sharedRSDLocationSession(udid).pendingClear)
 
 	require.NoError(t, device.ClearLocation())
 	assert.Equal(t, 3, factoryCalls)
 	assert.Equal(t, 1, recovered.stopCalls)
-	assert.False(t, sharedRSDLocationSession(udid).pendingClear)
 }
 
 func TestRSDLocationSessionSerializesPerUDID(t *testing.T) {
@@ -512,14 +508,12 @@ func TestIOSPhysicalLocationDispatchLegacySimlocation(t *testing.T) {
 	assert.Equal(t, 1, setCalls)
 	assert.Equal(t, "31.2304", gotLat)
 	assert.Equal(t, "121.4737", gotLon)
-	assert.True(t, sharedSimLocationState(udid).pendingClear)
 
 	require.NoError(t, device.ClearLocation())
 	assert.Equal(t, 1, resetCalls)
-	assert.False(t, sharedSimLocationState(udid).pendingClear)
 }
 
-func TestLegacySimLocationRetriesOnceAndKeepsPendingClear(t *testing.T) {
+func TestLegacySimLocationRetriesOnceOnFailure(t *testing.T) {
 	udid := "00008110-000A1C2E0A888100"
 	setPhysicalIOSVersionForTest(t, udid, "16.7")
 	origGetLockdown := getIOSLockdownDevice
@@ -557,15 +551,163 @@ func TestLegacySimLocationRetriesOnceAndKeepsPendingClear(t *testing.T) {
 	require.NoError(t, device.SetLocation(core.DeviceLocation{Latitude: 1, Longitude: 2}))
 	assert.Equal(t, 2, setCalls)
 	assert.Equal(t, 2, deviceLookups)
-	assert.True(t, sharedSimLocationState(udid).pendingClear)
 
 	require.Error(t, device.ClearLocation())
 	assert.Equal(t, 2, resetCalls)
-	assert.True(t, sharedSimLocationState(udid).pendingClear)
 
 	require.NoError(t, device.ClearLocation())
 	assert.Equal(t, 3, resetCalls)
-	assert.False(t, sharedSimLocationState(udid).pendingClear)
+}
+
+func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
+	t.Run("retries empty cached version lookup", func(t *testing.T) {
+		udid := "00008110-000A1C2E0A888121"
+		originalLookup := iosProductVersionLookup
+		lookupCalls := 0
+		iosProductVersionLookup = func(got string) string {
+			if got != udid {
+				t.Errorf("version lookup for %q, want %q", got, udid)
+			}
+			lookupCalls++
+			if lookupCalls == 1 {
+				return ""
+			}
+			return "18.2"
+		}
+		resetIOSVersionCacheForTest()
+		resetIOSLocationCachesForTest()
+		t.Cleanup(func() {
+			iosProductVersionLookup = originalLookup
+			resetIOSVersionCacheForTest()
+			resetIOSLocationCachesForTest()
+		})
+
+		origEnsureTunnel := ensureIOSLocationTunnel
+		origGetRSD := getIOSRSDDevice
+		origNewService := newIOSLocationService
+		origGetLockdown := getIOSLockdownDevice
+		origEnsureWDA := ensureIOSWDAForLocation
+		t.Cleanup(func() {
+			ensureIOSLocationTunnel = origEnsureTunnel
+			getIOSRSDDevice = origGetRSD
+			newIOSLocationService = origNewService
+			getIOSLockdownDevice = origGetLockdown
+			ensureIOSWDAForLocation = origEnsureWDA
+		})
+		ensureIOSLocationTunnel = func(string) error { return nil }
+		getIOSRSDDevice = func(got string) (goios.DeviceEntry, error) {
+			return goios.DeviceEntry{
+				Properties: goios.DeviceProperties{SerialNumber: got},
+				Rsd:        fakeLocationRSDProvider{},
+			}, nil
+		}
+		svc := &fakeIOSLocationService{}
+		newIOSLocationService = func(goios.DeviceEntry) (iosLocationSimulationService, error) {
+			return svc, nil
+		}
+		getIOSLockdownDevice = func(string) (goios.DeviceEntry, error) {
+			t.Fatal("retried iOS 18.2 version must use RSD, not legacy simlocation")
+			return goios.DeviceEntry{}, nil
+		}
+		ensureIOSWDAForLocation = func(*IOSDevice) error {
+			t.Fatal("physical location must not touch WebDriverAgent")
+			return nil
+		}
+
+		require.NoError(t, (&IOSDevice{udid: udid}).SetLocation(core.DeviceLocation{Latitude: 1, Longitude: 2}))
+		assert.Equal(t, 2, lookupCalls)
+		assert.Equal(t, 1, svc.startCalls)
+	})
+
+	t.Run("probes RSD when version stays unknown", func(t *testing.T) {
+		udid := "00008110-000A1C2E0A888122"
+		originalLookup := iosProductVersionLookup
+		iosProductVersionLookup = func(string) string { return "" }
+		resetIOSVersionCacheForTest()
+		resetIOSLocationCachesForTest()
+		t.Cleanup(func() {
+			iosProductVersionLookup = originalLookup
+			resetIOSVersionCacheForTest()
+			resetIOSLocationCachesForTest()
+		})
+
+		origEnsureTunnel := ensureIOSLocationTunnel
+		origGetRSD := getIOSRSDDevice
+		origNewService := newIOSLocationService
+		origGetLockdown := getIOSLockdownDevice
+		origEnsureWDA := ensureIOSWDAForLocation
+		t.Cleanup(func() {
+			ensureIOSLocationTunnel = origEnsureTunnel
+			getIOSRSDDevice = origGetRSD
+			newIOSLocationService = origNewService
+			getIOSLockdownDevice = origGetLockdown
+			ensureIOSWDAForLocation = origEnsureWDA
+		})
+		ensureIOSLocationTunnel = func(string) error { return nil }
+		rsdLookups := 0
+		getIOSRSDDevice = func(got string) (goios.DeviceEntry, error) {
+			rsdLookups++
+			return goios.DeviceEntry{
+				Properties: goios.DeviceProperties{SerialNumber: got},
+				Rsd:        fakeLocationRSDProvider{},
+			}, nil
+		}
+		svc := &fakeIOSLocationService{}
+		newIOSLocationService = func(goios.DeviceEntry) (iosLocationSimulationService, error) {
+			return svc, nil
+		}
+		getIOSLockdownDevice = func(string) (goios.DeviceEntry, error) {
+			t.Fatal("unknown-version RSD device must not use legacy simlocation")
+			return goios.DeviceEntry{}, nil
+		}
+		ensureIOSWDAForLocation = func(*IOSDevice) error {
+			t.Fatal("physical location must not touch WebDriverAgent")
+			return nil
+		}
+
+		require.NoError(t, (&IOSDevice{udid: udid}).SetLocation(core.DeviceLocation{Latitude: 1, Longitude: 2}))
+		assert.GreaterOrEqual(t, rsdLookups, 2)
+		assert.Equal(t, 1, svc.startCalls)
+	})
+
+	t.Run("falls back to legacy when RSD is unavailable", func(t *testing.T) {
+		udid := "00008110-000A1C2E0A888123"
+		originalLookup := iosProductVersionLookup
+		iosProductVersionLookup = func(string) string { return "" }
+		resetIOSVersionCacheForTest()
+		resetIOSLocationCachesForTest()
+		t.Cleanup(func() {
+			iosProductVersionLookup = originalLookup
+			resetIOSVersionCacheForTest()
+			resetIOSLocationCachesForTest()
+		})
+
+		origEnsureTunnel := ensureIOSLocationTunnel
+		origGetRSD := getIOSRSDDevice
+		origGetLockdown := getIOSLockdownDevice
+		origSetSim := setIOSSimLocation
+		t.Cleanup(func() {
+			ensureIOSLocationTunnel = origEnsureTunnel
+			getIOSRSDDevice = origGetRSD
+			getIOSLockdownDevice = origGetLockdown
+			setIOSSimLocation = origSetSim
+		})
+		ensureIOSLocationTunnel = func(string) error { return errors.New("no tunnel") }
+		getIOSRSDDevice = func(got string) (goios.DeviceEntry, error) {
+			return goios.DeviceEntry{Properties: goios.DeviceProperties{SerialNumber: got}}, nil
+		}
+		getIOSLockdownDevice = func(got string) (goios.DeviceEntry, error) {
+			return goios.DeviceEntry{Properties: goios.DeviceProperties{SerialNumber: got}}, nil
+		}
+		setCalls := 0
+		setIOSSimLocation = func(goios.DeviceEntry, string, string) error {
+			setCalls++
+			return nil
+		}
+
+		require.NoError(t, (&IOSDevice{udid: udid}).SetLocation(core.DeviceLocation{Latitude: 1, Longitude: 2}))
+		assert.Equal(t, 1, setCalls)
+	})
 }
 
 func TestIOSPhysicalLocationDispatchNativeControl(t *testing.T) {

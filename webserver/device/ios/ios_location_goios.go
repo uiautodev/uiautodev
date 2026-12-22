@@ -20,6 +20,7 @@ const (
 	iosPhysicalLocationLegacy iosPhysicalLocationPath = iota
 	iosPhysicalLocationRSD
 	iosPhysicalLocationNative
+	iosPhysicalLocationUnknown
 )
 
 // iosLocationSimulationService is the go-ios instruments location surface.
@@ -59,9 +60,42 @@ func physicalLocationPath(version string) iosPhysicalLocationPath {
 		return iosPhysicalLocationNative
 	case major >= iosRSDLocationMinMajor:
 		return iosPhysicalLocationRSD
-	default:
+	case major > 0:
 		return iosPhysicalLocationLegacy
+	default:
+		return iosPhysicalLocationUnknown
 	}
+}
+
+func resolvePhysicalLocationPath(udid, cachedVersion string) iosPhysicalLocationPath {
+	if path := physicalLocationPath(cachedVersion); path != iosPhysicalLocationUnknown {
+		return path
+	}
+	// cachedIOSVersion caches empty results for a minute, so retry the lookup
+	// directly before deciding how to reach an unknown-version device.
+	if version := lookupPhysicalIOSVersionTimed(udid); version != "" {
+		rememberPhysicalIOSVersion(udid, version)
+		if path := physicalLocationPath(version); path != iosPhysicalLocationUnknown {
+			return path
+		}
+	}
+	// Still unknown: prefer RSD instruments (iOS 17+) when an RSD device is
+	// reachable, and only use lockdown simulatelocation when none is exposed.
+	if iosPhysicalRSDAvailable(udid) {
+		return iosPhysicalLocationRSD
+	}
+	return iosPhysicalLocationLegacy
+}
+
+func iosPhysicalRSDAvailable(udid string) bool {
+	if device, err := getIOSRSDDevice(udid); err == nil && device.SupportsRsd() {
+		return true
+	}
+	if err := ensureIOSLocationTunnel(udid); err != nil {
+		return false
+	}
+	device, err := getIOSRSDDevice(udid)
+	return err == nil && device.SupportsRsd()
 }
 
 func sharedRSDLocationSession(udid string) *rsdLocationSession {
@@ -80,9 +114,6 @@ type rsdLocationSession struct {
 
 	mu  sync.Mutex
 	svc iosLocationSimulationService
-	// pendingClear stays set after a failed clear so the next request retries
-	// instead of reporting success against a stale connection.
-	pendingClear bool
 }
 
 func (s *rsdLocationSession) SetLocation(lat, lon float64) error {
@@ -93,7 +124,6 @@ func (s *rsdLocationSession) SetLocation(lat, lon float64) error {
 	}); err != nil {
 		return fmt.Errorf("simulate location: %w", err)
 	}
-	s.pendingClear = true
 	return nil
 }
 
@@ -103,12 +133,8 @@ func (s *rsdLocationSession) ClearLocation() error {
 	if err := s.withServiceLocked(true, func(svc iosLocationSimulationService) error {
 		return svc.StopSimulateLocation()
 	}); err != nil {
-		// Keep the pending-clear flag so the next request retries against a
-		// fresh DTX connection instead of reporting success.
-		s.pendingClear = true
 		return fmt.Errorf("clear location: %w", err)
 	}
-	s.pendingClear = false
 	return nil
 }
 
@@ -177,8 +203,6 @@ func sharedSimLocationState(udid string) *simLocationState {
 
 type simLocationState struct {
 	mu sync.Mutex
-	// pendingClear stays set after a failed clear so the next request retries.
-	pendingClear bool
 }
 
 func (s *simLocationState) SetLocation(udid string, lat, lon float64) error {
@@ -196,7 +220,6 @@ func (s *simLocationState) SetLocation(udid string, lat, lon float64) error {
 	if err != nil {
 		return fmt.Errorf("simulate location: %w", err)
 	}
-	s.pendingClear = true
 	return nil
 }
 
@@ -211,10 +234,8 @@ func (s *simLocationState) ClearLocation(udid string) error {
 		return resetIOSSimLocation(device)
 	})
 	if err != nil {
-		s.pendingClear = true
 		return fmt.Errorf("clear location: %w", err)
 	}
-	s.pendingClear = false
 	return nil
 }
 

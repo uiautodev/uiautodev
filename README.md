@@ -86,8 +86,9 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
   Developer Mode 未开或无法访问 gs.apple.com）会直接报错，不会回退到 WDA。这类设备也不提供
   `/connect` 的 WDA 转发端点。真机模拟定位不依赖 WebDriverAgent：iOS 27+ 走原生控制定位，
   iOS 17–26 走 RSD 隧道上的 go-ios instruments 会话（按 UDID 缓存并串行访问，连接失效时
-  自动重建并重试一次），iOS 16 及以下走 lockdown simulatelocation；真机定位只支持经纬度，
-  传入 altitude 会返回 400 不支持错误，清除失败会保留待清除状态以便重试。除模拟定位外，
+  自动重建并重试一次），iOS 16 及以下走 lockdown simulatelocation（版本未知时会重试查询并先探测
+  RSD 再回退）；真机定位只支持经纬度，传入 altitude 会返回 400 不支持错误，清除失败会返回错误，
+  下一次请求会重新建立连接并重试。除模拟定位外，
   真机 iOS 26 及更早版本（以及无法识别系统版本时）的其它自动化仍然使用 WebDriverAgent
   （`ios` 辅助程序），模拟器不影响原有真机流程。这类真机的实时画面走
   CoreDevice 屏幕流（HEVC RTP）：浏览器支持 WebCodecs HEVC 时直接解码原始流，不依赖

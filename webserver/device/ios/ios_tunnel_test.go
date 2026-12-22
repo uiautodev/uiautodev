@@ -411,3 +411,60 @@ func TestEnsureIOSTunnelReplacesLegacyAgent(t *testing.T) {
 		t.Fatalf("healthy in-process tunnel was restarted: created %d managers", created)
 	}
 }
+
+func TestStopIOSTunnelRecoversWhenUpdateHangs(t *testing.T) {
+	port := freeTestPort(t)
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	manager := newFakeIOSTunnelManager()
+	manager.updateGate = gate
+	manager.updateStarted = started
+	installTestIOSTunnelHooks(t, port, func() iosTunnelController { return manager })
+
+	originalTimeout := iosTunnelUpdateShutdownTimeout
+	iosTunnelUpdateShutdownTimeout = 50 * time.Millisecond
+	var gateOnce sync.Once
+	release := func() { gateOnce.Do(func() { close(gate) }) }
+	t.Cleanup(func() {
+		iosTunnelUpdateShutdownTimeout = originalTimeout
+		release()
+	})
+
+	if err := EnsureIOSUserspaceTunnel(); err != nil {
+		t.Fatalf("EnsureIOSUserspaceTunnel: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("update loop did not start")
+	}
+
+	start := time.Now()
+	stopIOSUserspaceTunnel()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("stop blocked for %v despite update timeout", elapsed)
+	}
+	if !manager.isClosed() {
+		t.Fatal("manager should be closed after the update wait times out")
+	}
+	release()
+}
+
+func TestIOSSupportsUserspaceTunnel(t *testing.T) {
+	cases := map[string]bool{
+		"":       false,
+		"16.7.8": false,
+		"17.0":   false,
+		"17.4":   false,
+		"17.4.0": false,
+		"17.4.1": true,
+		"17.5":   true,
+		"18.0":   true,
+		"27.2":   true,
+	}
+	for version, want := range cases {
+		if got := iosSupportsUserspaceTunnel(version); got != want {
+			t.Errorf("iosSupportsUserspaceTunnel(%q) = %v, want %v", version, got, want)
+		}
+	}
+}

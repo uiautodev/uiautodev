@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
@@ -19,6 +21,79 @@ import (
 )
 
 var iosBundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+type iosInstallConnection interface {
+	SendFile(string) error
+	Close() error
+}
+
+type iosInstallationService interface {
+	Uninstall(string) error
+	Close()
+}
+
+var (
+	iosDeviceForApps = ios.GetDevice
+	newIOSZipConduit = func(device ios.DeviceEntry) (iosInstallConnection, error) {
+		conn, err := zipconduit.New(device)
+		if err != nil {
+			return nil, err
+		}
+		return conn, nil
+	}
+	newIOSInstallationProxy = func(device ios.DeviceEntry) (iosInstallationService, error) {
+		svc, err := installationproxy.New(device)
+		if err != nil {
+			return nil, err
+		}
+		return svc, nil
+	}
+	iosInstallTimeout   = core.AppInstallTimeout
+	iosUninstallTimeout = time.Minute
+	iosAppCloseWait     = 5 * time.Second
+)
+
+func validateIOSAppScope(scope core.AppScope) error {
+	switch scope {
+	case core.AppScopeUser, core.AppScopeSystem, core.AppScopeAll:
+		return nil
+	default:
+		return fmt.Errorf("invalid app scope: %s", scope)
+	}
+}
+
+// runIOSAppOperation runs op in a goroutine with the whole device lookup,
+// service connection and transfer bounded by ctx. On timeout it closes the
+// registered connection and waits for the worker to exit before returning.
+func runIOSAppOperation(ctx context.Context, action string, op func(setCloser func(func())) error) error {
+	done := make(chan error, 1)
+	var mu sync.Mutex
+	var closer func()
+	go func() {
+		done <- op(func(closeFn func()) {
+			mu.Lock()
+			closer = closeFn
+			mu.Unlock()
+		})
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		mu.Lock()
+		closeFn := closer
+		mu.Unlock()
+		if closeFn != nil {
+			closeFn()
+		}
+		select {
+		case <-done:
+		case <-time.After(iosAppCloseWait):
+			slog.Warn("iOS app operation did not exit after closing its connection", "action", action, "error", ctx.Err())
+		}
+		return errors.Wrapf(ctx.Err(), "%s: timed out", action)
+	}
+}
 
 // currentAppFromNative converts the iosnative app payload to the device type.
 func currentAppFromNative(app iosnative.CurrentApp) core.CurrentApp {
@@ -34,13 +109,11 @@ func (d *IOSDevice) ListApps(scope core.AppScope) ([]string, error) {
 	if d.simulator {
 		return d.listSimulatorApps(scope)
 	}
-	switch scope {
-	case core.AppScopeUser, core.AppScopeSystem, core.AppScopeAll:
-	default:
-		return nil, fmt.Errorf("invalid app scope: %s", scope)
+	if err := validateIOSAppScope(scope); err != nil {
+		return nil, err
 	}
 
-	device, err := ios.GetDevice(d.udid)
+	device, err := iosDeviceForApps(d.udid)
 	if err != nil {
 		return nil, errors.Wrapf(err, "list iOS apps: device %s", d.udid)
 	}
@@ -145,31 +218,27 @@ func (d *IOSDevice) StopApp(appID string) error {
 // uninstallIOSApp uninstalls through installationproxy. It is a variable so
 // tests can observe the bundle id without touching a device.
 var uninstallIOSApp = func(udid, bundleID string) error {
-	device, err := ios.GetDevice(udid)
-	if err != nil {
-		return errors.Wrapf(err, "uninstall iOS app: device %s", udid)
-	}
-	svc, err := installationproxy.New(device)
-	if err != nil {
-		return errors.Wrap(err, "uninstall iOS app: connect to installationproxy")
-	}
-	defer svc.Close()
-
-	done := make(chan error, 1)
-	go func() {
-		done <- svc.Uninstall(bundleID)
-	}()
-	timer := time.NewTimer(time.Minute)
-	defer timer.Stop()
-	select {
-	case err := <-done:
+	ctx, cancel := context.WithTimeout(context.Background(), iosUninstallTimeout)
+	defer cancel()
+	return runIOSAppOperation(ctx, "uninstall iOS app", func(setCloser func(func())) error {
+		device, err := iosDeviceForApps(udid)
 		if err != nil {
+			return errors.Wrapf(err, "uninstall iOS app: device %s", udid)
+		}
+		svc, err := newIOSInstallationProxy(device)
+		if err != nil {
+			return errors.Wrap(err, "uninstall iOS app: connect to installationproxy")
+		}
+		defer svc.Close()
+		setCloser(svc.Close)
+		if err := ctx.Err(); err != nil {
+			return errors.Wrapf(err, "uninstall iOS app: timed out")
+		}
+		if err := svc.Uninstall(bundleID); err != nil {
 			return errors.Wrap(err, "uninstall iOS app")
 		}
 		return nil
-	case <-timer.C:
-		return errors.New("uninstall iOS app: timed out")
-	}
+	})
 }
 
 // UninstallApp uninstalls an iOS app through the machine socket,
@@ -232,31 +301,27 @@ func (d *IOSDevice) CurrentApp() (core.CurrentApp, error) {
 // installIOSPackage installs through zipconduit. It is a variable so tests can
 // observe the bundle path without touching a device.
 var installIOSPackage = func(udid, ipaPath string) error {
-	device, err := ios.GetDevice(udid)
-	if err != nil {
-		return errors.Wrapf(err, "install iOS app: device %s", udid)
-	}
-	conn, err := zipconduit.New(device)
-	if err != nil {
-		return errors.Wrap(err, "install iOS app: connect to zipconduit")
-	}
-	defer conn.Close()
-
-	done := make(chan error, 1)
-	go func() {
-		done <- conn.SendFile(ipaPath)
-	}()
-	timer := time.NewTimer(core.AppInstallTimeout)
-	defer timer.Stop()
-	select {
-	case err := <-done:
+	ctx, cancel := context.WithTimeout(context.Background(), iosInstallTimeout)
+	defer cancel()
+	return runIOSAppOperation(ctx, "install iOS app", func(setCloser func(func())) error {
+		device, err := iosDeviceForApps(udid)
 		if err != nil {
+			return errors.Wrapf(err, "install iOS app: device %s", udid)
+		}
+		conn, err := newIOSZipConduit(device)
+		if err != nil {
+			return errors.Wrap(err, "install iOS app: connect to zipconduit")
+		}
+		defer conn.Close()
+		setCloser(func() { _ = conn.Close() })
+		if err := ctx.Err(); err != nil {
+			return errors.Wrapf(err, "install iOS app: timed out")
+		}
+		if err := conn.SendFile(ipaPath); err != nil {
 			return errors.Wrap(err, "install iOS app")
 		}
 		return nil
-	case <-timer.C:
-		return errors.New("install iOS app: timed out")
-	}
+	})
 }
 
 // InstallApp installs an IPA. vphone machines upload it over the machine

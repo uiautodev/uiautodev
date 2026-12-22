@@ -2,12 +2,17 @@ package ios
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	goios "github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/installationproxy"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
@@ -33,9 +38,28 @@ func TestIOSAppBundleIDs(t *testing.T) {
 }
 
 func TestIOSListAppsRejectsInvalidScope(t *testing.T) {
+	original := iosDeviceForApps
+	t.Cleanup(func() { iosDeviceForApps = original })
+	iosDeviceForApps = func(string) (goios.DeviceEntry, error) {
+		t.Fatal("device lookup should not run for an invalid scope")
+		return goios.DeviceEntry{}, nil
+	}
+
 	d := &IOSDevice{udid: "test-udid"}
-	if _, err := d.ListApps(core.AppScope("invalid")); err == nil {
-		t.Fatal("expected an invalid app scope error")
+	_, err := d.ListApps(core.AppScope("invalid"))
+	if err == nil || !strings.Contains(err.Error(), "invalid app scope") {
+		t.Fatalf("ListApps error = %v, want invalid app scope", err)
+	}
+}
+
+func TestValidateIOSAppScope(t *testing.T) {
+	for _, scope := range []core.AppScope{core.AppScopeUser, core.AppScopeSystem, core.AppScopeAll} {
+		if err := validateIOSAppScope(scope); err != nil {
+			t.Fatalf("validateIOSAppScope(%q) = %v, want nil", scope, err)
+		}
+	}
+	if err := validateIOSAppScope(core.AppScope("invalid")); err == nil || !strings.Contains(err.Error(), "invalid app scope") {
+		t.Fatalf("validateIOSAppScope(invalid) = %v, want invalid app scope", err)
 	}
 }
 
@@ -220,5 +244,155 @@ func TestIOSUninstallAppSimulator(t *testing.T) {
 	want := "simctl\nuninstall\n" + udid + "\ncom.example.app\n"
 	if string(data) != want {
 		t.Fatalf("xcrun args = %q, want %q", string(data), want)
+	}
+}
+
+func saveIOSAppHooks(t *testing.T) {
+	t.Helper()
+	originalDevice := iosDeviceForApps
+	originalZip := newIOSZipConduit
+	originalProxy := newIOSInstallationProxy
+	originalInstallTimeout := iosInstallTimeout
+	originalUninstallTimeout := iosUninstallTimeout
+	originalCloseWait := iosAppCloseWait
+	t.Cleanup(func() {
+		iosDeviceForApps = originalDevice
+		newIOSZipConduit = originalZip
+		newIOSInstallationProxy = originalProxy
+		iosInstallTimeout = originalInstallTimeout
+		iosUninstallTimeout = originalUninstallTimeout
+		iosAppCloseWait = originalCloseWait
+	})
+}
+
+type fakeIOSInstallConnection struct {
+	closed       chan struct{}
+	closeOnce    sync.Once
+	sendStarted  chan struct{}
+	sendReturned chan struct{}
+}
+
+func newFakeIOSInstallConnection() *fakeIOSInstallConnection {
+	return &fakeIOSInstallConnection{
+		closed:       make(chan struct{}),
+		sendStarted:  make(chan struct{}),
+		sendReturned: make(chan struct{}),
+	}
+}
+
+func (f *fakeIOSInstallConnection) SendFile(string) error {
+	close(f.sendStarted)
+	defer close(f.sendReturned)
+	<-f.closed
+	return fmt.Errorf("connection closed")
+}
+
+func (f *fakeIOSInstallConnection) Close() error {
+	f.closeOnce.Do(func() { close(f.closed) })
+	return nil
+}
+
+type fakeIOSInstallationService struct {
+	closed            chan struct{}
+	closeOnce         sync.Once
+	uninstallStarted  chan struct{}
+	uninstallReturned chan struct{}
+}
+
+func newFakeIOSInstallationService() *fakeIOSInstallationService {
+	return &fakeIOSInstallationService{
+		closed:            make(chan struct{}),
+		uninstallStarted:  make(chan struct{}),
+		uninstallReturned: make(chan struct{}),
+	}
+}
+
+func (f *fakeIOSInstallationService) Uninstall(string) error {
+	close(f.uninstallStarted)
+	defer close(f.uninstallReturned)
+	<-f.closed
+	return fmt.Errorf("connection closed")
+}
+
+func (f *fakeIOSInstallationService) Close() {
+	f.closeOnce.Do(func() { close(f.closed) })
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestIOSInstallTimeoutClosesConnectionAndWaits(t *testing.T) {
+	saveIOSAppHooks(t)
+	iosDeviceForApps = func(string) (goios.DeviceEntry, error) { return goios.DeviceEntry{}, nil }
+	iosInstallTimeout = 50 * time.Millisecond
+	conn := newFakeIOSInstallConnection()
+	newIOSZipConduit = func(goios.DeviceEntry) (iosInstallConnection, error) { return conn, nil }
+
+	start := time.Now()
+	err := installIOSPackage("udid", "/tmp/game.ipa")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("install error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("install timeout took %v", elapsed)
+	}
+	if !channelClosed(conn.closed) {
+		t.Fatal("connection was not closed")
+	}
+	if !channelClosed(conn.sendStarted) {
+		t.Fatal("SendFile was not started")
+	}
+	if !channelClosed(conn.sendReturned) {
+		t.Fatal("timeout returned before the send worker exited")
+	}
+}
+
+func TestIOSInstallTimeoutCoversServiceConnect(t *testing.T) {
+	saveIOSAppHooks(t)
+	iosDeviceForApps = func(string) (goios.DeviceEntry, error) { return goios.DeviceEntry{}, nil }
+	iosInstallTimeout = 50 * time.Millisecond
+	iosAppCloseWait = 50 * time.Millisecond
+	block := make(chan struct{})
+	newIOSZipConduit = func(goios.DeviceEntry) (iosInstallConnection, error) {
+		<-block
+		return nil, fmt.Errorf("blocked")
+	}
+
+	start := time.Now()
+	err := installIOSPackage("udid", "/tmp/game.ipa")
+	close(block)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("install error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("install timeout covered connect but took %v", elapsed)
+	}
+}
+
+func TestIOSUninstallTimeoutClosesConnectionAndWaits(t *testing.T) {
+	saveIOSAppHooks(t)
+	iosDeviceForApps = func(string) (goios.DeviceEntry, error) { return goios.DeviceEntry{}, nil }
+	iosUninstallTimeout = 50 * time.Millisecond
+	svc := newFakeIOSInstallationService()
+	newIOSInstallationProxy = func(goios.DeviceEntry) (iosInstallationService, error) { return svc, nil }
+
+	err := uninstallIOSApp("udid", "com.example.app")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("uninstall error = %v, want timeout", err)
+	}
+	if !channelClosed(svc.closed) {
+		t.Fatal("service was not closed")
+	}
+	if !channelClosed(svc.uninstallStarted) {
+		t.Fatal("Uninstall was not started")
+	}
+	if !channelClosed(svc.uninstallReturned) {
+		t.Fatal("timeout returned before the uninstall worker exited")
 	}
 }

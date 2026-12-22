@@ -27,8 +27,15 @@ func MJPEGHandler(c echo.Context, serial string) error {
 	if isSimulatorUDID(serial) {
 		return simulatorMJPEGHandler(c, serial)
 	}
-	// Tunnel info is best-effort here, matching the old ios CLI: older devices
-	// that cannot use a userspace tunnel fall back to plain usbmuxd.
+	// iOS 17.4+ devices need the userspace tunnel for Instruments. Older
+	// devices cannot use it and would only wait for the tunnel timeout, so
+	// keep the tunnel best-effort and fall back to plain usbmuxd.
+	if iosSupportsUserspaceTunnel(physicalIOSVersion(serial)) {
+		if err := EnsureIOSUserspaceTunnelForDevice(serial); err != nil {
+			slog.Warn("iOS userspace tunnel unavailable for MJPEG stream, falling back to usbmuxd",
+				"device", "i-"+serial, "error", err)
+		}
+	}
 	device, err := getDeviceWithRsdProvider(serial)
 	if err != nil {
 		return errors.Wrap(err, "get iOS device for MJPEG stream")

@@ -61,6 +61,12 @@ type iosTunnelState struct {
 
 var activeIOSTunnel *iosTunnelState
 
+// iosTunnelUpdateShutdownTimeout bounds how long stopping the tunnel waits for
+// an in-flight UpdateTunnels call. Parts of go-ios's tunnel handshake do not
+// honor context cancellation, so waiting forever would hold iosTunnelMu and
+// block every later iOS request.
+var iosTunnelUpdateShutdownTimeout = 15 * time.Second
+
 // EnsureIOSUserspaceTunnelForDevice ensures the userspace tunnel is running and
 // exposes an RSD entry for the given device. A listening HTTP API is not enough:
 // a stale tunnel agent can keep the port open while no tunnel exists.
@@ -277,8 +283,15 @@ func stopIOSUserspaceTunnelLocked() {
 	if state.updateDone != nil {
 		// Wait for the update loop to finish its current UpdateTunnels call
 		// before closing the manager: a tunnel published after Close would
-		// leak along with its userspace listener port.
-		<-state.updateDone
+		// leak along with its userspace listener port. Bound the wait because
+		// parts of go-ios's handshake ignore ctx; after the timeout close the
+		// manager anyway and log the possible leftover tunnel.
+		select {
+		case <-state.updateDone:
+		case <-time.After(iosTunnelUpdateShutdownTimeout):
+			slog.Warn("timed out waiting for iOS tunnel update loop; closing manager with update in flight",
+				"timeout", iosTunnelUpdateShutdownTimeout)
+		}
 	}
 	if state.manager != nil {
 		if err := state.manager.Close(); err != nil {
@@ -302,6 +315,42 @@ func stopIOSUserspaceTunnelLocked() {
 	if err := closeLegacyIOSAgent(); err != nil {
 		slog.Warn("failed to release iOS tunnel API port", "error", err)
 	}
+}
+
+// iosSupportsUserspaceTunnel reports whether go-ios can create a userspace
+// tunnel for the given iOS version. TunnelManager requires iOS > 17.4.0; older
+// devices keep using plain usbmuxd connections.
+func iosSupportsUserspaceTunnel(version string) bool {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return false
+	}
+	parts := strings.Split(version, ".")
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return false
+	}
+	if major != 17 {
+		return major > 17
+	}
+	if len(parts) < 2 {
+		return false
+	}
+	minor, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return false
+	}
+	if minor != 4 {
+		return minor > 4
+	}
+	if len(parts) < 3 {
+		return false
+	}
+	patch, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return false
+	}
+	return patch > 0
 }
 
 // iosTunnelInfoMux serves the tunnel information HTTP API on ios.HttpApiPort,

@@ -35,9 +35,10 @@ type iosLocationSimulationService interface {
 // These seams keep the go-ios device lookups and connections replaceable in
 // tests and avoid touching WebDriverAgent for physical device location.
 var (
-	ensureIOSLocationTunnel = EnsureIOSUserspaceTunnelForDevice
-	getIOSRSDDevice         = getDeviceWithRsdProvider
-	newIOSLocationService   = func(device ios.DeviceEntry) (iosLocationSimulationService, error) {
+	ensureIOSLocationTunnel         = EnsureIOSUserspaceTunnelForDevice
+	checkIOSLocationTunnelForDevice = CheckIOSUserspaceTunnelForDevice
+	getIOSRSDDevice                 = getDeviceWithRsdProvider
+	newIOSLocationService           = func(device ios.DeviceEntry) (iosLocationSimulationService, error) {
 		return instruments.NewLocationSimulationService(device)
 	}
 
@@ -88,10 +89,10 @@ func resolvePhysicalLocationPath(udid, cachedVersion string) iosPhysicalLocation
 }
 
 func iosPhysicalRSDAvailable(udid string) bool {
-	if device, err := getIOSRSDDevice(udid); err == nil && device.SupportsRsd() {
-		return true
-	}
-	if err := ensureIOSLocationTunnel(udid); err != nil {
+	// Probe only the existing tunnel entry: restarting the machine-wide
+	// userspace tunnel for an unknown-version device would interrupt other
+	// iOS devices' RSD/CoreDevice sessions.
+	if !checkIOSLocationTunnelForDevice(udid) {
 		return false
 	}
 	device, err := getIOSRSDDevice(udid)

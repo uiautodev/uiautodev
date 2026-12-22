@@ -632,18 +632,21 @@ func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
 		})
 
 		origEnsureTunnel := ensureIOSLocationTunnel
+		origCheckTunnel := checkIOSLocationTunnelForDevice
 		origGetRSD := getIOSRSDDevice
 		origNewService := newIOSLocationService
 		origGetLockdown := getIOSLockdownDevice
 		origEnsureWDA := ensureIOSWDAForLocation
 		t.Cleanup(func() {
 			ensureIOSLocationTunnel = origEnsureTunnel
+			checkIOSLocationTunnelForDevice = origCheckTunnel
 			getIOSRSDDevice = origGetRSD
 			newIOSLocationService = origNewService
 			getIOSLockdownDevice = origGetLockdown
 			ensureIOSWDAForLocation = origEnsureWDA
 		})
 		ensureIOSLocationTunnel = func(string) error { return nil }
+		checkIOSLocationTunnelForDevice = func(string) bool { return true }
 		rsdLookups := 0
 		getIOSRSDDevice = func(got string) (goios.DeviceEntry, error) {
 			rsdLookups++
@@ -683,18 +686,25 @@ func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
 		})
 
 		origEnsureTunnel := ensureIOSLocationTunnel
+		origCheckTunnel := checkIOSLocationTunnelForDevice
 		origGetRSD := getIOSRSDDevice
 		origGetLockdown := getIOSLockdownDevice
 		origSetSim := setIOSSimLocation
 		t.Cleanup(func() {
 			ensureIOSLocationTunnel = origEnsureTunnel
+			checkIOSLocationTunnelForDevice = origCheckTunnel
 			getIOSRSDDevice = origGetRSD
 			getIOSLockdownDevice = origGetLockdown
 			setIOSSimLocation = origSetSim
 		})
-		ensureIOSLocationTunnel = func(string) error { return errors.New("no tunnel") }
-		getIOSRSDDevice = func(got string) (goios.DeviceEntry, error) {
-			return goios.DeviceEntry{Properties: goios.DeviceProperties{SerialNumber: got}}, nil
+		checkIOSLocationTunnelForDevice = func(string) bool { return false }
+		ensureIOSLocationTunnel = func(string) error {
+			t.Fatal("unknown-version probe must not restart the shared tunnel")
+			return nil
+		}
+		getIOSRSDDevice = func(string) (goios.DeviceEntry, error) {
+			t.Fatal("unknown-version probe without a tunnel entry must not query RSD")
+			return goios.DeviceEntry{}, nil
 		}
 		getIOSLockdownDevice = func(got string) (goios.DeviceEntry, error) {
 			return goios.DeviceEntry{Properties: goios.DeviceProperties{SerialNumber: got}}, nil

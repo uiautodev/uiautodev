@@ -1,9 +1,10 @@
 /**
  * Whether the device supports setting a simulated location from the dashboard.
  *
- * All iOS device kinds are supported (physical iPhone through WebDriverAgent,
- * simulators through simctl and vphone through its machine socket), MYT cloud
- * phones use the container API, and Android is supported only on emulators.
+ * All iOS device kinds are supported (physical iPhone through go-ios native
+ * control / RSD instruments / lockdown simlocation, simulators through simctl
+ * and vphone through its machine socket), MYT cloud phones use the container
+ * API, and Android is supported only on emulators.
  */
 export function supportsDeviceLocation(
   platform: string,

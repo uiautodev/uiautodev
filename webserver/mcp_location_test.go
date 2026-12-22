@@ -3,6 +3,7 @@ package webserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -112,4 +113,33 @@ func TestMCPClearLocationUnsupportedDevice(t *testing.T) {
 
 	_, err := mcpClearLocationHandler(context.Background(), newMCPLocationRequest(map[string]any{"device_id": "x-test"}))
 	require.ErrorIs(t, err, device.ErrLocationClearUnsupported)
+}
+
+func TestMCPSetLocationAltitudeUnsupported(t *testing.T) {
+	stub := &stubLocationDevice{setErr: device.ErrLocationAltitudeUnsupported}
+	withMCPLocationDevice(t, stub)
+
+	_, err := mcpSetLocationHandler(context.Background(), newMCPLocationRequest(map[string]any{
+		"device_id": "x-test",
+		"latitude":  1.0,
+		"longitude": 2.0,
+		"altitude":  10.0,
+	}))
+	require.ErrorIs(t, err, device.ErrLocationAltitudeUnsupported)
+	assert.Contains(t, err.Error(), "altitude")
+}
+
+func TestMCPClearLocationRetryPassesThroughFailureThenSuccess(t *testing.T) {
+	stub := &stubLocationDevice{clearErr: errors.New("device offline")}
+	withMCPLocationDevice(t, stub)
+
+	_, err := mcpClearLocationHandler(context.Background(), newMCPLocationRequest(map[string]any{"device_id": "x-test"}))
+	require.Error(t, err)
+	assert.Equal(t, 0, stub.clears)
+
+	stub.clearErr = nil
+	result, err := mcpClearLocationHandler(context.Background(), newMCPLocationRequest(map[string]any{"device_id": "x-test"}))
+	require.NoError(t, err)
+	assert.Equal(t, 1, stub.clears)
+	assert.Equal(t, true, mcpResultJSON(t, result)["cleared"])
 }

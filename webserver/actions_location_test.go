@@ -123,6 +123,13 @@ func TestDeviceLocationPutHandlerErrors(t *testing.T) {
 		rec := locationRequest(e, http.MethodPut, `{"latitude":1,"longitude":2}`)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 	})
+	t.Run("altitude unsupported on physical iOS", func(t *testing.T) {
+		stub := &stubLocationDevice{setErr: device.ErrLocationAltitudeUnsupported}
+		e := newLocationTestServer(t, stub)
+		rec := locationRequest(e, http.MethodPut, `{"latitude":1,"longitude":2,"altitude":10}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, decodeLocationResponse(t, rec).Message, "altitude")
+	})
 	t.Run("device without location support", func(t *testing.T) {
 		e := newLocationTestServer(t, &stubTapDevice{})
 		rec := locationRequest(e, http.MethodPut, `{"latitude":1,"longitude":2}`)

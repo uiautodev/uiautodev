@@ -463,24 +463,43 @@ func lookupIOSProductVersion(udid string) string {
 	return version.String()
 }
 
+// lookupPhysicalIOSVersionTimed runs the lockdown version lookup under the
+// timeout because go-ios does not support context cancellation or socket read
+// deadlines.
+func lookupPhysicalIOSVersionTimed(udid string) string {
+	result := make(chan string, 1)
+	lookup := iosProductVersionLookup
+	go func() {
+		result <- lookup(udid)
+	}()
+	timer := time.NewTimer(iosProductVersionTimeout)
+	defer timer.Stop()
+	select {
+	case version := <-result:
+		return version
+	case <-timer.C:
+		slog.Warn("iOS product version lookup timed out", "udid", udid)
+		return ""
+	}
+}
+
 // physicalIOSVersion returns the cached OS version of a physical iOS device.
 func physicalIOSVersion(udid string) string {
 	return cachedIOSVersion("physical:"+udid, func() string {
-		result := make(chan string, 1)
-		lookup := iosProductVersionLookup
-		go func() {
-			result <- lookup(udid)
-		}()
-		timer := time.NewTimer(iosProductVersionTimeout)
-		defer timer.Stop()
-		select {
-		case version := <-result:
-			return version
-		case <-timer.C:
-			slog.Warn("iOS product version lookup timed out", "udid", udid)
-			return ""
-		}
+		return lookupPhysicalIOSVersionTimed(udid)
 	})
+}
+
+func rememberPhysicalIOSVersion(udid, version string) {
+	if iosMajorVersion(version) == 0 {
+		return
+	}
+	iosOSVersionCacheMu.Lock()
+	iosOSVersionCache["physical:"+udid] = iosOSVersionCacheEntry{
+		version: version,
+		expires: time.Now().Add(iosOSVersionCacheTTL),
+	}
+	iosOSVersionCacheMu.Unlock()
 }
 
 // simulatorOSVersion finds the cached runtime version of a booted simulator.

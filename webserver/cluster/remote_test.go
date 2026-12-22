@@ -20,6 +20,9 @@ func TestForwardLocationError(t *testing.T) {
 	clearUnsupported := forwardLocationError(fmt.Errorf("failed to clear location: %s", device.ErrLocationClearUnsupported))
 	require.ErrorIs(t, clearUnsupported, device.ErrLocationClearUnsupported)
 
+	altitudeUnsupported := forwardLocationError(fmt.Errorf("failed to set location: %s", device.ErrLocationAltitudeUnsupported))
+	require.ErrorIs(t, altitudeUnsupported, device.ErrLocationAltitudeUnsupported)
+
 	generic := errors.New("failed to set location: device offline")
 	assert.Equal(t, generic, forwardLocationError(generic))
 }

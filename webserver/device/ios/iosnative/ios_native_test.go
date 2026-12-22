@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protowire"
 	"howett.net/plist"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 type fakeNativeControl struct {
@@ -503,19 +505,28 @@ func (f fakeRSDPorts) GetServices() map[string]ios.RsdServiceEntry {
 }
 
 type fakeLocationService struct {
-	lat, lon  float64
-	setCalls  int
-	stopCalls int
+	lat, lon   float64
+	setCalls   int
+	stopCalls  int
+	closeCalls int
+	startErr   error
+	stopErr    error
 }
 
 func (f *fakeLocationService) StartSimulateLocation(lat, lon float64) error {
-	f.lat, f.lon = lat, lon
 	f.setCalls++
+	if f.startErr != nil {
+		return f.startErr
+	}
+	f.lat, f.lon = lat, lon
 	return nil
 }
 func (f *fakeLocationService) StopSimulateLocation() error {
 	f.stopCalls++
-	return nil
+	return f.stopErr
+}
+func (f *fakeLocationService) Close() {
+	f.closeCalls++
 }
 
 func TestNativeLocationRequestParameters(t *testing.T) {
@@ -538,7 +549,8 @@ func TestNativeLocationRequestParameters(t *testing.T) {
 
 	client := &iosNativeClient{udid: "location-27"}
 	alt := 12.5
-	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737, Altitude: &alt}); err == nil || !strings.Contains(err.Error(), "altitude") {
+	err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737, Altitude: &alt})
+	if !errors.Is(err, core.ErrLocationAltitudeUnsupported) || !strings.Contains(err.Error(), "altitude") {
 		t.Fatalf("SetLocation with altitude = %v, want explicit altitude error", err)
 	}
 	if loc.setCalls != 0 {
@@ -555,6 +567,93 @@ func TestNativeLocationRequestParameters(t *testing.T) {
 	}
 	if loc.stopCalls != 1 {
 		t.Fatalf("stopCalls = %d, want 1", loc.stopCalls)
+	}
+}
+
+func TestNativeLocationRebuildsConnectionOnce(t *testing.T) {
+	origEnsure := nativeEnsureTunnel
+	origGetDevice := nativeGetDevice
+	origLoc := newNativeLocationService
+	t.Cleanup(func() {
+		nativeEnsureTunnel = origEnsure
+		nativeGetDevice = origGetDevice
+		newNativeLocationService = origLoc
+	})
+	nativeEnsureTunnel = func(string) error { return nil }
+	device := ios.DeviceEntry{Rsd: completeFakeRSDPorts()}
+	nativeGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+
+	brokenStart := &fakeLocationService{startErr: errors.New("dtx closed")}
+	healthy := &fakeLocationService{stopErr: errors.New("dtx closed")}
+	rebuiltStop := &fakeLocationService{}
+	queue := []*fakeLocationService{brokenStart, healthy, rebuiltStop}
+	factoryCalls := 0
+	newNativeLocationService = func(ios.DeviceEntry) (nativeLocationService, error) {
+		if factoryCalls >= len(queue) {
+			t.Fatalf("unexpected location connection %d", factoryCalls)
+		}
+		svc := queue[factoryCalls]
+		factoryCalls++
+		return svc, nil
+	}
+
+	client := &iosNativeClient{udid: "location-rebuild-27"}
+	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737}); err != nil {
+		t.Fatalf("SetLocation after rebuild: %v", err)
+	}
+	if factoryCalls != 2 || brokenStart.closeCalls != 1 || healthy.setCalls != 1 {
+		t.Fatalf("SetLocation rebuild calls=%d broken close=%d healthy set=%d", factoryCalls, brokenStart.closeCalls, healthy.setCalls)
+	}
+	if err := client.ClearLocation(); err != nil {
+		t.Fatalf("ClearLocation after rebuild: %v", err)
+	}
+	if factoryCalls != 3 || healthy.stopCalls != 1 || rebuiltStop.stopCalls != 1 {
+		t.Fatalf("ClearLocation rebuild calls=%d healthy stop=%d rebuilt stop=%d", factoryCalls, healthy.stopCalls, rebuiltStop.stopCalls)
+	}
+}
+
+func TestNativeLocationClearFailureRetriesOnNextRequest(t *testing.T) {
+	origEnsure := nativeEnsureTunnel
+	origGetDevice := nativeGetDevice
+	origLoc := newNativeLocationService
+	t.Cleanup(func() {
+		nativeEnsureTunnel = origEnsure
+		nativeGetDevice = origGetDevice
+		newNativeLocationService = origLoc
+	})
+	nativeEnsureTunnel = func(string) error { return nil }
+	device := ios.DeviceEntry{Rsd: completeFakeRSDPorts()}
+	nativeGetDevice = func(string) (ios.DeviceEntry, error) { return device, nil }
+
+	active := &fakeLocationService{stopErr: errors.New("still offline")}
+	failOne := &fakeLocationService{stopErr: errors.New("still offline")}
+	recovered := &fakeLocationService{}
+	queue := []*fakeLocationService{active, failOne, recovered}
+	factoryCalls := 0
+	newNativeLocationService = func(ios.DeviceEntry) (nativeLocationService, error) {
+		if factoryCalls >= len(queue) {
+			t.Fatalf("unexpected location connection %d", factoryCalls)
+		}
+		svc := queue[factoryCalls]
+		factoryCalls++
+		return svc, nil
+	}
+
+	client := &iosNativeClient{udid: "location-clear-27"}
+	if err := client.SetLocation(DeviceLocation{Latitude: 31.2304, Longitude: 121.4737}); err != nil {
+		t.Fatalf("SetLocation: %v", err)
+	}
+	if err := client.ClearLocation(); err == nil {
+		t.Fatal("ClearLocation unexpectedly succeeded while offline")
+	}
+	if factoryCalls != 2 || active.stopCalls != 1 || failOne.stopCalls != 1 {
+		t.Fatalf("first clear calls=%d active=%d fail=%d", factoryCalls, active.stopCalls, failOne.stopCalls)
+	}
+	if err := client.ClearLocation(); err != nil {
+		t.Fatalf("retry ClearLocation: %v", err)
+	}
+	if factoryCalls != 3 || recovered.stopCalls != 1 {
+		t.Fatalf("retry clear calls=%d recovered stop=%d", factoryCalls, recovered.stopCalls)
 	}
 }
 

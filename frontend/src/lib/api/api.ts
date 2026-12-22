@@ -23,6 +23,7 @@ import type {
   CurrentApp,
   DeviceClipboard,
   DeviceLocation,
+  DeviceSettingsState,
   AppScope,
   VersionCheckResult,
   ClusterSlave,
@@ -216,6 +217,19 @@ export async function setDeviceLocation(deviceId: string, location: DeviceLocati
 /** Clear the simulated location of the device. */
 export async function clearDeviceLocation(deviceId: string): Promise<void> {
   await api.delete(`/api/v1/devices/${encodeURIComponent(deviceId)}/location`);
+}
+
+/** Read the device's current system language. */
+export async function getDeviceLanguage(deviceId: string): Promise<string> {
+  const res = await api.get<DeviceSettingsState>(
+    `/api/v1/devices/${encodeURIComponent(deviceId)}/settings`,
+  );
+  return res.data.language ?? "";
+}
+
+/** Set the device's system language. */
+export async function setDeviceLanguage(deviceId: string, language: string): Promise<void> {
+  await api.patch(`/api/v1/devices/${encodeURIComponent(deviceId)}/settings`, { language });
 }
 
 /**

@@ -38,6 +38,21 @@ test("the location card is only offered on supported devices", async () => {
   expect(source).toContain("if (locationSupported) cards.push(Location);");
 });
 
+test("the language card is only offered on supported devices", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+  expect(source).toContain('import Language from "../cards/Language.svelte";');
+  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props)");
+  expect(source).toContain("if (languageSupported) cards.push(Language);");
+});
+
+test("the common tab lays cards out in a responsive two-column grid", async () => {
+  const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
+  expect(source).toContain('<TabContent value="common" class="common-cards">');
+  expect(source).toContain(":global(.common-cards)");
+  expect(source).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
+  expect(source).toContain("@container (width >= 640px)");
+});
+
 test("the terminal tab is offered for remote android, harmony and myt devices", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
   expect(source).toContain('platform === "android" || platform === "harmony" || platform === "myt"');

@@ -17,6 +17,36 @@ type DeviceSettingsPatchRequest struct {
 	Timezone *string `json:"timezone,omitempty" example:"Asia/Shanghai"`
 }
 
+// Returns the device's current system language.
+//
+// Request: none
+// Response: APIResponse<device.DeviceSettingsState>
+//
+// Only Android emulators and iOS simulators support device settings; other devices return 400.
+func deviceSettingsGetHandler(c echo.Context) error {
+	deviceID := c.Param("device_id")
+	if len(deviceID) < 2 {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid device id"}, "  ")
+	}
+	dev, err := device.NewDevice(deviceID)
+	if err != nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid device: " + err.Error()}, "  ")
+	}
+	settings, ok := dev.Device.(device.DeviceSettings)
+	if !ok {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: device.ErrSettingsUnsupported.Error()}, "  ")
+	}
+	language, err := settings.GetLanguage()
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, device.ErrSettingsUnsupported) {
+			status = http.StatusBadRequest
+		}
+		return c.JSONPretty(status, APIResponse{Code: status, Message: "failed to read language: " + err.Error()}, "  ")
+	}
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: device.DeviceSettingsState{Language: language}}, "  ")
+}
+
 // Updates the device's system language, country and/or timezone.
 //
 // Request: JSON DeviceSettingsPatchRequest

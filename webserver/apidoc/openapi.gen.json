@@ -359,6 +359,19 @@
         },
         "type": "object"
       },
+      "DeviceSettingsState": {
+        "description": "DeviceSettingsState is the current device settings exposed by the API.",
+        "properties": {
+          "language": {
+            "example": "en-US",
+            "type": "string"
+          }
+        },
+        "required": [
+          "language"
+        ],
+        "type": "object"
+      },
       "DirectConfig": {
         "description": "DirectConfig holds the master-side connection settings for direct mode. Either an API token or Basic Auth credentials are supported; Token takes precedence when both are set.",
         "properties": {
@@ -5983,6 +5996,97 @@
       }
     },
     "/api/v1/devices/{device_id}/settings": {
+      "get": {
+        "description": "Only Android emulators and iOS simulators support device settings; other devices return 400.",
+        "operationId": "getApiV1DevicesDeviceIdSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DeviceSettingsState"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the device's current system language.",
+        "tags": [
+          "devices"
+        ]
+      },
       "patch": {
         "description": "Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect.",
         "operationId": "patchApiV1DevicesDeviceIdSettings",

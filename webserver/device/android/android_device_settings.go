@@ -48,6 +48,18 @@ func androidSettingsArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
+// GetLanguage returns the emulator's current system language tag.
+func (d *AndroidDevice) GetLanguage() (string, error) {
+	if !isAndroidEmulatorSerial(d.serial) {
+		return "", core.ErrSettingsUnsupported
+	}
+	tag := d.currentLocaleTag()
+	if tag == "" {
+		return "", fmt.Errorf("failed to read current language")
+	}
+	return tag, nil
+}
+
 // SetLanguage sets the system language using the device_config namespace and
 // falls back to the legacy locale property on older Android versions.
 func (d *AndroidDevice) SetLanguage(language string) error {
@@ -110,7 +122,7 @@ func (d *AndroidDevice) SetTimezone(timezone string) error {
 }
 
 func (d *AndroidDevice) currentLocaleTag() string {
-	for _, cmd := range []string{"settings get system system_locales", "getprop persist.sys.locale"} {
+	for _, cmd := range []string{"settings get system system_locales", "getprop persist.sys.locale", "getprop ro.product.locale"} {
 		if out, err := runAndroidSettingsShell(d, cmd); err == nil {
 			if tag := firstLocaleTag(out); tag != "" {
 				return tag

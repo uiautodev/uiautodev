@@ -2,6 +2,7 @@ package ios
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
@@ -9,6 +10,43 @@ import (
 
 func (d *IOSDevice) deviceSettingsSupported() bool {
 	return d.simulator && !d.vphone
+}
+
+// GetLanguage returns the simulator's current primary system language.
+func (d *IOSDevice) GetLanguage() (string, error) {
+	if !d.deviceSettingsSupported() {
+		return "", core.ErrSettingsUnsupported
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), simulatorToolTimeout)
+	defer cancel()
+	out, err := runSimctl(ctx, "spawn", d.udid, "defaults", "read", ".GlobalPreferences", "AppleLanguages")
+	if err != nil {
+		return "", err
+	}
+	tag := firstSimulatorLanguage(string(out))
+	if tag == "" {
+		return "", fmt.Errorf("failed to read current language")
+	}
+	return tag, nil
+}
+
+func firstSimulatorLanguage(output string) string {
+	fields := strings.FieldsFunc(output, func(r rune) bool {
+		switch r {
+		case '(', ')', ',', '"', ' ', '\t', '\n', '\r':
+			return true
+		}
+		return false
+	})
+	for _, field := range fields {
+		if field == "" {
+			continue
+		}
+		if tag, err := core.NormalizeLanguage(field); err == nil {
+			return tag
+		}
+	}
+	return ""
 }
 
 // SetLanguage changes the system language of an iOS simulator.

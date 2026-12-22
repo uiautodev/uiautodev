@@ -19,7 +19,9 @@ func locationDevice(dev *device.DeviceWrapper) (device.LocationDevice, error) {
 }
 
 func locationErrorStatus(err error) int {
-	if errors.Is(err, device.ErrLocationUnsupported) || errors.Is(err, device.ErrLocationClearUnsupported) {
+	if errors.Is(err, device.ErrLocationUnsupported) ||
+		errors.Is(err, device.ErrLocationClearUnsupported) ||
+		errors.Is(err, device.ErrLocationAltitudeUnsupported) {
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -29,6 +31,8 @@ func locationErrorStatus(err error) int {
 //
 // Request: JSON device.DeviceLocation
 // Response: APIResponse{data: device.DeviceLocation}
+//
+// Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Connection failures are rebuilt and retried once.
 func deviceLocationPutHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {
@@ -60,6 +64,8 @@ func deviceLocationPutHandler(c echo.Context) error {
 //
 // Request: none
 // Response: APIResponse{code, message}
+//
+// A failed clear keeps the pending-clear state so a later request retries instead of reporting success.
 func deviceLocationDeleteHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {

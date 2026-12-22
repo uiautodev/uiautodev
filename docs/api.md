@@ -513,6 +513,7 @@ Parameters:
 
 - Request: none
 - Response: APIResponse{code, message}
+- Notes: A failed clear keeps the pending-clear state so a later request retries instead of reporting success.
 
 #### `PUT /api/v1/devices/:device_id/location`
 
@@ -523,6 +524,7 @@ Parameters:
 
 - Request: JSON device.DeviceLocation
 - Response: APIResponse{data: device.DeviceLocation}
+- Notes: Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Connection failures are rebuilt and retried once.
 
 #### `DELETE /api/v1/devices/:device_id/meta`
 

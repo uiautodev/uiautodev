@@ -93,15 +93,19 @@ WebDriverAgent, Xcode build or code signing is involved.
   The assets are signed by Apple TSS (a Cryptex1 ticket) and installed by the device's
   `cryptexd`; the cryptex is persisted, so it survives device reboots without reinstalling.
   A failed install (Developer Mode off, gs.apple.com unreachable) is reported directly and
-  never falls back to WDA. Native location simulation takes latitude/longitude only and
-  returns an explicit unsupported error when altitude is supplied; these devices also
-  expose no WebDriverAgent forwarding endpoint for `/connect`. Live screen frames on these
-  devices use the CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC
-  decode the raw stream directly without external programs such as `ffmpeg`; otherwise the
-  server falls back to a screenshot stream. If the media stream is unavailable the device
-  also falls back to screenshot polling.
-  Physical devices on iOS 26 or earlier (or with an unknown OS version) still use
-  WebDriverAgent (the `ios` helper); the simulator path does not change it.
+  never falls back to WDA. These devices also expose no WebDriverAgent forwarding endpoint for
+  `/connect`. Physical-device location simulation no longer depends on WebDriverAgent: iOS 27+
+  uses native control location, iOS 17-26 uses a go-ios instruments session over the RSD tunnel
+  (cached per UDID and serialized, rebuilt and retried once when the connection fails), and
+  iOS 16 and earlier uses lockdown simulatelocation. Physical devices support latitude and
+  longitude only and return HTTP 400 when altitude is supplied; a failed clear keeps its
+  pending-clear state so it can be retried. Live screen frames on these devices use the
+  CoreDevice display stream (HEVC RTP): browsers with WebCodecs HEVC decode the raw stream
+  directly without external programs such as `ffmpeg`; otherwise the server falls back to a
+  screenshot stream. If the media stream is unavailable the device also falls back to
+  screenshot polling.
+  Apart from simulated location, physical devices on iOS 26 or earlier (or with an unknown OS
+  version) still use WebDriverAgent (the `ios` helper); the simulator path does not change it.
 
 ## vphone virtual iPhones
 

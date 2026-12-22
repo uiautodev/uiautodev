@@ -1,0 +1,226 @@
+package ios
+
+import (
+	"fmt"
+	"strconv"
+	"sync"
+
+	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/instruments"
+	"github.com/danielpaulus/go-ios/ios/simlocation"
+
+	"github.com/uiautodev/uiautodev/webserver/device/ios/iosnative"
+)
+
+const iosRSDLocationMinMajor = 17
+
+type iosPhysicalLocationPath int
+
+const (
+	iosPhysicalLocationLegacy iosPhysicalLocationPath = iota
+	iosPhysicalLocationRSD
+	iosPhysicalLocationNative
+)
+
+// iosLocationSimulationService is the go-ios instruments location surface.
+// The real *instruments.LocationSimulationService closes its DTX connection
+// after a successful StopSimulateLocation.
+type iosLocationSimulationService interface {
+	StartSimulateLocation(lat, lon float64) error
+	StopSimulateLocation() error
+	Close()
+}
+
+// These seams keep the go-ios device lookups and connections replaceable in
+// tests and avoid touching WebDriverAgent for physical device location.
+var (
+	ensureIOSLocationTunnel = EnsureIOSUserspaceTunnelForDevice
+	getIOSRSDDevice         = getDeviceWithRsdProvider
+	newIOSLocationService   = func(device ios.DeviceEntry) (iosLocationSimulationService, error) {
+		return instruments.NewLocationSimulationService(device)
+	}
+
+	getIOSLockdownDevice = ios.GetDevice
+	setIOSSimLocation    = simlocation.SetLocation
+	resetIOSSimLocation  = simlocation.ResetLocation
+)
+
+var (
+	rsdLocationSessionsMu sync.Mutex
+	rsdLocationSessions   = map[string]*rsdLocationSession{}
+	simLocationStatesMu   sync.Mutex
+	simLocationStates     = map[string]*simLocationState{}
+)
+
+func physicalLocationPath(version string) iosPhysicalLocationPath {
+	major := iosMajorVersion(version)
+	switch {
+	case major >= iosnative.NativeControlMinMajorVersion:
+		return iosPhysicalLocationNative
+	case major >= iosRSDLocationMinMajor:
+		return iosPhysicalLocationRSD
+	default:
+		return iosPhysicalLocationLegacy
+	}
+}
+
+func sharedRSDLocationSession(udid string) *rsdLocationSession {
+	rsdLocationSessionsMu.Lock()
+	defer rsdLocationSessionsMu.Unlock()
+	if session, ok := rsdLocationSessions[udid]; ok {
+		return session
+	}
+	session := &rsdLocationSession{udid: udid}
+	rsdLocationSessions[udid] = session
+	return session
+}
+
+type rsdLocationSession struct {
+	udid string
+
+	mu  sync.Mutex
+	svc iosLocationSimulationService
+	// pendingClear stays set after a failed clear so the next request retries
+	// instead of reporting success against a stale connection.
+	pendingClear bool
+}
+
+func (s *rsdLocationSession) SetLocation(lat, lon float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.withServiceLocked(false, func(svc iosLocationSimulationService) error {
+		return svc.StartSimulateLocation(lat, lon)
+	}); err != nil {
+		return fmt.Errorf("simulate location: %w", err)
+	}
+	s.pendingClear = true
+	return nil
+}
+
+func (s *rsdLocationSession) ClearLocation() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.withServiceLocked(true, func(svc iosLocationSimulationService) error {
+		return svc.StopSimulateLocation()
+	}); err != nil {
+		// Keep the pending-clear flag so the next request retries against a
+		// fresh DTX connection instead of reporting success.
+		s.pendingClear = true
+		return fmt.Errorf("clear location: %w", err)
+	}
+	s.pendingClear = false
+	return nil
+}
+
+func (s *rsdLocationSession) withServiceLocked(releaseOnSuccess bool, op func(iosLocationSimulationService) error) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if s.svc == nil {
+			svc, err := s.connectLocked()
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			s.svc = svc
+		}
+		svc := s.svc
+		if err := op(svc); err != nil {
+			lastErr = err
+			s.invalidateLocked()
+			continue
+		}
+		if releaseOnSuccess {
+			// StopSimulateLocation closes the DTX connection on success.
+			s.svc = nil
+		}
+		return nil
+	}
+	return lastErr
+}
+
+func (s *rsdLocationSession) connectLocked() (iosLocationSimulationService, error) {
+	if err := ensureIOSLocationTunnel(s.udid); err != nil {
+		return nil, fmt.Errorf("ensure iOS tunnel for %s: %w", s.udid, err)
+	}
+	device, err := getIOSRSDDevice(s.udid)
+	if err != nil {
+		return nil, err
+	}
+	if !device.SupportsRsd() {
+		return nil, fmt.Errorf("device %s does not expose RSD developer services", s.udid)
+	}
+	svc, err := newIOSLocationService(device)
+	if err != nil {
+		return nil, fmt.Errorf("connect location simulation: %w", err)
+	}
+	return svc, nil
+}
+
+func (s *rsdLocationSession) invalidateLocked() {
+	svc := s.svc
+	s.svc = nil
+	if svc != nil {
+		svc.Close()
+	}
+}
+
+func sharedSimLocationState(udid string) *simLocationState {
+	simLocationStatesMu.Lock()
+	defer simLocationStatesMu.Unlock()
+	if state, ok := simLocationStates[udid]; ok {
+		return state
+	}
+	state := &simLocationState{}
+	simLocationStates[udid] = state
+	return state
+}
+
+type simLocationState struct {
+	mu sync.Mutex
+	// pendingClear stays set after a failed clear so the next request retries.
+	pendingClear bool
+}
+
+func (s *simLocationState) SetLocation(udid string, lat, lon float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	latText := strconv.FormatFloat(lat, 'f', -1, 64)
+	lonText := strconv.FormatFloat(lon, 'f', -1, 64)
+	err := retryIOSLocationOnce(func() error {
+		device, err := getIOSLockdownDevice(udid)
+		if err != nil {
+			return err
+		}
+		return setIOSSimLocation(device, latText, lonText)
+	})
+	if err != nil {
+		return fmt.Errorf("simulate location: %w", err)
+	}
+	s.pendingClear = true
+	return nil
+}
+
+func (s *simLocationState) ClearLocation(udid string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := retryIOSLocationOnce(func() error {
+		device, err := getIOSLockdownDevice(udid)
+		if err != nil {
+			return err
+		}
+		return resetIOSSimLocation(device)
+	})
+	if err != nil {
+		s.pendingClear = true
+		return fmt.Errorf("clear location: %w", err)
+	}
+	s.pendingClear = false
+	return nil
+}
+
+func retryIOSLocationOnce(op func() error) error {
+	if err := op(); err == nil {
+		return nil
+	}
+	return op()
+}

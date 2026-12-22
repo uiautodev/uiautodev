@@ -681,7 +681,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 			mcp.Description("Longitude in degrees, from -180 to 180"),
 		),
 		mcp.WithNumber("altitude",
-			mcp.Description("Optional altitude in meters"),
+			mcp.Description("Optional altitude in meters. Physical iOS devices only support latitude and longitude and reject altitude"),
 		),
 	), mcpSetLocationHandler)
 

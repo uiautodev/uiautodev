@@ -17,6 +17,8 @@ import (
 	"github.com/danielpaulus/go-ios/ios/xpc"
 	"github.com/google/uuid"
 	"howett.net/plist"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 const (
@@ -101,9 +103,12 @@ type iosNativeClient struct {
 	displayConn *nativeCoreDeviceConn
 	locMu       sync.Mutex
 	location    nativeLocationService
-	pbMu        sync.Mutex
-	pb          *nativePasteboardClient
-	axMu        sync.Mutex
+	// locationPendingClear stays set after a failed clear so the next request
+	// retries instead of treating a missing cached service as cleared.
+	locationPendingClear bool
+	pbMu                 sync.Mutex
+	pb                   *nativePasteboardClient
+	axMu                 sync.Mutex
 
 	touchMu   sync.Mutex
 	touchDown bool
@@ -234,10 +239,15 @@ func (n *iosNativeClient) resetStateLocked() []error {
 	n.displayMu.Unlock()
 	n.locMu.Lock()
 	if n.location != nil {
-		if err := n.location.StopSimulateLocation(); err != nil {
-			errs = append(errs, err)
-		}
+		svc := n.location
 		n.location = nil
+		if err := svc.StopSimulateLocation(); err != nil {
+			errs = append(errs, err)
+			n.locationPendingClear = true
+			svc.Close()
+		} else {
+			n.locationPendingClear = false
+		}
 	}
 	n.locMu.Unlock()
 	n.pbMu.Lock()
@@ -1180,6 +1190,7 @@ func parseNativeProcesses(resp map[string]interface{}) ([]nativeProcess, error) 
 type nativeLocationService interface {
 	StartSimulateLocation(lat, lon float64) error
 	StopSimulateLocation() error
+	Close()
 }
 
 var newNativeLocationService = func(device ios.DeviceEntry) (nativeLocationService, error) {
@@ -1210,7 +1221,6 @@ func (n *iosNativeClient) locationServiceLocked() (nativeLocationService, error)
 	}
 	svc, err = newNativeLocationService(device)
 	if err != nil {
-		_ = n.resetStateLocked()
 		return nil, err
 	}
 	n.locMu.Lock()
@@ -1219,43 +1229,64 @@ func (n *iosNativeClient) locationServiceLocked() (nativeLocationService, error)
 	return svc, nil
 }
 
+func (n *iosNativeClient) withLocationServiceLocked(op func(nativeLocationService) error) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		svc, err := n.locationServiceLocked()
+		if err != nil {
+			lastErr = err
+			_ = n.resetStateLocked()
+			continue
+		}
+		if err := op(svc); err != nil {
+			lastErr = err
+			n.locMu.Lock()
+			if n.location == svc {
+				n.location = nil
+			}
+			n.locMu.Unlock()
+			svc.Close()
+			_ = n.resetStateLocked()
+			continue
+		}
+		return nil
+	}
+	return lastErr
+}
+
 func (n *iosNativeClient) SetLocation(location DeviceLocation) error {
 	if location.Altitude != nil {
-		return errors.New("native iOS location simulation does not support altitude")
+		return core.ErrLocationAltitudeUnsupported
 	}
 	n.lifecycleMu.Lock()
 	defer n.lifecycleMu.Unlock()
-	svc, err := n.locationServiceLocked()
-	if err != nil {
-		return err
-	}
-	if err := svc.StartSimulateLocation(location.Latitude, location.Longitude); err != nil {
-		_ = svc.StopSimulateLocation()
-		n.locMu.Lock()
-		if n.location == svc {
-			n.location = nil
-		}
-		n.locMu.Unlock()
-		_ = n.resetStateLocked()
+	if err := n.withLocationServiceLocked(func(svc nativeLocationService) error {
+		return svc.StartSimulateLocation(location.Latitude, location.Longitude)
+	}); err != nil {
 		return fmt.Errorf("simulate location: %w", err)
 	}
+	n.locMu.Lock()
+	n.locationPendingClear = true
+	n.locMu.Unlock()
 	return nil
 }
 
 func (n *iosNativeClient) ClearLocation() error {
 	n.lifecycleMu.Lock()
 	defer n.lifecycleMu.Unlock()
-	svc, err := n.locationServiceLocked()
-	if err != nil {
-		return err
+	if err := n.withLocationServiceLocked(func(svc nativeLocationService) error {
+		return svc.StopSimulateLocation()
+	}); err != nil {
+		n.locMu.Lock()
+		n.locationPendingClear = true
+		n.locMu.Unlock()
+		return fmt.Errorf("clear location: %w", err)
 	}
 	n.locMu.Lock()
+	// StopSimulateLocation closes its DTX connection on success.
 	n.location = nil
+	n.locationPendingClear = false
 	n.locMu.Unlock()
-	if err := svc.StopSimulateLocation(); err != nil {
-		_ = n.resetStateLocked()
-		return err
-	}
 	return nil
 }
 

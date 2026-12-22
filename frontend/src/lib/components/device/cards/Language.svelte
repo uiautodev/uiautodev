@@ -19,6 +19,7 @@
   let applying = $state(false);
   let error = $state("");
   let status = $state("");
+  let readGeneration = 0;
 
   $effect(() => {
     if (!open) query = "";
@@ -64,6 +65,7 @@
     status = "";
     try {
       await setDeviceLanguage(deviceId, selected);
+      readGeneration += 1;
       current = selected;
       currentUnavailable = false;
       status = $t("device.language.success");
@@ -75,17 +77,17 @@
   }
 
   onMount(() => {
-    let alive = true;
+    const generation = ++readGeneration;
     void (async () => {
       try {
         const language = await getDeviceLanguage(deviceId);
-        if (alive) current = language;
+        if (generation === readGeneration) current = language;
       } catch {
-        if (alive) currentUnavailable = true;
+        if (generation === readGeneration) currentUnavailable = true;
       }
     })();
     return () => {
-      alive = false;
+      readGeneration += 1;
     };
   });
 </script>

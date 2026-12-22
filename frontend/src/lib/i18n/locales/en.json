@@ -536,7 +536,7 @@
     },
     "language": {
       "title": "Language",
-      "description": "Restarts the phone's interface for a few seconds.",
+      "description": "Requires restarting apps or the device to take effect.",
       "current": "Now: {name} · {code}",
       "currentUnavailable": "Now: unavailable",
       "loading": "Reading current language…",

@@ -19,6 +19,13 @@ test("apply stays disabled until a language is selected", async () => {
   expect(source).toContain('$t("device.language.apply")');
 });
 
+test("a stale initial language read cannot overwrite an applied language", async () => {
+  const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
+  expect(source).toContain("const generation = ++readGeneration");
+  expect(source).toContain("if (generation === readGeneration) current = language");
+  expect(source).toContain("readGeneration += 1");
+});
+
 test("language card labels exist in both locales", async () => {
   const zh = await Bun.file(new URL("../../../i18n/locales/zh-CN.json", import.meta.url)).json();
   const en = await Bun.file(new URL("../../../i18n/locales/en.json", import.meta.url)).json();

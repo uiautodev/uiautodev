@@ -536,7 +536,7 @@
     },
     "language": {
       "title": "语言",
-      "description": "重启手机界面，需要几秒钟。",
+      "description": "需要重启应用或设备后生效。",
       "current": "当前：{name} · {code}",
       "currentUnavailable": "当前语言：不可用",
       "loading": "正在读取当前语言…",

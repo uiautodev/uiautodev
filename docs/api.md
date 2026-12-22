@@ -575,7 +575,7 @@ Acquires or renews the caller's presence session on a device. A device that does
 Parameters:
 - `device_id` (path): string
 
-- Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
+- Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h)}
 - Response: APIResponse{data: Occupancy}
 
 #### `GET /api/v1/devices/:device_id/screens`
@@ -922,7 +922,7 @@ Returns the occupancy snapshot visible to the caller.
 
 Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired.
 
-- Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
+- Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h)}}}
 - Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 
 ### `server`
@@ -2185,4 +2185,4 @@ presencePutRequest is the body of the single-device presence endpoint.
 | --- | --- | --- | --- |
 | `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
 | `takeover` | boolean | no |  |
-| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty keeps the session's current lease. |
+| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty applies the default 12h lease when the session has no active lease; an active lease is kept. |

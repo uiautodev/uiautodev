@@ -1181,7 +1181,8 @@ func TestPresenceBatchPutRejectsUnknownDevice(t *testing.T) {
 
 // TestPresencePutWithTTL covers the ttl field of the presence API: a valid Go
 // duration establishes a lease reported back as expires_at, invalid or
-// non-positive values are rejected with 400, and omitting ttl keeps the lease.
+// non-positive values are rejected with 400, and omitting ttl keeps an active
+// lease while a fresh session gets the default 12h lease.
 func TestPresencePutWithTTL(t *testing.T) {
 	useTempConfig(t)
 	useSyntheticDevices(t)
@@ -1256,6 +1257,46 @@ func TestPresencePutWithTTL(t *testing.T) {
 	}
 }
 
+// TestPresencePutDefaultLeaseTTL pins the 12h default lease for an API acquire
+// that omits ttl (or sends an empty ttl): a fresh session must report
+// expires_at at now + 12h without requiring the caller to pass ttl.
+func TestPresencePutDefaultLeaseTTL(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	const deviceID = "a-1-default-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	put := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.7:4321"
+		req.Header.Set("User-Agent", "browser-a")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(nicknameCookie("browser-a"))
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, body := range []string{`{"mode":"control"}`, `{"mode":"control","ttl":""}`} {
+		presenceManagerInstance.ReleaseDevice(deviceID)
+		before := time.Now()
+		rec := put(body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d %s", body, rec.Code, rec.Body.String())
+		}
+		occ := decodeOccupancy(t, rec)
+		if occ.ExpiresAt == nil {
+			t.Fatalf("expected expires_at for %s, got %s", body, rec.Body.String())
+		}
+		want := before.Add(12 * time.Hour)
+		if occ.ExpiresAt.Before(want.Add(-time.Second)) || occ.ExpiresAt.After(want.Add(time.Second)) {
+			t.Fatalf("expected default 12h lease for %s, got %v", body, occ.ExpiresAt)
+		}
+	}
+}
+
 // TestPresenceBatchPutWithTTL applies the same ttl validation to the batch
 // endpoint and reports the lease of every acquired device.
 func TestPresenceBatchPutWithTTL(t *testing.T) {
@@ -1295,6 +1336,26 @@ func TestPresenceBatchPutWithTTL(t *testing.T) {
 
 	if rec := batch(`{"devices":{"` + deviceID + `":{"ttl":"2h0"}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for an invalid batch ttl, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A fresh batch acquire without ttl gets the default 12h lease.
+	const defaultID = "a-1-batch-default-ttl"
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(defaultID) })
+	before := time.Now()
+	rec = batch(`{"devices":{"` + defaultID + `":{"mode":"control"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for default batch ttl, got %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode batch default response: %v", err)
+	}
+	occ = body.Data.Devices[defaultID]
+	if occ.ExpiresAt == nil {
+		t.Fatalf("expected expires_at for default batch lease, got %s", rec.Body.String())
+	}
+	wantDefault := before.Add(12 * time.Hour)
+	if occ.ExpiresAt.Before(wantDefault.Add(-time.Second)) || occ.ExpiresAt.After(wantDefault.Add(time.Second)) {
+		t.Fatalf("expected default 12h lease, got %v", occ.ExpiresAt)
 	}
 }
 

@@ -317,6 +317,22 @@ func (m *PresenceManager) acquire(
 	remote, ua string,
 	ttl time.Duration,
 ) (Occupancy, *PresenceError) {
+	return m.acquireWithDefault(deviceID, identity, mode, takeover, remote, ua, ttl, 0)
+}
+
+// acquireWithDefault is acquire with a fallback lease defaultTTL used when the
+// caller omitted ttl and the session has no active lease (new session, no
+// lease yet, or an expired one). An active lease is kept unchanged, so a
+// heartbeat neither extends nor clears a lease the caller asked for earlier.
+// Internal acquires pass defaultTTL=0 to keep the plain idle_timeout behavior.
+func (m *PresenceManager) acquireWithDefault(
+	deviceID string,
+	identity requestIdentity,
+	mode DeviceAccessMode,
+	takeover bool,
+	remote, ua string,
+	ttl, defaultTTL time.Duration,
+) (Occupancy, *PresenceError) {
 	cfg := getAccessConfig().Presence
 	now := m.now()
 
@@ -434,8 +450,12 @@ func (m *PresenceManager) acquire(
 			UA:        ua,
 			kicks:     make(map[int]func(string)),
 		}
-		if ttl > 0 {
-			session.LeaseUntil = now.Add(ttl)
+		effectiveTTL := ttl
+		if effectiveTTL <= 0 {
+			effectiveTTL = defaultTTL
+		}
+		if effectiveTTL > 0 {
+			session.LeaseUntil = now.Add(effectiveTTL)
 		}
 		device.sessions[identity.SessionID] = session
 	} else {
@@ -445,8 +465,12 @@ func (m *PresenceManager) acquire(
 		existing.Source = identity.Source
 		existing.Remote = remote
 		existing.UA = ua
-		if ttl > 0 {
-			existing.LeaseUntil = now.Add(ttl)
+		effectiveTTL := ttl
+		if effectiveTTL <= 0 && !existing.LeaseUntil.After(now) {
+			effectiveTTL = defaultTTL
+		}
+		if effectiveTTL > 0 {
+			existing.LeaseUntil = now.Add(effectiveTTL)
 		}
 	}
 	delete(m.evicted, identity.SessionID)
@@ -1435,9 +1459,15 @@ type presencePutRequest struct {
 	Mode     DeviceAccessMode `json:"mode,omitempty"`
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
-	// explicit lease on the device. Empty keeps the session's current lease.
+	// explicit lease on the device. Empty applies the default 12h lease when
+	// the session has no active lease; an active lease is kept.
 	TTL string `json:"ttl,omitempty" example:"30m"`
 }
+
+// defaultLeaseTTL is the lease applied to an explicit API acquire that omits
+// ttl and has no active lease yet, so callers get a full day's usable device
+// by default instead of dropping to idle_timeout after a few minutes.
+const defaultLeaseTTL = 12 * time.Hour
 
 // maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
 // to control a device (anonymous included) could pin it forever when takeover
@@ -1447,8 +1477,8 @@ type presencePutRequest struct {
 const maxLeaseTTL = 24 * time.Hour
 
 // parseLeaseTTL validates the ttl field of a presence request: empty means
-// "keep the current lease", any other value must parse as a positive Go
-// duration no longer than maxLeaseTTL.
+// "use the caller's default lease" (see acquireWithDefault), any other value
+// must parse as a positive Go duration no longer than maxLeaseTTL.
 func parseLeaseTTL(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 0, nil
@@ -1482,7 +1512,7 @@ func presenceEnabled() bool {
 // 503; renewing an existing session still succeeds so a heartbeat survives a
 // temporary inventory failure.
 //
-// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
+// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h)}
 // Response: APIResponse{data: Occupancy}
 func presencePutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
@@ -1525,7 +1555,7 @@ func presencePutHandler(c echo.Context) error {
 			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
 		}
 	}
-	occ, perr := presenceManagerInstance.acquire(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl)
+	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl, defaultLeaseTTL)
 	if perr != nil {
 		return writePresenceError(c, perr)
 	}
@@ -1578,7 +1608,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 // reject the whole request with 404 and an inventory failure with 503 before
 // any session is acquired.
 //
-// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
+// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h)}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
@@ -1664,7 +1694,7 @@ func presenceBatchPutHandler(c echo.Context) error {
 	}
 	result := make(map[string]Occupancy, len(entries))
 	for _, entry := range entries {
-		occ, perr := presenceManagerInstance.acquire(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl)
+		occ, perr := presenceManagerInstance.acquireWithDefault(entry.deviceID, *identity, entry.mode, entry.takeover, clientIP(c), c.Request().UserAgent(), entry.ttl, defaultLeaseTTL)
 		if perr != nil {
 			result[entry.deviceID] = perr.Occupancy
 			continue

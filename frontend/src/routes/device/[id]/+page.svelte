@@ -179,6 +179,8 @@
                 control={!readOnly}
                 streamTouch={device?.props.stream_touch === true}
                 vphone={device?.props.vphone === true}
+                recents={device?.props.recents === true}
+                powerButton={device?.props.power_button === true}
                 class="h-full flex-1" />
             {/if}
             {#if device?.platform === "harmony"}

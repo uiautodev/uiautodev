@@ -22,7 +22,15 @@
     type ScrcpyInjectKeyCodeControlMessage,
   } from "@yume-chan/scrcpy";
 
-  let { deviceId, streamTouch = false, vphone = false, showToolbar = true, ...restProps } = $props();
+  let {
+    deviceId,
+    streamTouch = false,
+    vphone = false,
+    recents = false,
+    powerButton = false,
+    showToolbar = true,
+    ...restProps
+  } = $props();
 
   let screenWidth = $state(200);
   let screenHeight = $state(400);
@@ -448,6 +456,14 @@
     });
   }
 
+  const supportedKeys = $derived([
+    AndroidKeyCode.AndroidHome,
+    ...(recents ? [AndroidKeyCode.AndroidAppSwitch] : []),
+    ...(powerButton ? [AndroidKeyCode.Power] : []),
+    AndroidKeyCode.VolumeUp,
+    AndroidKeyCode.VolumeDown,
+  ]);
+
   const screenHandler: ScreenHandler = {
     mount,
     injectTouch,
@@ -471,5 +487,5 @@
   status={connection.status}
   retrySeconds={connection.retrySeconds}
   {reconnect}
-  supportedKeys={[AndroidKeyCode.AndroidHome, AndroidKeyCode.VolumeUp, AndroidKeyCode.VolumeDown]}
+  {supportedKeys}
   {...restProps} />

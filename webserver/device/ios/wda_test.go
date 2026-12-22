@@ -330,6 +330,9 @@ func TestWdaHardwareButton(t *testing.T) {
 	if name, ok := wdaHardwareButton(core.KeyHome); !ok || name != "home" {
 		t.Errorf("expected home hardware button, got %q ok=%v", name, ok)
 	}
+	if _, ok := wdaHardwareButton(core.KeyPower); ok {
+		t.Error("power is not a WDA hardware button")
+	}
 	if _, ok := wdaHardwareButton(core.KeyBack); ok {
 		t.Error("back should not be a hardware button")
 	}

@@ -70,6 +70,8 @@
             {control}
             streamTouch={device.props.stream_touch === true}
             vphone={device.props.vphone === true}
+            recents={device.props.recents === true}
+            powerButton={device.props.power_button === true}
             maxFps={15}
             maxSize={1024}
             showToolbar={false}

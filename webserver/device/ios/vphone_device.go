@@ -63,6 +63,8 @@ func vphoneInfoProps(udid string) map[string]interface{} {
 		"serial":       udid,
 		"vphone":       true,
 		"stream_touch": true,
+		"recents":      true,
+		"power_button": true,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), vphoneExecTimeout)
 	defer cancel()

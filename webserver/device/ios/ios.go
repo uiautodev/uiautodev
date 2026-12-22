@@ -238,12 +238,14 @@ func (d *IOSDevice) wdaURL() string {
 
 func (d *IOSDevice) Info() core.DeviceInfo {
 	props := map[string]interface{}{
-		"udid":   d.udid,
-		"serial": d.udid,
+		"udid":    d.udid,
+		"serial":  d.udid,
+		"recents": true,
 		// "name": deviceName,
 	}
 	if d.simulator {
 		props["simulator"] = true
+		props["power_button"] = true
 		if version := simulatorOSVersion(d.udid); version != "" {
 			props["os_version"] = version
 		}
@@ -257,6 +259,7 @@ func (d *IOSDevice) Info() core.DeviceInfo {
 		}
 		if d.udid != "" && iosMajorVersion(version) >= iosnative.NativeControlMinMajorVersion {
 			props["stream_touch"] = true
+			props["power_button"] = true
 		}
 	}
 	return core.DeviceInfo{
@@ -745,7 +748,42 @@ func (d *IOSDevice) ClearText() error {
 	return d.wdaClient.ClearText()
 }
 
+// iosRecentsHomeInterval is the gap between the two Home presses that open the
+// app switcher. It is a variable so tests can shrink it.
+var iosRecentsHomeInterval = 150 * time.Millisecond
+
+// iosRecentsLocks serializes the double-Home recents sequence per device
+// serial. Every request builds a fresh IOSDevice, so the lock is shared across
+// instances instead of living on the struct.
+var iosRecentsLocks sync.Map // serial -> *sync.Mutex
+
+func (d *IOSDevice) recentsLock() *sync.Mutex {
+	lock, _ := iosRecentsLocks.LoadOrStore(d.udid, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
+// PressKey presses one key. iOS has no reliable recents key, so recents is
+// sent as two Home presses in quick succession to open the app switcher.
 func (d *IOSDevice) PressKey(keyName core.KeyName, metaState core.MetaState) error {
+	if keyName != core.KeyRecents {
+		return d.pressKeyOnce(keyName, metaState)
+	}
+	if metaState != core.MetaNone {
+		return fmt.Errorf("hardware button %s does not support modifiers on iOS", keyName)
+	}
+	mu := d.recentsLock()
+	mu.Lock()
+	defer mu.Unlock()
+	if err := d.pressKeyOnce(core.KeyHome, core.MetaNone); err != nil {
+		return err
+	}
+	// Measure the interval from the end of the first press so a slow backend
+	// request cannot shrink the gap between the two Home presses.
+	time.Sleep(iosRecentsHomeInterval)
+	return d.pressKeyOnce(core.KeyHome, core.MetaNone)
+}
+
+func (d *IOSDevice) pressKeyOnce(keyName core.KeyName, metaState core.MetaState) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err
 	}

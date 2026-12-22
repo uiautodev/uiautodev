@@ -1042,6 +1042,11 @@ func (c *VPhoneClient) LaunchApp(ctx context.Context, bundleID string) error {
 	return c.rpc(ctx, "apps.launch", map[string]any{"bundle_id": bundleID}, nil)
 }
 
+// OpenURL opens a URL in the guest's default handler through vphoned.
+func (c *VPhoneClient) OpenURL(ctx context.Context, rawURL string) error {
+	return c.rpc(ctx, "apps.open_url", map[string]any{"url": rawURL}, nil)
+}
+
 // TerminateApp stops an app by bundle id.
 func (c *VPhoneClient) TerminateApp(ctx context.Context, bundleID string) error {
 	return c.rpc(ctx, "apps.terminate", map[string]any{"bundle_id": bundleID}, nil)

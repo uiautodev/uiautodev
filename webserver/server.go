@@ -706,6 +706,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/devices/:device_id/actions/press_key", devicePressKeyHandler)
 	e.POST("/api/v1/devices/:device_id/actions/input_text", deviceInputTextHandler)
 	e.POST("/api/v1/devices/:device_id/actions/clear_text", deviceClearTextHandler)
+	e.POST("/api/v1/devices/:device_id/actions/open_url", deviceOpenURLHandler)
 	e.GET("/stream/devices/:device_id/screen/scrcpy", device.WSScrcpyHandler)
 	e.GET("/stream/devices/:device_id/screen/mjpeg", device.MJPEGHandler)
 	e.GET("/stream/devices/:device_id/screen/frames", device.WSScreenFramesHandler)

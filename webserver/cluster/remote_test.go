@@ -36,3 +36,13 @@ func TestForwardSettingsError(t *testing.T) {
 	generic := errors.New("slave offline")
 	assert.Equal(t, generic, forwardSettingsError(generic))
 }
+
+func TestForwardOpenURLError(t *testing.T) {
+	assert.NoError(t, forwardOpenURLError(nil))
+
+	unsupported := forwardOpenURLError(fmt.Errorf("failed to open url: %s", device.ErrOpenURLUnsupported))
+	require.ErrorIs(t, unsupported, device.ErrOpenURLUnsupported)
+
+	generic := errors.New("failed to open url: slave offline")
+	assert.Equal(t, generic, forwardOpenURLError(generic))
+}

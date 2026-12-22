@@ -280,6 +280,26 @@ func (d *remoteDevice) ClearLocation() error {
 	return nil
 }
 
+var _ device.OpenURLDevice = (*remoteDevice)(nil)
+
+// forwardOpenURLError maps the slave's flattened error message back to the
+// sentinel the master handler uses to choose 400 vs 500.
+func forwardOpenURLError(err error) error {
+	if err != nil && strings.Contains(err.Error(), device.ErrOpenURLUnsupported.Error()) {
+		return device.ErrOpenURLUnsupported
+	}
+	return err
+}
+
+// OpenURL forwards opening a URL to the slave that owns the device.
+func (d *remoteDevice) OpenURL(rawURL string) error {
+	body := map[string]string{"url": rawURL}
+	if err := d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/open_url", body, nil); err != nil {
+		return forwardOpenURLError(err)
+	}
+	return nil
+}
+
 var _ device.DeviceSettings = (*remoteDevice)(nil)
 
 // forwardSettingsError maps the slave's flattened error message back to the

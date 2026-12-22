@@ -526,6 +526,12 @@ func vphoneClearLocation(udid string) error {
 	})
 }
 
+func vphoneOpenURL(udid, rawURL string) error {
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		return client.OpenURL(ctx, rawURL)
+	})
+}
+
 func vphoneReadClipboard(udid string) (core.ClipboardContent, error) {
 	var content core.ClipboardContent
 	err := withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {

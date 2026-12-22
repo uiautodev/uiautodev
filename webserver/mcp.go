@@ -690,6 +690,15 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 		deviceIDOption(),
 	), mcpClearLocationHandler)
 
+	addTool(mcp.NewTool("open_url",
+		mcp.WithDescription("Opens an http or https URL on the device. Supported on Android, MYT cloud phones, iOS simulators and vphone devices; other platforms return unsupported"),
+		deviceIDOption(),
+		mcp.WithString("url",
+			mcp.Required(),
+			mcp.Description("The http or https URL to open"),
+		),
+	), mcpOpenURLHandler)
+
 	addTool(mcp.NewTool("set_language",
 		mcp.WithDescription("Sets the device's system language. Supported on Android and iOS simulators; other devices return unsupported"),
 		deviceIDOption(),

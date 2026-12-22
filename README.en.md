@@ -6,7 +6,7 @@ Key features:
 
 - View and control Android / iOS / HarmonyOS phone screens from your computer, with multi-device group control
 - Embed a device screen into another page with an iframe, either read-only or controllable
-- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, system language settings (Android emulators / iOS simulators), and simulated location (Android emulators / iOS simulators / iPhones / vphone / MYT cloud phones)
+- UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen), device clipboard, system language settings (Android emulators / iOS simulators), simulated location (Android emulators / iOS simulators / iPhones / vphone / MYT cloud phones), and opening URLs (Android / iOS simulators / vphone / MYT cloud phones)
 - MCP server: let AI and automation clients operate devices directly
 - Plugin extensibility and a web server you can use from any browser
 - Cluster aggregation, multi-user device presence, Chinese/English UI and dark mode
@@ -122,7 +122,7 @@ device, so it appears in the device list with the same `i-<UDID>` device ID (`pr
 uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
 the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
 keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /
-stop / IPA install, and accessibility UI trees.
+stop / IPA install, opening URLs, and accessibility UI trees.
 
 - Start the machine from vphone-launchpad first; uiautodev only connects to machines that are
   already running and never starts or stops a VM itself unless `VPHONE_API_AUTO_RESTART=1` is

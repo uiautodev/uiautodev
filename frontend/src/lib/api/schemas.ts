@@ -381,6 +381,10 @@ export interface DeviceLocation {
     altitude?: number;
 }
 
+export interface DeviceSettingsState {
+    language: string;
+}
+
 export const AUDIENCE_LIST = ["desktop", "server"] as const;
 export type Audience = (typeof AUDIENCE_LIST)[number];
 

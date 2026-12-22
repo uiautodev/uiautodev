@@ -69,6 +69,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PUT | `/api/v1/devices/:device_id/presence` | Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure. |
 | GET | `/api/v1/devices/:device_id/screens` | Lists the displays or screens available on the device. |
 | GET | `/api/v1/devices/:device_id/screenshot` | Captures a PNG screenshot of the device. |
+| GET | `/api/v1/devices/:device_id/settings` | Returns the device's current system language. |
 | PATCH | `/api/v1/devices/:device_id/settings` | Updates the device's system language, country and/or timezone. |
 | POST | `/api/v1/devices/:device_id/shell` | Runs a shell command on the device. |
 | GET | `/api/v1/devices/:device_id/tasks` | Lists asynchronous tasks for one device. |
@@ -597,6 +598,17 @@ Parameters:
 - Request: none
 - Response: APIResponse<string = "iVBORw0KGgo=">
 - Notes: The data field is a base64-encoded PNG image.
+
+#### `GET /api/v1/devices/:device_id/settings`
+
+Returns the device's current system language.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: none
+- Response: APIResponse<device.DeviceSettingsState>
+- Notes: Only Android emulators and iOS simulators support device settings; other devices return 400.
 
 #### `PATCH /api/v1/devices/:device_id/settings`
 
@@ -1333,6 +1345,14 @@ DeviceSettingsPatchRequest updates any subset of the device's system language, c
 | `country` | string | no |  |
 | `language` | string | no |  |
 | `timezone` | string | no |  |
+
+### `DeviceSettingsState`
+
+DeviceSettingsState is the current device settings exposed by the API.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `language` | string | yes |  |
 
 ### `DirectConfig`
 

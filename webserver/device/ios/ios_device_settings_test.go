@@ -2,6 +2,7 @@ package ios
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -10,6 +11,82 @@ import (
 
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
+
+func installFakeXcrunWithOutput(t *testing.T, output string) string {
+	t.Helper()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "xcrun.log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + logPath +
+		"\nif [ \"$5\" = \"read\" ]; then\ncat <<'OUT'\n" + output + "\nOUT\nfi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "xcrun"), []byte(script), 0755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return logPath
+}
+
+func TestIOSSimulatorGetLanguageReadsFirstLanguage(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("simctl is macOS only")
+	}
+	logPath := installFakeXcrunWithOutput(t, "(\n    \"zh-CN\",\n    \"en-US\"\n)\n")
+	d := &IOSDevice{udid: "AAAAAAAA-1111-2222-3333-444444444444", simulator: true}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN", tag)
+	data, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "simctl\nspawn\n"+d.udid+"\ndefaults\nread\n.GlobalPreferences\nAppleLanguages\n")
+}
+
+func installFakeXcrunLanguage(t *testing.T, languagesOut string, failLanguages bool, localeOut string) string {
+	t.Helper()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "xcrun.log")
+	failLine := ""
+	if failLanguages {
+		failLine = "    exit 1\n"
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + logPath +
+		"\nif [ \"$5\" = \"read\" ]; then\n" +
+		"  if [ \"$7\" = \"AppleLanguages\" ]; then\n    printf '%s' '" + languagesOut + "'\n" + failLine + "  fi\n" +
+		"  if [ \"$7\" = \"AppleLocale\" ]; then\n    printf '%s' '" + localeOut + "'\n  fi\n" +
+		"fi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "xcrun"), []byte(script), 0755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return logPath
+}
+
+func TestIOSSimulatorGetLanguageFallsBackToAppleLocale(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("simctl is macOS only")
+	}
+	logPath := installFakeXcrunLanguage(t, "", true, "zh_CN\n")
+	d := &IOSDevice{udid: "AAAAAAAA-1111-2222-3333-444444444444", simulator: true}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN", tag)
+	data, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	log := string(data)
+	assert.Contains(t, log, "defaults\nread\n.GlobalPreferences\nAppleLanguages\n")
+	assert.Contains(t, log, "defaults\nread\n.GlobalPreferences\nAppleLocale\n")
+}
+
+func TestIOSSimulatorGetLanguageDefaultsToEnglish(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("simctl is macOS only")
+	}
+	installFakeXcrunLanguage(t, "(\n)\n", false, "")
+	d := &IOSDevice{udid: "AAAAAAAA-1111-2222-3333-444444444444", simulator: true}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "en-US", tag)
+}
+
+func TestIOSGetLanguageUnsupported(t *testing.T) {
+	d := &IOSDevice{udid: "00008110-000A1C2E0A88801E"}
+	_, err := d.GetLanguage()
+	require.ErrorIs(t, err, core.ErrSettingsUnsupported)
+}
 
 func TestIOSSimulatorSetLanguage(t *testing.T) {
 	if runtime.GOOS != "darwin" {

@@ -185,7 +185,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 
 | 接口 | 观察者 | 控制者 |
 |---|---|---|
-| 设备信息、`/meta`、截图、screens、uitree、window/size、encoders、apps 列表、clipboard GET | ✅ | ✅ |
+| 设备信息、`/meta`、截图、screens、uitree、window/size、encoders、apps 列表、clipboard GET、`GET .../settings` | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被服务端丢弃 | ✅ |
 | `actions/*`、`shell`、`GET/DELETE connect`、clipboard PUT、location PUT/DELETE、`PATCH .../settings`、apps start/stop/uninstall、`POST apps`（上传安装包） | ❌ 403 `readonly` | ✅ |
 | `/proxy/devices/:id/*` | ❌ 403 `readonly` | ✅ |

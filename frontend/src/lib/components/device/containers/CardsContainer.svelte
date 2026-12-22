@@ -5,6 +5,7 @@
   import CurrentApp from "../cards/CurrentApp.svelte";
   import Clipboard from "../cards/Clipboard.svelte";
   import Location from "../cards/Location.svelte";
+  import Language from "../cards/Language.svelte";
   import AutoGLM from "../cards/AutoGLM.svelte";
   import Plugin from "../cards/Plugin.svelte";
   import PluginIframe from "../cards/PluginIframe.svelte";
@@ -21,8 +22,9 @@
   import { onMount } from "svelte";
   import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";
   import { supportsDeviceLocation } from "../location-support";
+  import { supportsDeviceLanguage } from "../language-support";
 
-  let { deviceId, platform, props = {}, ...restProps } = $props();
+  let { deviceId, platform, props = {}, class: className = "", ...restProps } = $props();
 
   // The interactive terminal works on Android (adb shell v2), HarmonyOS (hdc
   // shell) and MYT devices, including remote cluster devices: the master
@@ -34,15 +36,22 @@
   // go through WDA and it has no clipboard API, so it only gets the install
   // card; location is available on all iOS devices, Android emulators and MYT
   // cloud phones. The demo device has no app management at all.
-  function cardsFor(platform: string, locationSupported: boolean) {
-    if (platform === "ios") return locationSupported ? [AppInstall, Location] : [AppInstall];
+  function cardsFor(platform: string, locationSupported: boolean, languageSupported: boolean) {
+    if (platform === "ios") {
+      const cards = [AppInstall];
+      if (languageSupported) cards.push(Language);
+      if (locationSupported) cards.push(Location);
+      return cards;
+    }
     if (platform === "demo") return [];
     const cards = [AppInstall, CurrentApp, Clipboard];
+    if (languageSupported) cards.push(Language);
     if (locationSupported) cards.push(Location);
     return cards;
   }
   const locationSupported = $derived(supportsDeviceLocation(platform, deviceId, props));
-  const cards = $derived(cardsFor(platform, locationSupported));
+  const languageSupported = $derived(supportsDeviceLanguage(platform, deviceId, props));
+  const cards = $derived(cardsFor(platform, locationSupported, languageSupported));
   let tabValue = useLocalStorage("device-cards-tab", "inspect");
   let tabsList: HTMLElement | null = $state(null);
 
@@ -90,7 +99,7 @@
   });
 </script>
 
-<div class="card-container" {...restProps}>
+<div class="card-container {className}" {...restProps}>
   <Tabs.Root bind:value={tabValue.current} class="background-white h-full flex flex-col">
     <Tabs.List
       bind:ref={tabsList}
@@ -118,9 +127,9 @@
     <TabContent value="plugin">
       <Plugin plugins={cardPlugins} />
     </TabContent>
-    <TabContent value="common">
+    <TabContent value="common" class="common-cards">
       {#each cards as Card}
-        <Card {deviceId} {platform} class="mb-2" />
+        <Card {deviceId} {platform} />
       {/each}
     </TabContent>
     <TabContent value="ai">
@@ -162,6 +171,17 @@
     display: none;
   }
 
-  @container (width >= 800px) {
+  :global(.common-cards) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    align-items: start;
+    gap: 0.5rem;
+  }
+
+  @container (width >= 640px) {
+    :global(.common-cards) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 </style>

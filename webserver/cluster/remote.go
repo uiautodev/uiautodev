@@ -298,6 +298,15 @@ func (d *remoteDevice) patchSettings(fields map[string]string) error {
 	return nil
 }
 
+// GetLanguage forwards a system language read to the owning slave.
+func (d *remoteDevice) GetLanguage() (string, error) {
+	var state device.DeviceSettingsState
+	if err := d.doJSON(context.Background(), http.MethodGet, "/api/v1/devices/"+d.localID+"/settings", nil, &state); err != nil {
+		return "", forwardSettingsError(err)
+	}
+	return state.Language, nil
+}
+
 // SetLanguage forwards a system language change to the owning slave.
 func (d *remoteDevice) SetLanguage(language string) error {
 	return d.patchSettings(map[string]string{"language": language})

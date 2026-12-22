@@ -26,6 +26,44 @@ func stubAndroidSettingsShell(t *testing.T, fn func(*AndroidDevice, string) (str
 	return &cmds
 }
 
+func TestAndroidGetLanguageReadsCurrentLocale(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		if strings.Contains(cmd, "get system system_locales") {
+			return "en-US,zh-CN\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "emulator-5554"}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "en-US", tag)
+	require.Len(t, *cmds, 1)
+	assert.Contains(t, (*cmds)[0], "get system system_locales")
+}
+
+func TestAndroidGetLanguageFallsBackToProperty(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		if strings.Contains(cmd, "get system system_locales") {
+			return "null\n", nil
+		}
+		return "zh_CN\n", nil
+	})
+	d := &AndroidDevice{serial: "emulator-5554"}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN", tag)
+	require.Len(t, *cmds, 2)
+	assert.Contains(t, (*cmds)[1], "getprop persist.sys.locale")
+}
+
+func TestAndroidGetLanguageUnsupportedOnRealDevice(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, nil)
+	d := &AndroidDevice{serial: "R58M1234567"}
+	_, err := d.GetLanguage()
+	require.ErrorIs(t, err, core.ErrSettingsUnsupported)
+	assert.Empty(t, *cmds)
+}
+
 func TestAndroidSetLanguageUsesSystemLocales(t *testing.T) {
 	cmds := stubAndroidSettingsShell(t, nil)
 	d := &AndroidDevice{serial: "emulator-5554"}

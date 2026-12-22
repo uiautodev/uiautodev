@@ -19,7 +19,15 @@ type stubDeviceSettingsDevice struct {
 	language string
 	country  string
 	timezone string
+	getErr   error
 	setErr   error
+}
+
+func (s *stubDeviceSettingsDevice) GetLanguage() (string, error) {
+	if s.getErr != nil {
+		return "", s.getErr
+	}
+	return s.language, nil
 }
 
 func (s *stubDeviceSettingsDevice) SetLanguage(language string) error {
@@ -53,8 +61,16 @@ func withSettingsTestServer(t *testing.T, dev device.Device) *echo.Echo {
 	})
 	t.Cleanup(func() { device.RegisterRemoteDeviceResolver(nil) })
 	e := echo.New()
+	e.GET("/api/v1/devices/:device_id/settings", deviceSettingsGetHandler)
 	e.PATCH("/api/v1/devices/:device_id/settings", deviceSettingsPatchHandler)
 	return e
+}
+
+func settingsGetRequest(e *echo.Echo) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/x-test/settings", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
 }
 
 func settingsPatchRequest(e *echo.Echo, body string) *httptest.ResponseRecorder {
@@ -63,6 +79,42 @@ func settingsPatchRequest(e *echo.Echo, body string) *httptest.ResponseRecorder 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestDeviceSettingsGetHandler(t *testing.T) {
+	stub := &stubDeviceSettingsDevice{language: "en-US"}
+	e := withSettingsTestServer(t, stub)
+
+	rec := settingsGetRequest(e)
+	require.Equal(t, http.StatusOK, rec.Code)
+	resp := decodeLocationResponse(t, rec)
+	assert.Equal(t, 0, resp.Code)
+	data, ok := resp.Data.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "en-US", data["language"])
+}
+
+func TestDeviceSettingsGetHandlerUnsupportedDevice(t *testing.T) {
+	e := withSettingsTestServer(t, &stubTapDevice{})
+	rec := settingsGetRequest(e)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, decodeLocationResponse(t, rec).Message, "not supported")
+}
+
+func TestDeviceSettingsGetHandlerErrors(t *testing.T) {
+	t.Run("generic failure", func(t *testing.T) {
+		stub := &stubDeviceSettingsDevice{getErr: errors.New("boom")}
+		e := withSettingsTestServer(t, stub)
+		rec := settingsGetRequest(e)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, decodeLocationResponse(t, rec).Message, "failed to read language")
+	})
+	t.Run("unsupported failure", func(t *testing.T) {
+		stub := &stubDeviceSettingsDevice{getErr: device.ErrSettingsUnsupported}
+		e := withSettingsTestServer(t, stub)
+		rec := settingsGetRequest(e)
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
 }
 
 func TestDeviceSettingsPatchHandler(t *testing.T) {
@@ -140,4 +192,8 @@ func TestDeviceSettingsEndpointIsControlRequest(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/devices/x-test/settings", nil)
 	c := echo.New().NewContext(req, httptest.NewRecorder())
 	assert.True(t, isControlRequest(c))
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/x-test/settings", nil)
+	getCtx := echo.New().NewContext(getReq, httptest.NewRecorder())
+	assert.False(t, isControlRequest(getCtx))
 }

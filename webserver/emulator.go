@@ -39,10 +39,11 @@ func updateEmulatorConfig(cfg emulator.Config) error {
 	})
 }
 
-func emulatorConfigView(cfg emulator.Config) emulator.ConfigView {
-	effective, status, images := emulator.Resolve(cfg)
+func emulatorConfigView(saved emulator.Config) emulator.ConfigView {
+	effective, status, images := emulator.Resolve(saved)
 	return emulator.ConfigView{
 		Config:              effective,
+		Saved:               saved,
 		Detected:            emulator.Detect(),
 		Status:              status,
 		AndroidSystemImages: images,
@@ -141,7 +142,6 @@ func emulatorCreateHandler(c echo.Context) error {
 // can control them without a local window.
 //
 // Request: none
-// Params: path id: string "Emulator ID (a-<AVD> or i-<UDID>)."
 // Response: APIResponse<emulator.Emulator>
 func emulatorStartHandler(c echo.Context) error {
 	cfg, err := getEmulatorConfig()
@@ -162,7 +162,6 @@ func emulatorStartHandler(c echo.Context) error {
 // Stops a running emulator. Stopping a stopped emulator is a no-op.
 //
 // Request: none
-// Params: path id: string "Emulator ID (a-<AVD> or i-<UDID>)."
 // Response: APIResponse<emulator.Emulator>
 func emulatorStopHandler(c echo.Context) error {
 	cfg, err := getEmulatorConfig()
@@ -184,7 +183,6 @@ func emulatorStopHandler(c echo.Context) error {
 // simulators are shut down first.
 //
 // Request: none
-// Params: path id: string "Emulator ID (a-<AVD> or i-<UDID>)."
 // Response: APIResponse<{id: string = "a-Pixel_7_API_34"}>
 func emulatorDeleteHandler(c echo.Context) error {
 	cfg, err := getEmulatorConfig()

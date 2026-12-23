@@ -94,13 +94,16 @@ var (
 	tracked   = map[string]*trackedProcess{} // AVD name -> process started by this server
 )
 
-func trackProcess(avd string, cmd *exec.Cmd, wait func() error) {
+func trackProcess(avd string, cmd *exec.Cmd, wait func() error, logPath string) {
 	entry := &trackedProcess{cmd: cmd, done: make(chan struct{})}
 	trackedMu.Lock()
 	tracked[avd] = entry
 	trackedMu.Unlock()
 	go func() {
 		_ = wait()
+		if logPath != "" {
+			_ = os.Remove(logPath)
+		}
 		close(entry.done)
 		trackedMu.Lock()
 		if tracked[avd] == entry {
@@ -108,6 +111,25 @@ func trackProcess(avd string, cmd *exec.Cmd, wait func() error) {
 		}
 		trackedMu.Unlock()
 	}()
+}
+
+// avdOpLocks serializes start/stop/delete for one AVD so concurrent API calls
+// cannot launch duplicate instances or race the process bookkeeping.
+var avdOpLocks = struct {
+	sync.Mutex
+	locks map[string]*sync.Mutex
+}{locks: map[string]*sync.Mutex{}}
+
+func lockAVDOperation(name string) func() {
+	avdOpLocks.Lock()
+	mu := avdOpLocks.locks[name]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		avdOpLocks.locks[name] = mu
+	}
+	avdOpLocks.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 func trackedAlive(avd string) (*trackedProcess, bool) {
@@ -516,6 +538,9 @@ func Start(cfg Config, id string) (Emulator, error) {
 }
 
 func startAndroid(cfg Config, name string) (Emulator, error) {
+	unlock := lockAVDOperation(name)
+	defer unlock()
+
 	emu, ok := findAndroidAVD(cfg, name)
 	if !ok {
 		return Emulator{}, &NotFoundError{Message: "emulator not found"}
@@ -536,8 +561,10 @@ func startAndroid(cfg Config, name string) (Emulator, error) {
 	}
 	cmd := exec.Command(cfg.AndroidEmulator, args...)
 	cmd.Env = androidEnv(cfg, "")
+	logPath := ""
 	logFile, logErr := os.CreateTemp("", "uiautodev-emulator-"+sanitizeFileName(name)+"-*.log")
 	if logErr == nil {
+		logPath = logFile.Name()
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
 	}
@@ -546,9 +573,12 @@ func startAndroid(cfg Config, name string) (Emulator, error) {
 		_ = logFile.Close()
 	}
 	if err != nil {
+		if logPath != "" {
+			_ = os.Remove(logPath)
+		}
 		return Emulator{}, fmt.Errorf("start emulator %s: %w", name, err)
 	}
-	trackProcess(name, cmd, wait)
+	trackProcess(name, cmd, wait, logPath)
 	emu.Running = true
 	emu.State = StateRunning
 	return emu, nil
@@ -581,6 +611,9 @@ func Stop(cfg Config, id string) (Emulator, error) {
 }
 
 func stopAndroid(cfg Config, name string) (Emulator, error) {
+	unlock := lockAVDOperation(name)
+	defer unlock()
+
 	emu, ok := findAndroidAVD(cfg, name)
 	if !ok {
 		return Emulator{}, &NotFoundError{Message: "emulator not found"}
@@ -601,11 +634,16 @@ func stopAndroid(cfg Config, name string) (Emulator, error) {
 	}
 	if !stopped {
 		if entry, alive := trackedAlive(name); alive && entry.cmd != nil && entry.cmd.Process != nil {
-			_ = entry.cmd.Process.Kill()
-			stopped = true
+			if err := killProcessTree(entry.cmd.Process); err == nil {
+				select {
+				case <-entry.done:
+					stopped = true
+				case <-time.After(5 * time.Second):
+				}
+			}
 		}
 	}
-	if !stopped && serial != "" {
+	if !stopped {
 		return Emulator{}, fmt.Errorf("failed to stop emulator %s", name)
 	}
 	emu.Running = false
@@ -666,6 +704,9 @@ func isWithinDir(base, target string) bool {
 }
 
 func deleteAndroid(cfg Config, name string) error {
+	unlock := lockAVDOperation(name)
+	defer unlock()
+
 	emu, ok := findAndroidAVD(cfg, name)
 	if !ok {
 		return &NotFoundError{Message: "emulator not found"}

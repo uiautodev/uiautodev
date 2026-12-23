@@ -20,6 +20,10 @@ const simctlDevicesJSON = `{
     "com.apple.CoreSimulator.SimRuntime.iOS-18-3": [
       {"udid": "CCCCCCCC-1111-2222-3333-444444444444", "name": "iPhone 16 Pro", "state": "Booted", "isAvailable": true,
        "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"}
+    ],
+    "com.apple.CoreSimulator.SimRuntime.watchOS-11-0": [
+      {"udid": "DDDDDDDD-1111-2222-3333-444444444444", "name": "Apple Watch Series 11", "state": "Booted", "isAvailable": true,
+       "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11"}
     ]
   }
 }`
@@ -102,9 +106,10 @@ func TestListIOS(t *testing.T) {
 	assert.Equal(t, "iPhone 16 Pro", booted.Device)
 	assert.Equal(t, "iOS 18.3", booted.Runtime)
 
-	// Unavailable simulators never show up in the list.
+	// Unavailable simulators and non-iOS runtimes (watchOS/tvOS) never show up.
 	for _, emu := range list.Emulators {
 		assert.NotEqual(t, "Old iPad", emu.Name)
+		assert.NotEqual(t, "Apple Watch Series 11", emu.Name)
 	}
 
 	// Runtimes are sorted newest first and limited to iOS.

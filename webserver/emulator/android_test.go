@@ -5,11 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/uiautodev/uiautodev/webserver/utils"
 )
 
 // testEnv isolates AVD home detection and restores the command hooks.
@@ -208,6 +213,109 @@ func TestStartStopDeleteAndroidLifecycle(t *testing.T) {
 	var notFoundErr *NotFoundError
 	err = deleteAndroid(cfg, name)
 	assert.ErrorAs(t, err, &notFoundErr)
+}
+
+func TestConcurrentStartAndroidLaunchesOnce(t *testing.T) {
+	avdHome := testEnv(t)
+	name := "Concurrent_API_34"
+	fakeAVD(t, avdHome, name, map[string]string{})
+	sdk := t.TempDir()
+	emu := filepath.Join(sdk, "emulator", "emulator")
+	writeFileExecutable(t, emu)
+	cfg := Config{AndroidSDK: sdk, AndroidEmulator: emu, AndroidAvdManager: filepath.Join(sdk, "avdmanager")}
+
+	waitGate := make(chan struct{})
+	var launches int32
+	origRun, origStart := runCommandHook, startProcessHook
+	runCommandHook = fakeAdbCommand(map[string]string{})
+	startProcessHook = func(cmd *exec.Cmd) (func() error, error) {
+		atomic.AddInt32(&launches, 1)
+		return func() error {
+			<-waitGate
+			return nil
+		}, nil
+	}
+	t.Cleanup(func() {
+		runCommandHook = origRun
+		startProcessHook = origStart
+		close(waitGate)
+	})
+
+	results := make(chan Emulator, 2)
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			started, err := startAndroid(cfg, name)
+			results <- started
+			errs <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		require.NoError(t, <-errs)
+		assert.True(t, (<-results).Running)
+	}
+	assert.Equal(t, int32(1), atomic.LoadInt32(&launches), "concurrent start must launch only one emulator")
+}
+
+func TestStartAndroidRemovesLogAfterExit(t *testing.T) {
+	avdHome := testEnv(t)
+	name := "Log_API_34"
+	fakeAVD(t, avdHome, name, map[string]string{})
+	sdk := t.TempDir()
+	emu := filepath.Join(sdk, "emulator", "emulator")
+	writeFileExecutable(t, emu)
+	cfg := Config{AndroidSDK: sdk, AndroidEmulator: emu, AndroidAvdManager: filepath.Join(sdk, "avdmanager")}
+
+	var logPath string
+	origRun, origStart := runCommandHook, startProcessHook
+	runCommandHook = fakeAdbCommand(map[string]string{})
+	startProcessHook = func(cmd *exec.Cmd) (func() error, error) {
+		if file, ok := cmd.Stdout.(*os.File); ok {
+			logPath = file.Name()
+		}
+		return func() error { return nil }, nil
+	}
+	t.Cleanup(func() {
+		runCommandHook = origRun
+		startProcessHook = origStart
+	})
+
+	_, err := startAndroid(cfg, name)
+	require.NoError(t, err)
+	require.NotEmpty(t, logPath)
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(logPath)
+		return os.IsNotExist(statErr)
+	}, 2*time.Second, 10*time.Millisecond, "emulator log file should be removed after exit")
+}
+
+func TestStopAndroidFallsBackToProcessTreeKill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process-group test is Unix only")
+	}
+	avdHome := testEnv(t)
+	name := "Orphan_API_34"
+	fakeAVD(t, avdHome, name, map[string]string{})
+	cfg := Config{}
+
+	cmd := exec.Command("sleep", "30")
+	require.NoError(t, utils.StartBackgroundProcess(cmd))
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = killProcessTree(cmd.Process)
+		}
+	})
+	trackProcess(name, cmd, cmd.Wait, "")
+
+	origRun := runCommandHook
+	runCommandHook = fakeAdbCommand(map[string]string{})
+	t.Cleanup(func() { runCommandHook = origRun })
+
+	stopped, err := stopAndroid(cfg, name)
+	require.NoError(t, err)
+	assert.False(t, stopped.Running)
+	_, alive := trackedAlive(name)
+	assert.False(t, alive)
 }
 
 func TestToolsDirFromAvdManagerResolvesSymlinks(t *testing.T) {

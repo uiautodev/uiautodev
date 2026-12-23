@@ -122,18 +122,26 @@ func listIOS(cfg Config) (iosList, error) {
 	}
 
 	runtimeNames := map[string]string{}
+	iosRuntimeIDs := map[string]bool{}
+	runtimesLoaded := false
 	if runtimeOutput, err := runSimctl(cfg, 30*time.Second, "", "list", "runtimes", "-j"); err == nil {
 		var runtimes simctlRuntimeList
 		if json.Unmarshal(runtimeOutput, &runtimes) == nil {
+			runtimesLoaded = true
 			for _, rt := range runtimes.Runtimes {
+				isIOS := strings.Contains(strings.ToLower(rt.Identifier), "ios") || strings.EqualFold(rt.Platform, "ios")
+				if isIOS {
+					iosRuntimeIDs[rt.Identifier] = true
+				}
 				if rt.IsAvailable != nil && !*rt.IsAvailable {
+					continue
+				}
+				if !isIOS {
 					continue
 				}
 				display := runtimeName(rt.Identifier, rt.Name)
 				runtimeNames[rt.Identifier] = display
-				if strings.Contains(strings.ToLower(rt.Identifier), "ios") || strings.EqualFold(rt.Platform, "ios") {
-					out.Runtimes = append(out.Runtimes, Option{Identifier: rt.Identifier, Name: display})
-				}
+				out.Runtimes = append(out.Runtimes, Option{Identifier: rt.Identifier, Name: display})
 			}
 		}
 	}
@@ -167,6 +175,14 @@ func listIOS(cfg Config) (iosList, error) {
 	}
 
 	for runtimeID, entries := range devices.Devices {
+		isIOSRuntime := iosRuntimeIDs[runtimeID]
+		if !runtimesLoaded {
+			// Fall back to the runtime identifier when simctl list runtimes fails.
+			isIOSRuntime = strings.Contains(strings.ToLower(runtimeID), "ios")
+		}
+		if !isIOSRuntime {
+			continue
+		}
 		for _, entry := range entries {
 			if entry.IsAvailable != nil && !*entry.IsAvailable {
 				continue

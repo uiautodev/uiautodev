@@ -194,11 +194,14 @@ export interface EmulatorToolStatus {
 }
 
 export interface EmulatorConfigView {
+    /** Effective paths (saved values with auto-detected fallbacks). */
     android_sdk: string;
     android_emulator: string;
     android_avdmanager: string;
     android_system_image: string;
     ios_simctl: string;
+    /** Raw persisted values; empty fields mean auto-detect. */
+    saved: EmulatorConfig;
     detected: EmulatorConfig;
     status: EmulatorToolStatus;
     android_system_images: string[];

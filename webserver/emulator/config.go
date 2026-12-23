@@ -79,10 +79,14 @@ type ToolStatus struct {
 }
 
 // ConfigView is the resolved emulator configuration: the configured (or
-// auto-detected) paths, the raw detected defaults and the availability of
-// every tool. AndroidSystemImages lists the system images installed in the SDK.
+// auto-detected) paths, the raw persisted values, the raw detected defaults
+// and the availability of every tool. AndroidSystemImages lists the system
+// images installed in the SDK.
 type ConfigView struct {
 	Config
+	// Saved holds the raw values persisted by the user; empty fields mean
+	// auto-detection and must not be confused with the resolved paths above.
+	Saved               Config     `json:"saved"`
 	Detected            Config     `json:"detected"`
 	Status              ToolStatus `json:"status"`
 	AndroidSystemImages []string   `json:"android_system_images"`

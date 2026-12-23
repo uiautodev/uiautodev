@@ -205,6 +205,8 @@ func TestEmulatorConfigGetPut(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &put))
 	assert.Equal(t, sdk, put.Data.AndroidSDK)
+	assert.Equal(t, sdk, put.Data.Saved.AndroidSDK)
+	assert.Equal(t, emu, put.Data.Saved.AndroidEmulator)
 	assert.True(t, put.Data.Status.AndroidSDK)
 	assert.True(t, put.Data.Status.AndroidEmulator)
 
@@ -221,5 +223,20 @@ func TestEmulatorConfigGetPut(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &get))
 	assert.Equal(t, sdk, get.Data.AndroidSDK)
+	assert.Equal(t, sdk, get.Data.Saved.AndroidSDK)
 	assert.True(t, get.Data.Status.AndroidEmulator)
+
+	// Saving an empty config keeps every field auto-detected instead of
+	// persisting the resolved paths as explicit overrides.
+	rec = doEmulatorRequestToken(t, e, http.MethodPut, "/api/v1/emulator/config", emulator.Config{}, token)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var cleared struct {
+		Data emulator.ConfigView `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cleared))
+	assert.Equal(t, emulator.Config{}, cleared.Data.Saved)
+	cfg, err = loadConfig()
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Emulator)
+	assert.Equal(t, emulator.Config{}, *cfg.Emulator)
 }

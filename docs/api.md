@@ -741,7 +741,6 @@ Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulator
 
 Parameters:
 - `id` (path): string
-- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
 
 - Request: none
 - Response: APIResponse<{id: string = "a-Pixel_7_API_34"}>
@@ -752,7 +751,6 @@ Starts an emulator. Android emulators start headlessly from the clean snapshot w
 
 Parameters:
 - `id` (path): string
-- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
 
 - Request: none
 - Response: APIResponse<emulator.Emulator>
@@ -763,7 +761,6 @@ Stops a running emulator. Stopping a stopped emulator is a no-op.
 
 Parameters:
 - `id` (path): string
-- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
 
 - Request: none
 - Response: APIResponse<emulator.Emulator>
@@ -1381,7 +1378,7 @@ Config holds the tool paths used to manage emulators. Empty fields are filled fr
 
 ### `ConfigView`
 
-ConfigView is the resolved emulator configuration: the configured (or auto-detected) paths, the raw detected defaults and the availability of every tool. AndroidSystemImages lists the system images installed in the SDK.
+ConfigView is the resolved emulator configuration: the configured (or auto-detected) paths, the raw persisted values, the raw detected defaults and the availability of every tool. AndroidSystemImages lists the system images installed in the SDK.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1392,6 +1389,7 @@ ConfigView is the resolved emulator configuration: the configured (or auto-detec
 | `android_system_images` | []string | yes |  |
 | `detected` | [Config](#config) | yes |  |
 | `ios_simctl` | string | yes |  |
+| `saved` | [Config](#config) | yes | Saved holds the raw values persisted by the user; empty fields mean auto-detection and must not be confused with the resolved paths above. |
 | `status` | [ToolStatus](#toolstatus) | yes |  |
 
 ### `CreateRequest`

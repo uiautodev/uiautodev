@@ -14,11 +14,21 @@
     onAuthExpired: () => void;
   }>();
 
-  let androidSDK = $state("");
-  let androidEmulator = $state("");
-  let androidAvdManager = $state("");
-  let androidSystemImage = $state("");
-  let iosSimctl = $state("");
+  function emptyConfig(): EmulatorConfig {
+    return {
+      android_sdk: "",
+      android_emulator: "",
+      android_avdmanager: "",
+      android_system_image: "",
+      ios_simctl: "",
+    };
+  }
+
+  // savedConfig holds the raw persisted values bound to the inputs; empty
+  // means auto-detect. effectiveConfig holds the resolved paths used as
+  // placeholders so saving never turns auto-detected paths into config.
+  let savedConfig = $state<EmulatorConfig>(emptyConfig());
+  let effective = $state<EmulatorConfig>(emptyConfig());
   let status = $state<EmulatorToolStatus | null>(null);
   let systemImages = $state<string[]>([]);
   let loading = $state(true);
@@ -31,11 +41,20 @@
   }
 
   function applyConfig(view: EmulatorConfigView) {
-    androidSDK = view.android_sdk ?? "";
-    androidEmulator = view.android_emulator ?? "";
-    androidAvdManager = view.android_avdmanager ?? "";
-    androidSystemImage = view.android_system_image ?? "";
-    iosSimctl = view.ios_simctl ?? "";
+    effective = {
+      android_sdk: view.android_sdk ?? "",
+      android_emulator: view.android_emulator ?? "",
+      android_avdmanager: view.android_avdmanager ?? "",
+      android_system_image: view.android_system_image ?? "",
+      ios_simctl: view.ios_simctl ?? "",
+    };
+    savedConfig = {
+      android_sdk: view.saved?.android_sdk ?? "",
+      android_emulator: view.saved?.android_emulator ?? "",
+      android_avdmanager: view.saved?.android_avdmanager ?? "",
+      android_system_image: view.saved?.android_system_image ?? "",
+      ios_simctl: view.saved?.ios_simctl ?? "",
+    };
     status = view.status;
     systemImages = view.android_system_images ?? [];
   }
@@ -60,11 +79,11 @@
     error = "";
     try {
       const config: EmulatorConfig = {
-        android_sdk: androidSDK.trim(),
-        android_emulator: androidEmulator.trim(),
-        android_avdmanager: androidAvdManager.trim(),
-        android_system_image: androidSystemImage.trim(),
-        ios_simctl: iosSimctl.trim(),
+        android_sdk: savedConfig.android_sdk.trim(),
+        android_emulator: savedConfig.android_emulator.trim(),
+        android_avdmanager: savedConfig.android_avdmanager.trim(),
+        android_system_image: savedConfig.android_system_image.trim(),
+        ios_simctl: savedConfig.ios_simctl.trim(),
       };
       applyConfig(await setEmulatorConfig(token, config));
       saved = true;
@@ -77,6 +96,8 @@
       saving = false;
     }
   }
+
+  const systemImageValue = $derived(savedConfig.android_system_image || effective.android_system_image);
 
   onMount(load);
 </script>
@@ -111,7 +132,8 @@
           <Input
             id="android-sdk"
             type="text"
-            bind:value={androidSDK}
+            bind:value={savedConfig.android_sdk}
+            placeholder={effective.android_sdk}
             disabled={saving}
             spellcheck="false"
             autocomplete="off"
@@ -126,7 +148,8 @@
           <Input
             id="android-emulator"
             type="text"
-            bind:value={androidEmulator}
+            bind:value={savedConfig.android_emulator}
+            placeholder={effective.android_emulator}
             disabled={saving}
             spellcheck="false"
             autocomplete="off"
@@ -141,7 +164,8 @@
           <Input
             id="android-avdmanager"
             type="text"
-            bind:value={androidAvdManager}
+            bind:value={savedConfig.android_avdmanager}
+            placeholder={effective.android_avdmanager}
             disabled={saving}
             spellcheck="false"
             autocomplete="off"
@@ -152,9 +176,12 @@
           <label for="android-system-image" class="text-sm font-medium text-foreground"
             >{$t("emulators.settings.androidSystemImage")}</label>
           {#if systemImages.length > 0}
-            <Select.Root type="single" value={androidSystemImage} onValueChange={(value) => (androidSystemImage = value)}>
+            <Select.Root
+              type="single"
+              value={systemImageValue}
+              onValueChange={(value) => (savedConfig.android_system_image = value)}>
               <Select.Trigger id="android-system-image" class="w-full font-mono text-xs">
-                {androidSystemImage || $t("emulators.settings.pickSystemImage")}
+                {systemImageValue || $t("emulators.settings.pickSystemImage")}
               </Select.Trigger>
               <Select.Content>
                 {#each systemImages as image (image)}
@@ -166,9 +193,9 @@
             <Input
               id="android-system-image"
               type="text"
-              bind:value={androidSystemImage}
+              bind:value={savedConfig.android_system_image}
+              placeholder={effective.android_system_image || "system-images;android-34;google_apis;arm64-v8a"}
               disabled={saving}
-              placeholder="system-images;android-34;google_apis;arm64-v8a"
               spellcheck="false"
               autocomplete="off"
               class="font-mono text-xs" />
@@ -192,7 +219,8 @@
           <Input
             id="ios-simctl"
             type="text"
-            bind:value={iosSimctl}
+            bind:value={savedConfig.ios_simctl}
+            placeholder={effective.ios_simctl}
             disabled={saving}
             spellcheck="false"
             autocomplete="off"

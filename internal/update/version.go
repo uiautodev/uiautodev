@@ -7,31 +7,40 @@ import (
 )
 
 func isNewer(latest, current string) bool {
-	latest = stripGitDescribe(strings.TrimSpace(latest))
-	current = stripGitDescribe(strings.TrimSpace(current))
-	lv, ok := parseVersion(latest)
+	cmp, ok := compareVersions(latest, current)
+	return ok && cmp > 0
+}
+
+func compareVersions(a, b string) (int, bool) {
+	av, ok := parseVersion(stripGitDescribe(strings.TrimSpace(a)))
 	if !ok {
-		return false
+		return 0, false
 	}
-	cv, ok := parseVersion(current)
+	bv, ok := parseVersion(stripGitDescribe(strings.TrimSpace(b)))
 	if !ok {
-		return false
+		return 0, false
 	}
 	for i := 0; i < 3; i++ {
-		if lv.nums[i] != cv.nums[i] {
-			return lv.nums[i] > cv.nums[i]
+		if av.nums[i] != bv.nums[i] {
+			if av.nums[i] > bv.nums[i] {
+				return 1, true
+			}
+			return -1, true
 		}
 	}
-	if lv.pre == cv.pre {
-		return false
+	if av.pre == bv.pre {
+		return 0, true
 	}
-	if lv.pre == "" {
-		return true
+	if av.pre == "" {
+		return 1, true
 	}
-	if cv.pre == "" {
-		return false
+	if bv.pre == "" {
+		return -1, true
 	}
-	return lv.pre > cv.pre
+	if av.pre > bv.pre {
+		return 1, true
+	}
+	return -1, true
 }
 
 func isSemver(value string) bool {

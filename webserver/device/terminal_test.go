@@ -100,10 +100,15 @@ func TestTerminalHandlerRejectsUnsupportedPlatform(t *testing.T) {
 
 func TestTerminalWebSocketSupportsHarmony(t *testing.T) {
 	session := newFakeTerminalSession()
+	opened := make(chan struct{}, 1)
 
 	previousOpener := terminalSessionOpener
 	terminalSessionOpener = func(deviceID string, rows, cols uint16) (TerminalSession, error) {
 		require.Equal(t, "h-serial", deviceID)
+		select {
+		case opened <- struct{}{}:
+		default:
+		}
 		return session, nil
 	}
 	defer func() {
@@ -125,6 +130,10 @@ func TestTerminalWebSocketSupportsHarmony(t *testing.T) {
 		defer resp.Body.Close()
 	}
 	require.NoError(t, err)
+	// The opener runs after the handshake returns. Wait for it so this test
+	// never restores the global opener while a handler from the previous
+	// device ID is still about to run.
+	awaitValue(t, opened, "harmony terminal session was not opened")
 	require.NoError(t, conn.Close())
 }
 

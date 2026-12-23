@@ -72,7 +72,6 @@
       "installFailed": "Failed to start the update",
       "upToDate": "You are up to date",
       "devBuild": "This is a development build. You can still install a newer release.",
-      "openRelease": "Open download page",
       "serverHint": "The server cannot update in place. Quit below and let the supervisor start `npx uiautodev` again; it downloads the latest version on restart.",
       "quitAndRestart": "Quit and update",
       "quitTitle": "Quit the server to update?",

@@ -17,14 +17,16 @@ import (
 const (
 	defaultManifestURL = "https://dl.uiauto.dev/updates/latest.json"
 	defaultBaseURL     = "https://dl.uiauto.dev"
+	defaultVersionsURL = "https://get.uiauto.dev/api/versions"
 	userAgent          = "uiautodev-updater/1.0"
 )
 
-// Options configures a Client. ManifestURL and BaseURL are only overridden by
-// tests; production always uses the defaults above.
+// Options configures a Client. ManifestURL, BaseURL and VersionsURL are only
+// overridden by tests; production always uses the defaults above.
 type Options struct {
 	ManifestURL string
 	BaseURL     string
+	VersionsURL string
 	DataDir     string
 	Executable  string
 	Desktop     bool
@@ -37,6 +39,23 @@ type Options struct {
 	// Install and Relaunch exist so tests can replace platform behavior.
 	Install  func(assetPath, exe string) error
 	Relaunch func(exe string) error
+}
+
+// Release is one version's release notes so clients several versions behind
+// can show every update they skipped.
+type Release struct {
+	Version     string `json:"version" example:"1.2.3"`
+	PublishedAt string `json:"published_at,omitempty" example:"2026-01-15T08:00:00Z"`
+	ReleaseURL  string `json:"release_url,omitempty" example:"https://github.com/uiautodev/uiautodev/releases/tag/v1.2.3"`
+	Notes       string `json:"notes,omitempty" example:"Fixes device reconnect issues."`
+}
+
+// ReleaseList is the release notes between the current and latest version,
+// newest first.
+type ReleaseList struct {
+	Current string    `json:"current" example:"1.2.3"`
+	Latest  string    `json:"latest" example:"1.2.4"`
+	Updates []Release `json:"updates"`
 }
 
 // Manifest is the release.json payload published with every release.
@@ -93,6 +112,7 @@ type Client struct {
 
 	manifestURL string
 	baseURL     string
+	versionsURL string
 	dataDir     string
 	exe         string
 	desktop     bool
@@ -109,6 +129,7 @@ func New(opts Options) *Client {
 	c := &Client{
 		manifestURL: strings.TrimSpace(opts.ManifestURL),
 		baseURL:     strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"),
+		versionsURL: strings.TrimSpace(opts.VersionsURL),
 		dataDir:     opts.DataDir,
 		exe:         opts.Executable,
 		desktop:     opts.Desktop,
@@ -124,6 +145,9 @@ func New(opts Options) *Client {
 	}
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
+	}
+	if c.versionsURL == "" {
+		c.versionsURL = defaultVersionsURL
 	}
 	if c.goos == "" {
 		c.goos = runtime.GOOS

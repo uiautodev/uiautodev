@@ -1346,6 +1346,56 @@
         ],
         "type": "object"
       },
+      "Release": {
+        "description": "Release is one version's release notes so clients several versions behind can show every update they skipped.",
+        "properties": {
+          "notes": {
+            "example": "Fixes device reconnect issues.",
+            "type": "string"
+          },
+          "published_at": {
+            "example": "2026-01-15T08:00:00Z",
+            "type": "string"
+          },
+          "release_url": {
+            "example": "https://github.com/uiautodev/uiautodev/releases/tag/v1.2.3",
+            "type": "string"
+          },
+          "version": {
+            "example": "1.2.3",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "ReleaseList": {
+        "description": "ReleaseList is the release notes between the current and latest version, newest first.",
+        "properties": {
+          "current": {
+            "example": "1.2.3",
+            "type": "string"
+          },
+          "latest": {
+            "example": "1.2.4",
+            "type": "string"
+          },
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "current",
+          "latest",
+          "updates"
+        ],
+        "type": "object"
+      },
       "Screen": {
         "description": "Screen represents a display/screen on the device",
         "properties": {
@@ -10562,6 +10612,88 @@
           }
         },
         "summary": "Starts downloading and installing the latest update.",
+        "tags": [
+          "update"
+        ]
+      }
+    },
+    "/api/v1/update/releases": {
+      "get": {
+        "operationId": "getApiV1UpdateReleases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReleaseList"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "summary": "Lists the release notes for every version between the running version and the latest release.",
         "tags": [
           "update"
         ]

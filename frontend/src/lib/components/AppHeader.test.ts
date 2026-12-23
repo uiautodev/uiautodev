@@ -18,16 +18,19 @@ test("AppHeader uses the shared GitHub repository button", async () => {
 });
 
 test("the GitHub icon follows the current text colour", async () => {
-  const source = await Bun.file(new URL("./icons/github.svelte", import.meta.url)).text();
+  const source = await Bun.file(
+    new URL("./ui/github-button/github-button.svelte", import.meta.url),
+  ).text();
 
-  expect(source).toContain('fill="currentColor"');
-  expect(source).toContain("{...restProps}");
+  expect(source).toContain("fill-current");
+  expect(source).toContain("text-foreground");
 });
 
-test("common.github is translated in every locale", async () => {
+test("common.github labels are translated in every locale", async () => {
   for (const locale of ["zh-CN", "en"]) {
     const messages = await Bun.file(new URL(`../i18n/locales/${locale}.json`, import.meta.url)).json();
     expect(messages.common.github.length).toBeGreaterThan(0);
+    expect(messages.common.githubStars.length).toBeGreaterThan(0);
   }
 });
 

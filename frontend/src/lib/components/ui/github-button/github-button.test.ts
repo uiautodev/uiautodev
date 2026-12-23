@@ -10,15 +10,28 @@ const componentSource = new URL("./github-button.svelte", import.meta.url);
 test("the shared button links to the GitHub repository", async () => {
   const source = await Bun.file(componentSource).text();
 
-  expect(source).toContain('const repositoryURL = "https://github.com/uiautodev/uiautodev";');
-  expect(source).toContain("onclick={() => openExternalURL(repositoryURL)}");
+  expect(source).toContain('owner: "uiautodev", repo: "uiautodev"');
+  expect(source).toContain("`https://github.com/${repo.owner}/${repo.repo}`");
+  expect(source).toContain("void openExternalURL(repositoryURL)");
   expect(source).toContain('import { openExternalURL } from "$lib/compat";');
-  expect(source).toContain('import GithubIcon from "$lib/components/icons/github.svelte";');
   expect(source).toContain('const githubLabel = $derived($t("common.github"));');
+  expect(source).toContain('const starsLabel = $derived($t("common.githubStars"));');
   expect(source).toContain("aria-label={githubLabel}");
   // No hardcoded label text: the tooltip and the aria-label share the i18n key.
   expect(source).not.toContain("GitHub Repository");
   expect(source).not.toContain("GitHub 仓库");
+});
+
+// The shadcn-svelte-extras GitHub button shows the repository star count with
+// a tweened number and uses the GitHub mark from the component.
+test("the button shows the star count from shadcn-svelte-extras", async () => {
+  const source = await Bun.file(componentSource).text();
+
+  expect(source).toContain('import { getStars } from "./get-stars"');
+  expect(source).toContain("const starsTweened = new Tween");
+  expect(source).toContain("displayStars(starsTweened.current)");
+  expect(source).toContain("tabular-nums");
+  expect(source).toContain("viewBox=\"0 0 256 250\"");
 });
 
 // The icon used to only exist in the app header; the device page header must

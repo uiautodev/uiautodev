@@ -22,6 +22,7 @@
     },
     "feedback": "Feedback",
     "github": "GitHub Repository",
+    "githubStars": "GitHub stars",
     "new": "NEW",
     "newVersionAvailable": "New version v{version} available",
     "newVersionAvailableHint": "New version v{version} available, click to view the update",

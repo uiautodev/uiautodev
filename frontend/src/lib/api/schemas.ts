@@ -47,6 +47,19 @@ export interface VersionCheckResult {
     update_available: boolean;
 }
 
+export interface UpdateRelease {
+    version: string;
+    published_at?: string;
+    release_url?: string;
+    notes?: string;
+}
+
+export interface UpdateReleases {
+    current: string;
+    latest: string;
+    updates: UpdateRelease[];
+}
+
 export interface UpdateInfo {
     current: string;
     latest: string;

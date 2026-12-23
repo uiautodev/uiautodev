@@ -853,6 +853,109 @@ func TestAgentReconnectsAfterMasterRestart(t *testing.T) {
 	})
 }
 
+func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
+	const (
+		slaveID = "renameslave"
+		secret  = "rename-secret" // pragma: allowlist secret
+	)
+	store := newMemoryStore()
+	require.NoError(t, store.SaveSlave(SlaveRecord{
+		ID:        slaveID,
+		Name:      "Office",
+		TokenHash: HashSecret(secret),
+		CreatedAt: time.Now(),
+	}))
+	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
+	defer master.Close()
+
+	e := echo.New()
+	master.RegisterRoutes(e, nil)
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	handler := http.NewServeMux()
+	handler.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": Snapshot{}})
+	})
+	agent, err := NewAgent(AgentConfig{
+		MasterURL: server.URL,
+		Token:     NewToken(slaveID, secret),
+		Name:      "reported-hostname",
+	}, handler)
+	require.NoError(t, err)
+	agent.Start(context.Background())
+	t.Cleanup(agent.Stop)
+	waitFor(t, 5*time.Second, func() bool {
+		return master.currentSession(slaveID, SessionControl) != nil
+	})
+
+	list := func() string {
+		resp, err := http.Get(server.URL + "/api/v1/cluster/slaves")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		var body struct {
+			Data []SlaveView `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		require.Len(t, body.Data, 1)
+		return body.Data[0].Name
+	}
+	assert.Equal(t, "Office", list())
+
+	req, err := http.NewRequest(
+		http.MethodPatch,
+		server.URL+"/api/v1/cluster/slaves/"+slaveID,
+		strings.NewReader(`{"name":" Lab "}`),
+	)
+	require.NoError(t, err)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var renamed struct {
+		Data SlaveView `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&renamed))
+	assert.Equal(t, "Lab", renamed.Data.Name)
+	assert.Equal(t, "Lab", list())
+
+	agent.Stop()
+	waitFor(t, 5*time.Second, func() bool {
+		return master.currentSession(slaveID, SessionControl) == nil
+	})
+	reconnected, err := NewAgent(AgentConfig{
+		MasterURL: server.URL,
+		Token:     NewToken(slaveID, secret),
+		Name:      "reported-hostname",
+	}, handler)
+	require.NoError(t, err)
+	reconnected.Start(context.Background())
+	defer reconnected.Stop()
+	waitFor(t, 5*time.Second, func() bool {
+		return master.currentSession(slaveID, SessionControl) != nil
+	})
+	assert.Equal(t, "Lab", list())
+}
+
+func TestAttachUsesLatestStoredRecord(t *testing.T) {
+	store := newMemoryStore()
+	require.NoError(t, store.SaveSlave(SlaveRecord{
+		ID:        "attachslave",
+		Name:      "New Name",
+		CreatedAt: time.Now(),
+	}))
+	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
+
+	stale := SlaveRecord{ID: "attachslave", Name: "Old Name"}
+	master.attach(stale, Hello{Name: "reported-hostname"}, SessionControl, new(yamux.Session))
+
+	record, ok, err := store.GetSlave("attachslave")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "New Name", master.view(record).Name)
+}
+
 func TestSlaveNameMustBeUnique(t *testing.T) {
 	store := newMemoryStore()
 	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})

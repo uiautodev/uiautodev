@@ -117,6 +117,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/ui/xpath_query` | Runs an XPath query against a UI tree. |
 | GET | `/api/v1/update` | Checks the release service for a newer version. |
 | POST | `/api/v1/update` | Starts downloading and installing the latest update. |
+| GET | `/api/v1/update/releases` | Lists the release notes for every version between the running version and the latest release. |
 | GET | `/api/v1/update/status` | Returns the progress of an update in flight. |
 | GET | `/api/v1/users` | Lists authenticated user tokens, optionally filtered by a substring query. |
 | PATCH | `/api/v1/users/:id` | Updates the role of an authenticated user. |
@@ -1047,6 +1048,13 @@ Starts downloading and installing the latest update.
 - Request: none
 - Response: APIResponse<{version: string = "1.2.4"}>
 
+#### `GET /api/v1/update/releases`
+
+Lists the release notes for every version between the running version and the latest release.
+
+- Request: none
+- Response: APIResponse<update.ReleaseList>
+
 #### `GET /api/v1/update/status`
 
 Returns the progress of an update in flight.
@@ -1843,6 +1851,27 @@ Rect represents a rectangle on screen.
 | `width` | integer | yes |  |
 | `x` | integer | yes |  |
 | `y` | integer | yes |  |
+
+### `Release`
+
+Release is one version's release notes so clients several versions behind can show every update they skipped.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `notes` | string | no |  |
+| `published_at` | string | no |  |
+| `release_url` | string | no |  |
+| `version` | string | yes |  |
+
+### `ReleaseList`
+
+ReleaseList is the release notes between the current and latest version, newest first.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `current` | string | yes |  |
+| `latest` | string | yes |  |
+| `updates` | [][Release](#release) | yes |  |
 
 ### `Screen`
 

@@ -10,15 +10,45 @@ const componentSource = new URL("./github-button.svelte", import.meta.url);
 test("the shared button links to the GitHub repository", async () => {
   const source = await Bun.file(componentSource).text();
 
-  expect(source).toContain('const repositoryURL = "https://github.com/uiautodev/uiautodev";');
-  expect(source).toContain("onclick={() => openExternalURL(repositoryURL)}");
+  expect(source).toContain('owner: "uiautodev", repo: "uiautodev"');
+  expect(source).toContain("`https://github.com/${repo.owner}/${repo.repo}`");
+  expect(source).toContain("void openExternalURL(repositoryURL)");
   expect(source).toContain('import { openExternalURL } from "$lib/compat";');
-  expect(source).toContain('import GithubIcon from "$lib/components/icons/github.svelte";');
   expect(source).toContain('const githubLabel = $derived($t("common.github"));');
-  expect(source).toContain("aria-label={githubLabel}");
+  expect(source).toContain('const starsLabel = $derived($t("common.githubStars"));');
+  // The accessible name includes both the repository and the star count, and
+  // the count is not wrapped in an aria-label on a plain span (ignored by AT).
+  expect(source).toContain("aria-label={githubAriaLabel}");
+  expect(source).toContain("${githubLabel} · ${starsLabel} ${displayStars(starCount)}");
+  expect(source).not.toContain("<span aria-label=");
   // No hardcoded label text: the tooltip and the aria-label share the i18n key.
   expect(source).not.toContain("GitHub Repository");
   expect(source).not.toContain("GitHub 仓库");
+});
+
+// The shadcn-svelte-extras GitHub button shows the repository star count with
+// a tweened number and uses the GitHub mark from the component.
+test("the button shows the star count from shadcn-svelte-extras", async () => {
+  const source = await Bun.file(componentSource).text();
+
+  expect(source).toContain('import { getStars } from "./get-stars"');
+  expect(source).toContain("const starsTweened = new Tween");
+  expect(source).toContain("displayStars(starsTweened.current)");
+  expect(source).toContain("tabular-nums");
+  expect(source).toContain('viewBox="0 0 256 250"');
+});
+
+// Failed/unavailable fetches must render the icon alone instead of a fake 0,
+// and callers can opt out of fetching for an icon-only button.
+test("the button handles missing stars and opt-out without showing 0", async () => {
+  const source = await Bun.file(componentSource).text();
+
+  expect(source).not.toContain("fallback: 0");
+  expect(source).toContain("starCount === undefined ? \"icon\" : size");
+  expect(source).toContain("{#if starCount !== undefined}");
+  expect(source).toContain("fetchStars = true");
+  expect(source).toContain("fetchStars ? getStars({ ...repo }) : undefined");
+  expect(source).toContain("if (!active || typeof value !== \"number\") return;");
 });
 
 // The icon used to only exist in the app header; the device page header must

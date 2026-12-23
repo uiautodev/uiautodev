@@ -72,6 +72,44 @@ func TestUpdateInfoHandler(t *testing.T) {
 	assert.True(t, info.Desktop)
 }
 
+func TestUpdateReleasesHandlerReturnsIntermediateNotes(t *testing.T) {
+	setupUpdateConfig(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/updates/latest.json":
+			_ = json.NewEncoder(w).Encode(update.Manifest{Version: "99.0.2", Notes: "latest"})
+		case "/api/versions":
+			_, _ = w.Write([]byte(`{"versions":["99.0.2","99.0.1","99.0.0"]}`))
+		case "/99.0.1/release.json":
+			_ = json.NewEncoder(w).Encode(update.Manifest{Version: "99.0.1", Notes: "middle"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	setUpdateClient(update.New(update.Options{
+		ManifestURL: upstream.URL + "/updates/latest.json",
+		BaseURL:     upstream.URL,
+		VersionsURL: upstream.URL + "/api/versions",
+		DataDir:     t.TempDir(),
+		Desktop:     false,
+		GOOS:        "darwin",
+		GOARCH:      "arm64",
+	}))
+
+	c, rec := updateContext(http.MethodGet, "/api/v1/update/releases")
+	require.NoError(t, updateReleasesHandler()(c))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	var list update.ReleaseList
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &list))
+	require.Len(t, list.Updates, 2)
+	assert.Equal(t, "99.0.2", list.Updates[0].Version)
+	assert.Equal(t, "latest", list.Updates[0].Notes)
+	assert.Equal(t, "99.0.1", list.Updates[1].Version)
+	assert.Equal(t, "middle", list.Updates[1].Notes)
+}
+
 func TestUpdateApplyRejectsServerMode(t *testing.T) {
 	setupUpdateConfig(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

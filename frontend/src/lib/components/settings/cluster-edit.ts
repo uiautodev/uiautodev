@@ -26,8 +26,18 @@ function directCredentialsValid(slave: ClusterSlave, state: ClusterEditState): b
     : !!slave.has_token || !!state.token.trim();
 }
 
-export function canSaveClusterEdit(slave: ClusterSlave | null, state: ClusterEditState): boolean {
+export function clusterNameExists(slaveId: string, name: string, slaves: ClusterSlave[]): boolean {
+  const normalized = name.trim().toLowerCase();
+  return slaves.some((item) => item.id !== slaveId && item.name.toLowerCase() === normalized);
+}
+
+export function canSaveClusterEdit(
+  slave: ClusterSlave | null,
+  state: ClusterEditState,
+  slaves: ClusterSlave[] = [],
+): boolean {
   if (!slave || !state.name.trim()) return false;
+  if (clusterNameExists(slave.id, state.name, slaves)) return false;
   if (slave.mode !== "direct") return true;
   return !!state.url.trim() && directCredentialsValid(slave, state);
 }
@@ -39,7 +49,7 @@ export function buildClusterEditUpdates(
 ): ClusterEditResult {
   const name = state.name.trim();
   if (!name) return { ok: false, errorKey: "cluster.nameRequired" };
-  if (slaves.some((item) => item.id !== slave.id && item.name.toLowerCase() === name.toLowerCase())) {
+  if (clusterNameExists(slave.id, name, slaves)) {
     return { ok: false, errorKey: "cluster.duplicateName" };
   }
   const updates: ClusterSlaveUpdate = { name };

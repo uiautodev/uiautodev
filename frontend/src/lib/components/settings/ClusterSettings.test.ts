@@ -136,6 +136,7 @@ describe("canSaveClusterEdit", () => {
     expect(canSaveClusterEdit(null, state())).toBe(false);
     expect(canSaveClusterEdit(slave(), state({ name: "  " }))).toBe(false);
     expect(canSaveClusterEdit(slave(), state({ name: "Lab" }))).toBe(true);
+    expect(canSaveClusterEdit(slave(), state({ name: "office" }), [slave({ id: "s0", name: "Office" })])).toBe(false);
     expect(canSaveClusterEdit(slave({ mode: "direct" }), state({ url: "" }))).toBe(false);
     expect(canSaveClusterEdit(slave({ mode: "direct", has_token: true }), state({ url: "https://x" }))).toBe(true);
   });

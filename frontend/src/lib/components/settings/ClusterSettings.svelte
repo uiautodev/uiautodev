@@ -24,7 +24,12 @@
   } from "$lib/api/schemas.js";
   import { isWailsEnv } from "$lib/compat.js";
   import { t } from "svelte-i18n";
-  import { buildClusterEditUpdates, canSaveClusterEdit, type ClusterEditState } from "./cluster-edit.js";
+  import {
+    buildClusterEditUpdates,
+    canSaveClusterEdit,
+    clusterNameExists,
+    type ClusterEditState,
+  } from "./cluster-edit.js";
 
   let { token, onAuthExpired } = $props<{
     token: string;
@@ -63,6 +68,7 @@
   let editUsername = $state("");
   let editPassword = $state("");
   let editInsecureTls = $state(false);
+  let editError = $state("");
   let savingEdit = $state(false);
 
   // The desktop app is served from the Wails asset origin, so the master URL
@@ -84,7 +90,10 @@
     password: editPassword,
     insecureTls: editInsecureTls,
   });
-  const canSaveEdit = $derived(canSaveClusterEdit(editSlave, editState));
+  const editHasDuplicateName = $derived(
+    !!editSlave && editName.trim() !== "" && clusterNameExists(editSlave.id, editName, slaves),
+  );
+  const canSaveEdit = $derived(canSaveClusterEdit(editSlave, editState, slaves));
 
   function isUnauthorized(e: unknown): boolean {
     return (e as { response?: { status?: number } })?.response?.status === 401;
@@ -245,6 +254,7 @@
     editUsername = slave.username ?? "";
     editPassword = "";
     editInsecureTls = slave.insecure_tls === true;
+    editError = "";
     error = "";
     editOpen = true;
   }
@@ -253,17 +263,17 @@
     if (!editSlave) return;
     const result = buildClusterEditUpdates(editSlave, editState, slaves);
     if (!result.ok) {
-      error = $t(result.errorKey);
+      editError = $t(result.errorKey);
       return;
     }
     savingEdit = true;
-    error = "";
+    editError = "";
     try {
       await updateClusterSlave(token, editSlave.id, result.updates);
       editOpen = false;
       await load(true);
     } catch (e) {
-      error = errorMessage(e, $t("cluster.updateFailed"));
+      editError = errorMessage(e, $t("cluster.updateFailed"));
     } finally {
       savingEdit = false;
     }
@@ -461,7 +471,7 @@
                   <span>{$t("cluster.lastSeen")}: {formatTime(slave.last_seen)}</span>
                 </div>
               </div>
-              <div class="flex shrink-0 items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Switch
                     checked={!!slave.include_nested}
@@ -559,6 +569,7 @@
         if (!open) {
           editToken = "";
           editPassword = "";
+          editError = "";
         }
       }}>
       <AlertDialog.Content>
@@ -627,6 +638,11 @@
               <input type="checkbox" bind:checked={editInsecureTls} class="size-4 accent-primary" />
               {$t("cluster.insecureTLS")}
             </label>
+          {/if}
+          {#if editError}
+            <p class="text-sm text-destructive" role="alert">{editError}</p>
+          {:else if editHasDuplicateName}
+            <p class="text-sm text-destructive" role="alert">{$t("cluster.duplicateName")}</p>
           {/if}
         </div>
         <AlertDialog.Footer>

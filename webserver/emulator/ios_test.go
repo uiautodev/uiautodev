@@ -44,10 +44,14 @@ const simctlDeviceTypesJSON = `{
   ]
 }`
 
-// iosTestEnv fakes xcrun simctl and restores the hooks afterwards.
+// iosTestEnv fakes xcrun simctl and restores the hooks afterwards. The tests
+// exercise the macOS simctl path regardless of the host OS CI runs on.
 func iosTestEnv(t *testing.T) Config {
 	t.Helper()
 	testEnv(t)
+	origGoos := goos
+	goos = "darwin"
+	t.Cleanup(func() { goos = origGoos })
 	simctl := filepath.Join(t.TempDir(), "xcrun")
 	writeFileExecutable(t, simctl)
 	booted := map[string]bool{}

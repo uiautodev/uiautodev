@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -34,7 +35,11 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 		Desktop:     c.desktop,
 	}
 	info.Available = isNewer(latest, current)
-	if !info.Available || !c.desktop {
+	if !info.Available {
+		return info, nil
+	}
+	info.Updates = releasesBetween(current, latest, manifest)
+	if !c.desktop {
 		return info, nil
 	}
 	assetName, err := AssetName(c.goos, c.goarch, latest)
@@ -55,6 +60,53 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 		return info, nil
 	}
 	return info, fmt.Errorf("release %s does not include %s", latest, assetName)
+}
+
+// releasesBetween collects the release notes for versions after current up to
+// latest, newest first. The top-level manifest fields stay authoritative for
+// the latest release; history entries without notes are ignored.
+func releasesBetween(current, latest string, manifest Manifest) []Release {
+	latest = strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	byVersion := make(map[string]Release)
+	add := func(release Release) {
+		version := strings.TrimPrefix(strings.TrimSpace(release.Version), "v")
+		if version == "" {
+			return
+		}
+		release.Version = version
+		release.PublishedAt = strings.TrimSpace(release.PublishedAt)
+		release.ReleaseURL = strings.TrimSpace(release.ReleaseURL)
+		release.Notes = strings.TrimSpace(release.Notes)
+		if release.Notes == "" {
+			return
+		}
+		byVersion[version] = release
+	}
+	for _, release := range manifest.History {
+		add(release)
+	}
+	add(Release{
+		Version:     latest,
+		PublishedAt: manifest.PublishedAt,
+		ReleaseURL:  manifest.ReleaseURL,
+		Notes:       manifest.Notes,
+	})
+
+	releases := make([]Release, 0, len(byVersion))
+	for _, release := range byVersion {
+		if !isNewer(release.Version, current) || isNewer(release.Version, latest) {
+			continue
+		}
+		releases = append(releases, release)
+	}
+	sort.Slice(releases, func(i, j int) bool {
+		cmp, ok := compareVersions(releases[i].Version, releases[j].Version)
+		if !ok {
+			return releases[i].Version > releases[j].Version
+		}
+		return cmp > 0
+	})
+	return releases
 }
 
 func (c *Client) latest(ctx context.Context) (Manifest, error) {

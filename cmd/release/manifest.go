@@ -17,6 +17,7 @@ func runManifest(args []string) error {
 		version     = fs.String("version", "", "release version without the v prefix")
 		tag         = fs.String("tag", "", "release tag (defaults to the version)")
 		notesFile   = fs.String("notes-file", "", "file containing release notes")
+		historyFile = fs.String("history-file", "", "JSON array of previous releases with version, notes and links")
 		releaseJSON = fs.String("release-json", "", "gh release view JSON with body, publishedAt and url")
 		releaseURL  = fs.String("release-url", "", "release page URL")
 		publishedAt = fs.String("published-at", "", "release publication time")
@@ -59,6 +60,18 @@ func runManifest(args []string) error {
 	manifest, err := update.BuildManifest(*dir, *version, *tag, notes, *releaseURL, *publishedAt)
 	if err != nil {
 		return err
+	}
+	if *historyFile != "" {
+		data, err := os.ReadFile(*historyFile)
+		if err != nil {
+			return fmt.Errorf("read history file: %w", err)
+		}
+		var history []update.Release
+		if err := json.Unmarshal(data, &history); err != nil {
+			return fmt.Errorf("parse history file: %w", err)
+		}
+		history = update.CleanHistory(history, manifest.Version)
+		manifest.History = history
 	}
 	if err := update.WriteManifest(*out, manifest); err != nil {
 		return err

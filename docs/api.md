@@ -1472,6 +1472,7 @@ Info is the result of an update check.
 | `notes` | string | no |  |
 | `published_at` | string | no |  |
 | `release_url` | string | no |  |
+| `updates` | [][Release](#release) | no | Updates lists release notes from the current version (exclusive) to the latest version (inclusive), newest first. |
 
 ### `InputTextRequest`
 
@@ -1830,6 +1831,17 @@ Rect represents a rectangle on screen.
 | `width` | integer | yes |  |
 | `x` | integer | yes |  |
 | `y` | integer | yes |  |
+
+### `Release`
+
+Release is one version's release notes included in a manifest's history so clients several versions behind can show every update they skipped.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `notes` | string | no |  |
+| `published_at` | string | no |  |
+| `release_url` | string | no |  |
+| `version` | string | yes |  |
 
 ### `Screen`
 

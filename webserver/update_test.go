@@ -72,6 +72,36 @@ func TestUpdateInfoHandler(t *testing.T) {
 	assert.True(t, info.Desktop)
 }
 
+func TestUpdateInfoHandlerReturnsIntermediateNotes(t *testing.T) {
+	setupUpdateConfig(t)
+	manifest := update.Manifest{
+		Version: "99.0.2",
+		Notes:   "latest",
+		History: []update.Release{
+			{Version: version.Version, Notes: "current"},
+			{Version: "99.0.1", Notes: "middle"},
+			{Version: "99.0.2", Notes: "duplicate"},
+		},
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(manifest)
+	}))
+	defer upstream.Close()
+	setTestUpdateClient(t, upstream.URL, false)
+
+	c, rec := updateContext(http.MethodGet, "/api/v1/update")
+	require.NoError(t, updateInfoHandler()(c))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	var info update.Info
+	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
+	require.Len(t, info.Updates, 2)
+	assert.Equal(t, "99.0.2", info.Updates[0].Version)
+	assert.Equal(t, "latest", info.Updates[0].Notes)
+	assert.Equal(t, "99.0.1", info.Updates[1].Version)
+	assert.Equal(t, "middle", info.Updates[1].Notes)
+}
+
 func TestUpdateApplyRejectsServerMode(t *testing.T) {
 	setupUpdateConfig(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -39,14 +39,24 @@ type Options struct {
 	Relaunch func(exe string) error
 }
 
+// Release is one version's release notes included in a manifest's history so
+// clients several versions behind can show every update they skipped.
+type Release struct {
+	Version     string `json:"version" example:"1.2.3"`
+	PublishedAt string `json:"published_at,omitempty" example:"2026-01-15T08:00:00Z"`
+	ReleaseURL  string `json:"release_url,omitempty" example:"https://github.com/uiautodev/uiautodev/releases/tag/v1.2.3"`
+	Notes       string `json:"notes,omitempty" example:"Fixes device reconnect issues."`
+}
+
 // Manifest is the release.json payload published with every release.
 type Manifest struct {
-	Version     string  `json:"version"`
-	Tag         string  `json:"tag,omitempty"`
-	PublishedAt string  `json:"published_at,omitempty"`
-	ReleaseURL  string  `json:"release_url,omitempty"`
-	Notes       string  `json:"notes,omitempty"`
-	Assets      []Asset `json:"assets"`
+	Version     string    `json:"version"`
+	Tag         string    `json:"tag,omitempty"`
+	PublishedAt string    `json:"published_at,omitempty"`
+	ReleaseURL  string    `json:"release_url,omitempty"`
+	Notes       string    `json:"notes,omitempty"`
+	History     []Release `json:"history,omitempty"`
+	Assets      []Asset   `json:"assets"`
 }
 
 // Asset describes one downloadable release artifact.
@@ -70,6 +80,9 @@ type Info struct {
 	DownloadURL string `json:"download_url,omitempty" example:"https://example.com/releases/uiautodev_1.2.4_darwin_arm64.tar.gz"`
 	SHA256      string `json:"-"`
 	Desktop     bool   `json:"desktop"`
+	// Updates lists release notes from the current version (exclusive) to the
+	// latest version (inclusive), newest first.
+	Updates []Release `json:"updates,omitempty"`
 }
 
 // Progress is the in-memory state of the running update. Only the percentage

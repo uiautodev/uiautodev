@@ -511,6 +511,13 @@
           "release_url": {
             "example": "https://github.com/uiautodev/uiautodev/releases/tag/v1.2.4",
             "type": "string"
+          },
+          "updates": {
+            "description": "Updates lists release notes from the current version (exclusive) to the latest version (inclusive), newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1334,6 +1341,31 @@
           "y",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "Release": {
+        "description": "Release is one version's release notes included in a manifest's history so clients several versions behind can show every update they skipped.",
+        "properties": {
+          "notes": {
+            "example": "Fixes device reconnect issues.",
+            "type": "string"
+          },
+          "published_at": {
+            "example": "2026-01-15T08:00:00Z",
+            "type": "string"
+          },
+          "release_url": {
+            "example": "https://github.com/uiautodev/uiautodev/releases/tag/v1.2.3",
+            "type": "string"
+          },
+          "version": {
+            "example": "1.2.3",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
         ],
         "type": "object"
       },

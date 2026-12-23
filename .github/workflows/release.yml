@@ -445,12 +445,22 @@ jobs:
             gh release create "$TAG" --draft --generate-notes --title "$TAG"
           fi
 
+          # Include release notes of past releases so clients several
+          # versions behind can show every update they skipped.
+          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | {version: (.tag_name | ltrimstr("v")), published_at: (.published_at // ""), release_url: (.html_url // ""), notes: (.body // "")}' \
+            | jq -s 'sort_by(.published_at) | reverse' > "$RUNNER_TEMP/history.json"; then
+            echo "warning: failed to build release history, continuing with latest notes only" >&2
+            echo '[]' > "$RUNNER_TEMP/history.json"
+          fi
+
           # 草稿阶段没有发布时间，先只取说明与链接
           gh release view "$TAG" --json body,url > "$RUNNER_TEMP/release.json"
           go run ./cmd/release manifest \
             -dir ./dist \
             -version "$VERSION" \
             -tag "$TAG" \
+            -history-file "$RUNNER_TEMP/history.json" \
             -release-json "$RUNNER_TEMP/release.json" \
             -out ./dist/release.json
 
@@ -474,6 +484,7 @@ jobs:
             -dir ./dist \
             -version "$VERSION" \
             -tag "$TAG" \
+            -history-file "$RUNNER_TEMP/history.json" \
             -release-json "$RUNNER_TEMP/release.json" \
             -out ./dist/release.json
           gh release upload "$TAG" ./dist/release.json --clobber

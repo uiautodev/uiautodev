@@ -64,6 +64,23 @@ func BuildManifest(dir, version, tag, notes, releaseURL, publishedAt string) (Ma
 	}, nil
 }
 
+// CleanHistory normalizes release history entries, drops entries without a
+// version and removes the current release so it is represented only by the
+// manifest's top-level fields.
+func CleanHistory(history []Release, currentVersion string) []Release {
+	current := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
+	cleaned := make([]Release, 0, len(history))
+	for _, release := range history {
+		version := strings.TrimPrefix(strings.TrimSpace(release.Version), "v")
+		if version == "" || version == current {
+			continue
+		}
+		release.Version = version
+		cleaned = append(cleaned, release)
+	}
+	return cleaned
+}
+
 // ReadManifest reads a release.json manifest from path.
 func ReadManifest(path string) (Manifest, error) {
 	data, err := os.ReadFile(path)

@@ -50,6 +50,18 @@ func TestBuildManifestRequiresAssets(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestCleanHistory(t *testing.T) {
+	history := []Release{
+		{Version: "v1.2.2", Notes: "previous"},
+		{Version: " 1.2.3 ", Notes: "current"},
+		{Version: "", Notes: "missing version"},
+	}
+	cleaned := CleanHistory(history, "1.2.3")
+	require.Len(t, cleaned, 1)
+	assert.Equal(t, "1.2.2", cleaned[0].Version)
+	assert.Equal(t, "previous", cleaned[0].Notes)
+}
+
 func TestReadManifest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "release.json")
 	manifest := Manifest{Version: "1.2.3", Assets: []Asset{{Name: "app.dmg", Size: 1, SHA256: "abc"}}}

@@ -812,6 +812,14 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// MYT cloud-phone host config (guarded by the same management auth)
 	e.GET("/api/v1/myt/config", mytConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/myt/config", mytConfigPutHandler, managementAuthMiddleware(config))
+	// Emulator management (guarded by the same management auth)
+	e.GET("/api/v1/emulator/config", emulatorConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, managementAuthMiddleware(config))
+	e.GET("/api/v1/emulators", emulatorsListHandler, managementAuthMiddleware(config))
+	e.POST("/api/v1/emulators", emulatorCreateHandler, managementAuthMiddleware(config))
+	e.POST("/api/v1/emulators/:id/start", emulatorStartHandler, managementAuthMiddleware(config))
+	e.POST("/api/v1/emulators/:id/stop", emulatorStopHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/emulators/:id", emulatorDeleteHandler, managementAuthMiddleware(config))
 	// Jev decision proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/jev/decisions", jevDecisionsHandler)
 

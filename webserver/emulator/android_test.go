@@ -1,0 +1,247 @@
+package emulator
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// testEnv isolates AVD home detection and restores the command hooks.
+func testEnv(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	avdDir := filepath.Join(home, "avd")
+	require.NoError(t, os.MkdirAll(avdDir, 0755))
+	origGetenv, origHomeDir := getenv, homeDir
+	getenv = func(key string) string {
+		if key == "ANDROID_AVD_HOME" {
+			return avdDir
+		}
+		return origGetenv(key)
+	}
+	homeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() {
+		getenv, homeDir = origGetenv, origHomeDir
+		resetTrackedProcessesForTest()
+	})
+	return avdDir
+}
+
+// fakeAVD writes an AVD definition like avdmanager does.
+func fakeAVD(t *testing.T, avdHome, name string, conf map[string]string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(avdHome, name+".avd"), 0755))
+	ini := "avd.ini.encoding=UTF-8\npath=" + filepath.Join(avdHome, name+".avd") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(avdHome, name+".ini"), []byte(ini), 0644))
+	var config strings.Builder
+	for key, value := range conf {
+		config.WriteString(key + "=" + value + "\n")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(avdHome, name+".avd", "config.ini"), []byte(config.String()), 0644))
+}
+
+// fakeAdbCommand answers `adb devices` and `adb emu avd name` from serials.
+func fakeAdbCommand(serials map[string]string) func(context.Context, string, []string, []string, string) ([]byte, error) {
+	return func(ctx context.Context, name string, args []string, env []string, stdin string) ([]byte, error) {
+		if len(args) >= 1 && args[0] == "devices" {
+			var b strings.Builder
+			b.WriteString("List of devices attached\n")
+			for serial := range serials {
+				b.WriteString(serial + "\tdevice\n")
+			}
+			return []byte(b.String()), nil
+		}
+		if len(args) >= 5 && args[3] == "avd" && args[4] == "name" {
+			avdName := serials[args[1]]
+			if avdName == "" {
+				return []byte{}, nil
+			}
+			return []byte(avdName + "\nOK\n"), nil
+		}
+		if len(args) >= 4 && args[2] == "emu" && args[3] == "kill" {
+			delete(serials, args[1])
+			return []byte("OK: killing emulator\n"), nil
+		}
+		return []byte{}, nil
+	}
+}
+
+func TestListAndroidAVDsMapsRunningSerials(t *testing.T) {
+	avdHome := testEnv(t)
+	fakeAVD(t, avdHome, "Pixel_9_API_34", map[string]string{
+		"hw.device.name": "pixel_9",
+		"image.sysdir.1": "system-images/android-34/google_apis/arm64-v8a/",
+	})
+	fakeAVD(t, avdHome, "Stopped_API_33", map[string]string{
+		"image.sysdir.1": "system-images\\android-33\\default\\x86_64",
+	})
+	orig := runCommandHook
+	runCommandHook = fakeAdbCommand(map[string]string{"emulator-5554": "Pixel_9_API_34"})
+	t.Cleanup(func() { runCommandHook = orig })
+
+	avds := listAndroidAVDs(Config{}, androidRunningMap(Config{}))
+	require.Len(t, avds, 2)
+	// Sorted by name: Pixel_9_API_34 first, Stopped_API_33 second.
+	pixel, stopped := avds[0], avds[1]
+	assert.Equal(t, AndroidID("Pixel_9_API_34"), pixel.ID)
+	assert.Equal(t, "pixel_9", pixel.Device)
+	assert.Equal(t, "system-images;android-34;google_apis;arm64-v8a", pixel.SystemImage)
+	assert.True(t, pixel.Running)
+	assert.Equal(t, StateRunning, pixel.State)
+	assert.Equal(t, "a-emulator-5554", pixel.DeviceID)
+
+	assert.Equal(t, AndroidID("Stopped_API_33"), stopped.ID)
+	assert.False(t, stopped.Running)
+	assert.Equal(t, StateStopped, stopped.State)
+	assert.Equal(t, "system-images;android-33;default;x86_64", stopped.SystemImage)
+}
+
+func TestCreateAndroidValidatesNamesAndRunsAvdManager(t *testing.T) {
+	avdHome := testEnv(t)
+	sdk := t.TempDir()
+	avdmanager := filepath.Join(sdk, "cmdline-tools", "latest", "bin", "avdmanager")
+	writeFileExecutable(t, avdmanager)
+	cfg := Config{
+		AndroidSDK:         sdk,
+		AndroidEmulator:    filepath.Join(sdk, "emulator", "emulator"),
+		AndroidAvdManager:  avdmanager,
+		AndroidSystemImage: "system-images;android-34;google_apis;arm64-v8a",
+	}
+
+	var capturedArgs []string
+	var capturedEnv []string
+	orig := runCommandHook
+	runCommandHook = func(ctx context.Context, name string, args []string, env []string, stdin string) ([]byte, error) {
+		if args[0] == "create" {
+			capturedArgs = args
+			capturedEnv = env
+			fakeAVD(t, avdHome, "New_API_35", map[string]string{
+				"image.sysdir.1": "system-images/android-35/google_apis/arm64-v8a/",
+			})
+		}
+		return []byte{}, nil
+	}
+	t.Cleanup(func() { runCommandHook = orig })
+
+	created, err := createAndroid(cfg, CreateRequest{
+		Platform: string(PlatformAndroid),
+		Name:     "New_API_35",
+		Device:   "pixel_9",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, AndroidID("New_API_35"), created.ID)
+	assert.Equal(t, []string{"create", "avd", "-n", "New_API_35", "-k", "system-images;android-34;google_apis;arm64-v8a", "-d", "pixel_9", "--force"}, capturedArgs)
+
+	// Homebrew resolves avdmanager through a symlink; the JVM toolsdir must
+	// point at the real cmdline-tools directory.
+	toolsDir := toolsDirFromAvdManager(avdmanager)
+	envText := strings.Join(capturedEnv, "\n")
+	assert.Contains(t, envText, "AVDMANAGER_OPTS=-Dcom.android.sdkmanager.toolsdir="+toolsDir)
+	assert.Contains(t, envText, "ANDROID_HOME="+sdk)
+
+	var conflictErr *ConflictError
+	_, err = Create(cfg, CreateRequest{Platform: string(PlatformAndroid), Name: "new_api_35"})
+	assert.ErrorAs(t, err, &conflictErr)
+
+	var validationErr *ValidationError
+	_, err = Create(cfg, CreateRequest{Platform: string(PlatformAndroid), Name: "bad name"})
+	assert.ErrorAs(t, err, &validationErr)
+}
+
+func TestStartStopDeleteAndroidLifecycle(t *testing.T) {
+	avdHome := testEnv(t)
+	name := "Pixel_9_API_34"
+	fakeAVD(t, avdHome, name, map[string]string{
+		"image.sysdir.1": "system-images/android-34/google_apis/arm64-v8a/",
+	})
+	sdk := t.TempDir()
+	emu := filepath.Join(sdk, "emulator", "emulator")
+	writeFileExecutable(t, emu)
+	cfg := Config{AndroidSDK: sdk, AndroidEmulator: emu, AndroidAvdManager: filepath.Join(sdk, "avdmanager")}
+
+	serials := map[string]string{}
+	var startedArgs []string
+	waitGate := make(chan struct{})
+	origRun, origStart := runCommandHook, startProcessHook
+	runCommandHook = fakeAdbCommand(serials)
+	startProcessHook = func(cmd *exec.Cmd) (func() error, error) {
+		startedArgs = append([]string{}, cmd.Args[1:]...)
+		return func() error {
+			<-waitGate
+			return nil
+		}, nil
+	}
+	t.Cleanup(func() {
+		runCommandHook = origRun
+		startProcessHook = origStart
+		close(waitGate)
+	})
+
+	started, err := startAndroid(cfg, name)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"-avd", name, "-snapshot", "clean", "-read-only", "-no-window", "-no-audio", "-gpu", "host"}, startedArgs)
+	assert.True(t, started.Running)
+
+	var conflictErr *ConflictError
+	err = deleteAndroid(cfg, name)
+	assert.ErrorAs(t, err, &conflictErr, "running emulators must not be deleted")
+
+	// The emulator reports itself to adb; `emu kill` must stop it.
+	serials["emulator-5554"] = name
+	stopped, err := stopAndroid(cfg, name)
+	require.NoError(t, err)
+	assert.False(t, stopped.Running)
+	assert.Empty(t, stopped.DeviceID)
+	assert.Empty(t, serials, "emu kill should have removed the serial")
+
+	resetTrackedProcessesForTest()
+	require.NoError(t, deleteAndroid(cfg, name))
+	_, iniErr := os.Stat(filepath.Join(avdHome, name+".ini"))
+	require.True(t, os.IsNotExist(iniErr))
+
+	var notFoundErr *NotFoundError
+	err = deleteAndroid(cfg, name)
+	assert.ErrorAs(t, err, &notFoundErr)
+}
+
+func TestToolsDirFromAvdManagerResolvesSymlinks(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "cmdline-tools", "latest", "bin", "avdmanager")
+	writeFileExecutable(t, real)
+	link := filepath.Join(t.TempDir(), "bin", "avdmanager")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0755))
+	require.NoError(t, os.Symlink(real, link))
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(resolvedRoot, "cmdline-tools", "latest"), toolsDirFromAvdManager(link))
+}
+
+func TestSDKRootFor(t *testing.T) {
+	toolsDir := filepath.Join("/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest")
+	assert.Equal(t, "/opt/homebrew/share/android-commandlinetools", sdkRootFor(Config{}, toolsDir))
+	assert.Equal(t, "/custom/sdk", sdkRootFor(Config{AndroidSDK: "/custom/sdk"}, toolsDir))
+}
+
+func TestParseINI(t *testing.T) {
+	ini := parseINI([]byte("# comment\nkey=value\n path = /tmp/avd\nempty=\n[invalid]\n"))
+	assert.Equal(t, "value", ini["key"])
+	assert.Equal(t, "/tmp/avd", ini["path"])
+	assert.Empty(t, ini["[invalid]"])
+}
+
+func TestAndroidEnvSetsToolsDir(t *testing.T) {
+	sdk := t.TempDir()
+	avdmanager := filepath.Join(sdk, "cmdline-tools", "latest", "bin", "avdmanager")
+	writeFileExecutable(t, avdmanager)
+	env := androidEnv(Config{AndroidSDK: sdk}, avdmanager)
+	text := strings.Join(env, "\n")
+	assert.Contains(t, text, "ANDROID_HOME="+sdk)
+	assert.Contains(t, text, "ANDROID_SDK_ROOT="+sdk)
+	assert.Contains(t, text, "AVDMANAGER_OPTS=-Dcom.android.sdkmanager.toolsdir="+toolsDirFromAvdManager(avdmanager))
+}

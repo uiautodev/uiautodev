@@ -48,6 +48,7 @@ func register(e any) {
 		"webserver/device/device.go":               "package device\n",
 		"webserver/device/internal/core/core.go":   "package core\n",
 		"webserver/device/internal/uitree/node.go": "package uitree\n",
+		"webserver/emulator/emulator.go":           "package emulator\n",
 		"webserver/apidoc/apidoc.go":               "package apidoc\n",
 		"internal/update/update.go":                "package update\n",
 	}
@@ -336,6 +337,7 @@ func listHandler(c any) {}
 		"webserver/device/device.go":               "package device\n",
 		"webserver/device/internal/core/core.go":   "package core\n",
 		"webserver/device/internal/uitree/node.go": "package uitree\n",
+		"webserver/emulator/emulator.go":           "package emulator\n",
 		"webserver/apidoc/apidoc.go":               "package apidoc\n",
 		"internal/update/update.go":                "package update\n",
 	}

@@ -77,6 +77,13 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/ui/tree` | Returns the UI hierarchy of the device. (deprecated) |
 | GET | `/api/v1/devices/:device_id/uitree` | Returns the UI hierarchy of the device. |
 | GET | `/api/v1/devices/:device_id/window/size` | Returns the device screen size. |
+| GET | `/api/v1/emulator/config` | Returns the emulator tool path configuration. Empty fields are prefilled with auto-detected paths and their availability is reported in status. |
+| PUT | `/api/v1/emulator/config` | Saves the emulator tool paths. Empty fields fall back to auto-detection. |
+| GET | `/api/v1/emulators` | Lists Android AVDs and iOS simulators with running state and create options. |
+| POST | `/api/v1/emulators` | Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. |
+| DELETE | `/api/v1/emulators/:id` | Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. |
+| POST | `/api/v1/emulators/:id/start` | Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window. |
+| POST | `/api/v1/emulators/:id/stop` | Stops a running emulator. Stopping a stopped emulator is a no-op. |
 | GET | `/api/v1/jev/config` | Returns the Jev provider settings with the API key masked. |
 | PUT | `/api/v1/jev/config` | Saves the Jev provider settings. |
 | POST | `/api/v1/jev/decisions` | Forwards a Jev/System One decision request to the configured provider. |
@@ -696,6 +703,71 @@ Parameters:
 - Request: none
 - Response: APIResponse<device.ScreenSize>
 
+### `emulator`
+
+#### `GET /api/v1/emulator/config`
+
+Returns the emulator tool path configuration. Empty fields are prefilled with auto-detected paths and their availability is reported in status.
+
+- Request: none
+- Response: APIResponse<emulator.ConfigView>
+
+#### `PUT /api/v1/emulator/config`
+
+Saves the emulator tool paths. Empty fields fall back to auto-detection.
+
+- Request: JSON emulator.Config
+- Response: APIResponse<emulator.ConfigView>
+
+### `emulators`
+
+#### `GET /api/v1/emulators`
+
+Lists Android AVDs and iOS simulators with running state and create options.
+
+- Request: none
+- Response: APIResponse<emulator.ListResult>
+
+#### `POST /api/v1/emulators`
+
+Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique.
+
+- Request: JSON emulator.CreateRequest
+- Response: APIResponse<emulator.Emulator>
+
+#### `DELETE /api/v1/emulators/:id`
+
+Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first.
+
+Parameters:
+- `id` (path): string
+- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
+
+- Request: none
+- Response: APIResponse<{id: string = "a-Pixel_7_API_34"}>
+
+#### `POST /api/v1/emulators/:id/start`
+
+Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window.
+
+Parameters:
+- `id` (path): string
+- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
+
+- Request: none
+- Response: APIResponse<emulator.Emulator>
+
+#### `POST /api/v1/emulators/:id/stop`
+
+Stops a running emulator. Stopping a stopped emulator is a no-op.
+
+Parameters:
+- `id` (path): string
+- `id` (path): string — Emulator ID (a-<AVD> or i-<UDID>).
+
+- Request: none
+- Response: APIResponse<emulator.Emulator>
+
 ### `jev`
 
 #### `GET /api/v1/jev/config`
@@ -1295,6 +1367,45 @@ ClipboardKind identifies the type of content held by the device clipboard.
 }
 ```
 
+### `Config`
+
+Config holds the tool paths used to manage emulators. Empty fields are filled from auto-detection when the config is read or used, so users only need to edit a field when the tools live in a non-standard location.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android_avdmanager` | string | yes |  |
+| `android_emulator` | string | yes |  |
+| `android_sdk` | string | yes |  |
+| `android_system_image` | string | yes |  |
+| `ios_simctl` | string | yes |  |
+
+### `ConfigView`
+
+ConfigView is the resolved emulator configuration: the configured (or auto-detected) paths, the raw detected defaults and the availability of every tool. AndroidSystemImages lists the system images installed in the SDK.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android_avdmanager` | string | yes |  |
+| `android_emulator` | string | yes |  |
+| `android_sdk` | string | yes |  |
+| `android_system_image` | string | yes |  |
+| `android_system_images` | []string | yes |  |
+| `detected` | [Config](#config) | yes |  |
+| `ios_simctl` | string | yes |  |
+| `status` | [ToolStatus](#toolstatus) | yes |  |
+
+### `CreateRequest`
+
+CreateRequest asks the server to create one emulator.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `device` | string | no |  |
+| `name` | string | yes |  |
+| `platform` | string | yes |  |
+| `runtime` | string | no |  |
+| `system_image` | string | no |  |
+
 ### `CurrentApp`
 
 CurrentApp describes the foreground app.
@@ -1432,6 +1543,22 @@ DisplayMode represents how a plugin is displayed in the UI
 }
 ```
 
+### `Emulator`
+
+Emulator is one managed Android virtual device or iOS simulator.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `device` | string | no |  |
+| `device_id` | string | no | DeviceID is the device ID in the main device list once the emulator is running (for example "a-emulator-5554" or "i-<UDID>"). It is empty while the emulator is stopped. |
+| `id` | string | yes |  |
+| `name` | string | yes |  |
+| `platform` | [emulator.Platform](#emulatorplatform) | yes |  |
+| `running` | boolean | yes |  |
+| `runtime` | string | no |  |
+| `state` | [State](#state) | yes |  |
+| `system_image` | string | no |  |
+
 ### `EncoderInfo`
 
 | Field | Type | Required | Description |
@@ -1558,6 +1685,19 @@ KeyName is a logical key that can be pressed on a device.
   "type": "string"
 }
 ```
+
+### `ListResult`
+
+ListResult is the response of GET /api/v1/emulators.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android_error` | string | no |  |
+| `android_ready` | boolean | yes |  |
+| `emulators` | [][Emulator](#emulator) | yes |  |
+| `ios_error` | string | no |  |
+| `ios_ready` | boolean | yes |  |
+| `options` | [emulator.Options](#emulatoroptions) | yes |  |
 
 ### `MYTConfig`
 
@@ -1778,6 +1918,15 @@ OpenAIConfig holds the OpenAI-compatible provider settings persisted to disk.
 | `base_url` | string | yes |  |
 | `model` | string | yes |  |
 | `proxy` | string | yes | Proxy is an optional proxy URL (http, https, socks5 or socks5h) used for provider requests. Empty means a direct connection. |
+
+### `Option`
+
+Option is one selectable create option (iOS device type or runtime).
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `identifier` | string | yes |  |
+| `name` | string | yes |  |
 
 ### `PluginInfo`
 
@@ -2001,6 +2150,21 @@ Snapshot is the slave's device inventory.
 | `devices` | [][cluster.Device](#clusterdevice) | yes |  |
 | `updated_at` | string | yes |  |
 
+### `State`
+
+State describes whether an emulator is running.
+
+```json
+{
+  "description": "State describes whether an emulator is running.",
+  "enum": [
+    "running",
+    "stopped"
+  ],
+  "type": "string"
+}
+```
+
 ### `SwipeRequest`
 
 SwipeRequest is the request body for the swipe action.
@@ -2168,6 +2332,18 @@ TokenRole controls what an API token is allowed to do.
 }
 ```
 
+### `ToolStatus`
+
+ToolStatus reports whether each configured tool path exists and is usable.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android_avdmanager` | boolean | yes |  |
+| `android_emulator` | boolean | yes |  |
+| `android_sdk` | boolean | yes |  |
+| `ios_simctl` | boolean | yes |  |
+| `ios_supported` | boolean | yes |  |
+
 ### `UIXMLRequest`
 
 UIXMLRequest represents the request body for UI tree XML conversion.
@@ -2226,6 +2402,31 @@ Device is a device as reported by a slave, or the master's view of it.
 | `slave_id` | string | no |  |
 | `slave_name` | string | no |  |
 | `slave_online` | boolean | no |  |
+
+### `emulator.Options`
+
+Options lists the values the create dialog can offer for each platform.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android_system_images` | []string | yes |  |
+| `ios_device_types` | [][Option](#option) | yes |  |
+| `ios_runtimes` | [][Option](#option) | yes |  |
+
+### `emulator.Platform`
+
+Platform identifies the emulator platform.
+
+```json
+{
+  "description": "Platform identifies the emulator platform.",
+  "enum": [
+    "android",
+    "ios"
+  ],
+  "type": "string"
+}
+```
 
 ### `localePayload`
 

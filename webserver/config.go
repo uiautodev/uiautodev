@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/cluster"
+	"github.com/uiautodev/uiautodev/webserver/emulator"
 )
 
 // TokenRole controls what an API token is allowed to do.
@@ -216,6 +217,8 @@ type appConfig struct {
 	Access *AccessConfig `json:"access,omitempty"`
 	// MyT holds the MYT cloud-phone host configuration.
 	MyT *MYTConfig `json:"myt,omitempty"`
+	// Emulator holds the Android/iOS emulator tool paths.
+	Emulator *emulator.Config `json:"emulator,omitempty"`
 }
 
 // ClusterConfig is the persisted master-side cluster configuration.

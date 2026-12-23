@@ -121,8 +121,24 @@ func TestPresenceUnnamedAnonymousAutoObserves(t *testing.T) {
 	req.Header.Set("User-Agent", "unnamed-observer")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("device request without session must be rejected, got %d %s", rec.Code, rec.Body.String())
+	}
+	// An unnamed anonymous caller may still acquire a read-only session.
+	probe := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"readonly"}`))
+	probe.RemoteAddr = "198.51.100.7:4321"
+	probe.Header.Set("User-Agent", "unnamed-observer")
+	probe.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, probe)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("read request should succeed for an unnamed observer, got %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("readonly session should succeed for an unnamed observer, got %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Data Occupancy `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
 	snapshot := presenceManagerInstance.Snapshot(nil, "")
 	occ, exists := snapshot[deviceID]

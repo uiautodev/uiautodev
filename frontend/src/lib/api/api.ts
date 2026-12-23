@@ -1,5 +1,6 @@
 import axios from "axios";
 import { isWailsEnv } from "$lib/wails-env";
+import { deviceSessions } from "$lib/stores/device-sessions";
 import { appPackageExtension } from "./schemas";
 import type {
   APIDevice,
@@ -128,10 +129,19 @@ export interface TerminalMessage {
   message?: string;
 }
 
+/** Appends the device's active session_id to a WebSocket or URL query. */
+export function rewriteDeviceStreamURL(url: string, deviceId: string): string {
+  const sessionId = deviceSessions.forDevice(deviceId)?.sessionId;
+  if (!sessionId) return url;
+  const encoded = `/${encodeURIComponent(sessionId)}/`;
+  return url.replace(/\/stream\/devices\/[^/]+\//, `/stream/devices${encoded}`);
+}
+
 /** WebSocket URL of the interactive terminal session for a local device. */
 export function getTerminalURL(deviceId: string, rows: number, cols: number): string {
   const params = new URLSearchParams({ rows: String(rows), cols: String(cols) });
-  return `${baseWSURL}/stream/devices/${encodeURIComponent(deviceId)}/terminal?${params.toString()}`;
+  const url = `${baseWSURL}/stream/devices/${encodeURIComponent(deviceId)}/terminal?${params.toString()}`;
+  return rewriteDeviceStreamURL(url, deviceId);
 }
 
 /** Tell the remote PTY about a new window size. */
@@ -715,32 +725,59 @@ export async function getPresence(): Promise<Record<string, Occupancy>> {
   return res.data.devices ?? {};
 }
 
-export async function putDevicePresence(
+export interface SessionApiError {
+  status?: number;
+  code?: string;
+  message: string;
+  occupancy?: Occupancy;
+}
+
+/** Extracts the structured presence/session error from an axios failure. */
+export function parseSessionError(e: unknown): SessionApiError {
+  const err = e as {
+    response?: { status?: number; data?: { code?: number; message?: string; data?: Occupancy } };
+    message?: string;
+  };
+  const data = err?.response?.data;
+  const occupancy = data?.data && typeof data.data === "object" ? data.data : undefined;
+  return {
+    status: err?.response?.status,
+    code: data?.message,
+    message: data?.message || err?.message || String(e),
+    occupancy,
+  };
+}
+
+/** Acquires or joins the caller's session on a device (no session header). */
+export async function acquireDeviceSession(
   deviceId: string,
   mode: DeviceAccessMode = "control",
   takeover = false,
+  ttl?: string,
 ): Promise<Occupancy> {
   const res = await api.put<Occupancy>(`/api/v1/devices/${encodeURIComponent(deviceId)}/presence`, {
     mode,
     takeover,
+    ttl,
   });
   return res.data;
 }
 
-export async function deleteDevicePresence(deviceId: string): Promise<void> {
-  await api.delete(`/api/v1/devices/${encodeURIComponent(deviceId)}/presence`);
+/** Renews or updates an existing session identified by its session ID. */
+export async function updateDeviceSession(
+  deviceId: string,
+  sessionId: string,
+  body: { mode?: DeviceAccessMode; takeover?: boolean; ttl?: string } = {},
+): Promise<Occupancy> {
+  void deviceId;
+  const res = await api.put<Occupancy>(`/api/v1/devices/${encodeURIComponent(sessionId)}/presence`, body);
+  return res.data;
 }
 
-/**
- * Release a session when the page is unloading. `fetch` with keepalive (unlike
- * axios) survives the navigation.
- */
-export function deleteDevicePresenceKeepalive(deviceId: string): void {
-  void fetch(`${baseURL}/api/v1/devices/${encodeURIComponent(deviceId)}/presence`, {
-    method: "DELETE",
-    credentials: "same-origin",
-    keepalive: true,
-  }).catch(() => {});
+/** Ends a session (stop using / release). */
+export async function deleteDeviceSession(deviceId: string, sessionId: string): Promise<void> {
+  void deviceId;
+  await api.delete(`/api/v1/devices/${encodeURIComponent(sessionId)}/presence`);
 }
 
 export async function putPresenceBatch(
@@ -748,6 +785,53 @@ export async function putPresenceBatch(
 ): Promise<Record<string, Occupancy>> {
   const res = await api.put<{ devices: Record<string, Occupancy> }>("/api/v1/presence", { devices });
   return res.data.devices ?? {};
+}
+
+export type SessionEventPayload = {
+  type: "session" | "session_ended" | "session_updated" | "error";
+  session_id?: string;
+  device_id?: string;
+  mode?: DeviceAccessMode;
+  occupancy?: Occupancy;
+  code?: string;
+  reason?: string;
+  by?: { id?: string; name?: string };
+};
+
+/**
+ * Subscribes to lifecycle events for a device session. The WebSocket
+ * connection also keeps the session alive; closing it starts the server's
+ * release grace period.
+ */
+export function connectSessionEvents(
+  sessionId: string,
+  handlers: {
+    onEvent: (event: SessionEventPayload) => void;
+    onClose?: () => void;
+  },
+): () => void {
+  let closed = false;
+  const socket = new WebSocket(`${baseWSURL}/stream/sessions/${encodeURIComponent(sessionId)}`);
+  socket.onmessage = (event) => {
+    try {
+      handlers.onEvent(JSON.parse(event.data as string) as SessionEventPayload);
+    } catch (e) {
+      console.error("invalid session event", e);
+    }
+  };
+  socket.onclose = () => {
+    if (closed) return;
+    closed = true;
+    handlers.onClose?.();
+  };
+  socket.onerror = () => {
+    socket.close();
+  };
+  return () => {
+    if (closed) return;
+    closed = true;
+    socket.close();
+  };
 }
 
 /**
@@ -826,7 +910,12 @@ export async function listDeviceFiles(deviceId: string, remotePath = "/"): Promi
 }
 
 export async function downloadDeviceFile(deviceId: string, remotePath: string): Promise<Blob> {
-  const response = await fetch(`${baseURL}${encodeDeviceFilePath(deviceId, remotePath)}`, {
+  const sessionId = deviceSessions.forDevice(deviceId)?.sessionId;
+  const path = encodeDeviceFilePath(deviceId, remotePath).replace(
+    `/api/v1/devices/${encodeURIComponent(deviceId)}/`,
+    `/api/v1/devices/${encodeURIComponent(sessionId ?? deviceId)}/`,
+  );
+  const response = await fetch(`${baseURL}${path}`, {
     credentials: "include",
   });
   if (!response.ok) {
@@ -881,6 +970,23 @@ export function setAPIToken(token: string): void {
     delete api.defaults.headers.common["X-Uiautodev-Token"];
   }
 }
+
+api.interceptors.request.use((config) => {
+  const url = config.url ?? "";
+  const match = url.match(/^(?:\/api\/v1\/devices|\/proxy\/devices)\/([^/?#]+)/);
+  if (!match || url.includes("/presence")) return config;
+  let deviceId = match[1];
+  try {
+    deviceId = decodeURIComponent(deviceId);
+  } catch {
+    // keep the raw path segment
+  }
+  const sessionId = deviceSessions.forDevice(deviceId)?.sessionId;
+  if (sessionId) {
+    config.url = `${match[0].slice(0, match[0].length - match[1].length)}${encodeURIComponent(sessionId)}${url.slice(match[0].length)}`;
+  }
+  return config;
+});
 
 api.interceptors.response.use(
   (response) => {

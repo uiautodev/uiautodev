@@ -185,6 +185,8 @@ interface JevDecision {
 
 interface UiautodevAPI {
   readonly deviceId: string;
+  /** Current device session ID; device API requests made by the plugin carry it automatically. */
+  readonly sessionId: string;
   readonly plugin: UiautodevPluginManifest;
   shell(cmd: string): Promise<ShellResult>;
   shell(opts: { command: string; timeoutMs?: number }): Promise<ShellResult>;

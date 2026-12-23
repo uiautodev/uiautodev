@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { baseWSURL, getScreenshot, tapDevice } from "$lib/api/api";
+  import { rewriteDeviceStreamURL, baseWSURL, getScreenshot, tapDevice } from "$lib/api/api";
   import {
     ConnectionController,
     ConnectionStatus,
@@ -22,7 +22,7 @@
     retrySeconds: 0,
   });
 
-  const framesURL = `${baseWSURL}/stream/devices/${deviceId}/screen/frames`;
+  const framesURL = rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${deviceId}/screen/frames`, deviceId);
 
   async function snapshot(): Promise<Blob> {
     return getScreenshot(deviceId);

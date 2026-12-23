@@ -364,7 +364,7 @@ func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
 
 	slaveEcho := echo.New()
 	slaveEcho.Use(identityMiddleware())
-	slaveEcho.Use(presenceMiddleware(presenceManagerInstance))
+	slaveEcho.Use(sessionMiddleware())
 	readOnlyStates := make(chan bool, 4)
 	slaveEcho.GET("/api/v1/devices/:device_id/window/size", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]any{
@@ -491,7 +491,7 @@ func TestForwardedReadOnlySurvivesDisabledSlavePresence(t *testing.T) {
 	defer server.Close()
 
 	slaveEcho := echo.New()
-	slaveEcho.Use(presenceMiddleware(presenceManagerInstance))
+	slaveEcho.Use(sessionMiddleware())
 	readOnlyStates := make(chan bool, 1)
 	slaveEcho.GET("/stream/devices/:device_id/screen/frames", func(c echo.Context) error {
 		readOnlyStates <- StreamReadOnly(c.Request().Context())

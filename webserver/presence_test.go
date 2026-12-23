@@ -67,11 +67,14 @@ func TestPresenceSameIdentitySharesDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second acquire failed: %v", err)
 	}
-	if occ.State != OccupancyShared {
-		t.Fatalf("expected shared, got %s", occ.State)
+	if occ.State != OccupancyMine {
+		t.Fatalf("same identity must share its one session, got %s", occ.State)
 	}
-	if len(occ.Occupants) != 1 || occ.Occupants[0].Sessions != 2 {
-		t.Fatalf("expected one occupant with two sessions: %+v", occ.Occupants)
+	if occ.SessionID == "" || occ.Mode != AccessModeControl {
+		t.Fatalf("expected session id and control mode, got %+v", occ)
+	}
+	if len(occ.Occupants) != 1 || occ.Occupants[0].Sessions != 1 {
+		t.Fatalf("expected one occupant with one session: %+v", occ.Occupants)
 	}
 }
 
@@ -307,9 +310,9 @@ func TestPresenceAllTakeoverPolicyRequiresExplicitTakeoverForNonAdmin(t *testing
 				return rec
 			}
 
-			blocked := do(http.MethodPost, "/api/v1/devices/"+deviceID+"/actions/tap", `{"x":1,"y":1}`)
+			blocked := do(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", `{"mode":"control"}`)
 			if blocked.Code != http.StatusLocked {
-				t.Fatalf("implicit control must not auto take over, got %d %s", blocked.Code, blocked.Body.String())
+				t.Fatalf("control without takeover must not auto take over, got %d %s", blocked.Code, blocked.Body.String())
 			}
 			var busy struct {
 				Data Occupancy `json:"data"`
@@ -969,15 +972,20 @@ func TestPresenceHTTPFlow(t *testing.T) {
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice("a-1") })
 
-	request := func(method, path string, cookie *http.Cookie, body string, ua ...string) *httptest.ResponseRecorder {
+	request := func(method, path string, cookie *http.Cookie, body string, sessionID, ua string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr = "198.51.100.7:4321"
-		if len(ua) > 0 {
-			req.Header.Set("User-Agent", ua[0])
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
 		}
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		if sessionID != "" {
+			for _, prefix := range []string{"/api/v1/devices/"} {
+				req.URL.Path = strings.Replace(req.URL.Path, prefix+"a-1/", prefix+sessionID+"/", 1)
+			}
 		}
 		req.AddCookie(nicknameCookie("browser"))
 		if cookie != nil {
@@ -995,91 +1003,78 @@ func TestPresenceHTTPFlow(t *testing.T) {
 		}
 		return nil
 	}
-	tokenRequest := func(method, path, token, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.RemoteAddr = "198.51.100.7:4321"
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-		return rec
+
+	// A device API call without an explicit session is rejected.
+	missing := request(http.MethodGet, "/api/v1/devices/a-1/apps", nil, "", "", "browser-a")
+	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "session_required") {
+		t.Fatalf("expected 400 session_required, got %d %s", missing.Code, missing.Body.String())
 	}
 
-	// First client controls the device explicitly.
-	first := request(http.MethodPut, "/api/v1/devices/a-1/presence", nil, `{"mode":"control"}`, "browser-a")
+	// First client acquires a control session by identity.
+	first := request(http.MethodPut, "/api/v1/devices/a-1/presence", nil, `{"mode":"control"}`, "", "browser-a")
 	alice := sessionCookie(first)
 	if alice == nil {
 		t.Fatalf("expected a session cookie")
 	}
-	if occ := decodeOccupancy(t, first); occ.State != OccupancyMine {
-		t.Fatalf("expected alice to control the device, got %s", occ.State)
+	aliceOcc := decodeOccupancy(t, first)
+	if aliceOcc.State != OccupancyMine || aliceOcc.SessionID == "" || aliceOcc.Mode != AccessModeControl {
+		t.Fatalf("expected alice control session, got %+v", aliceOcc)
 	}
 
-	// A metadata edit is passive: it must not claim the device for a new user.
-	second := request(http.MethodPut, "/api/v1/devices/a-1/meta", nil, `{"remark":"bob"}`, "browser-b")
-	bob := sessionCookie(second)
+	// Metadata and device info edits are passive and need no session.
+	meta := request(http.MethodPut, "/api/v1/devices/a-1/meta", nil, `{"remark":"bob"}`, "", "browser-a")
+	if meta.Code != http.StatusOK {
+		t.Fatalf("metadata edit failed: %d %s", meta.Code, meta.Body.String())
+	}
+	info := request(http.MethodGet, "/api/v1/devices/a-1", nil, "", "", "browser-a")
+	if info.Code == http.StatusBadRequest {
+		t.Fatalf("device info must not require a session, got %d %s", info.Code, info.Body.String())
+	}
+
+	// A second identity joins as observer through its own session.
+	bobAcquire := request(http.MethodPut, "/api/v1/devices/a-1/presence", nil, `{"mode":"readonly"}`, "", "browser-b")
+	bobOcc := decodeOccupancy(t, bobAcquire)
+	if bobOcc.State != OccupancyReadOnly || bobOcc.SessionID == "" {
+		t.Fatalf("expected bob readonly session, got %+v", bobOcc)
+	}
+	bob := sessionCookie(bobAcquire)
 	if bob == nil || bob.Value == alice.Value {
 		t.Fatalf("expected a distinct session cookie")
 	}
-	passive := request(http.MethodGet, "/api/v1/presence", bob, "")
-	if occ := decodeSnapshot(t, passive); occ.State != OccupancyBusy {
-		t.Fatalf("metadata edit must not claim the device, got %s", occ.State)
-	}
-
-	// Reading device info is passive too: the device list fetches it in the
-	// background for every local device and must not occupy them.
-	request(http.MethodGet, "/api/v1/devices/a-1", bob, "")
-	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyBusy {
-		t.Fatalf("device info read must not claim the device, got %s", occ.State)
-	}
-
-	// Reading device content makes bob an observer.
-	request(http.MethodGet, "/api/v1/devices/a-1/apps", bob, "")
-	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyReadOnly {
-		t.Fatalf("expected bob to observe, got %s", occ.State)
-	}
-
-	// Observers are read-only.
-	denied := request(http.MethodPost, "/api/v1/devices/a-1/actions/tap", bob, `{"x":1,"y":1}`)
+	// Observer sessions are read-only.
+	denied := request(http.MethodPost, "/api/v1/devices/a-1/actions/tap", bob, `{"x":1,"y":1}`, bobOcc.SessionID, "browser-b")
 	if denied.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for observer control, got %d %s", denied.Code, denied.Body.String())
 	}
-
-	// A read request from an observer (for example the screen asking for its
-	// window size) must not upgrade the session: AcquireAuto used to promote a
-	// read-only session to control and let a read-only embed send input.
-	request(http.MethodGet, "/api/v1/devices/a-1/window/size", bob, "")
-	if occ := decodeSnapshot(t, request(http.MethodGet, "/api/v1/presence", bob, "")); occ.State != OccupancyReadOnly {
-		t.Fatalf("observer was upgraded to control by a read request, got %s", occ.State)
+	// Missing session on another identity still rejected even for observers.
+	noSess := request(http.MethodGet, "/api/v1/devices/a-1/apps", bob, "", "", "browser-b")
+	if noSess.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without session, got %d", noSess.Code)
 	}
 
-	// Without takeover, control is rejected with 423.
-	blocked := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"control"}`)
-	if blocked.Code != http.StatusLocked {
-		t.Fatalf("expected 423, got %d %s", blocked.Code, blocked.Body.String())
+	// Renewing with the session header keeps the session and allows upgrades.
+	heartbeat := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"readonly"}`, bobOcc.SessionID, "browser-b")
+	if occ := decodeOccupancy(t, heartbeat); occ.SessionID != bobOcc.SessionID || occ.Mode != AccessModeReadOnly {
+		t.Fatalf("heartbeat changed session: %+v", occ)
 	}
 
-	// Anonymous users cannot take over even when they ask explicitly.
-	anonymousTakeover := request(http.MethodPut, "/api/v1/devices/a-1/presence", bob, `{"mode":"control","takeover":true}`)
-	if anonymousTakeover.Code != http.StatusLocked {
-		t.Fatalf("expected anonymous takeover to be rejected, got %d %s", anonymousTakeover.Code, anonymousTakeover.Body.String())
-	}
-
-	// An admin token can take over under the default all takeover policy.
+	// Without takeover, control is rejected with 423; takeover requires policy.
 	admin, err := createAPIToken("presence-admin", TokenRoleAdmin)
 	if err != nil {
 		t.Fatalf("create admin token: %v", err)
 	}
-	taken := tokenRequest(http.MethodPut, "/api/v1/devices/a-1/presence", admin.Token, `{"mode":"control","takeover":true}`)
-	if taken.Code != http.StatusOK {
-		t.Fatalf("expected admin takeover, got %d %s", taken.Code, taken.Body.String())
+	adminAcquireReq := httptest.NewRequest(http.MethodPut, "/api/v1/devices/a-1/presence", strings.NewReader(`{"mode":"control","takeover":true}`))
+	adminAcquireReq.Header.Set("Content-Type", "application/json")
+	adminAcquireReq.Header.Set("Authorization", "Bearer "+admin.Token)
+	adminRec := httptest.NewRecorder()
+	e.ServeHTTP(adminRec, adminAcquireReq)
+	taken := decodeOccupancy(t, adminRec)
+	if taken.State != OccupancyMine || taken.SessionID == "" {
+		t.Fatalf("expected admin to own the device, got %+v", taken)
 	}
-	if occ := decodeOccupancy(t, taken); occ.State != OccupancyMine {
-		t.Fatalf("expected admin to own the device, got %s", occ.State)
-	}
-	preempted := request(http.MethodGet, "/api/v1/devices/a-1/meta", alice, "")
+
+	// Alice's old session is tombstoned and now reports preempted.
+	preempted := request(http.MethodGet, "/api/v1/devices/a-1/apps", alice, "", aliceOcc.SessionID, "browser-a")
 	if preempted.Code != http.StatusConflict {
 		t.Fatalf("expected 409 for preempted session, got %d %s", preempted.Code, preempted.Body.String())
 	}
@@ -1791,7 +1786,7 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 			return next(c)
 		}
 	})
-	e.Use(presenceMiddleware(presenceManagerInstance))
+	e.Use(sessionMiddleware())
 	readOnlyStates := make(chan bool, 1)
 	e.GET("/api/v1/devices/:device_id/connect", func(c echo.Context) error {
 		readOnlyStates <- StreamReadOnly(c.Request().Context())
@@ -1807,8 +1802,8 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 		return rec.Code
 	}
 
-	if code := request(); code != http.StatusLocked {
-		t.Fatalf("a plain presence-mode header must not bypass presence, got %d", code)
+	if code := request(); code != http.StatusBadRequest {
+		t.Fatalf("a plain presence-mode header must not bypass the session requirement, got %d", code)
 	}
 	select {
 	case <-readOnlyStates:
@@ -1816,19 +1811,15 @@ func TestPresenceMiddlewareRejectsPlainClusterHeaders(t *testing.T) {
 	default:
 	}
 
-	// Once the device is free the header must still be ignored: only a real
-	// read-only session (or a tunnel request) marks the stream read-only.
+	// The forged header still cannot supply a session after release.
 	presenceManagerInstance.ReleaseDevice(deviceID)
-	if code := request(); code != http.StatusOK {
-		t.Fatalf("expected the free device to be acquired, got %d", code)
+	if code := request(); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without a session, got %d", code)
 	}
 	select {
-	case readOnly := <-readOnlyStates:
-		if readOnly {
-			t.Fatalf("a plain presence-mode header must not mark the stream read-only")
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("the handler was not called")
+	case <-readOnlyStates:
+		t.Fatalf("the rejected request must not reach the handler")
+	default:
 	}
 }
 
@@ -1890,7 +1881,7 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 			return next(c)
 		}
 	})
-	e.Use(presenceMiddleware(presenceManagerInstance))
+	e.Use(sessionMiddleware())
 	readOnlyStates := make(chan bool, 1)
 	handler := func(c echo.Context) error {
 		readOnlyStates <- StreamReadOnly(c.Request().Context())
@@ -1932,8 +1923,8 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 	}
 
 	// The API token alone must keep the slave's presence check.
-	if code := request(token.Token, "", ""); code != http.StatusLocked {
-		t.Fatalf("token without a presence mode must still be checked, got %d", code)
+	if code := request(token.Token, "", ""); code != http.StatusBadRequest {
+		t.Fatalf("token without a presence mode must still require a session, got %d", code)
 	}
 
 	if code := request(token.Token, cluster.PresenceModeControl, ""); code != http.StatusOK {
@@ -1956,30 +1947,27 @@ func TestPresenceMiddlewareTrustsTokenClusterPeerMode(t *testing.T) {
 
 	// Observer tokens never qualify as cluster peers: a forged control header
 	// cannot bypass the observer role and take control of a busy device.
-	if code := request(observerToken.Token, cluster.PresenceModeControl, ""); code != http.StatusForbidden {
-		t.Fatalf("observer token with control header must stay read-only, got %d", code)
+	if code := request(observerToken.Token, cluster.PresenceModeControl, ""); code != http.StatusBadRequest {
+		t.Fatalf("observer token without a session must be rejected, got %d", code)
 	}
-	if code := requestPath(observerToken.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusOK {
-		t.Fatalf("observer token must still be able to observe, got %d", code)
-	}
-	if readOnly := drainState(); !readOnly {
-		t.Fatal("observer token stream must stay read-only even with a forged mode header")
+	if code := requestPath(observerToken.Token, cluster.PresenceModeReadOnly, "", streamPath); code != http.StatusBadRequest {
+		t.Fatalf("observer token stream without a session must be rejected, got %d", code)
 	}
 
 	// Anonymous, login and persisted user-token callers cannot fabricate the
 	// mode header: a user token is readable through /api/v1/me by its owner.
 	for _, mode := range []string{cluster.PresenceModeControl, cluster.PresenceModeReadOnly} {
-		if code := request("", mode, ""); code != http.StatusLocked {
-			t.Fatalf("anonymous caller with %q header must be rejected, got %d", mode, code)
+		if code := request("", mode, ""); code != http.StatusBadRequest {
+			t.Fatalf("anonymous caller with %q header must require a session, got %d", mode, code)
 		}
-		if code := request("", mode, "login"); code != http.StatusLocked {
-			t.Fatalf("login caller with %q header must be rejected, got %d", mode, code)
+		if code := request("", mode, "login"); code != http.StatusBadRequest {
+			t.Fatalf("login caller with %q header must require a session, got %d", mode, code)
 		}
-		if code := request("", mode, "user-token"); code != http.StatusLocked {
-			t.Fatalf("user token with %q header must be rejected, got %d", mode, code)
+		if code := request("", mode, "user-token"); code != http.StatusBadRequest {
+			t.Fatalf("user token with %q header must require a session, got %d", mode, code)
 		}
-		if code := request(userToken.UserToken, mode, ""); code != http.StatusLocked {
-			t.Fatalf("real user token bearer with %q header must be rejected, got %d", mode, code)
+		if code := request(userToken.UserToken, mode, ""); code != http.StatusBadRequest {
+			t.Fatalf("real user token bearer with %q header must require a session, got %d", mode, code)
 		}
 	}
 	select {

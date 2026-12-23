@@ -1001,7 +1001,7 @@
             "type": "string"
           },
           "expires_at": {
-            "description": "ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream (the sweeper never reaps a streaming session, so the deadline would be misleading).",
+            "description": "ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream or event subscription (the sweeper never reaps those, so the deadline would be misleading).",
             "format": "date-time",
             "type": "string"
           },
@@ -1010,6 +1010,10 @@
           },
           "mine": {
             "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DeviceAccessMode",
+            "description": "Mode is the caller's session mode (control or readonly), omitted without a session."
           },
           "notice": {
             "$ref": "#/components/schemas/Notice"
@@ -1029,6 +1033,11 @@
           "policy": {
             "$ref": "#/components/schemas/TakeoverPolicy",
             "description": "Policy is the deprecated alias of Takeover kept for clients that still read the pre-rename occupancy field. It mirrors Takeover and will be removed after one release."
+          },
+          "session_id": {
+            "description": "SessionID is the caller's device session on this device, when one exists. Clients address the device with this ID on every later request and stream.",
+            "example": "s-0123456789abcdef0123456789abcdef",
+            "type": "string"
           },
           "since": {
             "format": "date-time",
@@ -1397,6 +1406,55 @@
           "build_time",
           "git_commit",
           "audience"
+        ],
+        "type": "object"
+      },
+      "SessionEndReason": {
+        "description": "SessionEndReason explains why a device session ended.",
+        "enum": [
+          "stopped",
+          "released",
+          "preempted",
+          "expired",
+          "device_offline",
+          "token_revoked",
+          "device_reset"
+        ],
+        "type": "string"
+      },
+      "SessionEvent": {
+        "description": "SessionEvent is one JSON message on /stream/sessions/:session_id.",
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/Occupant"
+          },
+          "code": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DeviceAccessMode"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/Notice"
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SessionEndReason"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
         ],
         "type": "object"
       },
@@ -5763,6 +5821,50 @@
               }
             },
             "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "summary": "Releases the caller's presence session on a device.",
@@ -11136,6 +11238,60 @@
           }
         },
         "summary": "Bridges a WebSocket to an interactive device shell.",
+        "tags": [
+          "stream"
+        ],
+        "x-websocket": true
+      }
+    },
+    "/stream/sessions/{session_id}": {
+      "get": {
+        "operationId": "getStreamSessionsSessionId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "sessionEventsHandler streams session lifecycle events over a WebSocket.",
         "tags": [
           "stream"
         ],

@@ -162,17 +162,20 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	admin.TokenRole = TokenRoleAdmin
 	admin.Source = AuthSourceToken
 
-	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true)
+	bobOcc, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, true)
 	require.Nil(t, perr)
-	require.Equal(t, OccupancyMine, occ.State)
+	require.Equal(t, OccupancyMine, bobOcc.State)
+	bobSession := bobOcc.SessionID
+	require.NotEmpty(t, bobSession)
 
 	// Read-only tools join as an observer.
-	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
+	adminOcc, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(admin), deviceID, false)
 	require.Nil(t, perr)
-	assert.Equal(t, OccupancyReadOnly, occ.State)
+	assert.Equal(t, OccupancyReadOnly, adminOcc.State)
+	adminSession := adminOcc.SessionID
 
 	// The admin token is offered takeover while the device is busy.
-	snapshot := presenceManagerInstance.Occupancy(deviceID, &admin.Identity, admin.SessionID)
+	snapshot := presenceManagerInstance.Occupancy(deviceID, &admin.Identity, adminSession)
 	require.True(t, snapshot.CanTakeover)
 
 	// Explicit takeover moves control to the MCP identity and evicts bob.
@@ -186,22 +189,25 @@ func TestMCPPresenceConflictTakeoverAndRelease(t *testing.T) {
 	acquired, err := mcpAcquireDeviceHandler(mcpContextWithTestIdentity(admin), acquireReq)
 	require.NoError(t, err)
 	require.False(t, acquired.IsError)
-	assert.Contains(t, acquired.Content[0].(mcp.TextContent).Text, `"state":"mine"`)
+	var acquiredOcc Occupancy
+	require.NoError(t, json.Unmarshal([]byte(acquired.Content[0].(mcp.TextContent).Text), &acquiredOcc))
+	require.Equal(t, OccupancyMine, acquiredOcc.State)
+	adminSession = acquiredOcc.SessionID
 
-	_, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(bob), deviceID, false)
-	require.NotNil(t, perr)
-	assert.Equal(t, "preempted", perr.Code)
+	_, _, preemptErr := presenceManagerInstance.ResolveSessionDevice(bobSession, bob.ID)
+	require.NotNil(t, preemptErr)
+	assert.Equal(t, "preempted", preemptErr.Code)
 
 	// Release frees the device for another identity.
 	releaseReq := mcp.CallToolRequest{}
 	releaseReq.Params.Name = toolReleaseDevice
-	releaseReq.Params.Arguments = map[string]any{argDeviceID: deviceID}
+	releaseReq.Params.Arguments = map[string]any{argSessionID: adminSession}
 	result, err := mcpReleaseDeviceHandler(mcpContextWithTestIdentity(admin), releaseReq)
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 
 	carol := testMCPIdentity("anon:carol", "sess-carol")
-	occ, perr = mcpEnsureDeviceSession(mcpContextWithTestIdentity(carol), deviceID, true)
+	occ, perr := mcpEnsureDeviceSession(mcpContextWithTestIdentity(carol), deviceID, true)
 	require.Nil(t, perr)
 	assert.Equal(t, OccupancyMine, occ.State)
 }
@@ -367,11 +373,6 @@ func TestMCPPresenceRejectsUnknownDevice(t *testing.T) {
 	text := result.Content[0].(mcp.TextContent).Text
 	assert.Contains(t, text, "device_not_found")
 
-	_, perr := mcpEnsureDeviceSession(ctx, deviceID, true)
-	require.NotNil(t, perr)
-	assert.Equal(t, http.StatusNotFound, perr.Status)
-	assert.Equal(t, "device_not_found", perr.Code)
-
 	if _, ok := presenceManagerInstance.Snapshot(nil, "")[deviceID]; ok {
 		t.Fatal("a rejected MCP acquire must not leave a presence session behind")
 	}
@@ -413,7 +414,7 @@ func TestMCPObserverDeniedControlWhenPresenceDisabled(t *testing.T) {
 	result, err := wrapped(ctx, req)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"session_required"`)
 
 	acquire := mcp.CallToolRequest{}
 	acquire.Params.Name = toolAcquireDevice
@@ -545,23 +546,23 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	tap.Params.Name = "tap"
 	tap.Params.Arguments = map[string]any{argDeviceID: deviceID, "x": 1.0, "y": 2.0}
 
-	// Another identity controls the device: the control tool is refused.
-	alice := testIdentity("anon:alice", "sess-alice")
-	_, perr := presenceManagerInstance.Acquire(deviceID, alice, AccessModeControl, false, "ip", "ua")
-	require.Nil(t, perr)
+	// Without an acquired session a device tool is refused.
 	result, err := mcpClient.CallTool(ctx, tap)
 	require.NoError(t, err)
-	require.True(t, result.IsError, "tap should be refused while the device is busy: %+v", result.Content)
-	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"device_busy"`)
+	require.True(t, result.IsError, "tap without a session must be refused: %+v", result.Content)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"session_required"`)
 
-	// The MCP session joins as an observer; control tools are readonly.
-	presenceManagerInstance.ReleaseDevice(deviceID)
+	// Acquire a read-only session and pass its session_id to the control tool.
 	acquire := mcp.CallToolRequest{}
 	acquire.Params.Name = toolAcquireDevice
 	acquire.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeReadOnly)}
 	acquired, err := mcpClient.CallTool(ctx, acquire)
 	require.NoError(t, err)
 	require.False(t, acquired.IsError, acquired.Content)
+	var occ Occupancy
+	require.NoError(t, json.Unmarshal([]byte(acquired.Content[0].(mcp.TextContent).Text), &occ))
+	require.NotEmpty(t, occ.SessionID)
+	tap.Params.Arguments = map[string]any{argSessionID: occ.SessionID, "x": 1.0, "y": 2.0}
 
 	result, err = mcpClient.CallTool(ctx, tap)
 	require.NoError(t, err)
@@ -618,10 +619,10 @@ func TestMCPLoginIdentityEnforcesPresence(t *testing.T) {
 	_, perr := presenceManagerInstance.Acquire(deviceID, bob, AccessModeControl, false, "ip", "ua")
 	require.Nil(t, perr)
 
-	tap := mcp.CallToolRequest{}
-	tap.Params.Name = "tap"
-	tap.Params.Arguments = map[string]any{argDeviceID: deviceID, "x": 1.0, "y": 2.0}
-	result, err := mcpClient.CallTool(ctx, tap)
+	acquire := mcp.CallToolRequest{}
+	acquire.Params.Name = toolAcquireDevice
+	acquire.Params.Arguments = map[string]any{argDeviceID: deviceID, argMode: string(AccessModeControl)}
+	result, err := mcpClient.CallTool(ctx, acquire)
 	require.NoError(t, err)
 	require.True(t, result.IsError, "a login MCP caller must not bypass device occupancy: %+v", result.Content)
 	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"device_busy"`)

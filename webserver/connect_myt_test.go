@@ -50,6 +50,7 @@ func TestMYTConnectEndpointPreservesExternalHost(t *testing.T) {
 	req.Host = "master.example.com:8443"
 	req.Header.Set("Authorization", "Bearer token-connect")
 	req.AddCookie(nicknameCookie("connect-tester"))
+	attachTestSession(t, e, deviceID, req, "control")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

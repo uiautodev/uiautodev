@@ -1,6 +1,6 @@
 <script lang="ts">
   import { flushSync } from "svelte";
-  import { api, baseWSURL, getScreenshot, pressKey, inputText } from "$lib/api/api";
+  import { api, rewriteDeviceStreamURL, baseWSURL, getScreenshot, pressKey, inputText } from "$lib/api/api";
   import {
     ConnectionController,
     ConnectionStatus,
@@ -39,7 +39,7 @@
     retrySeconds: 0,
   });
 
-  const framesURL = `${baseWSURL}/stream/devices/${deviceId}/screen/frames`;
+  const framesURL = rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${deviceId}/screen/frames`, deviceId);
   const savedClarity = useLocalStorage<VideoClarityId>(`uiautodev:video-clarity:${deviceId}`, DEFAULT_VIDEO_CLARITY);
   const clarityOption = $derived(findVideoClarity(savedClarity.current) ?? findVideoClarity(DEFAULT_VIDEO_CLARITY));
   const streamBitrate = $derived(clarityOption?.videoBitRate ?? 0);

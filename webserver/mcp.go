@@ -20,16 +20,41 @@ import (
 
 const argDeviceID = "device_id"
 
-// getDeviceFromArgs resolves the target device from the tool's device_id argument.
+// resolveMCPDeviceID returns the device behind the validated session context.
+func resolveMCPDeviceID(ctx context.Context, req mcp.CallToolRequest) (string, error) {
+	if sc, ok := ctx.Value(mcpSessionContextKey{}).(mcpSessionContext); ok && sc.DeviceID != "" {
+		return sc.DeviceID, nil
+	}
+	// Direct handler tests may still pass device_id without the session
+	// middleware; production tool calls always arrive with mcpSessionContext.
+	if deviceID, ok := req.GetArguments()[argDeviceID].(string); ok && deviceID != "" {
+		return deviceID, nil
+	}
+	sessionID, _ := req.GetArguments()[argSessionID].(string)
+	if sessionID == "" {
+		return "", errors.New("missing or invalid session_id argument; call acquire_device first")
+	}
+	identity := mcpIdentityFromContext(ctx)
+	if identity == nil {
+		return "", errors.New("identity required")
+	}
+	deviceID, _, perr := presenceManagerInstance.ResolveSessionDevice(sessionID, identity.ID)
+	if perr != nil {
+		return "", fmt.Errorf("%s: %s", perr.Code, perr.Message)
+	}
+	return deviceID, nil
+}
+
+// getDeviceFromArgs resolves the target device from the tool's session_id.
 // It refuses devices hidden by the server's access filter so a client cannot
 // bypass the device list by guessing an ID.
 func getDeviceFromArgs(ctx context.Context, req mcp.CallToolRequest) (*device.DeviceWrapper, error) {
-	deviceId, ok := req.GetArguments()[argDeviceID].(string)
-	if !ok || deviceId == "" {
-		return nil, errors.New("missing or invalid device_id argument")
+	deviceId, err := resolveMCPDeviceID(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 	filter := deviceFilterFromContext(ctx)
-	if !filter.Allowed(deviceId) {
+	if filter != nil && !filter.Allowed(deviceId) {
 		return nil, fmt.Errorf("device %q is not allowed", deviceId)
 	}
 	d, err := device.NewDevice(deviceId)
@@ -394,11 +419,11 @@ func mcpFindElementByXpathHandler(ctx context.Context, req mcp.CallToolRequest) 
 }
 
 func appControllerFromArgs(ctx context.Context, req mcp.CallToolRequest) (device.AppController, error) {
-	deviceID, ok := req.GetArguments()[argDeviceID].(string)
-	if !ok || deviceID == "" {
-		return nil, errors.New("missing or invalid device_id argument")
+	deviceID, err := resolveMCPDeviceID(ctx, req)
+	if err != nil {
+		return nil, err
 	}
-	if !deviceFilterFromContext(ctx).Allowed(deviceID) {
+	if filter := deviceFilterFromContext(ctx); filter != nil && !filter.Allowed(deviceID) {
 		return nil, fmt.Errorf("device %q is not allowed", deviceID)
 	}
 	_, controller, err := device.GetAppController(deviceID)
@@ -545,6 +570,13 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 			mcp.Description(deviceIDDesc),
 		)
 	}
+	sessionIDDesc := `The device session ID returned by acquire_device, e.g. "s-0123456789abcdef0123456789abcdef". Every device tool requires a session previously acquired with acquire_device.`
+	sessionIDOption := func() mcp.ToolOption {
+		return mcp.WithString(argSessionID,
+			mcp.Required(),
+			mcp.Description(sessionIDDesc),
+		)
+	}
 
 	if !disableDeviceListing {
 		addTool(mcp.NewTool("list_devices",
@@ -557,36 +589,36 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 		), mcpListDevicesHandler)
 	}
 
-	registerMCPPresenceTools(addTool, deviceIDOption)
+	registerMCPPresenceTools(addTool, deviceIDOption, sessionIDOption)
 
 	addTool(mcp.NewTool("get_window_size",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Gets the device window size"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpWindowSizeHandler)
 
 	addTool(mcp.NewTool("get_device_info",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Gets the device information"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpDeviceInfoHandler)
 
 	addTool(mcp.NewTool("screenshot",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Takes a screenshot of the device"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpScreenshotHandler)
 
 	addTool(mcp.NewTool("dump_xml",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Dumps the UI hierarchy as XML"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpDumpXMLHandler)
 
 	addTool(mcp.NewTool("list_elements_on_screen",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Lists the UI elements currently visible on screen with their type, text/label, id, bounds and center coordinates. Prefer this over dump_xml when locating a target to tap: use the reported center coordinates with tap, and list again after the screen changes"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("format",
 			mcp.Enum("text", "json"),
 			mcp.DefaultString("text"),
@@ -596,7 +628,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("tap",
 		mcp.WithDescription("Simulates a tap on the device. Coordinates can be provided either in device pixels, or normalized against an image width/height (e.g. the screenshot dimensions) in which case they are scaled to the device screen automatically"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithNumber("x",
 			mcp.Required(),
 			mcp.Description("The x coordinate"),
@@ -615,7 +647,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("swipe",
 		mcp.WithDescription("Simulates a swipe gesture on the device. Coordinates can be provided either in device pixels, or normalized against an image width/height (e.g. the screenshot dimensions) in which case they are scaled to the device screen automatically"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithNumber("x1",
 			mcp.Required(),
 			mcp.Description("The starting x coordinate"),
@@ -645,7 +677,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("input_text",
 		mcp.WithDescription("Send input text to device"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("text",
 			mcp.Required(),
 			mcp.Description("The text to send"),
@@ -654,12 +686,12 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("clear_text",
 		mcp.WithDescription("Select all text in the currently focused input field and delete it"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpClearTextHandler)
 
 	addTool(mcp.NewTool("press_key",
 		mcp.WithDescription("Press a hardware key on the device, optionally with modifier keys (metaState) for combination key events"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("key",
 			mcp.Required(),
 			mcp.Description("The key to press (case-insensitive). Supported: home, back, menu, recents, power, volume_up, volume_down, a-z, 0-9, tab, space, enter, escape, backspace, delete, dpad keys, dpad_center and common punctuation."),
@@ -671,7 +703,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("set_location",
 		mcp.WithDescription("Sets the device's simulated GPS location. Supported on Android emulators, iOS simulators, iPhones, vphone devices and MYT cloud phones"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithNumber("latitude",
 			mcp.Required(),
 			mcp.Description("Latitude in degrees, from -90 to 90"),
@@ -687,7 +719,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("clear_location",
 		mcp.WithDescription("Clears the device's simulated GPS location. Android emulators and MYT cloud phones cannot clear a simulated location"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpClearLocationHandler)
 
 	addTool(mcp.NewTool("open_url",
@@ -701,7 +733,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("set_language",
 		mcp.WithDescription("Sets the device's system language. Supported on Android and iOS simulators; other devices return unsupported"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("language",
 			mcp.Required(),
 			mcp.Description("BCP-47 language tag, e.g. zh-CN or en-US"),
@@ -710,7 +742,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("set_country",
 		mcp.WithDescription("Sets the device's system country/region. Supported on Android and iOS simulators; other devices return unsupported"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("country",
 			mcp.Required(),
 			mcp.Description("ISO 3166-1 alpha-2 country code, e.g. CN or US"),
@@ -719,7 +751,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("set_timezone",
 		mcp.WithDescription("Sets the device's system timezone and disables automatic timezone updates where supported. Supported on Android and iOS simulators; other devices return unsupported"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("timezone",
 			mcp.Required(),
 			mcp.Description("IANA timezone name, e.g. Asia/Shanghai or America/New_York"),
@@ -728,7 +760,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("shell",
 		mcp.WithDescription("Runs a shell command on the device and returns its output. Only supported on Android and HarmonyOS devices"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("command",
 			mcp.Required(),
 			mcp.Description("The shell command to run"),
@@ -741,7 +773,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 	addTool(mcp.NewTool("find_elements_by_xpath",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Finds elements by XPath and returns their XML representations as an array"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("xpath",
 			mcp.Required(),
 			mcp.Description("The XPath query to find elements"),
@@ -751,7 +783,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 	addTool(mcp.NewTool("app_list",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Lists installed app IDs on the device"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("scope",
 			mcp.Enum("user", "system", "all"),
 			mcp.Description("Which apps to list: user (default), system, or all"),
@@ -760,7 +792,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("app_start",
 		mcp.WithDescription("Starts an app by app_id. On Android, resolves the launcher activity when activity is omitted"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("app_id",
 			mcp.Required(),
 			mcp.Description("The app ID (Android package, iOS bundle ID, or HarmonyOS bundle name)"),
@@ -772,7 +804,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 
 	addTool(mcp.NewTool("app_stop",
 		mcp.WithDescription("Stops an app by app_id"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("app_id",
 			mcp.Required(),
 			mcp.Description("The app ID (Android package, iOS bundle ID, or HarmonyOS bundle name)"),
@@ -782,7 +814,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 	addTool(mcp.NewTool("app_current",
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Returns the foreground app and activity/ability"),
-		deviceIDOption(),
+		sessionIDOption(),
 	), mcpAppCurrentHandler)
 
 	sseServer := server.NewSSEServer(

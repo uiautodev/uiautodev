@@ -82,13 +82,52 @@ type Occupancy struct {
 	CanTakeover bool           `json:"can_takeover"`
 	CanObserve  bool           `json:"can_observe"`
 	Notice      *Notice        `json:"notice,omitempty"`
+	// SessionID is the caller's device session on this device, when one exists.
+	// Clients address the device with this ID on every later request and stream.
+	SessionID string `json:"session_id,omitempty" example:"s-0123456789abcdef0123456789abcdef"`
+	// Mode is the caller's session mode (control or readonly), omitted without a session.
+	Mode DeviceAccessMode `json:"mode,omitempty"`
 	// ExpiresAt is when the caller's own session is due to be reaped: the
 	// later of its lease deadline and lastSeen + idle_timeout. It tells an
 	// API client when a lease has to be renewed. Omitted when the caller has
-	// no session on the device, or while that session has an open stream
-	// (the sweeper never reaps a streaming session, so the deadline would be
-	// misleading).
+	// no session on the device, or while that session has an open stream or
+	// event subscription (the sweeper never reaps those, so the deadline would
+	// be misleading).
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+const sessionIDPrefix = "s-"
+
+// newDeviceSessionID returns an unguessable device session ID. The s- prefix
+// keeps session URLs distinct from device IDs (a-, i-, h-, d-, m- and r-).
+func newDeviceSessionID() string {
+	return sessionIDPrefix + newSessionID()
+}
+
+// SessionEndReason explains why a device session ended.
+type SessionEndReason string
+
+const (
+	SessionEndStopped       SessionEndReason = "stopped"
+	SessionEndReleased      SessionEndReason = "released"
+	SessionEndPreempted     SessionEndReason = "preempted"
+	SessionEndExpired       SessionEndReason = "expired"
+	SessionEndDeviceOffline SessionEndReason = "device_offline"
+	SessionEndTokenRevoked  SessionEndReason = "token_revoked"
+	SessionEndDeviceReset   SessionEndReason = "device_reset"
+)
+
+// SessionEvent is one JSON message on /stream/sessions/:session_id.
+type SessionEvent struct {
+	Type      string           `json:"type"`
+	SessionID string           `json:"session_id,omitempty"`
+	DeviceID  string           `json:"device_id,omitempty"`
+	Mode      DeviceAccessMode `json:"mode,omitempty"`
+	Occupancy *Occupancy       `json:"occupancy,omitempty"`
+	Code      string           `json:"code,omitempty"`
+	Reason    SessionEndReason `json:"reason,omitempty"`
+	By        *Occupant        `json:"by,omitempty"`
+	Notice    *Notice          `json:"notice,omitempty"`
 }
 
 // PresenceError carries the HTTP status and occupancy for a rejected presence
@@ -121,6 +160,15 @@ type presenceSession struct {
 	// with an open stream is activity even when it sends no HTTP requests, so
 	// the idle sweeper leaves it alone.
 	streams int
+	// subscribers are the /stream/sessions/:id connections watching this
+	// session. While any subscriber is attached the session stays alive; the
+	// last disconnect schedules a grace-period release. subscriberGrace holds
+	// the detach time so a page reload can reattach without ending the session.
+	subscribers map[int]func(SessionEvent)
+	// legacyAliases are the cookie/token derived session IDs of the identity
+	// that acquired this session. They keep older internal lookups working; the
+	// explicit session ID remains the only public device handle.
+	legacyAliases map[string]struct{}
 }
 
 type devicePresence struct {
@@ -135,7 +183,8 @@ type ownerRef struct {
 
 type evictionRecord struct {
 	DeviceID string
-	Reason   string
+	OwnerID  string
+	Reason   SessionEndReason
 	By       Occupant
 	At       time.Time
 }
@@ -150,6 +199,10 @@ type PresenceManager struct {
 	// still hold sessions there, so only their forwarded port is released.
 	emptyOwners map[ownerRef]time.Time
 	evicted     map[string]evictionRecord
+	// subscriberGrace records sessions whose last event subscriber just left;
+	// the session is released after releaseGrace unless a subscriber returns
+	// or its owner renews first.
+	subscriberGrace map[string]time.Time
 	// identityStreams tracks open streams without a presence session (for
 	// example when presence is disabled) so role changes and token resets can
 	// still close existing connections.
@@ -178,6 +231,7 @@ func NewPresenceManager(onIdle func(deviceID string)) *PresenceManager {
 		emptySince:      make(map[string]time.Time),
 		emptyOwners:     make(map[ownerRef]time.Time),
 		evicted:         make(map[string]evictionRecord),
+		subscriberGrace: make(map[string]time.Time),
 		identityStreams: make(map[streamOwner]map[int]func(string)),
 		onIdle:          onIdle,
 		now:             time.Now,
@@ -214,9 +268,60 @@ func (m *PresenceManager) Close() {
 
 func (m *PresenceManager) sessionLocked(deviceID, sessionID string) *presenceSession {
 	if device := m.devices[deviceID]; device != nil {
-		return device.sessions[sessionID]
+		if session := device.sessions[sessionID]; session != nil {
+			return session
+		}
+		for _, session := range device.sessions {
+			if _, ok := session.legacyAliases[sessionID]; ok {
+				return session
+			}
+		}
 	}
 	return nil
+}
+
+// recordAliasLocked remembers a legacy cookie/token session ID for the session.
+func recordAliasLocked(session *presenceSession, alias string) {
+	if alias == "" || session == nil {
+		return
+	}
+	if session.legacyAliases == nil {
+		session.legacyAliases = make(map[string]struct{})
+	}
+	session.legacyAliases[alias] = struct{}{}
+}
+
+// storeTombstoneLocked records an ended session under its explicit ID and its
+// legacy aliases so both lookups can report why the session is gone.
+func (m *PresenceManager) storeTombstoneLocked(session *presenceSession, record evictionRecord) {
+	m.evicted[session.SessionID] = record
+	for alias := range session.legacyAliases {
+		m.evicted[alias] = record
+	}
+}
+
+// sessionByIdentityLocked returns the identity's one session on a device.
+func (m *PresenceManager) sessionByIdentityLocked(deviceID, identityID string) *presenceSession {
+	device := m.devices[deviceID]
+	if device == nil {
+		return nil
+	}
+	for _, session := range device.sessions {
+		if session.Identity.ID == identityID {
+			return session
+		}
+	}
+	return nil
+}
+
+// locateSessionLocked finds a live session by ID across devices.
+func (m *PresenceManager) locateSessionLocked(sessionID string) (string, *presenceSession) {
+	for deviceID, device := range m.devices {
+		if session := device.sessions[sessionID]; session != nil {
+			return deviceID, session
+		}
+	}
+	return "", nil
 }
 
 // Mode returns the access mode of an existing session, if any.
@@ -239,7 +344,85 @@ func (m *PresenceManager) Eviction(deviceID, sessionID string) *Notice {
 		return nil
 	}
 	occ := record.By
-	return &Notice{Reason: record.Reason, By: occ, At: record.At}
+	return &Notice{Reason: string(record.Reason), By: occ, At: record.At}
+}
+
+// sessionEndedOccupancy builds the occupancy carried by a session ended
+// response so clients can route or show the reason.
+func (m *PresenceManager) sessionEndedOccupancy(record evictionRecord) Occupancy {
+	occ := freeOccupancy(record.DeviceID)
+	occ.Notice = &Notice{Reason: string(record.Reason), By: record.By, At: record.At}
+	if record.Reason == SessionEndPreempted {
+		occ.State = OccupancyPreempted
+	}
+	return occ
+}
+
+// SessionDevice returns the device behind a live session ID.
+func (m *PresenceManager) SessionDevice(sessionID string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	deviceID, session := m.locateSessionLocked(sessionID)
+	return deviceID, session != nil
+}
+
+// ResolveSessionDevice validates an explicit session ID and returns its device
+// and mode for MCP tools, which address devices only through a session ID.
+func (m *PresenceManager) ResolveSessionDevice(sessionID, ownerID string) (string, DeviceAccessMode, *PresenceError) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if device, session := m.locateSessionLocked(sessionID); session != nil {
+		if session.Identity.ID != ownerID {
+			return "", "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(device)}
+		}
+		session.LastSeen = m.now()
+		delete(m.subscriberGrace, sessionID)
+		return device, session.Mode, nil
+	}
+	if record, ok := m.evicted[sessionID]; ok {
+		if record.OwnerID != "" && record.OwnerID != ownerID {
+			return "", "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(record.DeviceID)}
+		}
+		occ := m.sessionEndedOccupancy(record)
+		if record.Reason == SessionEndPreempted {
+			return "", "", &PresenceError{Status: http.StatusConflict, Code: "preempted", Message: "device session was preempted", Occupancy: occ}
+		}
+		return "", "", &PresenceError{Status: http.StatusGone, Code: "session_ended", Message: string(record.Reason), Occupancy: occ}
+	}
+	return "", "", &PresenceError{Status: http.StatusNotFound, Code: "session_not_found", Message: "session not found", Occupancy: freeOccupancy("")}
+}
+
+// ResolveSession validates an explicit session ID for a request. It returns
+// the access mode when the session is live and owned by the caller, or a
+// structured error for ended / forbidden / unknown sessions.
+func (m *PresenceManager) ResolveSession(sessionID, deviceID, ownerID string) (DeviceAccessMode, *PresenceError) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if device, session := m.locateSessionLocked(sessionID); session != nil {
+		if deviceID != "" && device != deviceID {
+			return "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session does not belong to this device", Occupancy: freeOccupancy(deviceID)}
+		}
+		if session.Identity.ID != ownerID {
+			return "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(device)}
+		}
+		session.LastSeen = m.now()
+		delete(m.subscriberGrace, sessionID)
+		return session.Mode, nil
+	}
+	if record, ok := m.evicted[sessionID]; ok {
+		if deviceID != "" && record.DeviceID != deviceID {
+			return "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session does not belong to this device", Occupancy: freeOccupancy(deviceID)}
+		}
+		if record.OwnerID != "" && record.OwnerID != ownerID {
+			return "", &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(record.DeviceID)}
+		}
+		occ := m.sessionEndedOccupancy(record)
+		if record.Reason == SessionEndPreempted {
+			return "", &PresenceError{Status: http.StatusConflict, Code: "preempted", Message: "device session was preempted", Occupancy: occ}
+		}
+		return "", &PresenceError{Status: http.StatusGone, Code: "session_ended", Message: string(record.Reason), Occupancy: occ}
+	}
+	return "", &PresenceError{Status: http.StatusNotFound, Code: "session_not_found", Message: "session not found", Occupancy: freeOccupancy(deviceID)}
 }
 
 // isAdminIdentity reports whether the caller is an API token with the admin
@@ -320,12 +503,6 @@ func (m *PresenceManager) acquire(
 	return m.acquireWithDefault(deviceID, identity, mode, takeover, remote, ua, ttl, 0)
 }
 
-// acquireWithDefault is acquire with a fallback lease defaultTTL used when the
-// caller omitted ttl and the session has never had a lease (new session or
-// LeaseUntil zero). An existing lease - active or already expired - is kept
-// unchanged, so a heartbeat neither extends nor clears a lease the caller asked
-// for earlier and an expired lease falls back to the idle_timeout rule.
-// Internal acquires pass defaultTTL=0 to keep the plain idle_timeout behavior.
 func (m *PresenceManager) acquireWithDefault(
 	deviceID string,
 	identity requestIdentity,
@@ -338,23 +515,15 @@ func (m *PresenceManager) acquireWithDefault(
 	now := m.now()
 
 	var kicks []func(string)
+	var subEvents []func()
 	var ownerReleases []ownerRef
 
 	m.mu.Lock()
-	if !cfg.Enabled {
-		occ := Occupancy{
-			DeviceID:   deviceID,
-			State:      OccupancyFree,
-			Takeover:   cfg.Takeover,
-			Policy:     cfg.Takeover,
-			CanObserve: cfg.AllowObservers,
-		}
-		m.mu.Unlock()
-		return occ, nil
-	}
+
+	existing := m.sessionByIdentityLocked(deviceID, identity.Identity.ID)
 
 	if mode == AccessModeControl && isObserverIdentity(&identity.Identity) {
-		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
+		occ := m.occupancyLocked(deviceID, &identity.Identity, sessionIDOf(existing), cfg)
 		m.mu.Unlock()
 		return occ, &PresenceError{
 			Status:    http.StatusForbidden,
@@ -363,94 +532,92 @@ func (m *PresenceManager) acquireWithDefault(
 			Occupancy: occ,
 		}
 	}
-
-	if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
-		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
-		m.mu.Unlock()
-		return occ, &PresenceError{
-			Status:    http.StatusForbidden,
-			Code:      "nickname_required",
-			Message:   "nickname required to occupy devices",
-			Occupancy: occ,
+	if cfg.Enabled {
+		if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
+			occ := m.occupancyLocked(deviceID, &identity.Identity, sessionIDOf(existing), cfg)
+			m.mu.Unlock()
+			return occ, &PresenceError{
+				Status:    http.StatusForbidden,
+				Code:      "nickname_required",
+				Message:   "nickname required to occupy devices",
+				Occupancy: occ,
+			}
+		}
+		if mode == AccessModeReadOnly && !cfg.AllowObservers {
+			occ := m.occupancyLocked(deviceID, &identity.Identity, sessionIDOf(existing), cfg)
+			m.mu.Unlock()
+			return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "observers are disabled", Occupancy: occ}
+		}
+		if mode == AccessModeControl {
+			device := m.devices[deviceID]
+			var others []*presenceSession
+			if device != nil {
+				for _, session := range device.sessions {
+					if session.Mode == AccessModeControl && session.Identity.ID != identity.Identity.ID {
+						others = append(others, session)
+					}
+				}
+			}
+			if len(others) > 0 {
+				if !takeover || !canTakeover(&identity.Identity, cfg) {
+					occ := m.occupancyLocked(deviceID, &identity.Identity, sessionIDOf(existing), cfg)
+					m.mu.Unlock()
+					return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
+				}
+				by := occupantFromSessions(identity.Identity, 1, now)
+				evictedIdentities := make(map[string]struct{})
+				for _, session := range others {
+					delete(device.sessions, session.SessionID)
+					evictedIdentities[session.Identity.ID] = struct{}{}
+					m.storeTombstoneLocked(session, evictionRecord{
+						DeviceID: deviceID,
+						OwnerID:  session.Identity.ID,
+						Reason:   SessionEndPreempted,
+						By:       by,
+						At:       now,
+					})
+					for _, kick := range session.kicks {
+						kicks = append(kicks, kick)
+					}
+					subEvents = append(subEvents, notifySessionSubscribers(session, SessionEvent{
+						Type:      "session_ended",
+						SessionID: session.SessionID,
+						DeviceID:  deviceID,
+						Reason:    SessionEndPreempted,
+						By:        &by,
+					})...)
+				}
+				for identityID := range evictedIdentities {
+					if m.hasIdentitySessionsLocked(deviceID, identityID) {
+						continue
+					}
+					ownerReleases = append(ownerReleases, ownerRef{DeviceID: deviceID, IdentityID: identityID})
+				}
+			}
 		}
 	}
 
 	device := m.devices[deviceID]
-	controllers := make([]*presenceSession, 0)
-	if device != nil {
-		controllers = make([]*presenceSession, 0, len(device.sessions))
-		for _, session := range device.sessions {
-			if session.Mode == AccessModeControl {
-				controllers = append(controllers, session)
-			}
-		}
-	}
-
-	if mode == AccessModeReadOnly && !cfg.AllowObservers {
-		occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
-		m.mu.Unlock()
-		return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "observers are disabled", Occupancy: occ}
-	}
-
-	if mode == AccessModeControl {
-		others := make([]*presenceSession, 0, len(controllers))
-		for _, session := range controllers {
-			if session.SessionID == identity.SessionID || session.Identity.ID == identity.ID {
-				continue
-			}
-			others = append(others, session)
-		}
-		if len(others) > 0 {
-			if !takeover || !canTakeover(&identity.Identity, cfg) {
-				occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
-				m.mu.Unlock()
-				return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
-			}
-			by := occupantFromSessions(identity.Identity, 1, now)
-			evictedIdentities := make(map[string]struct{})
-			for _, session := range others {
-				delete(device.sessions, session.SessionID)
-				evictedIdentities[session.Identity.ID] = struct{}{}
-				m.evicted[session.SessionID] = evictionRecord{
-					DeviceID: deviceID,
-					Reason:   "preempted",
-					By:       by,
-					At:       now,
-				}
-				for _, kick := range session.kicks {
-					kicks = append(kicks, kick)
-				}
-			}
-			// The preempted identity lost its device access immediately, so its
-			// forwarding port must close right away instead of waiting for the
-			// grace period that only protects browser reloads.
-			for identityID := range evictedIdentities {
-				if m.hasIdentitySessionsLocked(deviceID, identityID) {
-					continue
-				}
-				ownerReleases = append(ownerReleases, ownerRef{DeviceID: deviceID, IdentityID: identityID})
-			}
-		}
-	}
-
 	if device == nil {
 		device = &devicePresence{sessions: make(map[string]*presenceSession)}
 		m.devices[deviceID] = device
 	}
-
-	existing := device.sessions[identity.SessionID]
+	existing = m.sessionByIdentityLocked(deviceID, identity.Identity.ID)
+	modeChanged := false
 	if existing == nil {
 		session := &presenceSession{
-			SessionID: identity.SessionID,
-			Identity:  identity.Identity,
-			Source:    identity.Source,
-			Mode:      mode,
-			StartedAt: now,
-			LastSeen:  now,
-			Remote:    remote,
-			UA:        ua,
-			kicks:     make(map[int]func(string)),
+			SessionID:   newDeviceSessionID(),
+			Identity:    identity.Identity,
+			Source:      identity.Source,
+			Mode:        mode,
+			StartedAt:   now,
+			LastSeen:    now,
+			Remote:      remote,
+			UA:          ua,
+			kicks:       make(map[int]func(string)),
+			subscribers: make(map[int]func(SessionEvent)),
 		}
+		recordAliasLocked(session, identity.SessionID)
 		effectiveTTL := ttl
 		if effectiveTTL <= 0 {
 			effectiveTTL = defaultTTL
@@ -458,12 +625,21 @@ func (m *PresenceManager) acquireWithDefault(
 		if effectiveTTL > 0 {
 			session.LeaseUntil = now.Add(effectiveTTL)
 		}
-		device.sessions[identity.SessionID] = session
+		device.sessions[session.SessionID] = session
+		existing = session
 	} else {
-		existing.Mode = mode
+		// A read-only request reuses an existing control session without
+		// downgrading it (an embed opened by the controller shares its session).
+		if !(existing.Mode == AccessModeControl && mode == AccessModeReadOnly) {
+			if existing.Mode != mode {
+				modeChanged = true
+			}
+			existing.Mode = mode
+		}
 		existing.LastSeen = now
 		existing.Identity = identity.Identity
 		existing.Source = identity.Source
+		recordAliasLocked(existing, identity.SessionID)
 		existing.Remote = remote
 		existing.UA = ua
 		effectiveTTL := ttl
@@ -474,17 +650,44 @@ func (m *PresenceManager) acquireWithDefault(
 			existing.LeaseUntil = now.Add(effectiveTTL)
 		}
 	}
-	delete(m.evicted, identity.SessionID)
+	delete(m.subscriberGrace, existing.SessionID)
 	delete(m.emptySince, deviceID)
-	// Any new session means the identity is still using the device, so the
-	// cached port should survive until that session ends.
 	delete(m.emptyOwners, ownerRef{DeviceID: deviceID, IdentityID: identity.ID})
 
-	occ := m.occupancyLocked(deviceID, &identity.Identity, identity.SessionID, cfg)
+	occ := m.occupancyLocked(deviceID, &identity.Identity, existing.SessionID, cfg)
+	if !cfg.Enabled {
+		// Presence is disabled in the desktop app: sessions exist so every
+		// device request/stream can still be addressed by session_id, but
+		// there is no occupancy conflict or resource limit.
+		occ = Occupancy{
+			DeviceID:   deviceID,
+			State:      OccupancyFree,
+			Takeover:   cfg.Takeover,
+			Policy:     cfg.Takeover,
+			CanObserve: cfg.AllowObservers,
+			SessionID:  existing.SessionID,
+			Mode:       existing.Mode,
+		}
+	}
+	if modeChanged && existing != nil {
+		occCopy := occ
+		mode := existing.Mode
+		ev := SessionEvent{
+			Type:      "session_updated",
+			SessionID: existing.SessionID,
+			DeviceID:  deviceID,
+			Mode:      mode,
+			Occupancy: &occCopy,
+		}
+		subEvents = append(subEvents, notifySessionSubscribers(existing, ev)...)
+	}
 	m.mu.Unlock()
 
 	for _, kick := range kicks {
 		kick("device taken over by " + identity.Name)
+	}
+	for _, fn := range subEvents {
+		fn()
 	}
 	for _, ref := range ownerReleases {
 		if !m.claimOwnerRelease(ref) {
@@ -495,6 +698,32 @@ func (m *PresenceManager) acquireWithDefault(
 		}
 	}
 	return occ, nil
+}
+
+func sessionIDOf(session *presenceSession) string {
+	if session == nil {
+		return ""
+	}
+	return session.SessionID
+}
+
+// notifySessionSubscribers builds one callback that delivers ev to every
+// subscriber currently watching the session.
+func notifySessionSubscribers(session *presenceSession, ev SessionEvent) []func() {
+	if len(session.subscribers) == 0 {
+		return nil
+	}
+	subs := make([]func(SessionEvent), 0, len(session.subscribers))
+	for _, sub := range session.subscribers {
+		subs = append(subs, sub)
+	}
+	return []func(){
+		func() {
+			for _, sub := range subs {
+				sub(ev)
+			}
+		},
+	}
 }
 
 // AcquireAuto implements the fallback used by requests that carry no explicit
@@ -525,6 +754,7 @@ func (m *PresenceManager) Touch(deviceID, sessionID string) {
 	defer m.mu.Unlock()
 	if session := m.sessionLocked(deviceID, sessionID); session != nil {
 		session.LastSeen = m.now()
+		delete(m.subscriberGrace, sessionID)
 	}
 }
 
@@ -567,22 +797,62 @@ func (m *PresenceManager) hasIdentitySessionsLocked(deviceID, identityID string)
 // Release removes one session and closes its streams. When the last session
 // leaves, the device enters the release grace period.
 func (m *PresenceManager) Release(deviceID, sessionID string) {
+	m.releaseWithReason(deviceID, sessionID, SessionEndStopped, nil)
+}
+
+// ReleaseByIdentity ends the identity's current session on a device, if any.
+func (m *PresenceManager) ReleaseByIdentity(deviceID, identityID string) {
+	m.mu.Lock()
+	device := m.devices[deviceID]
+	var sessionID string
+	if device != nil {
+		for id, session := range device.sessions {
+			if session.Identity.ID == identityID {
+				sessionID = id
+				break
+			}
+		}
+	}
+	m.mu.Unlock()
+	if sessionID != "" {
+		m.releaseWithReason(deviceID, sessionID, SessionEndStopped, nil)
+	}
+}
+
+// releaseWithReason ends a session, records a tombstone for ended-session
+// responses and notifies event subscribers before closing them.
+func (m *PresenceManager) releaseWithReason(deviceID, sessionID string, reason SessionEndReason, by *Occupant) {
 	now := m.now()
 	var kicks []func(string)
+	var events []func()
 	m.mu.Lock()
 	device := m.devices[deviceID]
 	if device == nil {
 		m.mu.Unlock()
 		return
 	}
-	session, ok := device.sessions[sessionID]
-	if !ok {
+	session := m.sessionLocked(deviceID, sessionID)
+	if session == nil {
 		m.mu.Unlock()
 		return
 	}
+	sessionID = session.SessionID
 	for _, kick := range session.kicks {
 		kicks = append(kicks, kick)
 	}
+	tombstone := evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: reason, At: now}
+	if by != nil {
+		tombstone.By = *by
+	}
+	m.storeTombstoneLocked(session, tombstone)
+	delete(m.subscriberGrace, sessionID)
+	events = append(events, notifySessionSubscribers(session, SessionEvent{
+		Type:      "session_ended",
+		SessionID: sessionID,
+		DeviceID:  deviceID,
+		Reason:    reason,
+		By:        by,
+	})...)
 	delete(device.sessions, sessionID)
 	if len(device.sessions) == 0 {
 		delete(m.devices, deviceID)
@@ -596,23 +866,20 @@ func (m *PresenceManager) Release(deviceID, sessionID string) {
 	}
 	m.mu.Unlock()
 
-	// Without closing the streams a released session keeps its screen and input
-	// connection alive; the device is then handed to the next user while the
-	// previous one can still operate it.
 	for _, kick := range kicks {
 		kick("device session released")
 	}
+	for _, fn := range events {
+		fn()
+	}
 }
 
-// ApplyUserRoleChange updates the identity snapshot stored in existing
-// presence sessions when a user's or token's role changes. Downgrading to
-// observer turns control sessions into read-only observers immediately and
-// closes their open streams so an already connected client cannot keep sending
-// input with the old permissions.
 func (m *PresenceManager) ApplyUserRoleChange(identityID string, role TokenRole) {
 	var kicks []func(string)
+	var events []func()
+	cfg := getAccessConfig().Presence
 	m.mu.Lock()
-	for _, device := range m.devices {
+	for deviceID, device := range m.devices {
 		for _, session := range device.sessions {
 			if session.Identity.ID != identityID {
 				continue
@@ -623,6 +890,15 @@ func (m *PresenceManager) ApplyUserRoleChange(identityID string, role TokenRole)
 				for _, kick := range session.kicks {
 					kicks = append(kicks, kick)
 				}
+				occ := m.occupancyLocked(deviceID, &session.Identity, session.SessionID, cfg)
+				ec := occ
+				events = append(events, notifySessionSubscribers(session, SessionEvent{
+					Type:      "session_updated",
+					SessionID: session.SessionID,
+					DeviceID:  deviceID,
+					Mode:      session.Mode,
+					Occupancy: &ec,
+				})...)
 			}
 		}
 	}
@@ -641,6 +917,9 @@ func (m *PresenceManager) ApplyUserRoleChange(identityID string, role TokenRole)
 
 	for _, kick := range kicks {
 		kick("role changed to observer")
+	}
+	for _, fn := range events {
+		fn()
 	}
 }
 
@@ -674,7 +953,7 @@ func (m *PresenceManager) ReleaseTokenSessions(identityID string) {
 		kick("token reset")
 	}
 	for _, ref := range refs {
-		m.Release(ref.deviceID, ref.sessionID)
+		m.releaseWithReason(ref.deviceID, ref.sessionID, SessionEndTokenRevoked, nil)
 	}
 }
 
@@ -685,15 +964,25 @@ func (m *PresenceManager) ReleaseTokenSessions(identityID string) {
 // delay releasing the remaining devices.
 func (m *PresenceManager) ReleaseOfflineDevice(deviceID string) {
 	var kicks []func(string)
+	var events []func()
+	now := m.now()
 	identities := make(map[string]struct{})
 	m.mu.Lock()
 	device := m.devices[deviceID]
 	if device != nil {
-		for _, session := range device.sessions {
+		for sessionID, session := range device.sessions {
 			for _, kick := range session.kicks {
 				kicks = append(kicks, kick)
 			}
 			identities[session.Identity.ID] = struct{}{}
+			m.storeTombstoneLocked(session, evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: SessionEndDeviceOffline, At: now})
+			delete(m.subscriberGrace, sessionID)
+			events = append(events, notifySessionSubscribers(session, SessionEvent{
+				Type:      "session_ended",
+				SessionID: sessionID,
+				DeviceID:  deviceID,
+				Reason:    SessionEndDeviceOffline,
+			})...)
 		}
 		delete(m.devices, deviceID)
 	}
@@ -708,6 +997,9 @@ func (m *PresenceManager) ReleaseOfflineDevice(deviceID string) {
 	for _, kick := range kicks {
 		kick("device offline")
 	}
+	for _, fn := range events {
+		fn()
+	}
 	for identityID := range identities {
 		if m.onOwnerIdle != nil {
 			m.onOwnerIdle(deviceID, identityID)
@@ -719,13 +1011,23 @@ func (m *PresenceManager) ReleaseOfflineDevice(deviceID string) {
 // device resource immediately.
 func (m *PresenceManager) ReleaseDevice(deviceID string) {
 	var kicks []func(string)
+	var events []func()
+	now := m.now()
 	m.mu.Lock()
 	device := m.devices[deviceID]
 	if device != nil {
-		for _, session := range device.sessions {
+		for sessionID, session := range device.sessions {
 			for _, kick := range session.kicks {
 				kicks = append(kicks, kick)
 			}
+			m.storeTombstoneLocked(session, evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: SessionEndDeviceReset, At: now})
+			delete(m.subscriberGrace, sessionID)
+			events = append(events, notifySessionSubscribers(session, SessionEvent{
+				Type:      "session_ended",
+				SessionID: sessionID,
+				DeviceID:  deviceID,
+				Reason:    SessionEndDeviceReset,
+			})...)
 		}
 		delete(m.devices, deviceID)
 	}
@@ -739,6 +1041,9 @@ func (m *PresenceManager) ReleaseDevice(deviceID string) {
 
 	for _, kick := range kicks {
 		kick("device released")
+	}
+	for _, fn := range events {
+		fn()
 	}
 	if m.onIdle != nil {
 		m.onIdle(deviceID)
@@ -823,6 +1128,11 @@ func (m *PresenceManager) occupancyLocked(
 	}
 	myControl := controlByID[selfID]
 	myReadOnly := readOnlyByID[selfID]
+	mySession := m.sessionByIdentityLocked(deviceID, selfID)
+	if mySession != nil {
+		occ.SessionID = mySession.SessionID
+		occ.Mode = mySession.Mode
+	}
 
 	switch {
 	case len(myControl) > 0:
@@ -841,18 +1151,19 @@ func (m *PresenceManager) occupancyLocked(
 	if occ.InUse && !occ.Mine && canTakeover(self, cfg) {
 		occ.CanTakeover = true
 	}
-	if record, ok := m.evicted[sessionID]; ok && record.DeviceID == deviceID {
+	if record, ok := m.evicted[sessionID]; ok && record.DeviceID == deviceID && record.Reason == SessionEndPreempted {
 		occ.State = OccupancyPreempted
-		occ.Notice = &Notice{Reason: record.Reason, By: record.By, At: record.At}
+		occ.Notice = &Notice{Reason: string(record.Reason), By: record.By, At: record.At}
 	}
 	// The caller's own deadline is max(leaseUntil, lastSeen + idle): it is
 	// what the sweeper enforces and what a leased client must renew before.
-	// An open stream exempts the session from reaping regardless of this
-	// deadline, so reporting one would be a lie; omit it while streaming.
-	if session := m.sessionLocked(deviceID, sessionID); session != nil && session.streams == 0 {
-		expires := session.LastSeen.Add(cfg.IdleTimeout.Duration())
-		if session.LeaseUntil.After(expires) {
-			expires = session.LeaseUntil
+	// An open stream or event subscription exempts the session from reaping
+	// regardless of this deadline, so reporting one would be a lie; omit it
+	// while attached.
+	if mySession != nil && mySession.streams == 0 && len(mySession.subscribers) == 0 {
+		expires := mySession.LastSeen.Add(cfg.IdleTimeout.Duration())
+		if mySession.LeaseUntil.After(expires) {
+			expires = mySession.LeaseUntil
 		}
 		occ.ExpiresAt = &expires
 	}
@@ -883,81 +1194,105 @@ func occupantsFrom(groups map[string][]*presenceSession) []Occupant {
 // eviction notices. Callbacks run outside the lock.
 func (m *PresenceManager) sweep(now time.Time) {
 	cfg := getAccessConfig().Presence
-	if !cfg.Enabled {
-		return
-	}
 	idle := cfg.IdleTimeout.Duration()
 
 	var kicks []func(string)
 	var releases []string
 	var ownerReleases []ownerRef
+	var events []func()
 
 	m.mu.Lock()
-	for deviceID, device := range m.devices {
-		idleReaped := false
-		idleIdentities := make(map[string]struct{})
-		for sessionID, session := range device.sessions {
-			// An open stream is activity: a session that keeps rendering must
-			// not be reaped just because it sends no HTTP requests.
-			if session.streams > 0 {
+	// Release sessions whose last event subscriber left after the grace
+	// period. This runs even when presence is disabled (desktop app): closing
+	// the last device tab ends the session there too.
+	for sessionID, since := range m.subscriberGrace {
+		if now.Sub(since) < releaseGrace {
+			continue
+		}
+		delete(m.subscriberGrace, sessionID)
+		deviceID, session := m.locateSessionLocked(sessionID)
+		if session == nil || len(session.subscribers) > 0 {
+			continue
+		}
+		m.storeTombstoneLocked(session, evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: SessionEndReleased, At: now})
+		for _, kick := range session.kicks {
+			kicks = append(kicks, kick)
+		}
+		events = append(events, notifySessionSubscribers(session, SessionEvent{
+			Type: "session_ended", SessionID: sessionID, DeviceID: deviceID, Reason: SessionEndReleased,
+		})...)
+		delete(m.devices[deviceID].sessions, sessionID)
+		if len(m.devices[deviceID].sessions) == 0 {
+			delete(m.devices, deviceID)
+			m.emptySince[deviceID] = now
+		}
+		m.emptyOwners[ownerRef{DeviceID: deviceID, IdentityID: session.Identity.ID}] = now
+	}
+
+	if cfg.Enabled {
+		for deviceID, device := range m.devices {
+			idleReaped := false
+			idleIdentities := make(map[string]struct{})
+			for sessionID, session := range device.sessions {
+				// An open stream or event subscription is activity: such a
+				// session must not be reaped just because it sends no HTTP
+				// requests.
+				if session.streams > 0 || len(session.subscribers) > 0 {
+					continue
+				}
+				// A lease beats the idle rule: the session is reaped only after
+				// the lease expired AND it went idle, i.e. its effective deadline
+				// is max(leaseUntil, lastSeen + idle).
+				if now.After(session.LeaseUntil) && now.Sub(session.LastSeen) > idle {
+					m.storeTombstoneLocked(session, evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: SessionEndExpired, At: now})
+					delete(device.sessions, sessionID)
+					idleReaped = true
+					idleIdentities[session.Identity.ID] = struct{}{}
+					for _, kick := range session.kicks {
+						kicks = append(kicks, kick)
+					}
+				}
+			}
+			if len(device.sessions) == 0 {
+				delete(m.devices, deviceID)
+				for ref := range m.emptyOwners {
+					if ref.DeviceID == deviceID {
+						delete(m.emptyOwners, ref)
+					}
+				}
+				if idleReaped {
+					releases = append(releases, deviceID)
+				}
 				continue
 			}
-			// A lease beats the idle rule: the session is reaped only after the
-			// lease expired AND it went idle, i.e. its effective deadline is
-			// max(leaseUntil, lastSeen + idle). A zero lease (never requested or
-			// expired long ago) leaves the plain idle rule in charge.
-			if now.After(session.LeaseUntil) && now.Sub(session.LastSeen) > idle {
-				delete(device.sessions, sessionID)
-				idleReaped = true
-				idleIdentities[session.Identity.ID] = struct{}{}
-				for _, kick := range session.kicks {
-					kicks = append(kicks, kick)
+			for identityID := range idleIdentities {
+				if m.hasIdentitySessionsLocked(deviceID, identityID) {
+					continue
 				}
+				ref := ownerRef{DeviceID: deviceID, IdentityID: identityID}
+				delete(m.emptyOwners, ref)
+				ownerReleases = append(ownerReleases, ref)
 			}
 		}
-		if len(device.sessions) == 0 {
-			delete(m.devices, deviceID)
-			for ref := range m.emptyOwners {
-				if ref.DeviceID == deviceID {
-					delete(m.emptyOwners, ref)
-				}
+		for deviceID, since := range m.emptySince {
+			if now.Sub(since) < releaseGrace {
+				continue
 			}
-			if idleReaped {
-				// Reaching the idle timeout releases the device immediately;
-				// only an explicit leave gets the grace period.
+			delete(m.emptySince, deviceID)
+			if _, active := m.devices[deviceID]; !active {
 				releases = append(releases, deviceID)
 			}
-			continue
 		}
-		// An identity whose last session was reaped must lose its port now,
-		// even though another identity still keeps the device in use.
-		for identityID := range idleIdentities {
-			if m.hasIdentitySessionsLocked(deviceID, identityID) {
+		for ref, since := range m.emptyOwners {
+			if now.Sub(since) < releaseGrace {
 				continue
 			}
-			ref := ownerRef{DeviceID: deviceID, IdentityID: identityID}
 			delete(m.emptyOwners, ref)
+			if m.hasIdentitySessionsLocked(ref.DeviceID, ref.IdentityID) {
+				continue
+			}
 			ownerReleases = append(ownerReleases, ref)
 		}
-	}
-	for deviceID, since := range m.emptySince {
-		if now.Sub(since) < releaseGrace {
-			continue
-		}
-		delete(m.emptySince, deviceID)
-		if _, active := m.devices[deviceID]; !active {
-			releases = append(releases, deviceID)
-		}
-	}
-	for ref, since := range m.emptyOwners {
-		if now.Sub(since) < releaseGrace {
-			continue
-		}
-		delete(m.emptyOwners, ref)
-		if m.hasIdentitySessionsLocked(ref.DeviceID, ref.IdentityID) {
-			continue
-		}
-		ownerReleases = append(ownerReleases, ref)
 	}
 	for sessionID, record := range m.evicted {
 		if now.Sub(record.At) > evictionTTL {
@@ -969,13 +1304,13 @@ func (m *PresenceManager) sweep(now time.Time) {
 	for _, kick := range kicks {
 		kick("device released after idle timeout")
 	}
+	for _, fn := range events {
+		fn()
+	}
 	for _, deviceID := range releases {
 		if m.beforeIdleRelease != nil {
 			m.beforeIdleRelease(deviceID)
 		}
-		// The release candidate was collected while the device was empty. A
-		// request may have acquired it since: releasing now would close the adb
-		// connection of the new session.
 		if !m.claimIdleRelease(deviceID) {
 			continue
 		}
@@ -1284,7 +1619,22 @@ func writePresenceError(c echo.Context, err *PresenceError) error {
 
 // presenceMiddleware auto-creates sessions for device requests, refreshes their
 // last-seen time and enforces the read-only/observer rules.
-func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
+func sessionExemptRequest(c echo.Context) bool {
+	path := c.Request().URL.Path
+	method := c.Request().Method
+	if method == http.MethodGet && c.Path() == "/api/v1/devices/:device_id" {
+		return true
+	}
+	if strings.HasSuffix(path, "/meta") {
+		return true
+	}
+	if method == http.MethodDelete && c.Path() == "/api/v1/devices/:device_id/connect" {
+		return true
+	}
+	return false
+}
+
+func sessionMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			deviceID := c.Param("device_id")
@@ -1294,14 +1644,8 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 			if c.Request().Method == http.MethodOptions {
 				return next(c)
 			}
-			// The tunnel marker and the forwarded mode are independent of local
-			// presence: a slave with presence disabled still has to keep an
-			// upstream master's observers read-only.
 			if isClusterPeerRequest(c) {
 				if cluster.ProxiedReadOnly(c.Request()) {
-					// The forwarded mode must hold for non-streaming requests too:
-					// an observer cannot mutate the device just because the slave
-					// skipped its local presence session.
 					if isControlRequest(c) {
 						return writePresenceError(c, &PresenceError{
 							Status:    http.StatusForbidden,
@@ -1315,7 +1659,6 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				}
 				return next(c)
 			}
-			cfg := getAccessConfig().Presence
 			identity, ok := identityFrom(c)
 			if ok {
 				ctx := context.WithValue(c.Request().Context(), streamOwnerContextKey{}, streamOwner{
@@ -1324,130 +1667,46 @@ func presenceMiddleware(manager *PresenceManager) echo.MiddlewareFunc {
 				})
 				c.SetRequest(c.Request().WithContext(ctx))
 			}
-			if ok && isObserverIdentity(&identity.Identity) {
-				if isControlRequest(c) {
-					return writePresenceError(c, &PresenceError{
-						Status:    http.StatusForbidden,
-						Code:      "readonly",
-						Message:   "observer role cannot control the device",
-						Occupancy: freeOccupancy(deviceID),
-					})
-				}
-				// Mark streams read-only even when presence is disabled: the
-				// device layer drops input for observer connections based on
-				// this request context.
-				ctx := cluster.WithPresenceReadOnly(c.Request().Context(), true)
-				c.SetRequest(c.Request().WithContext(ctx))
-			}
-			if !cfg.Enabled || !ok {
-				return next(c)
-			}
-
-			// An open device page keeps heartbeating after its slave goes
-			// offline. Reject and drop that session here as well as in the
-			// offline callback, otherwise a request racing the callback could
-			// recreate it and hold the device until its idle timeout.
-			if !isMetaRequest(c) && clusterDeviceUnavailable(deviceID) {
-				if manager.HasDeviceSessions(deviceID) {
-					manager.ReleaseOfflineDevice(deviceID)
-				}
-				return writePresenceError(c, &PresenceError{
-					Status:    http.StatusNotFound,
-					Code:      "device_not_found",
-					Message:   "device not found",
-					Occupancy: freeOccupancy(deviceID),
-				})
-			}
-
-			if notice := manager.Eviction(deviceID, identity.SessionID); notice != nil {
-				occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-				occ.State = OccupancyPreempted
-				occ.Notice = notice
-				return writePresenceError(c, &PresenceError{
-					Status:    http.StatusConflict,
-					Code:      "preempted",
-					Message:   "device session was preempted",
-					Occupancy: occ,
-				})
-			}
-
-			hasSession := false
-			mode := AccessModeControl
-			if existing, ok := manager.Mode(deviceID, identity.SessionID); ok {
-				hasSession = true
-				mode = existing
-			}
-
-			// An observer must stay an observer. Stream and info requests are
-			// not control actions, but AcquireAuto would otherwise turn the
-			// session into a controller and let it send input despite the
-			// read-only handshake. Admin tokens are the only exception: a
-			// control request may upgrade their observer session, while
-			// takeover still depends on the takeover policy.
-			if hasSession && mode == AccessModeReadOnly {
-				if isControlRequest(c) {
-					if !isAdminIdentity(&identity.Identity) {
-						occ := manager.Occupancy(deviceID, &identity.Identity, identity.SessionID)
-						return writePresenceError(c, &PresenceError{
-							Status:    http.StatusForbidden,
-							Code:      "readonly",
-							Message:   "read-only session cannot control the device",
-							Occupancy: occ,
-						})
-					}
-				} else {
-					manager.Touch(deviceID, identity.SessionID)
-					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
-					c.Set(presenceCtxKey, ref)
-					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
-					ctx = cluster.WithPresenceReadOnly(ctx, true)
-					c.SetRequest(c.Request().WithContext(ctx))
-					return next(c)
-				}
-			}
-
-			if isPassiveRequest(c) {
-				if !hasSession && isDeviceInfoRequest(c) {
+			pathSessionID := sessionPathSessionID(c)
+			if sessionExemptRequest(c) && pathSessionID == "" {
+				if ok && isDeviceInfoRequest(c) && getAccessConfig().Presence.Enabled {
 					if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
 						return writePresenceError(c, perr)
 					}
 				}
-				if hasSession {
-					manager.Touch(deviceID, identity.SessionID)
-					ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
-					c.Set(presenceCtxKey, ref)
-					ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
-					ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
-					c.SetRequest(c.Request().WithContext(ctx))
-				}
 				return next(c)
 			}
-
-			if !hasSession {
-				if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
-					return writePresenceError(c, perr)
-				}
+			if !ok {
+				return writePresenceError(c, &PresenceError{Status: http.StatusUnauthorized, Code: "identity_required", Message: "identity required", Occupancy: freeOccupancy(deviceID)})
 			}
-
-			remote := clientIP(c)
-			ua := c.Request().UserAgent()
-			var perr *PresenceError
-			if isControlRequest(c) {
-				// Admin tokens may take a busy device directly instead of
-				// waiting for an explicit takeover request, but only when the
-				// takeover policy allows it.
-				_, perr = manager.Acquire(deviceID, *identity, AccessModeControl, canAutoTakeover(&identity.Identity, cfg), remote, ua)
-			} else {
-				_, perr = manager.AcquireAuto(deviceID, *identity, remote, ua)
+			sessionID := pathSessionID
+			if sessionID == "" {
+				return writePresenceError(c, &PresenceError{
+					Status:    http.StatusBadRequest,
+					Code:      "session_required",
+					Message:   "use the device session path /api/v1/devices/s-<session_id>/...",
+					Occupancy: freeOccupancy(deviceID),
+				})
 			}
+			if pathSessionID != "" {
+				deviceID = sessionPathDeviceID(c, "")
+			}
+			mode, perr := presenceManagerInstance.ResolveSession(sessionID, deviceID, identity.ID)
 			if perr != nil {
 				return writePresenceError(c, perr)
 			}
-
-			ref := &presenceSessionRef{DeviceID: deviceID, SessionID: identity.SessionID}
+			if (mode == AccessModeReadOnly || isObserverIdentity(&identity.Identity)) && isControlRequest(c) {
+				occ := presenceManagerInstance.Occupancy(deviceID, &identity.Identity, sessionID)
+				return writePresenceError(c, &PresenceError{
+					Status:    http.StatusForbidden,
+					Code:      "readonly",
+					Message:   "read-only session cannot control the device",
+					Occupancy: occ,
+				})
+			}
+			ref := &presenceSessionRef{DeviceID: deviceID, SessionID: sessionID}
 			c.Set(presenceCtxKey, ref)
 			ctx := context.WithValue(c.Request().Context(), presenceContextKey{}, ref)
-			mode, _ = manager.Mode(deviceID, identity.SessionID)
 			ctx = cluster.WithPresenceReadOnly(ctx, mode == AccessModeReadOnly)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
@@ -1460,23 +1719,17 @@ type presencePutRequest struct {
 	Mode     DeviceAccessMode `json:"mode,omitempty"`
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
-	// explicit lease on the device. Empty applies the default 12h lease for
-	// API token/MCP control acquires that never had a lease; an existing
-	// lease is kept and browser/anonymous/read-only callers stay on
-	// idle_timeout.
+	// explicit lease on the device. Empty keeps the session's current lease.
 	TTL string `json:"ttl,omitempty" example:"30m"`
 }
 
-// defaultLeaseTTL is the lease applied to an API token or MCP control acquire
-// that omits ttl for a session that never had a lease, so API callers get a
-// full day's usable device by default instead of dropping to idle_timeout after
-// a few minutes. Browser/anonymous callers and read-only observers stay on
-// idle_timeout so page heartbeats cannot pin devices for half a day.
+// maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
+// to control a device (anonymous included) could pin it forever when takeover
+// is disabled, and a crashed CI process would never lose the device to the
+// idle sweeper. A day is long enough for real jobs; longer needs a manual
+// release or a new acquire after the lease ends.
 const defaultLeaseTTL = 12 * time.Hour
 
-// defaultLeaseFor returns the default lease for an explicit presence request:
-// only API token / MCP control acquisitions get defaultLeaseTTL; browser,
-// trusted-proxy, login, anonymous and read-only sessions keep idle_timeout.
 func defaultLeaseFor(identity *requestIdentity, mode DeviceAccessMode) time.Duration {
 	if identity == nil || mode != AccessModeControl {
 		return 0
@@ -1489,16 +1742,11 @@ func defaultLeaseFor(identity *requestIdentity, mode DeviceAccessMode) time.Dura
 	}
 }
 
-// maxLeaseTTL bounds an explicit ttl lease. Without a cap an identity allowed
-// to control a device (anonymous included) could pin it forever when takeover
-// is disabled, and a crashed CI process would never lose the device to the
-// idle sweeper. A day is long enough for real jobs; longer needs a manual
-// release or a new acquire after the lease ends.
 const maxLeaseTTL = 24 * time.Hour
 
 // parseLeaseTTL validates the ttl field of a presence request: empty means
-// "use the caller's default lease" (see acquireWithDefault), any other value
-// must parse as a positive Go duration no longer than maxLeaseTTL.
+// "keep the current lease", any other value must parse as a positive Go
+// duration no longer than maxLeaseTTL.
 func parseLeaseTTL(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 0, nil
@@ -1532,13 +1780,10 @@ func presenceEnabled() bool {
 // 503; renewing an existing session still succeeds so a heartbeat survives a
 // temporary inventory failure.
 //
-// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h for API token/MCP control)}
+// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
 // Response: APIResponse{data: Occupancy}
 func presencePutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
-	if !presenceEnabled() {
-		return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: freeOccupancy(deviceID)}, "  ")
-	}
 	identity, ok := identityFrom(c)
 	if !ok {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: "identity unavailable"}, "  ")
@@ -1547,35 +1792,50 @@ func presencePutHandler(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid request body: " + err.Error()}, "  ")
 	}
-	if req.Mode == "" {
-		req.Mode = AccessModeControl
-	}
-	if !req.Mode.Valid() {
+	if req.Mode != "" && !req.Mode.Valid() {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid mode"}, "  ")
 	}
 	ttl, err := parseLeaseTTL(req.TTL)
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid ttl: " + err.Error()}, "  ")
 	}
-	if req.Mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
-		return c.JSONPretty(http.StatusForbidden, APIResponse{Code: http.StatusForbidden, Message: "nickname required to occupy devices"}, "  ")
-	}
-	if clusterDeviceUnavailable(deviceID) {
-		if presenceManagerInstance.HasDeviceSessions(deviceID) {
-			presenceManagerInstance.ReleaseOfflineDevice(deviceID)
-		}
-		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
-	}
-	if _, hasSession := presenceManagerInstance.Mode(deviceID, identity.SessionID); !hasSession {
-		if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
-			if perr.Status == http.StatusServiceUnavailable {
-				slog.Warn("presence device inventory unavailable", "device_id", deviceID, "error", perr.Message)
-				return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+	sessionID := sessionPathSessionID(c)
+	mode := req.Mode
+	if sessionID != "" {
+		if mode == "" {
+			existingMode, perr := presenceManagerInstance.ResolveSession(sessionID, deviceID, identity.ID)
+			if perr != nil {
+				return writePresenceError(c, perr)
 			}
-			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
+			mode = existingMode
+		} else if _, perr := presenceManagerInstance.ResolveSession(sessionID, deviceID, identity.ID); perr != nil {
+			return writePresenceError(c, perr)
 		}
 	}
-	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, req.Mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl, defaultLeaseFor(identity, req.Mode))
+	if mode == "" {
+		mode = AccessModeControl
+	}
+	if getAccessConfig().Presence.Enabled {
+		if mode == AccessModeControl && !canOccupyDevice(&identity.Identity) {
+			return c.JSONPretty(http.StatusForbidden, APIResponse{Code: http.StatusForbidden, Message: "nickname required to occupy devices"}, "  ")
+		}
+		if clusterDeviceUnavailable(deviceID) {
+			if presenceManagerInstance.HasDeviceSessions(deviceID) {
+				presenceManagerInstance.ReleaseOfflineDevice(deviceID)
+			}
+			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
+		}
+		if !presenceManagerInstance.HasSessions(deviceID, identity.ID) {
+			if perr := checkPresenceDevice(newDeviceInventory(), deviceID); perr != nil {
+				if perr.Status == http.StatusServiceUnavailable {
+					slog.Warn("presence device inventory unavailable", "device_id", deviceID, "error", perr.Message)
+					return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+				}
+				return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
+			}
+		}
+	}
+	occ, perr := presenceManagerInstance.acquireWithDefault(deviceID, *identity, mode, req.Takeover, clientIP(c), c.Request().UserAgent(), ttl, defaultLeaseFor(identity, mode))
 	if perr != nil {
 		return writePresenceError(c, perr)
 	}
@@ -1588,11 +1848,22 @@ func presencePutHandler(c echo.Context) error {
 // Response: APIResponse{code, message}
 func presenceDeleteHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
-	if presenceEnabled() {
-		if identity, ok := identityFrom(c); ok {
-			presenceManagerInstance.Release(deviceID, identity.SessionID)
-		}
+	identity, ok := identityFrom(c)
+	if !ok {
+		return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: "identity unavailable"}, "  ")
 	}
+	sessionID := sessionPathSessionID(c)
+	if sessionID != "" {
+		if _, perr := presenceManagerInstance.ResolveSession(sessionID, deviceID, identity.ID); perr != nil {
+			if perr.Status == http.StatusForbidden {
+				return writePresenceError(c, perr)
+			}
+			return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok"}, "  ")
+		}
+		presenceManagerInstance.Release(deviceID, sessionID)
+		return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok"}, "  ")
+	}
+	presenceManagerInstance.ReleaseByIdentity(deviceID, identity.ID)
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok"}, "  ")
 }
 
@@ -1607,7 +1878,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 	}
 	devices := map[string]Occupancy{}
 	if presenceEnabled() {
-		devices = presenceManagerInstance.Snapshot(&identity.Identity, identity.SessionID)
+		devices = presenceManagerInstance.Snapshot(&identity.Identity, "")
 	}
 	// Occupancy of hidden devices would leak their IDs, so drop them here even
 	// though the API that acquires them already rejects the request.
@@ -1628,7 +1899,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 // reject the whole request with 404 and an inventory failure with 503 before
 // any session is acquired.
 //
-// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h for API token/MCP control)}}}
+// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
@@ -1638,20 +1909,6 @@ func presenceBatchPutHandler(c echo.Context) error {
 	var req presenceBatchRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid request body: " + err.Error()}, "  ")
-	}
-	if !presenceEnabled() {
-		result := make(map[string]Occupancy, len(req.Devices))
-		filter := deviceAccessFrom(c)
-		for deviceID := range req.Devices {
-			if filter.Allowed(deviceID) {
-				result[deviceID] = freeOccupancy(deviceID)
-			}
-		}
-		return c.JSONPretty(http.StatusOK, APIResponse{
-			Code:    0,
-			Message: "ok",
-			Data:    map[string]any{"devices": result},
-		}, "  ")
 	}
 	filter := deviceAccessFrom(c)
 	// Validate every entry before acquiring anything: a rejected request must
@@ -1681,35 +1938,37 @@ func presenceBatchPutHandler(c echo.Context) error {
 		}
 		entries = append(entries, batchEntry{deviceID: deviceID, mode: mode, takeover: entry.Takeover, ttl: ttl})
 	}
-	if !canOccupyDevice(&identity.Identity) {
+	if presenceEnabled() {
+		if !canOccupyDevice(&identity.Identity) {
+			for _, entry := range entries {
+				if entry.mode == AccessModeControl {
+					return c.JSONPretty(http.StatusForbidden, APIResponse{
+						Code:    http.StatusForbidden,
+						Message: "nickname required to occupy devices",
+					}, "  ")
+				}
+			}
+		}
+		// Resolve every new device before acquiring anything for the same reason:
+		// one unknown ID must not leave the devices iterated before it occupied.
+		inventory := newDeviceInventory()
 		for _, entry := range entries {
-			if entry.mode == AccessModeControl {
-				return c.JSONPretty(http.StatusForbidden, APIResponse{
-					Code:    http.StatusForbidden,
-					Message: "nickname required to occupy devices",
-				}, "  ")
+			if clusterDeviceUnavailable(entry.deviceID) {
+				if presenceManagerInstance.HasDeviceSessions(entry.deviceID) {
+					presenceManagerInstance.ReleaseOfflineDevice(entry.deviceID)
+				}
+				return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
 			}
-		}
-	}
-	// Resolve every new device before acquiring anything for the same reason:
-	// one unknown ID must not leave the devices iterated before it occupied.
-	inventory := newDeviceInventory()
-	for _, entry := range entries {
-		if clusterDeviceUnavailable(entry.deviceID) {
-			if presenceManagerInstance.HasDeviceSessions(entry.deviceID) {
-				presenceManagerInstance.ReleaseOfflineDevice(entry.deviceID)
+			if presenceManagerInstance.HasSessions(entry.deviceID, identity.ID) {
+				continue
 			}
-			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "device_not_found"}, "  ")
-		}
-		if _, hasSession := presenceManagerInstance.Mode(entry.deviceID, identity.SessionID); hasSession {
-			continue
-		}
-		if perr := checkPresenceDevice(inventory, entry.deviceID); perr != nil {
-			if perr.Status == http.StatusServiceUnavailable {
-				slog.Warn("presence device inventory unavailable", "device_id", entry.deviceID, "error", perr.Message)
-				return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+			if perr := checkPresenceDevice(inventory, entry.deviceID); perr != nil {
+				if perr.Status == http.StatusServiceUnavailable {
+					slog.Warn("presence device inventory unavailable", "device_id", entry.deviceID, "error", perr.Message)
+					return c.JSONPretty(http.StatusServiceUnavailable, APIResponse{Code: 503, Message: perr.Code}, "  ")
+				}
+				return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
 			}
-			return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: perr.Code}, "  ")
 		}
 	}
 	result := make(map[string]Occupancy, len(entries))

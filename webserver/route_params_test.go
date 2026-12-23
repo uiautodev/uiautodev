@@ -50,8 +50,11 @@ func TestEncodedDeviceIDReachesHandlerDecoded(t *testing.T) {
 	})
 
 	encodedID := strings.ReplaceAll(deviceID, ":", "%3A")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+encodedID+"/clipboard", nil)
+	req.AddCookie(nicknameCookie("encoded-tester"))
+	attachTestSession(t, e, deviceID, req, "control")
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+encodedID+"/clipboard", nil))
+	e.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, 1, stub.reads)

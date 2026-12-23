@@ -144,7 +144,27 @@ async function __proxyFetch(url, init) {
 
   // Standard fetch behavior for same-origin (including relative) URLs.
   if (parsed.origin === window.location.origin) {
-    return fetch(parsed.pathname + parsed.search + parsed.hash, init);
+    const headers = new Headers(init?.headers);
+    const deviceId = _params.get("deviceId");
+    const sessionId = _params.get("session_id");
+    let pathname = parsed.pathname;
+    if (sessionId && deviceId) {
+      const targets = [
+        `/api/v1/devices/${encodeURIComponent(deviceId)}/`,
+        `/api/v1/devices/${deviceId}/`,
+        `/proxy/devices/${encodeURIComponent(deviceId)}/`,
+      ];
+      for (const prefix of targets) {
+        if (pathname.startsWith(prefix)) {
+          pathname = pathname.replace(
+            prefix,
+            prefix.slice(0, prefix.indexOf(deviceId)) + encodeURIComponent(sessionId) + "/",
+          );
+          break;
+        }
+      }
+    }
+    return fetch(pathname + parsed.search + parsed.hash, { ...init, headers });
   }
 
   const targetHost = parsed.origin;
@@ -165,6 +185,10 @@ if (_theme === "dark" || _theme === "light") {
 window.$u = Object.freeze({
   get deviceId() {
     return _params.get("deviceId") || "";
+  },
+
+  get sessionId() {
+    return _params.get("session_id") || "";
   },
 
   get plugin() {

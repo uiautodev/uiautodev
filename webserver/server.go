@@ -234,7 +234,7 @@ func applyOccupancy(c echo.Context, dev *APIDevice) {
 	if !ok {
 		return
 	}
-	occ := presenceManagerInstance.Occupancy(dev.ID, &identity.Identity, identity.SessionID)
+	occ := presenceManagerInstance.Occupancy(dev.ID, &identity.Identity, "")
 	dev.Occupancy = &occ
 }
 
@@ -576,6 +576,10 @@ func setupMiddleware(e *echo.Echo, config ServerConfig) {
 	// so the access filter, presence and handlers all match the same ID.
 	e.Use(unescapeDevicePathParams())
 
+	// Session-ID device paths are resolved to the underlying device ID before
+	// the access filter and handlers run.
+	e.Use(sessionPathMiddleware())
+
 	// Device access lists are enforced after authentication so a rejected
 	// caller cannot probe which IDs exist, and before presence so a hidden
 	// device never creates a session.
@@ -673,7 +677,8 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	device.SetStreamConnHook(RegisterStreamConn)
 	device.SetStreamReadOnlyHook(StreamReadOnly)
 	cluster.SetProxiedStreamHook(RegisterProxiedStreamConn)
-	e.Use(presenceMiddleware(presenceManagerInstance))
+	e.Use(legacyDeviceRedirectMiddleware())
+	e.Use(sessionMiddleware())
 
 	// Routes
 	e.GET("/healthz", func(c echo.Context) error {
@@ -695,6 +700,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.PUT("/api/v1/presence", presenceBatchPutHandler)
 	e.PUT("/api/v1/devices/:device_id/presence", presencePutHandler)
 	e.DELETE("/api/v1/devices/:device_id/presence", presenceDeleteHandler)
+	e.GET("/stream/sessions/:session_id", sessionEventsHandler)
 	e.GET("/api/v1/locale", localeGetHandler())
 	e.PUT("/api/v1/locale", localePutHandler(config))
 	e.GET("/api/v1/version/latest", versionLatestHandler())

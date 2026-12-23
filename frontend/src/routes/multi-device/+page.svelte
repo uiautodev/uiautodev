@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { api, deleteDevicePresence, deleteDevicePresenceKeepalive, putPresenceBatch } from "$lib/api/api";
+  import {
+    api,
+    connectSessionEvents,
+    deleteDeviceSession,
+    putPresenceBatch,
+    type SessionEventPayload,
+  } from "$lib/api/api";
   import type { APIDevice, Occupancy } from "$lib/api/schemas";
   import Slider from "$lib/components/ui/slider/slider.svelte";
   import * as Resizable from "$lib/components/ui/resizable/index.js";
@@ -11,6 +17,8 @@
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import { deviceSessions } from "$lib/stores/device-sessions";
+  import { alertStore } from "$lib/stores/alert.svelte";
   import {
     cancelDeviceProps,
     deviceProps,
@@ -23,7 +31,7 @@
   import { Eye } from "lucide-svelte";
 
   const refreshIntervalMs = 5_000;
-  const heartbeatIntervalMs = 30_000;
+  const presenceRefreshIntervalMs = 30_000;
 
   async function fetchDevices(): Promise<APIDevice[]> {
     const res = await api.get("/api/v1/devices", {
@@ -57,11 +65,10 @@
   let activatedDeviceId: string | null = $state(null);
   let colCount = $state(4);
   let occupancy: Record<string, Occupancy> = $state({});
-  // Devices the user switched to observing. The 30s heartbeat must renew them
-  // in read-only mode: asking for control again would return busy and flip the
-  // running stream back to the placeholder.
+  // Devices the user switched to observing.
   let observedIds: Record<string, true> = $state({});
   let timers: Array<ReturnType<typeof setInterval>> = [];
+  let sessionSubs: Record<string, { sessionId: string; close: () => void }> = {};
 
   const mineId = $derived(identityStore.me?.id ?? "");
 
@@ -69,8 +76,87 @@
     return observedIds[deviceId] ? "readonly" : "control";
   }
 
+  function stopSubscription(deviceId: string) {
+    const current = sessionSubs[deviceId];
+    if (current) {
+      delete sessionSubs[deviceId];
+      current.close();
+      deviceSessions.removeBySession(current.sessionId);
+    }
+  }
+
+  function handleSessionTerminated(deviceId: string, sessionId: string, event: SessionEventPayload) {
+    const current = sessionSubs[deviceId];
+    if (current && current.sessionId !== sessionId) return;
+    stopSubscription(deviceId);
+    deviceSessions.removeBySession(sessionId);
+    if (occupancy[deviceId]?.session_id === sessionId) {
+      const next = { ...occupancy };
+      delete next[deviceId];
+      occupancy = next;
+    }
+    deviceIds = deviceIds.filter((id) => id !== deviceId);
+    delete observedIds[deviceId];
+    if (activatedDeviceId === deviceId) activatedDeviceId = null;
+    if (event.type === "session_ended") {
+      const name = event.by?.name ?? $t("presence.someone");
+      alertStore.warning(
+        event.reason === "preempted"
+          ? $t("presence.preemptedToast", { values: { name } })
+          : $t("presence.sessionEnded"),
+      );
+    }
+  }
+
+  function ensureSubscription(deviceId: string, occ: Occupancy) {
+    const sessionId = occ.session_id;
+    if (!sessionId) return;
+    const current = sessionSubs[deviceId];
+    if (current?.sessionId === sessionId) {
+      deviceSessions.set({ sessionId, deviceId, mode: occ.mode, occupancy: occ });
+      return;
+    }
+    current?.close();
+    deviceSessions.set({ sessionId, deviceId, mode: occ.mode, occupancy: occ });
+    const close = connectSessionEvents(sessionId, {
+      onEvent: (event) => {
+        if (event.session_id && event.session_id !== sessionId) return;
+        if (event.type === "session" && event.occupancy) {
+          occupancy = { ...occupancy, [deviceId]: event.occupancy };
+          deviceSessions.set({
+            sessionId,
+            deviceId,
+            mode: event.occupancy.mode ?? event.mode,
+            occupancy: event.occupancy,
+          });
+          return;
+        }
+        if (event.type === "session_updated" && event.occupancy) {
+          occupancy = { ...occupancy, [deviceId]: event.occupancy };
+          deviceSessions.set({
+            sessionId,
+            deviceId,
+            mode: event.occupancy.mode ?? event.mode,
+            occupancy: event.occupancy,
+          });
+          return;
+        }
+        if (event.type === "session_ended" || event.type === "error") {
+          handleSessionTerminated(deviceId, sessionId, event);
+        }
+      },
+    });
+    sessionSubs[deviceId] = { sessionId, close };
+  }
+
+  function applyOccupancy(updates: Record<string, Occupancy>) {
+    occupancy = { ...occupancy, ...updates };
+    for (const [deviceId, occ] of Object.entries(updates)) {
+      ensureSubscription(deviceId, occ);
+    }
+  }
+
   async function refreshPresence() {
-    if (identityStore.me?.presence_enabled === false) return;
     const known = new Set(devices.map((device) => device.id));
     const ids = new Set(Array.from(deviceIds).filter((id) => known.has(id)));
     if (activatedDeviceId && known.has(activatedDeviceId)) ids.add(activatedDeviceId);
@@ -79,18 +165,16 @@
       const entries = Object.fromEntries(
         Array.from(ids).map((id) => [id, { mode: modeFor(id) as "control" | "readonly" }]),
       );
-      occupancy = { ...occupancy, ...(await putPresenceBatch(entries)) };
+      applyOccupancy(await putPresenceBatch(entries));
     } catch (e) {
       console.error("failed to refresh group presence", e);
     }
   }
 
   async function observe(deviceId: string) {
-    if (identityStore.me?.presence_enabled === false) return;
     observedIds[deviceId] = true;
     try {
-      const result = await putPresenceBatch({ [deviceId]: { mode: "readonly" } });
-      occupancy = { ...occupancy, ...result };
+      applyOccupancy(await putPresenceBatch({ [deviceId]: { mode: "readonly" } }));
     } catch (e) {
       console.error("failed to observe device", e);
     }
@@ -116,14 +200,24 @@
   }
 
   // Releasing sessions for unchecked devices keeps the devices available to
-  // others instead of waiting for the idle timeout.
+  // others instead of waiting for the idle timeout. The session event
+  // WebSocket is the liveness proof while selected.
   let previousSelection: string[] = [];
   $effect(() => {
     const current = [...deviceIds];
     const removed = previousSelection.filter((id) => !current.includes(id));
     previousSelection = current;
-    for (const id of removed) void deleteDevicePresence(id).catch(() => {});
-    for (const id of removed) delete observedIds[id];
+    for (const id of removed) {
+      const sessionId = occupancy[id]?.session_id ?? sessionSubs[id]?.sessionId;
+      stopSubscription(id);
+      if (sessionId) void deleteDeviceSession(id, sessionId).catch(() => {});
+      delete observedIds[id];
+      if (occupancy[id]) {
+        const next = { ...occupancy };
+        delete next[id];
+        occupancy = next;
+      }
+    }
   });
 
   // The list only carries the serial, so model/product are read per device in
@@ -143,7 +237,7 @@
       setInterval(() => {
         if (typeof document !== "undefined" && document.hidden) return;
         void refreshPresence();
-      }, heartbeatIntervalMs),
+      }, presenceRefreshIntervalMs),
     );
   });
 
@@ -151,9 +245,7 @@
     for (const timer of timers) clearInterval(timer);
     timers = [];
     cancelDeviceProps();
-    for (const id of Array.from(new Set(deviceIds))) {
-      deleteDevicePresenceKeepalive(id);
-    }
+    for (const id of Object.keys(sessionSubs)) stopSubscription(id);
   });
 </script>
 

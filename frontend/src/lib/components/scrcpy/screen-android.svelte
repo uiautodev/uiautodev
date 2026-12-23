@@ -13,7 +13,7 @@
   import { CONNECTION_SUPERSEDED, ScrcpyDeviceControlClient } from "./scrcpy";
   import { isWebCodecsUsable } from "./webcodecs";
   import { closeReasonI18nKey } from "./close-reason";
-  import { baseWSURL, getDeviceEncoders, type TapPoint } from "$lib/api/api.js";
+  import { rewriteDeviceStreamURL, baseWSURL, getDeviceEncoders, type TapPoint } from "$lib/api/api.js";
   import type { DeviceEncoder } from "$lib/api/schemas.js";
   import { registerScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
   import { useLocalStorage } from "$lib/utils/localstorage.svelte";
@@ -205,7 +205,7 @@
     if (cropValue) {
       params.set("crop", cropValue);
     }
-    const url = `${baseWSURL}/stream/devices/${deviceId}/screen/scrcpy?${params.toString()}`;
+    const url = rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${deviceId}/screen/scrcpy?${params.toString()}`, deviceId);
     if (import.meta.env.DEV && cropValue) {
       console.log("[scrcpy] wsURL changed:", url);
     }

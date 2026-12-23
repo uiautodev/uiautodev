@@ -2,7 +2,7 @@
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import { cn } from "$lib/utils.js";
   import { onDestroy, onMount } from "svelte";
-  import { api, deleteDevicePresence, subscribeDeviceList } from "$lib/api/api.js";
+  import { api, deleteDeviceSession, parseSessionError, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
   import { CircleStop, RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs";
@@ -128,6 +128,14 @@
     }
   }
 
+  function openDeviceTab(event: MouseEvent, device: APIDevice) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    // Keep the anchor for copying the link, but open via script so the new
+    // tab is allowed to close itself after its session is stopped.
+    event.preventDefault();
+    window.open(`/device/${encodeURIComponent(device.id)}`, "_blank");
+  }
+
   function clearOwnOccupancy(device: APIDevice): APIDevice {
     // In shared state DELETE only drops this session; wait for the server push
     // instead of prematurely showing the device as free.
@@ -150,12 +158,17 @@
 
   async function stopUsingDevice(device: APIDevice) {
     if (stoppingIds[device.id]) return;
+    const sessionId = device.occupancy?.session_id;
+    if (!sessionId) {
+      alertStore.error($t("presence.stopUsingFailed"), { title: $t("presence.stopUsingFailed") });
+      return;
+    }
     stoppingIds = { ...stoppingIds, [device.id]: true };
     try {
-      await deleteDevicePresence(device.id);
+      await deleteDeviceSession(device.id, sessionId);
       devices = devices.map((item) => (item.id === device.id ? clearOwnOccupancy(item) : item));
     } catch (e) {
-      alertStore.error(e instanceof Error ? e.message : $t("presence.stopUsingFailed"), {
+      alertStore.error(parseSessionError(e).message || $t("presence.stopUsingFailed"), {
         title: $t("presence.stopUsingFailed"),
       });
     } finally {
@@ -349,7 +362,8 @@
                     {/if}
                     {#if device.occupancy?.can_observe && device.occupancy?.in_use && !device.occupancy?.mine}
                       <Button
-                        href={`/device/${device.id}?mode=readonly`}
+                        href={`/device/${encodeURIComponent(device.id)}?mode=readonly`}
+                        data-sveltekit-reload
                         size="sm"
                         variant="outline"
                         class="text-xs"
@@ -397,7 +411,9 @@
                       </Tooltip.Root>
                     {:else}
                       <Button
-                        href={`/device/${device.id}`}
+                        href={`/device/${encodeURIComponent(device.id)}`}
+                        target="_blank"
+                        onclick={(event) => openDeviceTab(event, device)}
                         size="sm"
                         class="text-xs"
                         title={controlAction === "takeover" ? $t("presence.takeoverHint") : undefined}
@@ -524,4 +540,5 @@
       {/if}
     </div>
   </main>
+
 </div>

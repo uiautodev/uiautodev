@@ -571,7 +571,7 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 
 	openURL := mcp.CallToolRequest{}
 	openURL.Params.Name = "open_url"
-	openURL.Params.Arguments = map[string]any{argDeviceID: deviceID, "url": "https://example.com"}
+	openURL.Params.Arguments = map[string]any{argSessionID: occ.SessionID, "url": "https://example.com"}
 	result, err = mcpClient.CallTool(ctx, openURL)
 	require.NoError(t, err)
 	require.True(t, result.IsError, "open_url is a control tool and must reject an observer: %+v", result.Content)

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { rewriteDeviceStreamURL, baseWSURL, getScreenshot } from "$lib/api/api";
+  import { deviceSessions } from "$lib/stores/device-sessions";
   import {
     ConnectionController,
     ConnectionStatus,
@@ -27,7 +28,8 @@
     retrySeconds: 0,
   });
 
-  const framesURL = rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${deviceId}/screen/frames`, deviceId);
+  const reactiveSessionId = $derived($deviceSessions.byDevice[deviceId]?.sessionId ?? "");
+  const framesURL = $derived(rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${deviceId}/screen/frames`, deviceId, reactiveSessionId));
 
   async function snapshot(): Promise<Blob | undefined> {
     try {

@@ -1,3 +1,4 @@
+import { get, writable } from "svelte/store";
 import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas";
 
 export interface DeviceSessionEntry {
@@ -7,53 +8,66 @@ export interface DeviceSessionEntry {
   occupancy?: Occupancy | null;
 }
 
+export interface DeviceSessionsState {
+  byDevice: Record<string, DeviceSessionEntry>;
+  bySession: Record<string, DeviceSessionEntry>;
+}
+
 /**
  * Active session IDs of the open device views. API calls for a device attach
- * the session header for the matching entry; closing/ending a view removes it.
+ * the session path for the matching entry; closing/ending a view removes it.
+ * Backed by a Svelte store so stream URLs recompute when a session appears.
  */
+const store = writable<DeviceSessionsState>({ byDevice: {}, bySession: {} });
+
+function setEntry(entry: DeviceSessionEntry) {
+  store.update((state) => ({
+    byDevice: { ...state.byDevice, [entry.deviceId]: entry },
+    bySession: { ...state.bySession, [entry.sessionId]: entry },
+  }));
+}
+
 export const deviceSessions = {
-  byDevice: {} as Record<string, DeviceSessionEntry>,
-  bySession: {} as Record<string, DeviceSessionEntry>,
+  subscribe: store.subscribe,
 
   set(entry: DeviceSessionEntry) {
-    this.byDevice = { ...this.byDevice, [entry.deviceId]: entry };
-    this.bySession = { ...this.bySession, [entry.sessionId]: entry };
+    setEntry(entry);
   },
 
   updateOccupancy(sessionId: string, occupancy: Occupancy) {
-    const current = this.bySession[sessionId];
+    const state = get(store);
+    const current = state.bySession[sessionId];
     if (!current) return;
-    const next = { ...current, mode: occupancy.mode ?? current.mode, occupancy };
-    this.set(next);
+    setEntry({ ...current, mode: occupancy.mode ?? current.mode, occupancy });
   },
 
   removeByDevice(deviceId: string) {
-    const current = this.byDevice[deviceId];
+    const state = get(store);
+    const current = state.byDevice[deviceId];
     if (!current) return;
-    const byDevice = { ...this.byDevice };
+    const byDevice = { ...state.byDevice };
     delete byDevice[deviceId];
-    const bySession = { ...this.bySession };
+    const bySession = { ...state.bySession };
     delete bySession[current.sessionId];
-    this.byDevice = byDevice;
-    this.bySession = bySession;
+    store.set({ byDevice, bySession });
   },
 
   removeBySession(sessionId: string) {
-    const current = this.bySession[sessionId];
+    const state = get(store);
+    const current = state.bySession[sessionId];
     if (!current) return;
-    const bySession = { ...this.bySession };
+    const bySession = { ...state.bySession };
     delete bySession[sessionId];
-    const byDevice = { ...this.byDevice };
+    const byDevice = { ...state.byDevice };
     if (byDevice[current.deviceId]?.sessionId === sessionId) delete byDevice[current.deviceId];
-    this.byDevice = byDevice;
-    this.bySession = bySession;
+    store.set({ byDevice, bySession });
   },
 
   forDevice(deviceId: string): DeviceSessionEntry | undefined {
-    return this.byDevice[deviceId];
+    return get(store).byDevice[deviceId];
   },
 
   forSession(sessionId: string): DeviceSessionEntry | undefined {
-    return this.bySession[sessionId];
+    return get(store).bySession[sessionId];
   },
 };

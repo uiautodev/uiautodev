@@ -44,6 +44,15 @@ func sessionPathMiddleware() echo.MiddlewareFunc {
 					}
 				}
 				c.SetParamValues(vals...)
+				// Downstream cluster proxying and stream dispatch inspect the
+				// URL path, so replace the session segment with the real device ID.
+				path := c.Request().URL.Path
+				if strings.Contains(path, "/"+raw+"/") {
+					c.Request().URL.Path = strings.Replace(path, "/"+raw+"/", "/"+deviceID+"/", 1)
+				} else if strings.HasSuffix(path, "/"+raw) {
+					c.Request().URL.Path = strings.TrimSuffix(path, "/"+raw) + "/" + deviceID
+				}
+				c.Request().URL.RawPath = ""
 			}
 			return next(c)
 		}

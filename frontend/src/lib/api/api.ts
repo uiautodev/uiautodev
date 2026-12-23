@@ -130,8 +130,8 @@ export interface TerminalMessage {
 }
 
 /** Appends the device's active session_id to a WebSocket or URL query. */
-export function rewriteDeviceStreamURL(url: string, deviceId: string): string {
-  const sessionId = deviceSessions.forDevice(deviceId)?.sessionId;
+export function rewriteDeviceStreamURL(url: string, deviceId: string, reactiveSessionId?: string): string {
+  const sessionId = reactiveSessionId ?? deviceSessions.forDevice(deviceId)?.sessionId;
   if (!sessionId) return url;
   const encoded = `/${encodeURIComponent(sessionId)}/`;
   return url.replace(/\/stream\/devices\/[^/]+\//, `/stream/devices${encoded}`);

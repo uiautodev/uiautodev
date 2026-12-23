@@ -199,6 +199,16 @@
     return occupancy[deviceId]?.state === "busy";
   }
 
+  // Acquire sessions for newly selected/activated devices as soon as the
+  // selection changes; screens wait for the session before mounting.
+  let lastPresenceKey = "";
+  $effect(() => {
+    const key = `${deviceIds.join("\u0000")}#${activatedDeviceId ?? ""}`;
+    if (key === lastPresenceKey) return;
+    lastPresenceKey = key;
+    if (deviceIds.length > 0 || activatedDeviceId) void refreshPresence();
+  });
+
   // Releasing sessions for unchecked devices keeps the devices available to
   // others instead of waiting for the idle timeout. The session event
   // WebSocket is the liveness proof while selected.
@@ -269,13 +279,20 @@
           {$t("multi.using")}
         </div>
       {/if}
-      <ScreenAndroid
-        maxFps={5}
-        maxSize={512}
-        deviceId={device.id}
-        control={false}
-        showToolbar={false}
-        onclick={() => void activate(device.id)} />
+      {#if occupancy[device.id]?.session_id}
+        <ScreenAndroid
+          maxFps={5}
+          maxSize={512}
+          deviceId={device.id}
+          control={false}
+          showToolbar={false}
+          onclick={() => void activate(device.id)} />
+      {:else}
+        <div
+          class="aspect-[9/16] w-full rounded-md border border-border bg-muted/60 flex items-center justify-center p-2 text-center text-xs text-muted-foreground">
+          {$t("presence.acquiring")}
+        </div>
+      {/if}
     {/if}
   </div>
 {/snippet}
@@ -354,7 +371,7 @@
                     <AvatarStack occupants={occupancy[activatedDeviceId]?.occupants ?? []} {mineId} size={32} max={4} />
                     <span class="text-sm text-muted-foreground">{$t("presence.state.busy")}</span>
                   </div>
-                {:else}
+                {:else if occupancy[activatedDeviceId]?.session_id}
                   <!-- The focused preview keeps the toolbar next to its screen;
                        the thumbnails above render without one. -->
                   <ScreenAndroid
@@ -363,6 +380,10 @@
                     deviceId={activatedDeviceId}
                     control={!observedIds[activatedDeviceId]}
                     class="h-full w-full" />
+                {:else}
+                  <div class="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
+                    {$t("presence.acquiring")}
+                  </div>
                 {/if}
               {/key}
             {/if}

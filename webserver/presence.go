@@ -362,8 +362,13 @@ func (m *PresenceManager) sessionEndedOccupancy(record evictionRecord) Occupancy
 func (m *PresenceManager) SessionDevice(sessionID string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	deviceID, session := m.locateSessionLocked(sessionID)
-	return deviceID, session != nil
+	if deviceID, session := m.locateSessionLocked(sessionID); session != nil {
+		return deviceID, true
+	}
+	if record, ok := m.evicted[sessionID]; ok {
+		return record.DeviceID, true
+	}
+	return "", false
 }
 
 // ResolveSessionDevice validates an explicit session ID and returns its device

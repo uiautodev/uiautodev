@@ -149,17 +149,15 @@ async function __proxyFetch(url, init) {
     const sessionId = _params.get("session_id");
     let pathname = parsed.pathname;
     if (sessionId && deviceId) {
-      const targets = [
-        `/api/v1/devices/${encodeURIComponent(deviceId)}/`,
-        `/api/v1/devices/${deviceId}/`,
-        `/proxy/devices/${encodeURIComponent(deviceId)}/`,
+      const encodedSession = encodeURIComponent(sessionId);
+      const replacements = [
+        [`/api/v1/devices/${encodeURIComponent(deviceId)}/`, `/api/v1/devices/${encodedSession}/`],
+        [`/api/v1/devices/${deviceId}/`, `/api/v1/devices/${encodedSession}/`],
+        [`/proxy/devices/${encodeURIComponent(deviceId)}/`, `/proxy/devices/${encodedSession}/`],
       ];
-      for (const prefix of targets) {
-        if (pathname.startsWith(prefix)) {
-          pathname = pathname.replace(
-            prefix,
-            prefix.slice(0, prefix.indexOf(deviceId)) + encodeURIComponent(sessionId) + "/",
-          );
+      for (const [from, to] of replacements) {
+        if (pathname.startsWith(from)) {
+          pathname = to + pathname.slice(from.length);
           break;
         }
       }

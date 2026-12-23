@@ -251,11 +251,14 @@ ready:
 	assert.True(t, found.Remote)
 	assert.Equal(t, "Demo LAN", found.SlaveName)
 
+	client := newSessionTestHTTPClient(t)
+	setup := func(req *http.Request) { req.AddCookie(nicknameCookie("cluster-test")) }
+	sessionID := testAcquireHTTPSession(t, client, server.URL, remoteID, setup, "control")
 	{
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/devices/"+remoteID+"/screenshot", nil)
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/devices/"+sessionID+"/screenshot", nil)
 		require.NoError(t, err)
 		req.AddCookie(nicknameCookie("cluster-test"))
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = client.Do(req)
 		require.NoError(t, err)
 	}
 	defer resp.Body.Close()
@@ -269,11 +272,11 @@ ready:
 	require.NoError(t, err)
 
 	{
-		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/devices/"+remoteID+"/actions/tap", strings.NewReader(`{"x":10,"y":20}`))
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/devices/"+sessionID+"/actions/tap", strings.NewReader(`{"x":10,"y":20}`))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(nicknameCookie("cluster-test"))
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = client.Do(req)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var tap struct {
@@ -284,8 +287,8 @@ ready:
 		resp.Body.Close()
 	}
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + remoteID + "/screen/frames"
-	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + sessionID + "/screen/frames"
+	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, sessionWebsocketCookie(t, client, wsURL))
 	if wsResp != nil {
 		defer wsResp.Body.Close()
 	}
@@ -395,17 +398,33 @@ func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
 	agent.Start(ctx)
 	defer agent.Stop()
 
+	const controllerUA = "Mozilla/5.0 (cluster test)"
+	setup := func(req *http.Request) {
+		req.Header.Set("User-Agent", controllerUA)
+		req.AddCookie(nicknameCookie("cluster-test"))
+	}
+	var client *http.Client
+	var sessionID string
+	waitForCondition(t, 5*time.Second, func() bool {
+		client = newSessionTestHTTPClient(t)
+		sid, ok := tryAcquireHTTPSession(client, server.URL, globalID, setup, "control")
+		if ok {
+			sessionID = sid
+		}
+		return ok
+	})
 	getWithUA := func(path, userAgent string) *http.Response {
+		path = strings.Replace(path, "/api/v1/devices/"+globalID+"/", "/api/v1/devices/"+sessionID+"/", 1)
+		path = strings.Replace(path, "/stream/devices/"+globalID+"/", "/stream/devices/"+sessionID+"/", 1)
 		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("User-Agent", userAgent)
 		// The browser session already picked a nickname through the web UI.
 		req.AddCookie(nicknameCookie("cluster-test"))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		require.NoError(t, err)
 		return resp
 	}
-	const controllerUA = "Mozilla/5.0 (cluster test)"
 	get := func(path string) *http.Response {
 		// A browser user agent differs from the internal Go client one; the
 		// slave used to turn that difference into a second, read-only identity.
@@ -442,7 +461,18 @@ func TestRemoteConnectSurvivesSlavePresence(t *testing.T) {
 
 	// An observer must stay read-only even though the slave skipped its own
 	// presence check for the forwarded stream.
-	streamResp = getWithUA("/stream/devices/"+globalID+"/screen/frames", "Mozilla/5.0 (observer test)")
+	observerClient := newSessionTestHTTPClient(t)
+	observerSetup := func(req *http.Request) {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (observer test)")
+		req.AddCookie(nicknameCookie("cluster-observer"))
+	}
+	observerSession := testAcquireHTTPSession(t, observerClient, server.URL, globalID, observerSetup, "readonly")
+	observerReq, err := http.NewRequest(http.MethodGet, server.URL+"/stream/devices/"+observerSession+"/screen/frames", nil)
+	require.NoError(t, err)
+	observerReq.Header.Set("User-Agent", "Mozilla/5.0 (observer test)")
+	observerReq.AddCookie(nicknameCookie("cluster-observer"))
+	streamResp, err = observerClient.Do(observerReq)
+	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, streamResp.StatusCode)
 	_ = streamResp.Body.Close()
 	assert.True(t, <-readOnlyStates, "an observer stream must stay read-only")
@@ -622,8 +652,12 @@ func TestRemoteStreamClosesWhenPresenceReleased(t *testing.T) {
 		return false
 	})
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + globalID + "/screen/frames"
-	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	client := newSessionTestHTTPClient(t)
+	sessionID := testAcquireHTTPSession(t, client, server.URL, globalID, func(req *http.Request) {
+		req.AddCookie(nicknameCookie("kick-test"))
+	}, "control")
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/stream/devices/" + sessionID + "/screen/frames"
+	ws, wsResp, err := websocket.DefaultDialer.Dial(wsURL, sessionWebsocketCookie(t, client, wsURL))
 	if wsResp != nil {
 		defer wsResp.Body.Close()
 	}

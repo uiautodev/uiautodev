@@ -152,6 +152,8 @@
         can_takeover: false,
         notice: undefined,
         expires_at: undefined,
+        session_id: undefined,
+        mode: undefined,
       },
     };
   }

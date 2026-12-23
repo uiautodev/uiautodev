@@ -235,6 +235,63 @@ func TestParseINI(t *testing.T) {
 	assert.Empty(t, ini["[invalid]"])
 }
 
+func TestCommandForWindowsBatch(t *testing.T) {
+	origGoos, origGetenv := goos, getenv
+	goos = "windows"
+	getenv = func(key string) string {
+		if key == "COMSPEC" {
+			return `C:\Windows\System32\cmd.exe`
+		}
+		return origGetenv(key)
+	}
+	t.Cleanup(func() { goos, getenv = origGoos, origGetenv })
+
+	bat := `C:\Android\sdk\cmdline-tools\latest\bin\avdmanager.bat`
+	exe, argv := commandFor(bat, []string{"create", "avd", "-n", "Pixel_9"})
+	assert.Equal(t, `C:\Windows\System32\cmd.exe`, exe)
+	assert.Equal(t, []string{"/D", "/C", bat, "create", "avd", "-n", "Pixel_9"}, argv)
+
+	// Non-batch executables stay argv-based.
+	exe, argv = commandFor(`C:\Android\sdk\emulator\emulator.exe`, []string{"-avd", "Pixel_9"})
+	assert.Equal(t, `C:\Android\sdk\emulator\emulator.exe`, exe)
+	assert.Equal(t, []string{"-avd", "Pixel_9"}, argv)
+}
+
+func TestDeleteAndroidRejectsOutsidePath(t *testing.T) {
+	avdHome := testEnv(t)
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "keep.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "config.ini"), []byte("hw.device.name=pixel\n"), 0644))
+
+	writeINI := func(name, target string) {
+		ini := "avd.ini.encoding=UTF-8\npath=" + target + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(avdHome, name+".ini"), []byte(ini), 0644))
+	}
+	writeINI("Outside", outside)
+	traversal := filepath.Join(avdHome, "..", filepath.Base(outside))
+	writeINI("Traversal", traversal)
+
+	// A symlink inside the AVD home that points outside must also be rejected.
+	link := filepath.Join(avdHome, "Linked.avd")
+	require.NoError(t, os.Symlink(outside, link))
+	writeINI("Linked", link)
+
+	orig := runCommandHook
+	runCommandHook = fakeAdbCommand(map[string]string{})
+	t.Cleanup(func() { runCommandHook = orig })
+
+	for _, name := range []string{"Outside", "Traversal", "Linked"} {
+		var validationErr *ValidationError
+		err := deleteAndroid(Config{}, name)
+		assert.ErrorAs(t, err, &validationErr, name)
+		_, statErr := os.Stat(sentinel)
+		assert.NoError(t, statErr, "outside directory must stay intact for %s", name)
+		_, iniErr := os.Stat(filepath.Join(avdHome, name+".ini"))
+		assert.NoError(t, iniErr, "rejected delete must keep the ini for %s", name)
+	}
+}
+
 func TestAndroidEnvSetsToolsDir(t *testing.T) {
 	sdk := t.TempDir()
 	avdmanager := filepath.Join(sdk, "cmdline-tools", "latest", "bin", "avdmanager")

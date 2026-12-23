@@ -183,16 +183,29 @@ func DetectSDK() string {
 	return ""
 }
 
+// avdmanagerBinaryNames lists the binary file names avdmanager uses per
+// platform. Windows ships a .bat wrapper instead of an .exe.
+func avdmanagerBinaryNames() []string {
+	if goos == "windows" {
+		return []string{"avdmanager.bat", "avdmanager.cmd", "avdmanager.exe"}
+	}
+	return []string{"avdmanager"}
+}
+
 // avdmanagerCandidates returns the avdmanager locations relative to sdk plus
 // PATH-installed copies.
 func avdmanagerCandidates(sdk string) []string {
 	var out []string
 	if sdk != "" {
-		out = append(out,
-			filepath.Join(sdk, "cmdline-tools", "latest", "bin", exeName("avdmanager")),
-			filepath.Join(sdk, "cmdline-tools", "bin", exeName("avdmanager")),
-			filepath.Join(sdk, "tools", "bin", exeName("avdmanager")),
-		)
+		for _, dir := range []string{
+			filepath.Join("cmdline-tools", "latest", "bin"),
+			filepath.Join("cmdline-tools", "bin"),
+			filepath.Join("tools", "bin"),
+		} {
+			for _, name := range avdmanagerBinaryNames() {
+				out = append(out, filepath.Join(sdk, dir, name))
+			}
+		}
 	}
 	out = append(out,
 		"/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/avdmanager",
@@ -316,7 +329,7 @@ func listSystemImages(sdk string) []string {
 	if err != nil {
 		return []string{}
 	}
-	var out []string
+	out := []string{}
 	for _, api := range apis {
 		if !api.IsDir() {
 			continue

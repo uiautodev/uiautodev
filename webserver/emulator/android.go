@@ -24,8 +24,37 @@ var runCommandHook = defaultRunCommand
 // the emulator argv without spawning qemu.
 var startProcessHook = defaultStartProcess
 
+// isBatchScript reports whether path is a Windows batch file. cmd.exe is
+// required to launch .bat/.cmd files; CreateProcess cannot execute them
+// directly.
+func isBatchScript(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".bat", ".cmd":
+		return true
+	default:
+		return false
+	}
+}
+
+// commandFor wraps Windows batch files in cmd.exe /C so avdmanager.bat works
+// on Windows while keeping argv-based execution everywhere else.
+func commandFor(name string, args []string) (string, []string) {
+	if goos != "windows" || !isBatchScript(name) {
+		return name, args
+	}
+	comspec := strings.TrimSpace(getenv("COMSPEC"))
+	if comspec == "" {
+		comspec = "cmd.exe"
+	}
+	wrapped := make([]string, 0, len(args)+3)
+	wrapped = append(wrapped, "/D", "/C", name)
+	wrapped = append(wrapped, args...)
+	return comspec, wrapped
+}
+
 func defaultRunCommand(ctx context.Context, name string, args []string, env []string, stdin string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	executable, argv := commandFor(name, args)
+	cmd := exec.CommandContext(ctx, executable, argv...)
 	if len(env) > 0 {
 		cmd.Env = env
 	}
@@ -599,6 +628,43 @@ func Delete(cfg Config, id string) error {
 	return deleteAndroid(effective, raw)
 }
 
+// cleanRealPath returns an absolute, symlink-resolved path. When the path
+// itself does not exist yet it resolves the deepest existing parent so a
+// symlinked parent directory is still compared by its real location.
+func cleanRealPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	parent := filepath.Dir(abs)
+	if realParent, err := filepath.EvalSymlinks(parent); err == nil {
+		return filepath.Join(realParent, filepath.Base(abs))
+	}
+	return filepath.Clean(abs)
+}
+
+// isWithinDir reports whether target is strictly inside base after resolving
+// symlinks and ".." segments. It is used before recursive deletes so a
+// malformed or imported AVD .ini cannot make Delete remove unrelated files.
+func isWithinDir(base, target string) bool {
+	if strings.TrimSpace(base) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	baseReal := cleanRealPath(base)
+	targetReal := cleanRealPath(target)
+	if targetReal == baseReal {
+		return false
+	}
+	rel, err := filepath.Rel(baseReal, targetReal)
+	if err != nil || rel == "." || rel == "" || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func deleteAndroid(cfg Config, name string) error {
 	emu, ok := findAndroidAVD(cfg, name)
 	if !ok {
@@ -616,10 +682,11 @@ func deleteAndroid(cfg Config, name string) error {
 	} else if !filepath.IsAbs(avdDir) {
 		avdDir = filepath.Join(home, avdDir)
 	}
-	if avdDir != "" && avdDir != home {
-		if err := os.RemoveAll(avdDir); err != nil {
-			return fmt.Errorf("remove AVD directory: %w", err)
-		}
+	if !isWithinDir(home, avdDir) {
+		return &ValidationError{Message: "refusing to delete AVD directory outside AVD home: " + avdDir}
+	}
+	if err := os.RemoveAll(avdDir); err != nil {
+		return fmt.Errorf("remove AVD directory: %w", err)
 	}
 	if err := os.Remove(iniPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove AVD definition: %w", err)

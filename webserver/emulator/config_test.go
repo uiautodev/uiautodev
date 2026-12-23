@@ -1,6 +1,7 @@
 package emulator
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,6 +75,36 @@ func TestSortSystemImages(t *testing.T) {
 		"system-images;android-33;google_apis;arm64-v8a",
 		"system-images;android-9;google_apis;x86",
 	}, images)
+}
+
+func TestListSystemImagesEmptyTreeReturnsEmptySlice(t *testing.T) {
+	sdk := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(sdk, "system-images", "android-34"), 0755))
+	images := listSystemImages(sdk)
+	assert.NotNil(t, images)
+	assert.Empty(t, images)
+	data, err := json.Marshal(images)
+	require.NoError(t, err)
+	assert.Equal(t, "[]", string(data), "empty system images must serialise as [] not null")
+
+	_, _, resolved := Resolve(Config{AndroidSDK: sdk})
+	assert.NotNil(t, resolved)
+	assert.Empty(t, resolved)
+}
+
+func TestAvdManagerWindowsBatchDetection(t *testing.T) {
+	origGoos := goos
+	goos = "windows"
+	t.Cleanup(func() { goos = origGoos })
+
+	sdk := t.TempDir()
+	bat := filepath.Join(sdk, "cmdline-tools", "latest", "bin", "avdmanager.bat")
+	writeFileExecutable(t, bat)
+	assert.Equal(t, bat, detectAvdManager(sdk))
+
+	effective, status, _ := Resolve(Config{AndroidSDK: sdk})
+	assert.Equal(t, bat, effective.AndroidAvdManager)
+	assert.True(t, status.AndroidAvdManager)
 }
 
 func TestValidateName(t *testing.T) {

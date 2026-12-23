@@ -92,12 +92,12 @@ test("ios live view streams vphone touches over the screen websocket", async () 
   expect(source).toContain("controlSocket.send(JSON.stringify(message))");
   const devicePage = await Bun.file(new URL("../../../routes/device/[id]/+page.svelte", import.meta.url)).text();
   expect(devicePage).toContain("streamTouch={device?.props.stream_touch === true}");
-  expect(devicePage).toContain("vphone={device?.props.vphone === true}");
+  expect(devicePage).toContain('vphone={deviceKind === "vphone"}');
   expect(devicePage).toContain("recents={device?.props.recents === true}");
   expect(devicePage).toContain("powerButton={device?.props.power_button === true}");
   const embedPage = await Bun.file(new URL("../../../routes/device/[id]/embed/+page.svelte", import.meta.url)).text();
   expect(embedPage).toContain("streamTouch={device.props.stream_touch === true}");
-  expect(embedPage).toContain("vphone={device.props.vphone === true}");
+  expect(embedPage).toContain('vphone={deviceKind === "vphone"}');
   expect(embedPage).toContain("recents={device.props.recents === true}");
   expect(embedPage).toContain("powerButton={device.props.power_button === true}");
 });

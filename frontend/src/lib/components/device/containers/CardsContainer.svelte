@@ -24,12 +24,16 @@
   import { supportsDeviceLocation } from "../location-support";
   import { supportsDeviceLanguage } from "../language-support";
 
-  let { deviceId, platform, props = {}, class: className = "", ...restProps } = $props();
+  let { deviceId, platform, deviceType = "", props = {}, class: className = "", ...restProps } = $props();
 
   // The interactive terminal works on Android (adb shell v2), HarmonyOS (hdc
   // shell) and MYT devices, including remote cluster devices: the master
   // rewrites the global device ID to the slave-local ID before forwarding.
   const terminalEnabled = $derived(platform === "android" || platform === "harmony" || platform === "myt");
+  const isMyT = $derived(deviceType === "myt" || platform === "myt");
+  // MYT cloud phones report platform "android" now, but plugins still declare
+  // platforms with the concrete type ("myt") so keep filtering by that.
+  const pluginPlatform = $derived(isMyT ? "myt" : platform);
 
   // define cards here so page doesn't need to manage them
   // Only the cards that make sense for the platform are shown: iOS app actions
@@ -49,8 +53,8 @@
     if (locationSupported) cards.push(Location);
     return cards;
   }
-  const locationSupported = $derived(supportsDeviceLocation(platform, deviceId, props));
-  const languageSupported = $derived(supportsDeviceLanguage(platform, deviceId, props));
+  const locationSupported = $derived(supportsDeviceLocation(platform, deviceId, props, deviceType));
+  const languageSupported = $derived(supportsDeviceLanguage(platform, deviceId, props, deviceType));
   const cards = $derived(cardsFor(platform, locationSupported, languageSupported));
   let tabValue = useLocalStorage("device-cards-tab", "inspect");
   let tabsList: HTMLElement | null = $state(null);
@@ -89,7 +93,7 @@
   });
 
   async function loadPlugins() {
-    const query = new URLSearchParams({ platform, enabled: "enabled" });
+    const query = new URLSearchParams({ platform: pluginPlatform, enabled: "enabled" });
     const res = await api.get(`/api/v1/plugins?${query.toString()}`);
     allPlugins = res.data ?? [];
   }
@@ -109,7 +113,7 @@
       <Tabs.Trigger value="inspect" class="w-30">{$t("device.tabs.inspect")}</Tabs.Trigger>
       <Tabs.Trigger disabled={!terminalEnabled} value="terminal" class="w-30"
         >{$t("device.tabs.terminal")}</Tabs.Trigger>
-      {#if platform === "myt"}
+      {#if isMyT}
         <Tabs.Trigger value="files" class="w-30">{$t("device.tabs.files")}</Tabs.Trigger>
       {/if}
       <Tabs.Trigger value="mcp" class="w-30">{$t("device.tabs.mcp")}</Tabs.Trigger>
@@ -129,7 +133,7 @@
     </TabContent>
     <TabContent value="common" class="common-cards">
       {#each cards as Card}
-        <Card {deviceId} {platform} />
+        <Card {deviceId} {platform} {deviceType} />
       {/each}
     </TabContent>
     <TabContent value="ai">
@@ -141,7 +145,7 @@
     <TabContent value="terminal">
       <Terminal {deviceId} active={tabValue.current === "terminal"} class="h-full" />
     </TabContent>
-    {#if platform === "myt"}
+    {#if isMyT}
       <TabContent value="files">
         <Files {deviceId} active={tabValue.current === "files"} class="h-full" />
       </TabContent>

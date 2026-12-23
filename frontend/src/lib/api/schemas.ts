@@ -7,6 +7,7 @@ export interface DeviceMeta {
 
 export interface APIDevice {
     platform: string;
+    device_type?: string;
     id: string;
     props: {
         serial: string;

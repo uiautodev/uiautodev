@@ -19,33 +19,37 @@ func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[s
 	filter := deviceFilterFromContext(ctx)
 	out := make(map[string][]string, len(types))
 	for _, deviceType := range types {
-		out[deviceType.String()] = []string{}
+		platform := deviceType.Platform()
+		if _, exists := out[platform]; !exists {
+			out[platform] = []string{}
+		}
 		manager := device.NewDeviceManager(deviceType)
 		if manager == nil {
 			continue
 		}
 		serials, err := manager.ListSerials()
 		if err != nil {
-			slog.Warn("listDevicesByPlatform: failed to list devices", "platform", deviceType.String(), "error", err)
+			slog.Warn("listDevicesByPlatform: failed to list devices", "platform", platform, "error", err)
 			continue
 		}
 		for _, serial := range serials {
 			if id := serialID(deviceType, serial); filter.Allowed(id) {
-				out[deviceType.String()] = append(out[deviceType.String()], id)
+				out[platform] = append(out[platform], id)
 			}
 		}
 	}
 	if master := getActiveClusterMaster(); master != nil {
-		allowed := make(map[string]bool, len(types))
-		for _, deviceType := range types {
-			allowed[deviceType.String()] = true
-		}
 		for _, dev := range master.RemoteDevices("") {
 			if !dev.SlaveOnline || dev.Disabled {
 				continue
 			}
-			if allowed[dev.Platform] && filter.Allowed(dev.ID) {
-				out[dev.Platform] = append(out[dev.Platform], dev.ID)
+			platform := device.NormalizePlatform(dev.Platform)
+			kind := dev.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindFromProps(platform, dev.ID, dev.Props)
+			}
+			if remoteDeviceMatchesTypes(types, platform, kind) && filter.Allowed(dev.ID) {
+				out[platform] = append(out[platform], dev.ID)
 			}
 		}
 	}

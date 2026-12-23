@@ -552,7 +552,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 			mcp.WithDescription("Lists the IDs of all connected devices grouped by platform. Returns an object mapping each platform to its device IDs, e.g. {\"android\": [\"a-xxx\"], \"ios\": [], \"harmony\": []}"),
 			mcp.WithArray("platforms",
 				mcp.WithStringItems(),
-				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt. The android filter also includes MYT cloud phones, which stay grouped under myt."),
+				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt (deprecated alias for android returning only MYT cloud phones). The android filter also includes MYT cloud phones, whose device IDs start with m-."),
 			),
 		), mcpListDevicesHandler)
 	}

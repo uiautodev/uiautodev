@@ -13,12 +13,16 @@
   import { deviceStore } from "$lib/stores/device.svelte";
   import { parseEmbedParams } from "$lib/utils/embed";
   import type { Occupancy } from "$lib/api/schemas";
+  import { deviceType } from "$lib/utils/device-type";
 
   const deviceId = page.params.id as string;
   const { accessMode } = parseEmbedParams(page.url.searchParams);
   const requestedControl = accessMode === "control";
 
   const device = $derived(deviceStore.deviceInfo);
+  const deviceKind = $derived(
+    device ? deviceType(device.platform, device.props, device.id, device.device_type) : null,
+  );
   let presence = $state<Occupancy | null>(null);
   // A read-only occupancy only comes from clicking "observe only" on the busy
   // card: PUT /presence answers 200 or 423 and never downgrades a control
@@ -55,7 +59,9 @@
       </div>
     {:else if device}
       <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-        {#if device.platform === "android"}
+        {#if deviceKind === "myt"}
+          <ScreenMyT {deviceId} {control} showToolbar={false} showHeader={false} class="h-full w-full" />
+        {:else if device.platform === "android"}
           <ScreenAndroid
             {deviceId}
             {control}
@@ -69,7 +75,7 @@
             {deviceId}
             {control}
             streamTouch={device.props.stream_touch === true}
-            vphone={device.props.vphone === true}
+            vphone={deviceKind === "vphone"}
             recents={device.props.recents === true}
             powerButton={device.props.power_button === true}
             maxFps={15}
@@ -86,8 +92,6 @@
             showToolbar={false}
             showHeader={false}
             class="h-full w-full" />
-        {:else if device.platform === "myt"}
-          <ScreenMyT {deviceId} {control} showToolbar={false} showHeader={false} class="h-full w-full" />
         {:else if device.platform === "demo"}
           <ScreenDemo
             {deviceId}

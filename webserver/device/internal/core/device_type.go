@@ -13,6 +13,15 @@ const (
 	MyT
 )
 
+// Platform returns the OS platform exposed by the API. MYT cloud phones run
+// Android, so they are reported under the android platform.
+func (dt DeviceType) Platform() string {
+	if dt == MyT {
+		return Android.String()
+	}
+	return dt.String()
+}
+
 // String returns the string representation of DeviceType
 func (dt DeviceType) String() string {
 	switch dt {

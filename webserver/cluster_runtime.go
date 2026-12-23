@@ -126,6 +126,7 @@ func clusterDevicesHandler(disableDeviceListing bool) echo.HandlerFunc {
 		if c.QueryParam("scope") == "all" && master != nil {
 			for _, dev := range master.RemoteDevicesFiltered("", visited) {
 				if filter.Allowed(dev.ID) {
+					dev.Platform = clusterInventoryPlatform(dev)
 					devices = append(devices, dev)
 				}
 			}
@@ -142,6 +143,15 @@ func clusterDevicesHandler(disableDeviceListing bool) echo.HandlerFunc {
 // The result is cached process-wide, so the device access filter is applied by
 // clusterDevicesHandler on each response instead of here: a slave with an allow
 // or deny list then reports only the permitted devices to its master.
+// clusterInventoryPlatform keeps the legacy platform string ("myt" for MYT)
+// in the cluster inventory so older masters still recognize MYT devices.
+func clusterInventoryPlatform(dev cluster.Device) string {
+	if dev.DeviceType == device.DeviceKindMyT {
+		return device.MyT.String()
+	}
+	return dev.Platform
+}
+
 func buildClusterSnapshot() cluster.Snapshot {
 	devices := make([]cluster.Device, 0)
 	for _, deviceType := range allDeviceTypes() {
@@ -168,11 +178,19 @@ func buildClusterSnapshot() cluster.Snapshot {
 			if _, ok := props["serial"]; !ok {
 				props["serial"] = serial
 			}
+			kind := info.DeviceType
+			if kind == "" {
+				kind = device.DeviceKindForSerial(deviceType, serial)
+			}
+			// Keep the legacy platform string ("myt" for MYT) in the cluster
+			// inventory so older masters still recognize MYT devices; the
+			// external API normalizes it to android with device_type myt.
 			devices = append(devices, cluster.Device{
-				ID:       id,
-				Platform: deviceType.String(),
-				Props:    props,
-				Disabled: info.Disabled,
+				ID:         id,
+				Platform:   deviceType.String(),
+				DeviceType: kind,
+				Props:      props,
+				Disabled:   info.Disabled,
 			})
 		}
 	}

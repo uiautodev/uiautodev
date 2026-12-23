@@ -117,8 +117,9 @@ WebDriverAgent, Xcode build or code signing is involved.
 
 [vphone-cli](https://github.com/Lakr233/vphone-cli) runs virtual iPhones on Apple Silicon Macs
 through Virtualization.framework. A running machine shows up on usbmuxd as a virtual USB
-device, so it appears in the device list with the same `i-<UDID>` device ID (`props.vphone` is
-`true`, with the machine name, model and iOS version attached). It has no WebDriverAgent;
+device, so it appears in the device list with the same `i-<UDID>` device ID (`platform` is
+`ios`, `device_type` is `vphone`, `props.vphone` is `true`, with the machine name, model and
+iOS version attached). It has no WebDriverAgent;
 uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
 the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
 keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /

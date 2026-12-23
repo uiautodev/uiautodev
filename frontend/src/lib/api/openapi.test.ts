@@ -193,7 +193,7 @@ test("matchesEndpointQuery matches a request URL with query parameters", () => {
         name: "platform",
         in: "query",
         description: "Optional platform filter.",
-        schema: { type: "string", enum: ["android", "ios", "harmony", "demo", "myt"] },
+        schema: { type: "string", enum: ["android", "ios", "harmony", "demo"] },
       },
     ],
   };

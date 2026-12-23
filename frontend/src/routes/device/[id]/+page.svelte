@@ -32,6 +32,7 @@
   import { identityStore } from "$lib/stores/identity.svelte";
   import UserMenu from "$lib/components/UserMenu.svelte";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas.js";
+  import { deviceType } from "$lib/utils/device-type";
 
   const deviceId = page.params.id as string;
   const title = page.url.searchParams.get("title") ?? deviceId;
@@ -39,6 +40,9 @@
 
   // 从 store 派生 device
   const device = $derived(deviceStore.deviceInfo);
+  const deviceKind = $derived(
+    device ? deviceType(device.platform, device.props, device.id, device.device_type) : null,
+  );
   const isVertical = $derived(layoutStore.value === "vertical");
   const isHorizontal = $derived(!isVertical);
   let presence = $state<Occupancy | null>(null);
@@ -81,7 +85,9 @@
         </NavigationMenu.Item>
         <NavigationMenu.Item class="min-w-0">
           <div class="flex min-w-0 items-center gap-2 overflow-hidden">
-            {#if device?.platform === "android"}
+            {#if deviceKind === "myt"}
+              <span class="truncate max-sm:hidden">{$t("device.platform.myt")}</span>
+            {:else if device?.platform === "android"}
               <span class="truncate max-sm:hidden"
                 >{$t("device.platform.android")}:{device?.props.model}
                 {$t("home.table.product")}:{device?.props.product}</span>
@@ -91,8 +97,6 @@
               <span class="truncate max-sm:hidden"
                 >{$t("device.platform.harmony")}:{device?.props.model}
                 {$t("home.table.product")}:{device?.props.product}</span>
-            {:else if device?.platform === "myt"}
-              <span class="truncate max-sm:hidden">{$t("device.platform.myt")}</span>
             {:else if device?.platform === "demo"}
               <span class="truncate max-sm:hidden"
                 >{$t("device.platform.demo")}:{device?.props.model}
@@ -170,26 +174,22 @@
       {:else}
         <Resizable.PaneGroup direction={layoutStore.value}>
           <Resizable.Pane defaultSize={isHorizontal ? 30 : 40}>
-            {#if device?.platform === "android"}
+            {#if deviceKind === "myt"}
+              <ScreenMyT {deviceId} control={!readOnly} class="h-full flex-1" />
+            {:else if device?.platform === "android"}
               <ScreenAndroid {deviceId} control={!readOnly} class="h-full flex-1" />
-            {/if}
-            {#if device?.platform === "ios"}
+            {:else if device?.platform === "ios"}
               <ScreenIos
                 {deviceId}
                 control={!readOnly}
                 streamTouch={device?.props.stream_touch === true}
-                vphone={device?.props.vphone === true}
+                vphone={deviceKind === "vphone"}
                 recents={device?.props.recents === true}
                 powerButton={device?.props.power_button === true}
                 class="h-full flex-1" />
-            {/if}
-            {#if device?.platform === "harmony"}
+            {:else if device?.platform === "harmony"}
               <ScreenHarmony {deviceId} control={!readOnly} class="h-full flex-1" />
-            {/if}
-            {#if device?.platform === "myt"}
-              <ScreenMyT {deviceId} control={!readOnly} class="h-full flex-1" />
-            {/if}
-            {#if device?.platform === "demo"}
+            {:else if device?.platform === "demo"}
               <ScreenDemo {deviceId} control={!readOnly} class="h-full flex-1" />
             {/if}
           </Resizable.Pane>
@@ -200,6 +200,7 @@
                 <CardsContainer
                   {deviceId}
                   platform={device.platform}
+                  deviceType={deviceKind ?? ""}
                   props={device.props ?? {}}
                   class="h-full" />
               {/if}

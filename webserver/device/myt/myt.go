@@ -167,9 +167,10 @@ func (d *MYTDevice) Info() core.DeviceInfo {
 		props["screen_height"] = d.machine.Height
 	}
 	return core.DeviceInfo{
-		Platform: "myt",
-		ID:       d.deviceID(),
-		Props:    props,
+		Platform:   "android",
+		DeviceType: core.DeviceKindMyT,
+		ID:         d.deviceID(),
+		Props:      props,
 	}
 }
 

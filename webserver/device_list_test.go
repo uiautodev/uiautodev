@@ -71,9 +71,29 @@ func TestBuildDeviceListClassifiesMyTUnderAndroid(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, devices, 2)
 	assert.Equal(t, "android", devices[0].Platform)
+	assert.Equal(t, device.DeviceKindPhysical, devices[0].DeviceType)
 	assert.Equal(t, "a-SERIAL1", devices[0].ID)
-	assert.Equal(t, "myt", devices[1].Platform)
+	assert.Equal(t, "android", devices[1].Platform)
+	assert.Equal(t, device.DeviceKindMyT, devices[1].DeviceType)
 	assert.Equal(t, "m-192.168.10.200:cloud1", devices[1].ID)
+
+	mytTypes, ok := deviceTypesForPlatform("myt")
+	require.True(t, ok)
+	mytDevices, err := buildDeviceList(c, mytTypes)
+	require.NoError(t, err)
+	require.Len(t, mytDevices, 1)
+	assert.Equal(t, "android", mytDevices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, mytDevices[0].DeviceType)
+	assert.Equal(t, "m-192.168.10.200:cloud1", mytDevices[0].ID)
+}
+
+func TestRemoteDeviceMatchesTypes(t *testing.T) {
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.MyT}, "android", device.DeviceKindMyT))
+	assert.False(t, remoteDeviceMatchesTypes([]device.DeviceType{device.MyT}, "android", device.DeviceKindEmulator))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android, device.MyT}, "android", device.DeviceKindMyT))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android}, "android", device.DeviceKindPhysical))
+	assert.False(t, remoteDeviceMatchesTypes([]device.DeviceType{device.Android}, "android", device.DeviceKindMyT))
+	assert.True(t, remoteDeviceMatchesTypes([]device.DeviceType{device.IOS}, "ios", device.DeviceKindVPhone))
 }
 
 func TestDevicesHandlerReturnsEmptyArrayWhenNoDevices(t *testing.T) {

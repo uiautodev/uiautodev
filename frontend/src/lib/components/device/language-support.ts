@@ -50,10 +50,12 @@ export function supportsDeviceLanguage(
   platform: string,
   deviceId: string,
   props?: Record<string, any>,
+  deviceType?: string,
 ): boolean {
-  if (platform === "ios") return props?.simulator === true;
+  if (deviceType === "myt" || platform === "myt") return false;
+  if (platform === "ios") return deviceType === "simulator" || props?.simulator === true;
   if (platform !== "android") return false;
-  if (props?.emulator === true) return true;
+  if (deviceType === "emulator" || props?.emulator === true) return true;
   const serial = typeof props?.serial === "string" ? props.serial : "";
   return serial.startsWith("emulator-") || deviceId.includes("emulator-");
 }

@@ -15,6 +15,7 @@ import (
 	"cnb.cool/openmyt/myt-sdk-golang/api/v2"
 	"cnb.cool/openmyt/myt-sdk-golang/api/v3"
 	"cnb.cool/openmyt/myt-sdk-golang/rpa"
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
 func TestNormalizeMYTHostIP(t *testing.T) {
@@ -187,8 +188,8 @@ func TestMYTDeviceInfoAndConnect(t *testing.T) {
 	}
 	d := &MYTDevice{machine: m}
 	info := d.Info()
-	if info.Platform != "myt" || info.ID != "m-192.168.10.200:abcdef123456" {
-		t.Fatalf("unexpected info id/platform: %+v", info)
+	if info.Platform != "android" || info.DeviceType != core.DeviceKindMyT || info.ID != "m-192.168.10.200:abcdef123456" {
+		t.Fatalf("unexpected info id/platform/device type: %+v", info)
 	}
 	if info.Props["serial"] != "1797400061715_3_1" || info.Props["cloud_id"] != "abcdef123456" {
 		t.Fatalf("unexpected props: %+v", info.Props)

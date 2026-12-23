@@ -145,11 +145,16 @@ func (d *AndroidDevice) Info() core.DeviceInfo {
 		"os_version": androidOSVersion(props),
 	}
 	disabled := state != "device" && state != "online"
+	kind := core.DeviceKindPhysical
+	if isAndroidEmulatorSerial(d.serial) {
+		kind = core.DeviceKindEmulator
+	}
 	return core.DeviceInfo{
-		ID:       "a-" + d.serial,
-		Props:    propsMap,
-		Disabled: disabled,
-		Platform: "android",
+		Platform:   "android",
+		DeviceType: kind,
+		ID:         "a-" + d.serial,
+		Props:      propsMap,
+		Disabled:   disabled,
 	}
 }
 

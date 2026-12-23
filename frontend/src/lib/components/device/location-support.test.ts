@@ -23,7 +23,9 @@ test("Android emulators support location", () => {
 
 test("MYT cloud phones support setting location but not clearing it", () => {
   expect(supportsDeviceLocation("myt", "m-192.168.10.200:cloud1", {})).toBe(true);
+  expect(supportsDeviceLocation("android", "m-192.168.10.200:cloud1", {}, "myt")).toBe(true);
   expect(supportsLocationClear("myt")).toBe(false);
+  expect(supportsLocationClear("android", "myt")).toBe(false);
   expect(supportsLocationClear("android")).toBe(false);
   expect(supportsLocationClear("ios")).toBe(true);
 });

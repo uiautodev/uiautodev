@@ -32,11 +32,12 @@ type deviceListMessage struct {
 	Error   string      `json:"error,omitempty"`
 }
 
-// Streams device list changes over a WebSocket. The android filter also
-// streams MYT cloud phones, whose platform stays "myt".
+// Streams device list changes over a WebSocket. MYT cloud phones run Android
+// and are streamed by the android filter with device_type "myt". The legacy
+// myt filter is accepted as a deprecated alias for MYT-only streams.
 //
 // Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
-// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter."
+// Params: query platform: string enum(android,ios,harmony,demo,myt) "Optional platform filter; myt is a deprecated alias that returns only MYT cloud phones."
 // Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 func deviceListStreamHandler(c echo.Context) error {
 	platform := c.QueryParam("platform")

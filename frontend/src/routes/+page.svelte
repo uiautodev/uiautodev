@@ -93,7 +93,7 @@
   }
 
   function deviceTypeLabel(device: APIDevice): string {
-    const type = deviceType(device.platform, deviceProps(device), device.id);
+    const type = deviceType(device.platform, deviceProps(device), device.id, device.device_type);
     return type ? $t(deviceTypeLabelKey(type)) : platformLabel(device.platform);
   }
 

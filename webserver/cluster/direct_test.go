@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
 func TestNormalizeDirectURL(t *testing.T) {
@@ -357,12 +359,17 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 		})
 	}
 	mux := http.NewServeMux()
+	var mytQueries atomic.Int32
 	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, map[string]any{"version": "test"})
 	})
 	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
 		platform := r.URL.Query().Get("platform")
-		// Newer slaves return MYT devices for both the android and myt filters.
+		if platform == "myt" {
+			mytQueries.Add(1)
+		}
+		// A legacy slave may return MYT devices for both the android and myt
+		// filters; the master still queries myt as a fallback for old slaves.
 		if platform == "android" || platform == "myt" {
 			writeData(w, []map[string]any{{
 				"platform": "myt",
@@ -391,5 +398,63 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 	devices := master.RemoteDevices("")
 	require.Len(t, devices, 1, "MYT device returned by both platform queries must not be duplicated")
 	assert.Equal(t, GlobalDeviceID(record.ID, "m-127.0.0.1:cloud1"), devices[0].ID)
-	assert.Equal(t, "myt", devices[0].Platform)
+	assert.Equal(t, "android", devices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, devices[0].DeviceType)
+	assert.Equal(t, int32(1), mytQueries.Load(), "legacy slaves without a node id still need the myt fallback query")
+}
+
+func TestDirectSlaveWithNodeIDSkipsLegacyMyTQuery(t *testing.T) {
+	writeData := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code":    0,
+			"message": "ok",
+			"data":    data,
+		})
+	}
+	mux := http.NewServeMux()
+	var mytQueries atomic.Int32
+	mux.HandleFunc("/api/v1/cluster/info", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"node_id": "node-b", "version": "test"})
+	})
+	mux.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		platform := r.URL.Query().Get("platform")
+		if platform == "myt" {
+			mytQueries.Add(1)
+		}
+		if platform == "android" {
+			writeData(w, []map[string]any{{
+				"platform":    "android",
+				"device_type": "myt",
+				"id":          "m-127.0.0.1:cloud1",
+				"props":       map[string]any{"serial": "MYT-Phone-1"},
+			}})
+			return
+		}
+		writeData(w, []any{})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	record := SlaveRecord{
+		ID:        "cmodern",
+		Name:      "Modern MYT Slave",
+		Mode:      SlaveModeDirect,
+		Direct:    &DirectConfig{URL: srv.URL},
+		CreatedAt: time.Now(),
+	}
+	master := NewMaster(newMemoryStore(), MasterConfig{NodeID: "node-a"})
+	defer master.Close()
+	master.ensureState(record)
+	master.refreshSnapshot(record.ID)
+
+	devices := master.RemoteDevices("")
+	require.Len(t, devices, 1)
+	assert.Equal(t, GlobalDeviceID(record.ID, "m-127.0.0.1:cloud1"), devices[0].ID)
+	assert.Equal(t, "android", devices[0].Platform)
+	assert.Equal(t, device.DeviceKindMyT, devices[0].DeviceType)
+	assert.Equal(t, int32(0), mytQueries.Load(), "slaves with a node id must not be polled with the removed myt platform")
 }

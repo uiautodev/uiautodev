@@ -13,6 +13,10 @@
             },
             "type": "array"
           },
+          "device_type": {
+            "$ref": "#/components/schemas/DeviceKind",
+            "example": "myt"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -296,6 +300,18 @@
           "files"
         ],
         "type": "object"
+      },
+      "DeviceKind": {
+        "description": "DeviceKind identifies the concrete kind of a device, exposed as device_type.",
+        "enum": [
+          "physical",
+          "emulator",
+          "simulator",
+          "vphone",
+          "demo",
+          "myt"
+        ],
+        "type": "string"
       },
       "DeviceLocation": {
         "description": "DeviceLocation is a geographic coordinate in degrees.",
@@ -1840,6 +1856,10 @@
             },
             "type": "array"
           },
+          "device_type": {
+            "$ref": "#/components/schemas/DeviceKind",
+            "example": "myt"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -3334,7 +3354,7 @@
         "operationId": "getApiV1Devices",
         "parameters": [
           {
-            "description": "Optional platform filter.",
+            "description": "Optional platform filter; myt is a deprecated alias that returns only MYT cloud phones.",
             "in": "query",
             "name": "platform",
             "required": false,
@@ -3426,7 +3446,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Lists connected devices, optionally filtered by platform. The android filter also returns MYT cloud phones, whose platform stays \"myt\".",
+        "summary": "Lists connected devices, optionally filtered by platform. MYT cloud phones run Android and are returned by the android filter with device_type \"myt\". The legacy myt filter is accepted as a deprecated alias that returns only MYT cloud phones.",
         "tags": [
           "devices"
         ]
@@ -10868,7 +10888,7 @@
         "operationId": "getStreamDevices",
         "parameters": [
           {
-            "description": "Optional platform filter.",
+            "description": "Optional platform filter; myt is a deprecated alias that returns only MYT cloud phones.",
             "in": "query",
             "name": "platform",
             "required": false,
@@ -10930,7 +10950,7 @@
             "description": "Bad Request"
           }
         },
-        "summary": "Streams device list changes over a WebSocket. The android filter also streams MYT cloud phones, whose platform stays \"myt\".",
+        "summary": "Streams device list changes over a WebSocket. MYT cloud phones run Android and are streamed by the android filter with device_type \"myt\". The legacy myt filter is accepted as a deprecated alias for MYT-only streams.",
         "tags": [
           "stream"
         ],

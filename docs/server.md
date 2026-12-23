@@ -20,7 +20,7 @@
 | `-ngrok-authtoken <token>` | | ngrok authtoken（也可通过 `NGROK_AUTHTOKEN` 环境变量设置） |
 | `-master-url <url>` | | 上游 master 的 HTTP(S) 地址，例如 `https://master.example.com`；指定后当前节点会接入为它的从节点，但自身仍是 master，只需填 origin，路径由程序补全 |
 | `-token <token>` | | master 生成的从节点 Token；也可用 `UIAUTODEV_CLUSTER_TOKEN` 环境变量 |
-| `-name <name>` | 机器 hostname | 从节点显示名称（可选） |
+| `-name <name>` | 机器 hostname | 从节点在握手中上报的名称（可选）；Master 端「远程节点」中创建或编辑时保存的节点名称优先显示 |
 | `-master-insecure` | | 跳过 master 证书校验（master 使用自签名证书时） |
 | `-disable-device-listing` | | 禁用设备列表接口（安全加固） |
 | `-whitelist-file <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |

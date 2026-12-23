@@ -19,7 +19,7 @@ uiautodev-server -addr :33299 -auth admin:pass
 
 桌面版同样内置 Master，但只监听 `localhost`，因此只能接收同机 Slave 或通过隧道/端口映射接入的 Slave。
 
-在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Slave 已有的 API Token（在 Slave 设置页的 Token 页创建，列表只显示是否已配置 Token，不返回明文）。
+在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Slave 已有的 API Token（在 Slave 设置页的 Token 页创建，列表只显示是否已配置 Token，不返回明文）。节点列表中的「编辑」可以修改节点名称，直连节点还可以修改 Slave 地址、API Token 或 Basic Auth 凭据。
 
 默认情况下，Master 只展示 Slave 本机的设备；Slave 自己接的下级节点的设备不会向上聚合（避免重复和环路）。需要级联展示时，在从节点条目上打开「包含下级设备」，Master 就会把该 Slave 聚合到的设备一并展示。级联可以多层，但每一跳都需要在对应从节点上开启；聚合时用节点身份（`config.json` 的 `cluster.node_id`）组成链路做环路检测，互相连接或成环的 Master 不会产生重复设备。
 
@@ -63,7 +63,7 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 - 指定 `-master-url` 即把当前节点接入为某个 Master 的 Slave，不需要额外的 `-slave` 开关。
 - 接入上游之后，当前节点仍然是 Master，可以在本地「远程节点」里继续添加自己的 Slave（级联）。
 - `-master-url` 只接受 `http://` 或 `https://` 的 origin；程序自动拼接 `/api/v1/cluster/connect`，并转换成 `ws/wss`。
-- `-name` 可省略，默认使用机器 hostname。
+- `-name` 可省略，默认使用机器 hostname；Master 端「远程节点」中创建或编辑时保存的节点名称优先显示。
 - `-addr ""` 表示不启动本地 HTTP listener，只通过隧道服务。
 - Token 建议使用 `UIAUTODEV_CLUSTER_TOKEN` 环境变量，避免出现在 `ps` 中。
 - 接入上游时不启用 `-auth`（隧道里的请求由 Master 端认证），本地监听如需鉴权请另起实例或去掉 `-master-url`。

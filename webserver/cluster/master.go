@@ -66,10 +66,10 @@ func (s *slaveState) online() bool {
 }
 
 func (s *slaveState) displayName() string {
-	if s.hello.Name != "" {
-		return s.hello.Name
+	if s.record.Name != "" {
+		return s.record.Name
 	}
-	return s.record.Name
+	return s.hello.Name
 }
 
 func (s *slaveState) session(kind string) *yamux.Session {
@@ -349,14 +349,19 @@ func (m *Master) ConnectHandler() echo.HandlerFunc {
 }
 
 func (m *Master) attach(record SlaveRecord, hello Hello, kind string, session *yamux.Session) {
+	// Read the store outside m.mu: the config-backed store may do disk I/O and
+	// must not stall master read paths. A concurrently updated record is kept
+	// current in memory by reconcileRecord, so only initialize a new state here.
+	if latest, ok, err := m.store.GetSlave(record.ID); err == nil && ok {
+		record = latest
+	}
 	m.mu.Lock()
 	state := m.slaves[record.ID]
 	if state == nil {
-		state = &slaveState{sessions: make(map[string]*yamux.Session)}
+		state = &slaveState{sessions: make(map[string]*yamux.Session), record: record}
 		m.slaves[record.ID] = state
 	}
 	old := state.sessions[kind]
-	state.record = record
 	state.hello = hello
 	if hello.NodeID != "" {
 		state.nodeID = hello.NodeID

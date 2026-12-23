@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -43,16 +44,14 @@ func (f *fakeAndroidShell) newDevice() *AndroidDevice {
 	d.shellRunner = func(command string, _ int64) (string, error) {
 		f.calls = append(f.calls, command)
 		switch command {
-		case "id -u":
+		case "id -u; command -v su 2>/dev/null":
 			if f.uidErr != nil {
 				return "", f.uidErr
 			}
-			return f.uid, nil
-		case "command -v su 2>/dev/null":
 			if f.suErr != nil {
 				return "", f.suErr
 			}
-			return f.su, nil
+			return f.uid + f.su, nil
 		case `su 2000 -c 'id -u'`:
 			if f.optionProbeErr != nil {
 				return "", f.optionProbeErr
@@ -95,7 +94,7 @@ func (f *fakeAndroidShell) appCalls() []string {
 }
 
 func TestClipboardShellUserStyle(t *testing.T) {
-	suProbe := "command -v su 2>/dev/null"
+	suProbe := "id -u; command -v su 2>/dev/null"
 	tests := []struct {
 		name              string
 		uid               string
@@ -112,14 +111,14 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			name:      "ordinary shell skips su probe",
 			uid:       "2000\n",
 			want:      shellUserDisabled,
-			wantCalls: []string{"id -u"},
+			wantCalls: []string{suProbe},
 		},
 		{
 			name:      "root with su option",
 			uid:       "0\n",
 			su:        "/system/bin/su\n",
 			want:      shellUserOption,
-			wantCalls: []string{"id -u", suProbe, `su 2000 -c 'id -u'`},
+			wantCalls: []string{suProbe, `su 2000 -c 'id -u'`},
 		},
 		{
 			name:              "root with AOSP style su",
@@ -127,14 +126,14 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			su:                "/system/bin/su\n",
 			explicitShellOnly: true,
 			want:              shellUserExplicitShell,
-			wantCalls:         []string{"id -u", suProbe, `su 2000 -c 'id -u'`, `su 2000 sh -c 'id -u'`},
+			wantCalls:         []string{suProbe, `su 2000 -c 'id -u'`, `su 2000 sh -c 'id -u'`},
 		},
 		{
 			name:      "root without su falls back",
 			uid:       "0\n",
 			su:        "",
 			want:      shellUserDisabled,
-			wantCalls: []string{"id -u", suProbe},
+			wantCalls: []string{suProbe},
 		},
 		{
 			name:      "root when su probe fails falls back",
@@ -142,7 +141,7 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			su:        "/system/bin/su\n",
 			suErr:     errors.New("adb timeout"),
 			want:      shellUserDisabled,
-			wantCalls: []string{"id -u", suProbe},
+			wantCalls: []string{suProbe},
 		},
 		{
 			name:           "root with option probe timeout skips explicit shell",
@@ -150,7 +149,7 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			su:             "/system/bin/su\n",
 			optionProbeErr: errors.New("context deadline exceeded"),
 			want:           shellUserDisabled,
-			wantCalls:      []string{"id -u", suProbe, `su 2000 -c 'id -u'`},
+			wantCalls:      []string{suProbe, `su 2000 -c 'id -u'`},
 		},
 		{
 			name:       "root with unusable su falls back",
@@ -158,13 +157,13 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			su:         "/system/bin/su\n",
 			probeFails: true,
 			want:       shellUserDisabled,
-			wantCalls:  []string{"id -u", suProbe, `su 2000 -c 'id -u'`, `su 2000 sh -c 'id -u'`},
+			wantCalls:  []string{suProbe, `su 2000 -c 'id -u'`, `su 2000 sh -c 'id -u'`},
 		},
 		{
 			name:      "uid probe error falls back",
 			uidErr:    errors.New("adb offline"),
 			want:      shellUserDisabled,
-			wantCalls: []string{"id -u"},
+			wantCalls: []string{suProbe},
 		},
 	}
 	for _, tt := range tests {
@@ -192,17 +191,47 @@ func TestClipboardShellUserStyle(t *testing.T) {
 	}
 }
 
+func TestClipboardShellUserStyleProbesOncePerSerial(t *testing.T) {
+	t.Cleanup(clearShellUserStyleCache)
+	const serial = "concurrent-probe-test"
+	var calls atomic.Int64
+	runner := func(command string, _ int64) (string, error) {
+		calls.Add(1)
+		switch command {
+		case "id -u; command -v su 2>/dev/null":
+			return "0\n/system/bin/su\n", nil
+		case `su 2000 -c 'id -u'`:
+			return "2000\n", nil
+		}
+		return "", nil
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d := &AndroidDevice{serial: serial, shellRunner: runner}
+			if got := d.clipboardShellUserStyle(); got != shellUserOption {
+				t.Errorf("clipboardShellUserStyle() = %v, want %v", got, shellUserOption)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int64(2), calls.Load())
+}
+
 func TestClearShellUserStyleCache(t *testing.T) {
 	t.Cleanup(clearShellUserStyleCache)
 	f := &fakeAndroidShell{uid: "0\n", su: "/system/bin/su\n"}
 	d := f.newDevice()
 	assert.Equal(t, shellUserOption, d.clipboardShellUserStyle())
-	assert.Len(t, f.calls, 3)
+	assert.Len(t, f.calls, 2)
 
 	clearShellUserStyleCache()
 	d = f.newDevice()
 	assert.Equal(t, shellUserOption, d.clipboardShellUserStyle())
-	assert.Len(t, f.calls, 6)
+	assert.Len(t, f.calls, 4)
 }
 
 func TestShellUserCommand(t *testing.T) {
@@ -220,8 +249,7 @@ func TestRunShellAsShellUser(t *testing.T) {
 	_, err := d.runShellAsShellUser("echo hi", 5000)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"id -u",
-		"command -v su 2>/dev/null",
+		"id -u; command -v su 2>/dev/null",
 		`su 2000 -c 'id -u'`,
 		`su 2000 -c 'echo hi'`,
 	}, f.calls)
@@ -258,7 +286,7 @@ func TestClipboardRootShellUsesShellUser(t *testing.T) {
 
 	probeCalls := 0
 	for _, call := range f.calls {
-		if call == "id -u" {
+		if call == "id -u; command -v su 2>/dev/null" {
 			probeCalls++
 		}
 	}
@@ -302,8 +330,7 @@ func TestClipboardOrdinaryDeviceKeepsOriginalCommand(t *testing.T) {
 	for _, call := range appCalls {
 		assert.True(t, strings.HasPrefix(call, "app_process "), call)
 	}
-	assert.Equal(t, []string{"id -u"}, f.calls[:1])
-	assert.NotContains(t, f.calls, "command -v su 2>/dev/null")
+	assert.Equal(t, []string{"id -u; command -v su 2>/dev/null"}, f.calls[:1])
 }
 
 func TestClipboardRootShellWithoutSuFallsBack(t *testing.T) {
@@ -324,7 +351,7 @@ func TestClipboardRootShellWithoutSuFallsBack(t *testing.T) {
 	require.Len(t, appCalls, 1)
 	assert.True(t, strings.HasPrefix(appCalls[0], "app_process "), appCalls[0])
 	assert.NotContains(t, appCalls[0], "su 2000")
-	assert.Equal(t, []string{"id -u", "command -v su 2>/dev/null"}, f.calls[:2])
+	assert.Equal(t, []string{"id -u; command -v su 2>/dev/null"}, f.calls[:1])
 }
 
 func TestClipboardReadImageRootShellKeepsContentUID(t *testing.T) {

@@ -29,32 +29,25 @@ const (
 	shellUserExplicitShell
 )
 
-// shellUserStyleCache keeps the probe result per device serial because
-// AndroidDevice values are created per request.
+// shellUserStyleCache keeps one probe entry per device serial because
+// AndroidDevice values are created per request. The per-entry once also
+// deduplicates concurrent first requests for the same device.
+type shellUserStyleEntry struct {
+	once  sync.Once
+	style shellUserStyle
+}
+
 var shellUserStyleCache = struct {
-	sync.RWMutex
-	styles map[string]shellUserStyle
-}{styles: map[string]shellUserStyle{}}
-
-func cachedShellUserStyle(serial string) (shellUserStyle, bool) {
-	shellUserStyleCache.RLock()
-	defer shellUserStyleCache.RUnlock()
-	style, ok := shellUserStyleCache.styles[serial]
-	return style, ok
-}
-
-func storeShellUserStyle(serial string, style shellUserStyle) {
-	shellUserStyleCache.Lock()
-	defer shellUserStyleCache.Unlock()
-	shellUserStyleCache.styles[serial] = style
-}
+	sync.Mutex
+	entries map[string]*shellUserStyleEntry
+}{entries: map[string]*shellUserStyleEntry{}}
 
 // clearShellUserStyleCache forgets all device probe results, e.g. after a
 // device disconnects or reconnects and may have changed root state.
 func clearShellUserStyleCache() {
 	shellUserStyleCache.Lock()
 	defer shellUserStyleCache.Unlock()
-	shellUserStyleCache.styles = map[string]shellUserStyle{}
+	shellUserStyleCache.entries = map[string]*shellUserStyleEntry{}
 }
 
 // shellUserCommand wraps command for the chosen su style.
@@ -81,21 +74,38 @@ func (d *AndroidDevice) runShell(command string, timeoutMs int64) (string, error
 // 2000. Ordinary devices and root shells without a usable su stay disabled so
 // the original command is kept.
 func (d *AndroidDevice) clipboardShellUserStyle() shellUserStyle {
-	if style, ok := cachedShellUserStyle(d.serial); ok {
-		return style
+	shellUserStyleCache.Lock()
+	entry := shellUserStyleCache.entries[d.serial]
+	if entry == nil {
+		entry = &shellUserStyleEntry{}
+		shellUserStyleCache.entries[d.serial] = entry
 	}
-	style := d.detectShellUserStyle()
-	storeShellUserStyle(d.serial, style)
-	return style
+	shellUserStyleCache.Unlock()
+	entry.once.Do(func() {
+		entry.style = d.detectShellUserStyle()
+	})
+	return entry.style
 }
 
 func (d *AndroidDevice) detectShellUserStyle() shellUserStyle {
-	uid, err := d.runShell("id -u", shellProbeTimeoutMs)
-	if err != nil || strings.TrimSpace(uid) != "0" {
+	// Combine the uid and su lookup into one adb round trip; the first line
+	// is always `id -u` and any following non-empty line is the su path.
+	probe, err := d.runShell("id -u; command -v su 2>/dev/null", shellProbeTimeoutMs)
+	if err != nil {
 		return shellUserDisabled
 	}
-	suPath, err := d.runShell("command -v su 2>/dev/null", shellProbeTimeoutMs)
-	if err != nil || strings.TrimSpace(suPath) == "" {
+	lines := strings.Split(strings.TrimRight(probe, "\r\n"), "\n")
+	if strings.TrimSpace(lines[0]) != "0" {
+		return shellUserDisabled
+	}
+	hasSu := false
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) != "" {
+			hasSu = true
+			break
+		}
+	}
+	if !hasSu {
 		return shellUserDisabled
 	}
 	// su flavors differ in how they accept a command, so probe which form

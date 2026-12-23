@@ -39,7 +39,10 @@ jobs:
   # 避免 cgo 错误要等到打 tag 发版才暴露。
   desktop-macos:
     name: Desktop macOS
-    runs-on: macos-15
+    # macos-15 is arm64 and frequently gets cancelled while waiting for a
+    # runner due to capacity constraints; the Intel image has the same macOS
+    # version and compiles the same tag combination.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

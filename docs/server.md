@@ -80,6 +80,14 @@ i-00008101-000A1B2C # iPhone
 - 设备被他人控制且不允许观察时，嵌入页显示「设备使用中」和当前占用者。
 - `presence.allow_observers=false` 时只读嵌入一律不可用（空闲设备也一样），页面提示「只读观察不可用」。
 
+## 模拟器管理
+
+`/emulators` 页可以管理本机的 Android 模拟器（AVD）与 iOS 模拟器：列表、创建、启动、停止、删除，启动后可直接打开设备控制页。所有接口（`/api/v1/emulators`、`/api/v1/emulator/config`）都需要管理密码（与设置页共用会话），桌面端无需密码。
+
+- Android：通过 `emulator -avd <名称> -snapshot clean -read-only -no-window -no-audio -gpu host` 无窗口启动，不污染 AVD 状态；创建 AVD 走 `avdmanager`，Homebrew 安装的 avdmanager 会自动补 `-Dcom.android.sdkmanager.toolsdir=...`。
+- iOS：仅 macOS，通过 `xcrun simctl` 列出、创建、启动、停止、删除模拟器。
+- 工具路径在设置页「模拟器」标签中配置，留空时自动检测（`ANDROID_HOME`、常见安装目录与 PATH），检测到即显示勾号。
+
 ## API Token 与 MCP 认证
 
 Token 代表一个使用者身份，可用于调用 MCP 和其他 API。

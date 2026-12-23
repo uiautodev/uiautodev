@@ -82,6 +82,14 @@ toolbar, and fits the iframe size.
 - When someone else controls the device and observers are not allowed, the embed shows "device is in use" with the current occupant.
 - `presence.allow_observers=false` makes read-only embeds unavailable for every device (idle ones too) and the page says observing is unavailable.
 
+## Emulator management
+
+The `/emulators` page manages local Android emulators (AVDs) and iOS simulators: list, create, start, stop and delete them, then open the device control page once running. Every endpoint (`/api/v1/emulators`, `/api/v1/emulator/config`) requires the management password (shared with the settings page session); the desktop app needs no password.
+
+- Android: started headlessly with `emulator -avd <name> -snapshot clean -read-only -no-window -no-audio -gpu host`, so the AVD state is never polluted; AVDs are created through `avdmanager`, and Homebrew-installed avdmanager automatically gets `-Dcom.android.sdkmanager.toolsdir=...`.
+- iOS: macOS only, managed through `xcrun simctl` (list, create, boot, shutdown, delete).
+- Tool paths are configured on the "Emulators" settings tab; empty fields are auto-detected (`ANDROID_HOME`, common install locations and `PATH`) and a check mark shows what was found.
+
 ## API tokens and MCP authentication
 
 A token represents one user identity and can call MCP and other APIs.

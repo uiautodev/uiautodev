@@ -22,18 +22,20 @@ test("set clipboard stays disabled until there is content", async () => {
   expect(writeButton).toContain("disabled={loading || !deviceId || (!text && !image)}");
 });
 
-test("clipboard keeps image and copy-to-computer actions", async () => {
+test("clipboard keeps image actions without copying to the computer", async () => {
   const source = await Bun.file(new URL("./Clipboard.svelte", import.meta.url)).text();
   expect(source).toContain('$t("device.clipboard.chooseImage")');
-  expect(source).toContain('$t("device.clipboard.copy")');
-  expect(source).toContain("copyToHost");
   expect(source).toContain("supportsImages");
+  expect(source).not.toContain('$t("device.clipboard.copy")');
+  expect(source).not.toContain("copyToHost");
+  expect(source).not.toContain("readSuccess");
+  expect(source).not.toContain("readImageSuccess");
 });
 
 test("clipboard labels exist in both locales", async () => {
   const zh = await Bun.file(new URL("../../../i18n/locales/zh-CN.json", import.meta.url)).json();
   const en = await Bun.file(new URL("../../../i18n/locales/en.json", import.meta.url)).json();
-  for (const key of ["title", "placeholder", "read", "write", "copy", "chooseImage"]) {
+  for (const key of ["title", "placeholder", "read", "write", "chooseImage"]) {
     expect(zh.device.clipboard[key]).toBeTruthy();
     expect(en.device.clipboard[key]).toBeTruthy();
   }

@@ -495,12 +495,8 @@
       "placeholder": "要写入剪贴板的文本",
       "read": "读取剪贴板",
       "write": "设置剪贴板",
-      "copy": "复制到本机",
       "working": "处理中...",
-      "readSuccess": "已读取设备剪贴板",
       "writeSuccess": "已写入设备剪贴板",
-      "copied": "已复制到本机",
-      "copyFailed": "复制到本机失败",
       "readFailed": "读取失败：{error}",
       "writeFailed": "写入失败：{error}",
       "chooseImage": "选择图片",
@@ -508,10 +504,7 @@
       "removeImage": "移除图片",
       "invalidImage": "请选择图片文件",
       "imageTooLarge": "图片不能超过 10 MB",
-      "readImageSuccess": "已读取设备剪贴板图片",
-      "writeImageSuccess": "已写入设备剪贴板图片",
-      "copiedImage": "已复制图片到本机",
-      "copyImageFailed": "复制图片到本机失败"
+      "writeImageSuccess": "已写入设备剪贴板图片"
     },
     "location": {
       "title": "定位",

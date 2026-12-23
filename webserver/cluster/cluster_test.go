@@ -884,7 +884,7 @@ func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
 	}, handler)
 	require.NoError(t, err)
 	agent.Start(context.Background())
-	defer agent.Stop()
+	t.Cleanup(agent.Stop)
 	waitFor(t, 5*time.Second, func() bool {
 		return master.currentSession(slaveID, SessionControl) != nil
 	})
@@ -900,7 +900,7 @@ func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
 		require.Len(t, body.Data, 1)
 		return body.Data[0].Name
 	}
-	assert.Equal(t, "reported-hostname", list())
+	assert.Equal(t, "Office", list())
 
 	req, err := http.NewRequest(
 		http.MethodPatch,
@@ -919,19 +919,31 @@ func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&renamed))
 	assert.Equal(t, "Lab", renamed.Data.Name)
 	assert.Equal(t, "Lab", list())
-	record, ok, err := store.GetSlave(slaveID)
+
+	agent.Stop()
+	waitFor(t, 5*time.Second, func() bool {
+		return master.currentSession(slaveID, SessionControl) == nil
+	})
+	reconnected, err := NewAgent(AgentConfig{
+		MasterURL: server.URL,
+		Token:     NewToken(slaveID, secret),
+		Name:      "reported-hostname",
+	}, handler)
 	require.NoError(t, err)
-	require.True(t, ok)
-	assert.True(t, record.NameOverride)
+	reconnected.Start(context.Background())
+	defer reconnected.Stop()
+	waitFor(t, 5*time.Second, func() bool {
+		return master.currentSession(slaveID, SessionControl) != nil
+	})
+	assert.Equal(t, "Lab", list())
 }
 
 func TestAttachUsesLatestStoredRecord(t *testing.T) {
 	store := newMemoryStore()
 	require.NoError(t, store.SaveSlave(SlaveRecord{
-		ID:           "attachslave",
-		Name:         "New Name",
-		NameOverride: true,
-		CreatedAt:    time.Now(),
+		ID:        "attachslave",
+		Name:      "New Name",
+		CreatedAt: time.Now(),
 	}))
 	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
 

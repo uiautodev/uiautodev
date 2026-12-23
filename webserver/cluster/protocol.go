@@ -106,11 +106,8 @@ type SlaveRecord struct {
 	Disabled  bool          `json:"disabled,omitempty"`
 	// IncludeNested aggregates devices that the slave itself got from its own
 	// slaves. Disabled by default to avoid duplicate devices and cycles.
-	IncludeNested bool `json:"include_nested,omitempty"`
-	// NameOverride is set once the master user edits the node name, so the
-	// master-provided name wins over the name reported in the slave hello.
-	NameOverride bool      `json:"name_override,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	IncludeNested bool      `json:"include_nested,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 func (r SlaveRecord) IsDirect() bool {

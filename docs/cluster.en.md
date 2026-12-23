@@ -63,7 +63,7 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 - Passing `-master-url` joins the current node to a master as a slave; no separate `-slave` switch is needed.
 - After joining, the node is still a master itself, so you can keep adding your own slaves under "Remote nodes" (cascading).
 - `-master-url` only accepts an `http://` or `https://` origin; the app appends `/api/v1/cluster/connect` and converts it to `ws/wss`.
-- `-name` is optional and defaults to the machine hostname; after the node name is edited under "Remote nodes" on the master, the name saved on the master is shown instead.
+- `-name` is optional and defaults to the machine hostname; the node name saved when creating or editing the node under "Remote nodes" on the master takes precedence.
 - `-addr ""` means no local HTTP listener at all, tunnel only.
 - Prefer the `UIAUTODEV_CLUSTER_TOKEN` environment variable for the token so it does not show up in `ps`.
 - Do not use `-auth` when joining an upstream (requests inside the tunnel are authenticated by the master). If the local listener needs auth, run a separate instance or drop `-master-url`.

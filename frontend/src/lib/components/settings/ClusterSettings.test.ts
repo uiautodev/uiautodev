@@ -1,16 +1,144 @@
 // Bun's test runner types are not part of the SvelteKit tsconfig.
 // @ts-nocheck
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import type { ClusterSlave } from "$lib/api/schemas.js";
+import { buildClusterEditUpdates, canSaveClusterEdit, type ClusterEditState } from "./cluster-edit.js";
 
-test("ClusterSettings edits the node name for both modes", async () => {
-  const source = await Bun.file(new URL("./ClusterSettings.svelte", import.meta.url)).text();
+const slave = (overrides: Partial<ClusterSlave> = {}): ClusterSlave => ({
+  id: "s1",
+  name: "Office",
+  mode: "push",
+  has_token: false,
+  online: false,
+  disabled: false,
+  include_nested: false,
+  last_seen: "",
+  device_count: 0,
+  created_at: "",
+  ...overrides,
+});
 
-  expect(source).toContain('bind:value={editName}');
-  expect(source).toContain('id="cluster-edit-name"');
-  expect(source).toContain("const updates: ClusterSlaveUpdate = { name: trimmedName }");
-  expect(source).toContain("await updateClusterSlave(token, editSlave.id, updates)");
-  expect(source).toContain('editSlave?.mode === "direct"');
-  expect(source).toContain("openEdit(slave)");
+const state = (overrides: Partial<ClusterEditState> = {}): ClusterEditState => ({
+  name: "Office",
+  url: "",
+  useBasicAuth: false,
+  token: "",
+  username: "",
+  password: "",
+  insecureTls: false,
+  ...overrides,
+});
+
+describe("buildClusterEditUpdates", () => {
+  test("push nodes only submit the trimmed name", () => {
+    const result = buildClusterEditUpdates(slave(), state({ name: "  Beijing  " }), []);
+    expect(result).toEqual({ ok: true, updates: { name: "Beijing" } });
+    if (result.ok) expect("direct" in result.updates).toBe(false);
+  });
+
+  test("empty and duplicate names are rejected", () => {
+    expect(buildClusterEditUpdates(slave(), state({ name: "   " }), [])).toEqual({
+      ok: false,
+      errorKey: "cluster.nameRequired",
+    });
+    expect(
+      buildClusterEditUpdates(slave(), state({ name: "oFFice" }), [slave({ id: "s0", name: "office" }), slave()]),
+    ).toEqual({
+      ok: false,
+      errorKey: "cluster.duplicateName",
+    });
+  });
+
+  test("direct nodes keep an existing token when the token field is empty", () => {
+    const direct = slave({ mode: "direct", has_token: true, url: "https://old.example:33299" });
+    const result = buildClusterEditUpdates(
+      direct,
+      state({ name: "Lab", url: " https://new.example:33299 ", insecureTls: true }),
+      [direct],
+    );
+    expect(result).toEqual({
+      ok: true,
+      updates: {
+        name: "Lab",
+        direct: { url: "https://new.example:33299", insecure_tls: true },
+      },
+    });
+  });
+
+  test("direct nodes switch between API token and Basic Auth", () => {
+    const direct = slave({ mode: "direct", has_token: false, url: "https://old.example:33299" });
+    expect(
+      buildClusterEditUpdates(
+        direct,
+        state({ url: "https://old.example:33299", token: " ua-new ", username: "old", password: "old" }),
+        [],
+      ),
+    ).toEqual({
+      ok: true,
+      updates: {
+        name: "Office",
+        direct: {
+          url: "https://old.example:33299",
+          insecure_tls: false,
+          token: "ua-new",
+          username: "",
+          password: "",
+        },
+      },
+    });
+    expect(
+      buildClusterEditUpdates(
+        slave({ mode: "direct", has_token: true, url: "https://old.example:33299" }),
+        state({
+          url: "https://old.example:33299",
+          useBasicAuth: true,
+          username: " admin ",
+          password: "secret",
+        }),
+        [],
+      ),
+    ).toEqual({
+      ok: true,
+      updates: {
+        name: "Office",
+        direct: {
+          url: "https://old.example:33299",
+          insecure_tls: false,
+          token: "",
+          username: "admin",
+          password: "secret",
+        },
+      },
+    });
+  });
+
+  test("direct nodes validate required fields", () => {
+    const direct = slave({ mode: "direct", has_token: true, url: "https://old.example:33299" });
+    expect(buildClusterEditUpdates(direct, state({ url: " " }), [])).toEqual({
+      ok: false,
+      errorKey: "cluster.directFieldsRequired",
+    });
+    expect(
+      buildClusterEditUpdates(
+        slave({ mode: "direct", has_token: true, url: "https://old.example:33299" }),
+        state({ url: "https://old.example:33299", useBasicAuth: true, username: "admin" }),
+        [],
+      ),
+    ).toEqual({
+      ok: false,
+      errorKey: "cluster.apiTokenRequired",
+    });
+  });
+});
+
+describe("canSaveClusterEdit", () => {
+  test("requires a name and valid direct credentials", () => {
+    expect(canSaveClusterEdit(null, state())).toBe(false);
+    expect(canSaveClusterEdit(slave(), state({ name: "  " }))).toBe(false);
+    expect(canSaveClusterEdit(slave(), state({ name: "Lab" }))).toBe(true);
+    expect(canSaveClusterEdit(slave({ mode: "direct" }), state({ url: "" }))).toBe(false);
+    expect(canSaveClusterEdit(slave({ mode: "direct", has_token: true }), state({ url: "https://x" }))).toBe(true);
+  });
 });
 
 test("cluster edit strings exist in every locale", async () => {

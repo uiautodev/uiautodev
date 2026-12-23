@@ -66,13 +66,10 @@ func (s *slaveState) online() bool {
 }
 
 func (s *slaveState) displayName() string {
-	if s.record.NameOverride && s.record.Name != "" {
+	if s.record.Name != "" {
 		return s.record.Name
 	}
-	if s.hello.Name != "" {
-		return s.hello.Name
-	}
-	return s.record.Name
+	return s.hello.Name
 }
 
 func (s *slaveState) session(kind string) *yamux.Session {
@@ -1344,7 +1341,6 @@ func (m *Master) updateSlaveHandler() echo.HandlerFunc {
 				return writeAPI(c, http.StatusConflict, 409, "name already exists", nil)
 			}
 			record.Name = name
-			record.NameOverride = true
 		}
 		if req.Direct != nil {
 			if !record.IsDirect() || record.Direct == nil {

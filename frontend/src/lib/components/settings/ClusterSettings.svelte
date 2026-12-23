@@ -21,10 +21,10 @@
     ClusterSlaveDirectConfig,
     ClusterSlaveMode,
     ClusterSlaveTokenResult,
-    ClusterSlaveUpdate,
   } from "$lib/api/schemas.js";
   import { isWailsEnv } from "$lib/compat.js";
   import { t } from "svelte-i18n";
+  import { buildClusterEditUpdates, canSaveClusterEdit, type ClusterEditState } from "./cluster-edit.js";
 
   let { token, onAuthExpired } = $props<{
     token: string;
@@ -75,14 +75,16 @@
       !!name.trim() &&
       (mode === "push" || (!!url.trim() && (useBasicAuth ? hasBasicAuth : !!apiToken.trim()))),
   );
-  const canSaveEdit = $derived(
-    !!editName.trim() &&
-      (editSlave?.mode !== "direct" ||
-        (!!editUrl.trim() &&
-          (editUseBasicAuth
-            ? !!editUsername.trim() && (!editSlave?.has_token || !!editPassword.trim())
-            : !!editSlave?.has_token || !!editToken.trim()))),
-  );
+  const editState = $derived<ClusterEditState>({
+    name: editName,
+    url: editUrl,
+    useBasicAuth: editUseBasicAuth,
+    token: editToken,
+    username: editUsername,
+    password: editPassword,
+    insecureTls: editInsecureTls,
+  });
+  const canSaveEdit = $derived(canSaveClusterEdit(editSlave, editState));
 
   function isUnauthorized(e: unknown): boolean {
     return (e as { response?: { status?: number } })?.response?.status === 401;
@@ -249,50 +251,15 @@
 
   async function saveEdit() {
     if (!editSlave) return;
-    const trimmedName = editName.trim();
-    if (!trimmedName) {
-      error = $t("cluster.nameRequired");
+    const result = buildClusterEditUpdates(editSlave, editState, slaves);
+    if (!result.ok) {
+      error = $t(result.errorKey);
       return;
-    }
-    if (slaves.some((slave) => slave.id !== editSlave!.id && slave.name.toLowerCase() === trimmedName.toLowerCase())) {
-      error = $t("cluster.duplicateName");
-      return;
-    }
-    const updates: ClusterSlaveUpdate = { name: trimmedName };
-    if (editSlave.mode === "direct") {
-      if (!editUrl.trim()) {
-        error = $t("cluster.directFieldsRequired");
-        return;
-      }
-      if (
-        editUseBasicAuth
-          ? !editUsername.trim() || (!!editSlave.has_token && !editPassword.trim())
-          : !editToken.trim() && !editSlave.has_token
-      ) {
-        error = $t("cluster.apiTokenRequired");
-        return;
-      }
-      const direct: Partial<ClusterSlaveDirectConfig> = {
-        url: editUrl.trim(),
-        insecure_tls: editInsecureTls,
-      };
-      if (editUseBasicAuth) {
-        direct.token = "";
-        direct.username = editUsername.trim();
-        direct.password = editPassword;
-      } else if (editToken.trim()) {
-        direct.token = editToken.trim();
-        if (!editSlave.has_token) {
-          direct.username = "";
-          direct.password = "";
-        }
-      }
-      updates.direct = direct;
     }
     savingEdit = true;
     error = "";
     try {
-      await updateClusterSlave(token, editSlave.id, updates);
+      await updateClusterSlave(token, editSlave.id, result.updates);
       editOpen = false;
       await load(true);
     } catch (e) {

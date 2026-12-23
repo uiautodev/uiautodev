@@ -21,6 +21,7 @@
     ClusterSlaveDirectConfig,
     ClusterSlaveMode,
     ClusterSlaveTokenResult,
+    ClusterSlaveUpdate,
   } from "$lib/api/schemas.js";
   import { isWailsEnv } from "$lib/compat.js";
   import { t } from "svelte-i18n";
@@ -55,6 +56,7 @@
 
   let editOpen = $state(false);
   let editSlave = $state<ClusterSlave | null>(null);
+  let editName = $state("");
   let editUrl = $state("");
   let editUseBasicAuth = $state(false);
   let editToken = $state("");
@@ -71,14 +73,15 @@
   const canAdd = $derived(
     !loading &&
       !!name.trim() &&
-      (mode === "push" ||
-        (!!url.trim() && (useBasicAuth ? hasBasicAuth : !!apiToken.trim()))),
+      (mode === "push" || (!!url.trim() && (useBasicAuth ? hasBasicAuth : !!apiToken.trim()))),
   );
   const canSaveEdit = $derived(
-    !!editUrl.trim() &&
-      (editUseBasicAuth
-        ? !!editUsername.trim() && (!editSlave?.has_token || !!editPassword.trim())
-        : !!editSlave?.has_token || !!editToken.trim()),
+    !!editName.trim() &&
+      (editSlave?.mode !== "direct" ||
+        (!!editUrl.trim() &&
+          (editUseBasicAuth
+            ? !!editUsername.trim() && (!editSlave?.has_token || !!editPassword.trim())
+            : !!editSlave?.has_token || !!editToken.trim()))),
   );
 
   function isUnauthorized(e: unknown): boolean {
@@ -118,10 +121,7 @@
   async function add() {
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (
-      mode === "direct" &&
-      (!url.trim() || (useBasicAuth ? !hasBasicAuth : !apiToken.trim()))
-    ) {
+    if (mode === "direct" && (!url.trim() || (useBasicAuth ? !hasBasicAuth : !apiToken.trim()))) {
       error = $t("cluster.directFieldsRequired");
       return;
     }
@@ -236,48 +236,63 @@
 
   function openEdit(slave: ClusterSlave) {
     editSlave = slave;
+    editName = slave.name;
     editUrl = slave.url ?? "";
-    editUseBasicAuth = !slave.has_token;
+    editUseBasicAuth = slave.mode === "direct" ? !slave.has_token : false;
     editToken = "";
     editUsername = slave.username ?? "";
     editPassword = "";
     editInsecureTls = slave.insecure_tls === true;
+    error = "";
     editOpen = true;
   }
 
   async function saveEdit() {
     if (!editSlave) return;
-    if (!editUrl.trim()) {
-      error = $t("cluster.directFieldsRequired");
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      error = $t("cluster.nameRequired");
       return;
     }
-    if (
-      editUseBasicAuth
-        ? !editUsername.trim() || (!!editSlave.has_token && !editPassword.trim())
-        : !editToken.trim() && !editSlave.has_token
-    ) {
-      error = $t("cluster.apiTokenRequired");
+    if (slaves.some((slave) => slave.id !== editSlave!.id && slave.name.toLowerCase() === trimmedName.toLowerCase())) {
+      error = $t("cluster.duplicateName");
       return;
     }
-    const direct: Partial<ClusterSlaveDirectConfig> = {
-      url: editUrl.trim(),
-      insecure_tls: editInsecureTls,
-    };
-    if (editUseBasicAuth) {
-      direct.token = "";
-      direct.username = editUsername.trim();
-      direct.password = editPassword;
-    } else if (editToken.trim()) {
-      direct.token = editToken.trim();
-      if (!editSlave.has_token) {
-        direct.username = "";
-        direct.password = "";
+    const updates: ClusterSlaveUpdate = { name: trimmedName };
+    if (editSlave.mode === "direct") {
+      if (!editUrl.trim()) {
+        error = $t("cluster.directFieldsRequired");
+        return;
       }
+      if (
+        editUseBasicAuth
+          ? !editUsername.trim() || (!!editSlave.has_token && !editPassword.trim())
+          : !editToken.trim() && !editSlave.has_token
+      ) {
+        error = $t("cluster.apiTokenRequired");
+        return;
+      }
+      const direct: Partial<ClusterSlaveDirectConfig> = {
+        url: editUrl.trim(),
+        insecure_tls: editInsecureTls,
+      };
+      if (editUseBasicAuth) {
+        direct.token = "";
+        direct.username = editUsername.trim();
+        direct.password = editPassword;
+      } else if (editToken.trim()) {
+        direct.token = editToken.trim();
+        if (!editSlave.has_token) {
+          direct.username = "";
+          direct.password = "";
+        }
+      }
+      updates.direct = direct;
     }
     savingEdit = true;
     error = "";
     try {
-      await updateClusterSlave(token, editSlave.id, { direct });
+      await updateClusterSlave(token, editSlave.id, updates);
       editOpen = false;
       await load(true);
     } catch (e) {
@@ -495,12 +510,11 @@
                   title={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
                   aria-label={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
                   onCheckedChange={(enabled) => setEnabled(slave, enabled)} />
-                {#if slave.mode === "direct"}
-                  <Button variant="outline" size="sm" onclick={() => openEdit(slave)} disabled={busyId === slave.id}>
-                    <Pencil />
-                    {$t("cluster.edit")}
-                  </Button>
-                {:else}
+                <Button variant="outline" size="sm" onclick={() => openEdit(slave)} disabled={busyId === slave.id}>
+                  <Pencil />
+                  {$t("cluster.edit")}
+                </Button>
+                {#if slave.mode !== "direct"}
                   <Button variant="outline" size="sm" onclick={() => rotate(slave)} disabled={busyId === slave.id}>
                     <RefreshCw />
                     {$t("cluster.rotate")}
@@ -582,62 +596,71 @@
       }}>
       <AlertDialog.Content>
         <AlertDialog.Header>
-          <AlertDialog.Title>{$t("cluster.editDirectTitle")}</AlertDialog.Title>
-          <AlertDialog.Description>{$t("cluster.editDirectDesc")}</AlertDialog.Description>
+          <AlertDialog.Title>{$t("cluster.editTitle")}</AlertDialog.Title>
+          <AlertDialog.Description>
+            {$t(editSlave?.mode === "direct" ? "cluster.editDirectDesc" : "cluster.editPushDesc")}
+          </AlertDialog.Description>
         </AlertDialog.Header>
         <div class="flex flex-col gap-3">
           <div>
-            <label for="cluster-edit-url" class="text-sm font-medium text-foreground block mb-1"
-              >{$t("cluster.urlLabel")}</label>
-            <Input id="cluster-edit-url" bind:value={editUrl} spellcheck="false" />
+            <label for="cluster-edit-name" class="text-sm font-medium text-foreground block mb-1"
+              >{$t("cluster.nameLabel")}</label>
+            <Input id="cluster-edit-name" bind:value={editName} placeholder={$t("cluster.namePlaceholder")} />
           </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-medium text-foreground">{$t("cluster.authMethodLabel")}</span>
-            <label class="flex items-center gap-2 text-sm text-foreground">
-              <Switch
-                checked={editUseBasicAuth}
-                aria-label={$t("cluster.useBasicAuth")}
-                onCheckedChange={(checked) => (editUseBasicAuth = checked)} />
-              {$t("cluster.useBasicAuth")}
-            </label>
-          </div>
-          {#if editUseBasicAuth}
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label for="cluster-edit-username" class="text-sm font-medium text-foreground block mb-1"
-                  >{$t("cluster.usernameLabel")}</label>
-                <Input id="cluster-edit-username" bind:value={editUsername} autocomplete="username" />
-              </div>
-              <div>
-                <label for="cluster-edit-password" class="text-sm font-medium text-foreground block mb-1"
-                  >{$t("cluster.passwordLabel")}</label>
-                <Input
-                  id="cluster-edit-password"
-                  type="password"
-                  bind:value={editPassword}
-                  placeholder={$t("cluster.passwordKeepHint")}
-                  autocomplete="new-password" />
-              </div>
-            </div>
-          {:else}
+          {#if editSlave?.mode === "direct"}
             <div>
-              <label for="cluster-edit-token" class="text-sm font-medium text-foreground block mb-1"
-                >{$t("cluster.apiTokenLabel")}</label>
-              <Input
-                id="cluster-edit-token"
-                type="password"
-                bind:value={editToken}
-                placeholder={editSlave?.has_token
-                  ? $t("cluster.apiTokenKeepHint")
-                  : $t("cluster.apiTokenPlaceholder")}
-                autocomplete="off"
-                spellcheck="false" />
+              <label for="cluster-edit-url" class="text-sm font-medium text-foreground block mb-1"
+                >{$t("cluster.urlLabel")}</label>
+              <Input id="cluster-edit-url" bind:value={editUrl} spellcheck="false" />
             </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-medium text-foreground">{$t("cluster.authMethodLabel")}</span>
+              <label class="flex items-center gap-2 text-sm text-foreground">
+                <Switch
+                  checked={editUseBasicAuth}
+                  aria-label={$t("cluster.useBasicAuth")}
+                  onCheckedChange={(checked) => (editUseBasicAuth = checked)} />
+                {$t("cluster.useBasicAuth")}
+              </label>
+            </div>
+            {#if editUseBasicAuth}
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label for="cluster-edit-username" class="text-sm font-medium text-foreground block mb-1"
+                    >{$t("cluster.usernameLabel")}</label>
+                  <Input id="cluster-edit-username" bind:value={editUsername} autocomplete="username" />
+                </div>
+                <div>
+                  <label for="cluster-edit-password" class="text-sm font-medium text-foreground block mb-1"
+                    >{$t("cluster.passwordLabel")}</label>
+                  <Input
+                    id="cluster-edit-password"
+                    type="password"
+                    bind:value={editPassword}
+                    placeholder={$t("cluster.passwordKeepHint")}
+                    autocomplete="new-password" />
+                </div>
+              </div>
+            {:else}
+              <div>
+                <label for="cluster-edit-token" class="text-sm font-medium text-foreground block mb-1"
+                  >{$t("cluster.apiTokenLabel")}</label>
+                <Input
+                  id="cluster-edit-token"
+                  type="password"
+                  bind:value={editToken}
+                  placeholder={editSlave?.has_token
+                    ? $t("cluster.apiTokenKeepHint")
+                    : $t("cluster.apiTokenPlaceholder")}
+                  autocomplete="off"
+                  spellcheck="false" />
+              </div>
+            {/if}
+            <label class="flex items-center gap-2 text-sm text-foreground">
+              <input type="checkbox" bind:checked={editInsecureTls} class="size-4 accent-primary" />
+              {$t("cluster.insecureTLS")}
+            </label>
           {/if}
-          <label class="flex items-center gap-2 text-sm text-foreground">
-            <input type="checkbox" bind:checked={editInsecureTls} class="size-4 accent-primary" />
-            {$t("cluster.insecureTLS")}
-          </label>
         </div>
         <AlertDialog.Footer>
           <AlertDialog.Cancel>{$t("cluster.cancel")}</AlertDialog.Cancel>

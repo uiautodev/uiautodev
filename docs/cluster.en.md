@@ -19,7 +19,7 @@ uiautodev-server -addr :33299 -auth admin:pass
 
 The desktop app also embeds a master, but it only listens on `localhost`, so it can only accept slaves on the same machine or reached through a tunnel / port mapping.
 
-Add slaves in the "Remote nodes" section of the Web settings page. Classic mode generates a one-time token (shown only once; the master stores just its hash); direct mode asks for the slave URL and an existing API token from the slave (create it on the slave's Tokens page; the list only reports whether a token is configured, never the plaintext).
+Add slaves in the "Remote nodes" section of the Web settings page. Classic mode generates a one-time token (shown only once; the master stores just its hash); direct mode asks for the slave URL and an existing API token from the slave (create it on the slave's Tokens page; the list only reports whether a token is configured, never the plaintext). "Edit" in the node list updates the node name; for direct nodes it also updates the slave URL, API token or Basic Auth credentials.
 
 By default the master only shows the devices of the slave itself; devices of nodes connected below that slave are not aggregated upwards (to avoid duplicates and loops). To cascade, enable "Include downstream devices" on the slave entry and the master will also show the devices that slave aggregates. Cascading works over multiple levels, but every hop needs it enabled on that node; chains are built from node identities (`cluster.node_id` in `config.json`) for loop detection, so masters connected to each other or forming a cycle never produce duplicate devices.
 

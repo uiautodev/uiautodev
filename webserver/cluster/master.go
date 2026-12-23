@@ -66,10 +66,10 @@ func (s *slaveState) online() bool {
 }
 
 func (s *slaveState) displayName() string {
-	if s.hello.Name != "" {
-		return s.hello.Name
+	if s.record.Name != "" {
+		return s.record.Name
 	}
-	return s.record.Name
+	return s.hello.Name
 }
 
 func (s *slaveState) session(kind string) *yamux.Session {

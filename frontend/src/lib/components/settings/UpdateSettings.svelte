@@ -11,9 +11,6 @@
 
   let { token }: { token: string } = $props();
 
-  // The server cannot install in place; this page is the stable download entry.
-  const DOWNLOAD_URL = "https://get.uiauto.dev/download";
-
   let info = $derived(updateStore.info);
   let releases = $derived(updateStore.releases);
   let checking = $derived(updateStore.checking);
@@ -99,10 +96,6 @@
           {:else}
             <p class="text-sm text-muted-foreground">{$t("config.update.serverHint")}</p>
             <div class="flex flex-wrap items-center gap-2">
-              <Button onclick={() => openExternalURL(DOWNLOAD_URL)}>
-                <ExternalLink />
-                {$t("config.update.openRelease")}
-              </Button>
               <Button
                 variant="outline"
                 onclick={() => (quitOpen = true)}

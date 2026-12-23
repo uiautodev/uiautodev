@@ -72,7 +72,6 @@
       "installFailed": "启动更新失败",
       "upToDate": "已是最新版本",
       "devBuild": "当前为开发版本；如果有更新的正式版本，可直接安装。",
-      "openRelease": "前往下载页",
       "serverHint": "服务器无法在应用内更新。点击下方退出后，由 supervisor 重新启动 `npx uiautodev`，启动时会自动下载最新版本。",
       "quitAndRestart": "退出并重启更新",
       "quitTitle": "退出服务器以完成更新？",

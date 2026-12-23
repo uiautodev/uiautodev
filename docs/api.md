@@ -128,6 +128,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
 | GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
 | GET | `/stream/devices/:device_id/terminal` | Bridges a WebSocket to an interactive device shell. |
+| GET | `/stream/sessions/:session_id` | sessionEventsHandler streams session lifecycle events over a WebSocket. |
 
 ## Endpoints
 
@@ -1160,6 +1161,16 @@ Parameters:
 - Response: WebSocket<device.TerminalMessage>
 - Notes: Binary frames carry raw PTY output; text frames carry resize, exit and error control messages.
 
+#### `GET /stream/sessions/:session_id`
+
+sessionEventsHandler streams session lifecycle events over a WebSocket.
+
+Parameters:
+- `session_id` (path): string
+
+- Request: WebSocket `GET /stream/sessions/:session_id`
+- Response: WebSocket<SessionEvent>
+
 ## Schemas
 
 ### `APIDevice`
@@ -1702,13 +1713,15 @@ Occupancy is the occupancy snapshot of one device for one caller.
 | `can_observe` | boolean | yes |  |
 | `can_takeover` | boolean | yes |  |
 | `device_id` | string | yes |  |
-| `expires_at` | string | no | ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream (the sweeper never reaps a streaming session, so the deadline would be misleading). |
+| `expires_at` | string | no | ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream or event subscription (the sweeper never reaps those, so the deadline would be misleading). |
 | `in_use` | boolean | yes |  |
 | `mine` | boolean | yes |  |
+| `mode` | [DeviceAccessMode](#deviceaccessmode) | no | Mode is the caller's session mode (control or readonly), omitted without a session. |
 | `notice` | [Notice](#notice) | no |  |
 | `observers` | [][Occupant](#occupant) | no |  |
 | `occupants` | [][Occupant](#occupant) | no |  |
 | `policy` | [TakeoverPolicy](#takeoverpolicy) | yes | Policy is the deprecated alias of Takeover kept for clients that still read the pre-rename occupancy field. It mirrors Takeover and will be removed after one release. |
+| `session_id` | string | no | SessionID is the caller's device session on this device, when one exists. Clients address the device with this ID on every later request and stream. |
 | `since` | string | no |  |
 | `state` | [OccupancyState](#occupancystate) | yes |  |
 | `takeover` | [TakeoverPolicy](#takeoverpolicy) | yes |  |
@@ -1859,6 +1872,42 @@ update global.d.ts if adding new fields here
 | `disable_device_listing` | boolean | yes |  |
 | `git_commit` | string | yes |  |
 | `version` | string | yes |  |
+
+### `SessionEndReason`
+
+SessionEndReason explains why a device session ended.
+
+```json
+{
+  "description": "SessionEndReason explains why a device session ended.",
+  "enum": [
+    "stopped",
+    "released",
+    "preempted",
+    "expired",
+    "device_offline",
+    "token_revoked",
+    "device_reset"
+  ],
+  "type": "string"
+}
+```
+
+### `SessionEvent`
+
+SessionEvent is one JSON message on /stream/sessions/:session_id.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | [Occupant](#occupant) | no |  |
+| `code` | string | no |  |
+| `device_id` | string | no |  |
+| `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
+| `notice` | [Notice](#notice) | no |  |
+| `occupancy` | [Occupancy](#occupancy) | no |  |
+| `reason` | [SessionEndReason](#sessionendreason) | no |  |
+| `session_id` | string | no |  |
+| `type` | string | yes |  |
 
 ### `ShellRequest`
 

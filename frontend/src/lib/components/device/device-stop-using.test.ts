@@ -39,8 +39,9 @@ test("DeviceGuard no longer exposes a manual stop action", async () => {
 
   expect(source).not.toContain("stopUsing");
   expect(source).not.toContain("device-stop-using");
-  expect(source).toContain("const next = await putDevicePresence(deviceId, mode);");
-  expect(source).toContain("emit(next);");
+  expect(source).toContain("acquireDeviceSession");
+  expect(source).toContain("connectSessionEvents");
+  expect(source).toContain("deviceSessions.set(");
 });
 
 test("device header no longer shows a stop button", async () => {
@@ -60,7 +61,8 @@ test("device list offers stop for own control occupancy and clears the row", asy
   expect(source).toContain("onclick={() => stopUsingDevice(device)}");
   expect(source).toContain("disabled={stoppingIds[device.id]}");
   expect(source).toContain('$t("presence.stopUsing")');
-  expect(source).toContain("await deleteDevicePresence(device.id);");
+  expect(source).toContain("const sessionId = device.occupancy?.session_id;");
+  expect(source).toContain("await deleteDeviceSession(device.id, sessionId);");
   expect(source).toContain('if (device.occupancy?.state !== "mine") return device;');
   expect(source).toContain('$t("presence.stopUsingFailed")');
 });

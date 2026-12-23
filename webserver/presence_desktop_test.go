@@ -69,7 +69,11 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 	if body.Data.State != OccupancyFree {
 		t.Fatalf("expected free occupancy, got %q", body.Data.State)
 	}
+	if body.Data.SessionID == "" || body.Data.Mode != AccessModeControl {
+		t.Fatalf("desktop acquire must still issue a session: %+v", body.Data)
+	}
 
+	// The desktop snapshot stays empty (presence UI is disabled there).
 	snapshot := httptest.NewRecorder()
 	e.ServeHTTP(snapshot, httptest.NewRequest(http.MethodGet, "/api/v1/presence", nil))
 	var snap struct {
@@ -81,7 +85,7 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 		t.Fatalf("decode snapshot: %v", err)
 	}
 	if _, exists := snap.Data.Devices[deviceID]; exists {
-		t.Fatal("desktop presence must not create a session")
+		t.Fatal("desktop snapshot must stay empty")
 	}
 
 	me := httptest.NewRecorder()
@@ -96,17 +100,17 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 		t.Fatal("expected presence_enabled=false in the desktop app")
 	}
 
-	// Inspect the shared manager with presence enabled: the desktop endpoint
-	// must not have created a session in the first place.
+	// The session exists in the manager so device requests can carry it.
 	SetAudience(AudienceServer)
 	snapshot = httptest.NewRecorder()
 	e.ServeHTTP(snapshot, httptest.NewRequest(http.MethodGet, "/api/v1/presence", nil))
 	if err := json.Unmarshal(snapshot.Body.Bytes(), &snap); err != nil {
 		t.Fatalf("decode server snapshot: %v", err)
 	}
-	if _, exists := snap.Data.Devices[deviceID]; exists {
-		t.Fatal("desktop presence must not create a session in the manager")
+	if _, exists := snap.Data.Devices[deviceID]; !exists {
+		t.Fatal("desktop acquire must keep the unified session in the manager")
 	}
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 }
 
 // The multi-device page renews every device with the batch endpoint. On the
@@ -138,13 +142,11 @@ func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 		t.Fatalf("expected two devices in the response, got %d", len(res.Data.Devices))
 	}
 	for deviceID, occ := range res.Data.Devices {
-		if occ.State != OccupancyFree {
-			t.Fatalf("expected free occupancy for %s, got %q", deviceID, occ.State)
+		if occ.State != OccupancyFree || occ.SessionID == "" {
+			t.Fatalf("expected free occupancy with session id for %s, got %+v", deviceID, occ)
 		}
 	}
 
-	// The batch endpoint returns free without touching the manager; verify
-	// under server mode, where the snapshot is not masked by the audience.
 	SetAudience(AudienceServer)
 	snapshot := httptest.NewRecorder()
 	e.ServeHTTP(snapshot, httptest.NewRequest(http.MethodGet, "/api/v1/presence", nil))
@@ -157,10 +159,14 @@ func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 		t.Fatalf("decode snapshot: %v", err)
 	}
 	for _, deviceID := range []string{"a-desktop-batch-1", "a-desktop-batch-2"} {
-		if _, exists := snap.Data.Devices[deviceID]; exists {
-			t.Fatalf("desktop batch presence created a session for %s", deviceID)
+		if _, exists := snap.Data.Devices[deviceID]; !exists {
+			t.Fatalf("desktop batch acquire must keep a session for %s", deviceID)
 		}
 	}
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice("a-desktop-batch-1")
+		presenceManagerInstance.ReleaseDevice("a-desktop-batch-2")
+	})
 }
 
 // The pagehide handler sends DELETE for every visited device. On the desktop
@@ -171,27 +177,25 @@ func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 	preserveAllowRemoteAndroid(t)
 
 	const deviceID = "a-desktop-presence-delete"
-	identity := testIdentity("anon:desktop-delete", "desktop-delete-session")
-	// Seed the shared manager as the standalone server would, then switch the
-	// desktop audience: the delete endpoint must not touch that session.
+	const cookieSession = "desktop-delete-session"
+	identity := testIdentity("anon:"+cookieSession[:8], cookieSession)
 	SetAudience(AudienceServer)
-	if _, err := presenceManagerInstance.Acquire(deviceID, identity, AccessModeControl, false, "127.0.0.1", "ua"); err != nil {
-		t.Fatalf("seed presence session: %v", err)
+	occ, perr := presenceManagerInstance.Acquire(deviceID, identity, AccessModeControl, false, "127.0.0.1", "ua")
+	if perr != nil {
+		t.Fatalf("seed presence session: %+v", perr)
 	}
-	t.Cleanup(func() { presenceManagerInstance.Release(deviceID, identity.SessionID) })
 	SetAudience(AudienceDesktop)
-
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/devices/"+deviceID+"/presence", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: identity.SessionID})
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieSession})
+	req.URL.Path = strings.Replace(req.URL.Path, deviceID, occ.SessionID, 1)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("presence delete failed: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("desktop presence delete failed: %d %s", rec.Code, rec.Body.String())
 	}
-
-	if _, ok := presenceManagerInstance.Mode(deviceID, identity.SessionID); !ok {
-		t.Fatal("desktop presence delete must not release a session")
+	if _, ok := presenceManagerInstance.Mode(deviceID, occ.SessionID); ok {
+		t.Fatal("desktop session must be released by the explicit session delete")
 	}
 }
 

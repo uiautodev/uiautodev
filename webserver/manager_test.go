@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
@@ -382,32 +384,28 @@ func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 		deviceManagerInstance.ReleaseDevice(deviceID)
 	})
 
-	request := func(method, path, token string) *httptest.ResponseRecorder {
+	connect := func(token string) (string, string) {
 		t.Helper()
-		req := httptest.NewRequest(method, path, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.AddCookie(nicknameCookie("connect-test"))
+		sessionID := attachTestSession(t, e, deviceID, req, "control")
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("%s %s failed: %d %s", method, path, rec.Code, rec.Body.String())
+			t.Fatalf("GET connect failed: %d %s", rec.Code, rec.Body.String())
 		}
-		return rec
-	}
-	connect := func(token string) string {
-		t.Helper()
-		rec := request(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", token)
 		var body struct {
 			Data device.DeviceConnectInfo `json:"data"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("decode connect response: %v", err)
 		}
-		return body.Data.Endpoint
+		return body.Data.Endpoint, sessionID
 	}
 
-	aliceFirst := connect("token-alice")
-	aliceAgain := connect("token-alice")
+	aliceFirst, aliceSession := connect("token-alice")
+	aliceAgain, _ := connect("token-alice")
 	if aliceFirst != aliceAgain {
 		t.Fatalf("same token must keep its endpoint, got %q then %q", aliceFirst, aliceAgain)
 	}
@@ -415,27 +413,32 @@ func TestDeviceConnectEndpointPerIdentity(t *testing.T) {
 		t.Fatalf("same token must reuse the cached device, created %d", len(devices))
 	}
 
-	// While alice still occupies the device, bob's /connect must be rejected by
-	// the presence middleware before the handler can evict alice's port.
-	bobReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/connect", nil)
-	bobReq.Header.Set("Authorization", "Bearer token-bob")
-	bobReq.AddCookie(nicknameCookie("connect-test"))
+	// While alice still occupies the device, bob cannot acquire a control
+	// session and must not close or create alice's device.
+	bobAcquire := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"control"}`))
+	bobAcquire.Header.Set("Content-Type", "application/json")
+	bobAcquire.Header.Set("Authorization", "Bearer token-bob")
+	bobAcquire.AddCookie(nicknameCookie("connect-test"))
 	bobRec := httptest.NewRecorder()
-	e.ServeHTTP(bobRec, bobReq)
+	e.ServeHTTP(bobRec, bobAcquire)
 	if bobRec.Code != http.StatusLocked {
 		t.Fatalf("bob must be rejected with 423 while alice occupies the device, got %d %s", bobRec.Code, bobRec.Body.String())
 	}
 	if devices[0].released {
-		t.Fatalf("a rejected /connect must not close the occupant's port")
+		t.Fatalf("a rejected acquire must not close the occupant's port")
 	}
 	if len(devices) != 1 {
-		t.Fatalf("a rejected /connect must not create a device, got %d", len(devices))
+		t.Fatalf("a rejected acquire must not create a device, got %d", len(devices))
 	}
 
 	// Releasing presence leaves the port in the 10s grace period. A different
 	// identity must not reuse it.
-	request(http.MethodDelete, "/api/v1/devices/"+deviceID+"/presence", "token-alice")
-	bobEndpoint := connect("token-bob")
+	releaseReq := httptest.NewRequest(http.MethodDelete, "/api/v1/devices/"+aliceSession+"/presence", nil)
+	releaseReq.Header.Set("Authorization", "Bearer token-alice")
+	releaseRec := httptest.NewRecorder()
+	e.ServeHTTP(releaseRec, releaseReq)
+	require.Equal(t, http.StatusOK, releaseRec.Code, releaseRec.Body.String())
+	bobEndpoint, _ := connect("token-bob")
 	if bobEndpoint == aliceFirst {
 		t.Fatalf("a different token must get a new endpoint, both %q", bobEndpoint)
 	}

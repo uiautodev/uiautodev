@@ -479,6 +479,10 @@ export interface Occupancy {
     can_takeover: boolean;
     can_observe: boolean;
     notice?: PresenceNotice;
+    /** Caller's device session ID on this device (s-...); present when the caller has a session. */
+    session_id?: string;
+    /** Caller's session mode on this device. */
+    mode?: DeviceAccessMode;
     /** Deadline of the caller's own session: max(ttl lease, last_seen + idle_timeout). */
     expires_at?: string;
 }

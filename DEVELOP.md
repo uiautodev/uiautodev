@@ -14,6 +14,17 @@ API: https://uiautodev.apifox.cn/
 `e.Group(...)` 上的路由，路径必须是字面量或同包常量。通过循环、包装函数或动态路径注册的
 路由不会被发现，覆盖测试会失败并提示检查注册方式。
 
+## 仓库结构
+
+| 目录 | 说明 |
+|------|------|
+| 根目录 | 桌面端与服务端源码：`desktop/`（桌面端入口）、`webserver/`、`cmd/`、`internal/`、`frontend/`、`build/` |
+| `npm/` | `uiautodev` npm 包：下载并启动对应平台的服务端二进制，即 `npx uiautodev run` |
+| `images/` | 文档图片 |
+| `docs/` | 文档资源、更新说明与设计文档 |
+
+桌面端与服务端推送 `x.y.z` tag 后由 `.github/workflows/release.yml` 构建发布；npm 包版本独立维护（不跟随应用 tag），由 `.github/workflows/npm-release.yml` 在 `npm/` 变更时升版本并触发 `.github/workflows/npm-publish.yml` 发布。
+
 ```sh
 # 新克隆项目后直接跑即可：make dev 会先补齐 Go 模块、前端依赖、
 # 生成的 version.go / plugin.schema.json 以及 wails bindings（可重复执行）
@@ -126,8 +137,9 @@ curl -X POST https://get.uiauto.dev/api/cache/refresh
 
 `scripts/download-binaries.sh` 会拉取并解压这些归档（macOS 目标会把两个架构的 hdc
 用 lipo 合并成 universal）。更新归档时上传到**新的**版本目录，并同步修改
-`webserver/device/{adb,hdc}_binary.go` 里的 `*RemoteVersion` 与对应的
-`*ArchiveSHA256`（用 `shasum -a 256` 计算），否则已安装的客户端会因为校验失败而拒绝
+`webserver/device/android/adb_binary.go` 与 `webserver/device/harmony/hdc_binary.go` 里的
+`adbRemoteVersion` / `hdcRemoteVersion` 与对应的 `adbArchiveSHA256` / `hdcArchiveSHA256`
+（用 `shasum -a 256` 计算），否则已安装的客户端会因为校验失败而拒绝
 使用新归档。已经发布的版本目录不要覆盖：sha256 是写死在代码里的。
 
 服务端下载单次超时 2 分钟，失败后按 `helperRetryInterval`（5 分钟）重试，不会把一次

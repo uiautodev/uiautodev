@@ -203,6 +203,15 @@ func TestTunnelDeviceProxyAndRemoteDevice(t *testing.T) {
 	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/tap", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
 	})
+	var forwardedURL string
+	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open_url", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			URL string `json:"url"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		forwardedURL = body.URL
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
+	})
 	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/uitree", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code": 0,
@@ -244,6 +253,10 @@ func TestTunnelDeviceProxyAndRemoteDevice(t *testing.T) {
 	assert.Equal(t, 1920, h)
 
 	require.NoError(t, remote.Tap(10, 20))
+	opener, ok := remote.(device.OpenURLDevice)
+	require.True(t, ok, "remote device must implement OpenURLDevice")
+	require.NoError(t, opener.OpenURL("https://example.com/a?x=1&y=2"))
+	assert.Equal(t, "https://example.com/a?x=1&y=2", forwardedURL)
 
 	tree, err := remote.GetUITree()
 	require.NoError(t, err)

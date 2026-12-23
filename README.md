@@ -8,7 +8,7 @@
 
 - 在电脑上实时查看并操作 Android / iOS / HarmonyOS 手机屏幕，支持多设备群控
 - 设备画面可以通过 iframe 嵌入其它页面，支持只读和可控制两种模式
-- UI 层级树、XPath 查询、应用管理与安装包上传安装（也可直接拖到手机画面安装）、设备剪贴板、系统语言设置（Android 模拟器 / iOS 模拟器）、模拟定位（Android 模拟器 / iOS 模拟器 / iPhone / vphone / MYT 云机）
+- UI 层级树、XPath 查询、应用管理与安装包上传安装（也可直接拖到手机画面安装）、设备剪贴板、系统语言设置（Android 模拟器 / iOS 模拟器）、模拟定位（Android 模拟器 / iOS 模拟器 / iPhone / vphone / MYT 云机）、在设备上打开链接（Android / iOS 模拟器 / vphone / MYT 云机）
 - MCP Server：让 AI / 自动化客户端直接操作设备
 - 插件扩展，以及可直接在浏览器使用的 Web 服务端
 - 集群聚合、多用户设备占用、中英文界面与暗黑模式
@@ -105,7 +105,7 @@ Virtualization.framework 运行虚拟 iPhone。运行中的机器会作为虚拟
 里，因此同样以 `i-<UDID>` 出现在设备列表（`props.vphone` 为 `true`，附带机器名、机型和
 iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `vphone-cli` 解析机器，
 再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`（vphoned）：支持
-点击、滑动、按键、输入文本、截图与实时画面、剪贴板文本、应用列表 / 启动 / 停止 / 安装 IPA
+点击、滑动、按键、输入文本、截图与实时画面、剪贴板文本、应用列表 / 启动 / 停止 / 安装 IPA、打开链接
 以及无障碍 UI 树。
 
 - 先从 vphone-launchpad 启动机器；uiautodev 只连接已经在运行的机器，默认不会启动或停止 VM

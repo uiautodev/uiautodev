@@ -41,6 +41,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
 | POST | `/api/v1/devices/:device_id/actions/clear_text` | Clears the focused text field on the device. |
 | POST | `/api/v1/devices/:device_id/actions/input_text` | Types text into the focused field. |
+| POST | `/api/v1/devices/:device_id/actions/open_url` | Opens a URL on the device. |
 | POST | `/api/v1/devices/:device_id/actions/press_key` | Presses a key on the device. |
 | POST | `/api/v1/devices/:device_id/actions/swipe` | Swipes between two points on the device. |
 | POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
@@ -307,6 +308,17 @@ Parameters:
 
 - Request: JSON device.InputTextRequest
 - Response: APIResponse{code, message}
+
+#### `POST /api/v1/devices/:device_id/actions/open_url`
+
+Opens a URL on the device.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: JSON {url: string}
+- Response: APIResponse{code, message}
+- Notes: Supported on Android, MYT cloud phones, iOS simulators and vphone devices; other platforms return 400.
 
 #### `POST /api/v1/devices/:device_id/actions/press_key`
 
@@ -2149,6 +2161,12 @@ openAIModelsRequest carries the provider endpoint to query. The UI passes the ju
 | `api_key` | string | no |  |
 | `base_url` | string | no |  |
 | `proxy` | string | no |  |
+
+### `openURLRequest`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `url` | string | yes |  |
 
 ### `pluginAuthLoginRequest`
 

@@ -567,6 +567,14 @@ func TestMCPToolGateRejectsControlToolsOverTransport(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.IsError, "an observer must not control the device: %+v", result.Content)
 	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
+
+	openURL := mcp.CallToolRequest{}
+	openURL.Params.Name = "open_url"
+	openURL.Params.Arguments = map[string]any{argDeviceID: deviceID, "url": "https://example.com"}
+	result, err = mcpClient.CallTool(ctx, openURL)
+	require.NoError(t, err)
+	require.True(t, result.IsError, "open_url is a control tool and must reject an observer: %+v", result.Content)
+	assert.Contains(t, result.Content[0].(mcp.TextContent).Text, `"code":"readonly"`)
 }
 
 // TestMCPLoginIdentityEnforcesPresence guards the regression where only token

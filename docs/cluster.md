@@ -63,7 +63,7 @@ npx uiautodev run -master-url https://master.example.com -token u-xxxxxx-xxxxxxx
 - 指定 `-master-url` 即把当前节点接入为某个 Master 的 Slave，不需要额外的 `-slave` 开关。
 - 接入上游之后，当前节点仍然是 Master，可以在本地「远程节点」里继续添加自己的 Slave（级联）。
 - `-master-url` 只接受 `http://` 或 `https://` 的 origin；程序自动拼接 `/api/v1/cluster/connect`，并转换成 `ws/wss`。
-- `-name` 可省略，默认使用机器 hostname。
+- `-name` 可省略，默认使用机器 hostname；在 Master 端「远程节点」中编辑节点名称后，会优先显示 Master 端保存的名称。
 - `-addr ""` 表示不启动本地 HTTP listener，只通过隧道服务。
 - Token 建议使用 `UIAUTODEV_CLUSTER_TOKEN` 环境变量，避免出现在 `ps` 中。
 - 接入上游时不启用 `-auth`（隧道里的请求由 Master 端认证），本地监听如需鉴权请另起实例或去掉 `-master-url`。

@@ -900,7 +900,7 @@ func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
 		require.Len(t, body.Data, 1)
 		return body.Data[0].Name
 	}
-	assert.Equal(t, "Office", list())
+	assert.Equal(t, "reported-hostname", list())
 
 	req, err := http.NewRequest(
 		http.MethodPatch,
@@ -919,6 +919,29 @@ func TestRenameOnlineSlaveOverridesReportedName(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&renamed))
 	assert.Equal(t, "Lab", renamed.Data.Name)
 	assert.Equal(t, "Lab", list())
+	record, ok, err := store.GetSlave(slaveID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, record.NameOverride)
+}
+
+func TestAttachUsesLatestStoredRecord(t *testing.T) {
+	store := newMemoryStore()
+	require.NoError(t, store.SaveSlave(SlaveRecord{
+		ID:           "attachslave",
+		Name:         "New Name",
+		NameOverride: true,
+		CreatedAt:    time.Now(),
+	}))
+	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
+
+	stale := SlaveRecord{ID: "attachslave", Name: "Old Name"}
+	master.attach(stale, Hello{Name: "reported-hostname"}, SessionControl, new(yamux.Session))
+
+	record, ok, err := store.GetSlave("attachslave")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "New Name", master.view(record).Name)
 }
 
 func TestSlaveNameMustBeUnique(t *testing.T) {

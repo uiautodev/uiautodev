@@ -54,6 +54,12 @@ export interface UpdateRelease {
     notes?: string;
 }
 
+export interface UpdateReleases {
+    current: string;
+    latest: string;
+    updates: UpdateRelease[];
+}
+
 export interface UpdateInfo {
     current: string;
     latest: string;
@@ -62,7 +68,6 @@ export interface UpdateInfo {
     release_url?: string;
     notes?: string;
     published_at?: string;
-    updates?: UpdateRelease[];
     asset?: string;
     asset_size?: number;
     download_url?: string;

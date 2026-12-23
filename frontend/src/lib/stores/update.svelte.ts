@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { t } from "svelte-i18n";
-import { getLatestVersion, getUpdateInfo, getUpdateProgress, quitServer, startUpdate } from "$lib/api/api";
-import type { UpdateInfo, UpdateProgress } from "$lib/api/schemas";
+import { getLatestVersion, getUpdateInfo, getUpdateProgress, getUpdateReleases, quitServer, startUpdate } from "$lib/api/api";
+import type { UpdateInfo, UpdateProgress, UpdateRelease } from "$lib/api/schemas";
 import { serverRestartFinished } from "$lib/update-restart";
 
 const PROGRESS_POLL_MS = 500;
@@ -30,6 +30,8 @@ class UpdateStore {
   checking = $state(false);
   installing = $state(false);
   info = $state<UpdateInfo | null>(null);
+  releases = $state<UpdateRelease[]>([]);
+  loadingReleases = $state(false);
   progress = $state<UpdateProgress | null>(null);
   error = $state("");
   quitting = $state(false);
@@ -78,6 +80,11 @@ class UpdateStore {
       this.latestVersion = info.latest;
       this.available = info.available;
       this.error = "";
+      if (info.available) {
+        void this.loadReleases();
+      } else {
+        this.releases = [];
+      }
     } catch {
       // Automatic checks are best-effort. Fall back to the cached endpoint so
       // a hanging uncached request cannot keep the UI in the checking state.
@@ -94,16 +101,36 @@ class UpdateStore {
     if (this.checking || this.installing) return;
     this.checking = true;
     this.error = "";
+    this.releases = [];
     try {
       const info = await getUpdateInfo();
       this.info = info;
       this.latestVersion = info.latest;
       this.available = info.available;
+      if (info.available) void this.loadReleases();
     } catch (e) {
       this.info = null;
       this.error = errorMessage(e);
     } finally {
       this.checking = false;
+    }
+  }
+
+  /**
+   * Load release notes for every skipped version. Kept separate from check()
+   * so a long history of versions never delays the update card.
+   */
+  async loadReleases(): Promise<void> {
+    if (this.loadingReleases) return;
+    this.loadingReleases = true;
+    try {
+      const result = await getUpdateReleases();
+      this.releases = result.updates ?? [];
+    } catch {
+      // Release notes are best-effort; the card falls back to info.notes.
+      this.releases = [];
+    } finally {
+      this.loadingReleases = false;
     }
   }
 

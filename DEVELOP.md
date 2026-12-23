@@ -93,7 +93,6 @@ go env -w GOPROXY=https://goproxy.cn,direct
 公证也支持用 `APPLE_ID` + `APPLE_APP_PASSWORD` + `APPLE_TEAM_ID`（App 专用密码）代替 API Key，二选一即可。
 
 发布 workflow 会自动把产物上传到 S3 兼容存储（bucket `uiautodev`，`<version>/` + `updates/latest.json`）并刷新下载缓存，
-`release.json` 里的 `history` 会带上历史版本发布说明，供落后多个版本的客户端展示中间所有更新，
 所以确认更新只需要跑 `./release.sh`。需要手动重推时：
 
 ```sh

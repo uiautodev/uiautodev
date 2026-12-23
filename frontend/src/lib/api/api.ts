@@ -32,6 +32,7 @@ import type {
   ClusterSlaveUpdate,
   UpdateInfo,
   UpdateProgress,
+  UpdateReleases,
   Me,
   Occupancy,
   DeviceAccessMode,
@@ -340,6 +341,11 @@ export async function getLatestVersion(signal?: AbortSignal): Promise<VersionChe
 
 export async function getUpdateInfo(signal?: AbortSignal): Promise<UpdateInfo> {
   const response = await api.get<UpdateInfo>("/api/v1/update", { signal });
+  return response.data;
+}
+
+export async function getUpdateReleases(signal?: AbortSignal): Promise<UpdateReleases> {
+  const response = await api.get<UpdateReleases>("/api/v1/update/releases", { signal });
   return response.data;
 }
 

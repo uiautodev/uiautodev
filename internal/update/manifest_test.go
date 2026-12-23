@@ -4,10 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,46 +48,6 @@ func TestBuildManifestRequiresAssets(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "release.json"), []byte("{}"), 0o644))
 	_, err := BuildManifest(dir, "1.2.3", "", "", "", "")
 	require.Error(t, err)
-}
-
-func TestCleanHistory(t *testing.T) {
-	history := []Release{
-		{Version: "v1.2.2", Notes: "previous"},
-		{Version: " 1.2.3 ", Notes: "current"},
-		{Version: "", Notes: "missing version"},
-		{Version: "1.2.1", Notes: "   "},
-	}
-	cleaned := CleanHistory(history, "1.2.3")
-	require.Len(t, cleaned, 1)
-	assert.Equal(t, "1.2.2", cleaned[0].Version)
-	assert.Equal(t, "previous", cleaned[0].Notes)
-}
-
-func TestCleanHistoryCapsEntriesNewestFirst(t *testing.T) {
-	history := make([]Release, 0, maxHistoryEntries+20)
-	for i := 0; i < maxHistoryEntries+20; i++ {
-		history = append(history, Release{
-			Version: fmt.Sprintf("1.0.%d", i),
-			Notes:   fmt.Sprintf("notes %d", i),
-		})
-	}
-	cleaned := CleanHistory(history, "")
-	require.Len(t, cleaned, maxHistoryEntries)
-	assert.Equal(t, fmt.Sprintf("1.0.%d", maxHistoryEntries+19), cleaned[0].Version)
-	assert.Equal(t, fmt.Sprintf("1.0.%d", 20), cleaned[len(cleaned)-1].Version)
-}
-
-func TestCleanHistoryCapsSerializedBytes(t *testing.T) {
-	notes := strings.Repeat("a", maxHistoryBytes/2+100)
-	cleaned := CleanHistory([]Release{
-		{Version: "1.0.0", Notes: notes},
-		{Version: "2.0.0", Notes: notes},
-	}, "")
-	require.Len(t, cleaned, 1)
-	assert.Equal(t, "2.0.0", cleaned[0].Version)
-	encoded, err := json.Marshal(cleaned)
-	require.NoError(t, err)
-	assert.LessOrEqual(t, len(encoded), maxHistoryBytes)
 }
 
 func TestReadManifest(t *testing.T) {

@@ -99,76 +99,63 @@ func TestCheckResolvesDesktopAsset(t *testing.T) {
 	assert.Equal(t, server.URL+"/1.1.0/UiautodevDesktop-mac-1.1.0.dmg", info.DownloadURL)
 }
 
-func TestCheckIncludesIntermediateReleaseNotes(t *testing.T) {
+func TestReleasesIncludesIntermediateNotes(t *testing.T) {
 	manifest := Manifest{
 		Version:     "1.24.0",
 		PublishedAt: "2026-01-03T00:00:00Z",
 		ReleaseURL:  "https://example.com/releases/1.24.0",
 		Notes:       "latest notes",
-		History: []Release{
-			{Version: "1.22.0", Notes: "current notes"},
-			{Version: "v1.23.0", Notes: "1.23.0 notes", ReleaseURL: "https://example.com/releases/1.23.0"},
-			{Version: "1.23.1", Notes: "1.23.1 notes", PublishedAt: "2026-01-02T00:00:00Z"},
-			{Version: "1.23.2", Notes: "   "},
-			{Version: "1.24.0", Notes: "stale duplicate"},
-			{Version: "1.25.0", Notes: "ahead of latest"},
-		},
 	}
-	server := manifestServer(t, manifest, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/updates/latest.json":
+			require.NoError(t, json.NewEncoder(w).Encode(manifest))
+		case "/api/versions":
+			_, _ = w.Write([]byte(`{"versions":["1.25.0","1.24.0","1.23.1","1.23.0","1.22.0"]}`))
+		case "/1.23.1/release.json":
+			require.NoError(t, json.NewEncoder(w).Encode(Manifest{
+				Version:     "1.23.1",
+				PublishedAt: "2026-01-02T00:00:00Z",
+				ReleaseURL:  "https://example.com/releases/1.23.1",
+				Notes:       "1.23.1 notes",
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	defer server.Close()
 
 	client := New(Options{
 		ManifestURL: server.URL + "/updates/latest.json",
 		BaseURL:     server.URL,
+		VersionsURL: server.URL + "/api/versions",
 		Desktop:     false,
 		GOOS:        "darwin",
 		GOARCH:      "arm64",
 	})
-	info, err := client.Check(context.Background(), "1.22.0")
+	list, err := client.Releases(context.Background(), "1.22.0")
 	require.NoError(t, err)
-	require.True(t, info.Available)
-	assert.Equal(t, "latest notes", info.Notes)
-	require.Len(t, info.Updates, 3)
-	assert.Equal(t, []string{"1.24.0", "1.23.1", "1.23.0"}, []string{
-		info.Updates[0].Version, info.Updates[1].Version, info.Updates[2].Version,
+	assert.Equal(t, "1.22.0", list.Current)
+	assert.Equal(t, "1.24.0", list.Latest)
+	require.Len(t, list.Updates, 2)
+	assert.Equal(t, []string{"1.24.0", "1.23.1"}, []string{
+		list.Updates[0].Version, list.Updates[1].Version,
 	})
-	assert.Equal(t, "latest notes", info.Updates[0].Notes)
-	assert.Equal(t, "https://example.com/releases/1.24.0", info.Updates[0].ReleaseURL)
-	assert.Equal(t, "2026-01-03T00:00:00Z", info.Updates[0].PublishedAt)
-	assert.Equal(t, "1.23.0 notes", info.Updates[2].Notes)
+	assert.Equal(t, "latest notes", list.Updates[0].Notes)
+	assert.Equal(t, "https://example.com/releases/1.24.0", list.Updates[0].ReleaseURL)
+	assert.Equal(t, "2026-01-03T00:00:00Z", list.Updates[0].PublishedAt)
+	assert.Equal(t, "1.23.1 notes", list.Updates[1].Notes)
+	assert.Equal(t, "https://example.com/releases/1.23.1", list.Updates[1].ReleaseURL)
 
 	// A dev build described from the same base version sees the same range.
-	devInfo, err := client.Check(context.Background(), "1.22.0-3-gabc123")
+	devList, err := client.Releases(context.Background(), "1.22.0-3-gabc123")
 	require.NoError(t, err)
-	require.Len(t, devInfo.Updates, 3)
+	require.Len(t, devList.Updates, 2)
 
 	// Already on the latest version: no skipped releases are listed.
-	upToDate, err := client.Check(context.Background(), "1.24.0")
+	upToDate, err := client.Releases(context.Background(), "1.24.0")
 	require.NoError(t, err)
-	assert.False(t, upToDate.Available)
 	assert.Empty(t, upToDate.Updates)
-}
-
-func TestCheckSingleLatestReleaseWithoutHistory(t *testing.T) {
-	manifest := Manifest{Version: "1.1.0", Notes: "only latest", ReleaseURL: "https://example.com/1.1.0"}
-	server := manifestServer(t, manifest, nil)
-	defer server.Close()
-
-	client := New(Options{
-		ManifestURL: server.URL + "/updates/latest.json",
-		BaseURL:     server.URL,
-		Desktop:     false,
-		GOOS:        "darwin",
-		GOARCH:      "arm64",
-	})
-	info, err := client.Check(context.Background(), "1.0.0")
-	require.NoError(t, err)
-	require.Len(t, info.Updates, 1)
-	assert.Equal(t, Release{
-		Version:    "1.1.0",
-		ReleaseURL: "https://example.com/1.1.0",
-		Notes:      "only latest",
-	}, info.Updates[0])
 }
 
 func TestCheckMissingSHA(t *testing.T) {

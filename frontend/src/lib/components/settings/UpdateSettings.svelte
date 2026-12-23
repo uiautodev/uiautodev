@@ -15,7 +15,7 @@
   const DOWNLOAD_URL = "https://get.uiauto.dev/download";
 
   let info = $derived(updateStore.info);
-  let updates = $derived(info?.updates ?? []);
+  let releases = $derived(updateStore.releases);
   let checking = $derived(updateStore.checking);
   let starting = $derived(updateStore.installing);
   let percent = $derived(updateStore.percent);
@@ -83,23 +83,6 @@
     {:else if info}
       {#if info.available}
         <div class="space-y-3">
-          {#if updates.length > 0}
-            <div
-              class="max-h-64 space-y-3 overflow-auto rounded-md border border-border bg-muted p-3"
-              aria-label={$t("config.update.releaseNotes")}>
-              {#each updates as release (release.version)}
-                <section class="space-y-1">
-                  <h3 class="font-mono text-xs font-semibold text-foreground">v{release.version}</h3>
-                  {#if release.notes}
-                    <pre class="whitespace-pre-wrap font-mono text-xs text-foreground">{release.notes}</pre>
-                  {/if}
-                </section>
-              {/each}
-            </div>
-          {:else if info.notes}
-            <pre
-              class="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted p-3 text-xs text-foreground">{info.notes}</pre>
-          {/if}
           {#if info.desktop}
             <div class="flex flex-wrap items-center gap-2">
               <Button onclick={() => updateStore.install()} disabled={starting}>
@@ -146,6 +129,24 @@
             {:else if quitRequested}
               <p class="text-sm text-muted-foreground">{$t("config.update.quitRequested")}</p>
             {/if}
+          {/if}
+
+          {#if releases.length > 1}
+            <div
+              class="max-h-64 space-y-3 overflow-auto rounded-md border border-border bg-muted p-3"
+              aria-label={$t("config.update.releaseNotes")}>
+              {#each releases as release (release.version)}
+                <section class="space-y-1">
+                  <h3 class="font-mono text-xs font-semibold text-foreground">v{release.version}</h3>
+                  {#if release.notes}
+                    <pre class="whitespace-pre-wrap font-mono text-xs text-foreground">{release.notes}</pre>
+                  {/if}
+                </section>
+              {/each}
+            </div>
+          {:else if info.notes}
+            <pre
+              class="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted p-3 text-xs text-foreground">{info.notes}</pre>
           {/if}
         </div>
       {:else}

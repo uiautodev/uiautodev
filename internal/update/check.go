@@ -9,9 +9,13 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 )
 
-const maxManifestSize = 1 << 20
+const (
+	maxManifestSize              = 1 << 20
+	maxConcurrentReleaseRequests = 8
+)
 
 // Check reads the latest release manifest and resolves the asset for this
 // platform when an update is available and the client is a desktop app.
@@ -38,7 +42,6 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	if !info.Available {
 		return info, nil
 	}
-	info.Updates = releasesBetween(current, latest, manifest)
 	if !c.desktop {
 		return info, nil
 	}
@@ -62,51 +65,169 @@ func (c *Client) Check(ctx context.Context, current string) (Info, error) {
 	return info, fmt.Errorf("release %s does not include %s", latest, assetName)
 }
 
-// releasesBetween collects the release notes for versions after current up to
-// latest, newest first. The top-level manifest fields stay authoritative for
-// the latest release; history entries without notes are ignored.
-func releasesBetween(current, latest string, manifest Manifest) []Release {
-	latest = strings.TrimPrefix(strings.TrimSpace(latest), "v")
-	byVersion := make(map[string]Release)
-	add := func(release Release) {
-		version := strings.TrimPrefix(strings.TrimSpace(release.Version), "v")
-		if version == "" {
-			return
-		}
-		release.Version = version
-		release.PublishedAt = strings.TrimSpace(release.PublishedAt)
-		release.ReleaseURL = strings.TrimSpace(release.ReleaseURL)
-		release.Notes = strings.TrimSpace(release.Notes)
-		if release.Notes == "" {
-			return
-		}
-		byVersion[version] = release
+// Releases fetches the release notes for every version after current up to
+// latest, newest first, using the version list and each version's release.json.
+// Individual releases whose notes cannot be loaded are skipped; the latest
+// release falls back to the manifest fields.
+func (c *Client) Releases(ctx context.Context, current string) (ReleaseList, error) {
+	current = strings.TrimSpace(current)
+	result := ReleaseList{Current: current}
+	manifest, err := c.latest(ctx)
+	if err != nil {
+		return result, err
 	}
-	for _, release := range manifest.History {
-		add(release)
+	latest := strings.TrimPrefix(strings.TrimSpace(manifest.Version), "v")
+	if latest == "" {
+		return result, errors.New("release manifest has no version")
 	}
-	add(Release{
-		Version:     latest,
-		PublishedAt: manifest.PublishedAt,
-		ReleaseURL:  manifest.ReleaseURL,
-		Notes:       manifest.Notes,
-	})
+	result.Latest = latest
+	if !isNewer(latest, current) {
+		result.Updates = []Release{}
+		return result, nil
+	}
+	versions, err := c.versions(ctx)
+	if err != nil {
+		return result, err
+	}
+	selected := versionsBetween(current, latest, versions)
 
-	releases := make([]Release, 0, len(byVersion))
-	for _, release := range byVersion {
-		if !isNewer(release.Version, current) || isNewer(release.Version, latest) {
-			continue
-		}
-		releases = append(releases, release)
+	releases := make([]Release, len(selected))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxConcurrentReleaseRequests)
+	for i, version := range selected {
+		wg.Add(1)
+		go func(i int, version string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+
+			release, err := c.release(ctx, version)
+			if err != nil {
+				if version != latest {
+					return
+				}
+				release = Release{
+					Version:     latest,
+					PublishedAt: strings.TrimSpace(manifest.PublishedAt),
+					ReleaseURL:  strings.TrimSpace(manifest.ReleaseURL),
+					Notes:       strings.TrimSpace(manifest.Notes),
+				}
+			}
+			release.Version = version
+			release.PublishedAt = strings.TrimSpace(release.PublishedAt)
+			release.ReleaseURL = strings.TrimSpace(release.ReleaseURL)
+			release.Notes = strings.TrimSpace(release.Notes)
+			if release.Notes != "" {
+				releases[i] = release
+			}
+		}(i, version)
 	}
-	sort.Slice(releases, func(i, j int) bool {
-		cmp, ok := compareVersions(releases[i].Version, releases[j].Version)
+	wg.Wait()
+
+	result.Updates = make([]Release, 0, len(releases))
+	for _, release := range releases {
+		if release.Notes != "" {
+			result.Updates = append(result.Updates, release)
+		}
+	}
+	return result, nil
+}
+
+// versionsBetween filters versions to the range after current up to latest,
+// including latest even when the versions service lags behind the manifest.
+func versionsBetween(current, latest string, versions []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(versions))
+	add := func(version string) {
+		version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+		if version == "" || seen[version] {
+			return
+		}
+		if !isNewer(version, current) || isNewer(version, latest) {
+			return
+		}
+		seen[version] = true
+		out = append(out, version)
+	}
+	for _, version := range versions {
+		add(version)
+	}
+	add(latest)
+	sort.Slice(out, func(i, j int) bool {
+		cmp, ok := compareVersions(out[i], out[j])
 		if !ok {
-			return releases[i].Version > releases[j].Version
+			return out[i] > out[j]
 		}
 		return cmp > 0
 	})
-	return releases
+	return out
+}
+
+func (c *Client) versions(ctx context.Context) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.versionsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("read release versions: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestSize))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("read release versions: HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Versions []string `json:"versions"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode release versions: %w", err)
+	}
+	return payload.Versions, nil
+}
+
+func (c *Client) release(ctx context.Context, version string) (Release, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.assetURL(version, "release.json"), nil)
+	if err != nil {
+		return Release{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Release{}, fmt.Errorf("read release %s: %w", version, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestSize))
+	if err != nil {
+		return Release{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Release{}, fmt.Errorf("read release %s: HTTP %d", version, resp.StatusCode)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		return Release{}, fmt.Errorf("decode release %s: %w", version, err)
+	}
+	notes := strings.TrimSpace(manifest.Notes)
+	if notes == "" {
+		return Release{}, fmt.Errorf("release %s has no notes", version)
+	}
+	return Release{
+		Version:     version,
+		PublishedAt: strings.TrimSpace(manifest.PublishedAt),
+		ReleaseURL:  strings.TrimSpace(manifest.ReleaseURL),
+		Notes:       notes,
+	}, nil
 }
 
 func (c *Client) latest(ctx context.Context) (Manifest, error) {

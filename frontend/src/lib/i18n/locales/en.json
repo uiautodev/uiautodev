@@ -61,7 +61,8 @@
       "cluster": "Remote Nodes",
       "update": "Update",
       "access": "Access & Presence",
-      "myt": "MYT"
+      "myt": "MYT",
+      "emulator": "Emulators"
     },
     "update": {
       "title": "Application Update",
@@ -394,6 +395,7 @@
   "home": {
     "title": "Device",
     "groupControl": "Group Control",
+    "emulators": "Emulators",
     "mcp": "MCP",
     "config": "Settings",
     "control": "Use",
@@ -437,6 +439,68 @@
       "myt": "MYT"
     },
     "nested": "Nested"
+  },
+  "emulators": {
+    "title": "Emulators",
+    "desc": "Manage Android emulators (AVDs) and iOS simulators: list, create, start, stop, delete and open the device control page.",
+    "openSettings": "Open settings",
+    "empty": "No emulators yet. Create one to get started.",
+    "platform": {
+      "android": "Android",
+      "ios": "iOS"
+    },
+    "state": {
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "actions": {
+      "start": "Start",
+      "stop": "Stop",
+      "open": "Open",
+      "openDisabled": "Waiting for the emulator to come online",
+      "delete": "Delete"
+    },
+    "create": {
+      "title": "Create emulator",
+      "desc": "Create an Android AVD or an iOS simulator.",
+      "platformLabel": "Platform",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Pixel_9_API_34",
+      "nameHint": "Must start with a letter or number; only letters, numbers, '.', '_', '-' are allowed (iOS also allows spaces).",
+      "nameRequired": "Name is required",
+      "nameInvalid": "Only letters, numbers, '.', '_', '-' are allowed (iOS also allows spaces)",
+      "nameTooLong": "Name must be at most 64 characters",
+      "nameTaken": "An emulator with this name already exists",
+      "systemImageLabel": "System image",
+      "deviceTypeLabel": "Device type",
+      "runtimeLabel": "Runtime",
+      "androidNotReady": "Android emulator or avdmanager not found; configure the paths in Settings > Emulators first.",
+      "iosNotReady": "xcrun simctl not found; iOS simulators are only supported on macOS.",
+      "submit": "Create"
+    },
+    "delete": {
+      "title": "Delete emulator",
+      "desc": "Delete \"{name}\"? This cannot be undone.",
+      "confirm": "Delete"
+    },
+    "settings": {
+      "title": "Emulator settings",
+      "desc": "Configure the Android SDK, emulator and avdmanager paths; empty fields fall back to auto-detection.",
+      "available": "Available",
+      "missing": "Not found",
+      "androidSDK": "Android SDK path",
+      "androidSDKHint": "SDK root directory, e.g. ~/Library/Android/sdk or the Homebrew android-commandlinetools directory.",
+      "androidEmulator": "emulator binary",
+      "androidEmulatorHint": "emulator/emulator inside the SDK; starts headlessly from the clean snapshot in read-only mode.",
+      "androidAvdManager": "avdmanager binary",
+      "androidAvdManagerHint": "avdmanager under cmdline-tools; the toolsdir flag is added automatically for Homebrew installs.",
+      "androidSystemImage": "Default system image",
+      "androidSystemImageHint": "System-image package used when creating an AVD.",
+      "pickSystemImage": "Pick a system image",
+      "iosSimctl": "xcrun path",
+      "iosSimctlHint": "iOS simulators are managed with simctl on macOS.",
+      "iosUnsupported": "iOS simulators are only supported on macOS"
+    }
   },
   "device": {
     "back": "Back",

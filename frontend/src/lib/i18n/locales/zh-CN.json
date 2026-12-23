@@ -61,7 +61,8 @@
       "cluster": "远程节点",
       "update": "更新",
       "access": "访问与占用",
-      "myt": "魔云腾"
+      "myt": "魔云腾",
+      "emulator": "模拟器"
     },
     "update": {
       "title": "应用更新",
@@ -394,6 +395,7 @@
   "home": {
     "title": "设备",
     "groupControl": "群控",
+    "emulators": "模拟器",
     "mcp": "MCP",
     "config": "设置",
     "control": "使用",
@@ -437,6 +439,68 @@
       "myt": "魔云腾"
     },
     "nested": "级联"
+  },
+  "emulators": {
+    "title": "模拟器",
+    "desc": "管理 Android 模拟器（AVD）与 iOS 模拟器：列表、创建、启动、停止、删除并打开设备控制页。",
+    "openSettings": "前往设置",
+    "empty": "还没有模拟器。点击「新建」创建一个。",
+    "platform": {
+      "android": "Android",
+      "ios": "iOS"
+    },
+    "state": {
+      "running": "运行中",
+      "stopped": "已停止"
+    },
+    "actions": {
+      "start": "启动",
+      "stop": "停止",
+      "open": "打开",
+      "openDisabled": "等待模拟器上线",
+      "delete": "删除"
+    },
+    "create": {
+      "title": "新建模拟器",
+      "desc": "创建 Android AVD 或 iOS 模拟器。",
+      "platformLabel": "平台",
+      "nameLabel": "名称",
+      "namePlaceholder": "例如 Pixel_9_API_34",
+      "nameHint": "以字母或数字开头，只能包含字母、数字、'.'、'_'、'-'（iOS 可包含空格）。",
+      "nameRequired": "请输入名称",
+      "nameInvalid": "名称只能包含字母、数字、'.'、'_'、'-'（iOS 可包含空格）",
+      "nameTooLong": "名称最多 64 个字符",
+      "nameTaken": "同名模拟器已存在",
+      "systemImageLabel": "系统镜像",
+      "deviceTypeLabel": "机型",
+      "runtimeLabel": "运行时",
+      "androidNotReady": "未检测到 Android 模拟器或 avdmanager，请先在设置中配置路径。",
+      "iosNotReady": "未检测到 xcrun simctl，仅 macOS 支持 iOS 模拟器。",
+      "submit": "创建"
+    },
+    "delete": {
+      "title": "删除模拟器",
+      "desc": "确定删除「{name}」吗？该操作不可撤销。",
+      "confirm": "删除"
+    },
+    "settings": {
+      "title": "模拟器设置",
+      "desc": "配置 Android SDK、模拟器与 avdmanager 路径；留空时自动检测。",
+      "available": "可用",
+      "missing": "未找到",
+      "androidSDK": "Android SDK 路径",
+      "androidSDKHint": "SDK 根目录，例如 ~/Library/Android/sdk 或 Homebrew 的 android-commandlinetools。",
+      "androidEmulator": "emulator 可执行文件",
+      "androidEmulatorHint": "SDK 下的 emulator/emulator，用于以 clean 快照、只读、无窗口方式启动。",
+      "androidAvdManager": "avdmanager 可执行文件",
+      "androidAvdManagerHint": "cmdline-tools 下的 avdmanager；Homebrew 安装时会自动补 toolsdir。",
+      "androidSystemImage": "默认系统镜像",
+      "androidSystemImageHint": "创建 AVD 时使用的系统镜像包。",
+      "pickSystemImage": "选择系统镜像",
+      "iosSimctl": "xcrun 路径",
+      "iosSimctlHint": "macOS 上通过 simctl 管理 iOS 模拟器。",
+      "iosUnsupported": "iOS 模拟器仅支持 macOS"
+    }
   },
   "device": {
     "back": "返回",

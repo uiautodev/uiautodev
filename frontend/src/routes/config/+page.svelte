@@ -7,13 +7,14 @@
   import Input from "$lib/components/ui/input/input.svelte";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import { cn } from "$lib/utils.js";
-  import { Bot, Cloud, Network, KeyRound, Puzzle, RefreshCw, Scale, Unplug, ArrowUpCircle, ShieldCheck } from "lucide-svelte";
+  import { Bot, Cloud, Network, KeyRound, Puzzle, RefreshCw, Scale, Unplug, ArrowUpCircle, ShieldCheck, MonitorSmartphone } from "lucide-svelte";
   import { getManagementAuthStatus, loginManagementAuth, setupManagementAuth } from "$lib/api/api.js";
   import { CopyButton } from "$lib/components/ui/copy-button";
   import { t } from "svelte-i18n";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import PluginSettings from "$lib/components/settings/PluginSettings.svelte";
   import AISettings from "$lib/components/settings/AISettings.svelte";
+  import EmulatorSettings from "$lib/components/settings/EmulatorSettings.svelte";
   import MYTSettings from "$lib/components/settings/MYTSettings.svelte";
   import JevSettings from "$lib/components/settings/JevSettings.svelte";
   import TokenSettings from "$lib/components/settings/TokenSettings.svelte";
@@ -36,7 +37,7 @@
   // Tab ids double as URL hashes so existing deep links keep working. Panels
   // stay mounted (bits-ui only hides the inactive ones), which preserves
   // unsaved form input and avoids refetching settings on every switch.
-  const TABS = ["plugin", "ai", "jev", "myt", "token", "cluster", "access", "update"] as const;
+  const TABS = ["plugin", "ai", "jev", "myt", "emulator", "token", "cluster", "access", "update"] as const;
   let tab = $state<string>("plugin");
 
   // Keep the original vertical settings navigation: each entry is a tab styled
@@ -281,6 +282,10 @@
               <Cloud />
               {$t("config.nav.myt")}
             </Tabs.Trigger>
+            <Tabs.Trigger value="emulator" class={navItem}>
+              <MonitorSmartphone />
+              {$t("config.nav.emulator")}
+            </Tabs.Trigger>
             <Tabs.Trigger value="jev" class={navItem}>
               <Scale />
               {$t("config.nav.jev")}
@@ -310,6 +315,9 @@
           </Tabs.Content>
           <Tabs.Content value="myt" class="min-w-0">
             <MYTSettings {token} onAuthExpired={resetAuth} />
+          </Tabs.Content>
+          <Tabs.Content value="emulator" class="min-w-0">
+            <EmulatorSettings {token} onAuthExpired={resetAuth} />
           </Tabs.Content>
           <Tabs.Content value="jev" class="min-w-0">
             <JevSettings {token} onAuthExpired={resetAuth} />

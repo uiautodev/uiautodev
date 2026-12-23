@@ -125,6 +125,85 @@ export interface MYTConfig {
     auto_discover: boolean;
 }
 
+export const EMULATOR_PLATFORM_LIST = ["android", "ios"] as const;
+export type EmulatorPlatform = (typeof EMULATOR_PLATFORM_LIST)[number];
+
+export const EMULATOR_STATE_LIST = ["running", "stopped"] as const;
+export type EmulatorState = (typeof EMULATOR_STATE_LIST)[number];
+
+export interface Emulator {
+    /** a-<AVD> for Android AVDs, i-<UDID> for iOS simulators. */
+    id: string;
+    name: string;
+    platform: EmulatorPlatform;
+    state: EmulatorState;
+    running: boolean;
+    /** Device profile (Android) or device type name (iOS). */
+    device?: string;
+    system_image?: string;
+    runtime?: string;
+    /** Device list ID while running, e.g. a-emulator-5554. */
+    device_id?: string;
+}
+
+export interface EmulatorOption {
+    identifier: string;
+    name: string;
+}
+
+export interface EmulatorOptions {
+    android_system_images: string[];
+    ios_device_types: EmulatorOption[];
+    ios_runtimes: EmulatorOption[];
+}
+
+export interface EmulatorList {
+    emulators: Emulator[];
+    android_ready: boolean;
+    ios_ready: boolean;
+    options: EmulatorOptions;
+    android_error?: string;
+    ios_error?: string;
+}
+
+export interface EmulatorCreateRequest {
+    platform: EmulatorPlatform;
+    name: string;
+    /** Android device profile or iOS device type identifier. */
+    device?: string;
+    /** Android system-image package, e.g. system-images;android-34;google_apis;arm64-v8a. */
+    system_image?: string;
+    /** iOS runtime identifier. */
+    runtime?: string;
+}
+
+export interface EmulatorConfig {
+    android_sdk: string;
+    android_emulator: string;
+    android_avdmanager: string;
+    android_system_image: string;
+    ios_simctl: string;
+}
+
+export interface EmulatorToolStatus {
+    android_sdk: boolean;
+    android_emulator: boolean;
+    android_avdmanager: boolean;
+    ios_simctl: boolean;
+    ios_supported: boolean;
+}
+
+export interface EmulatorConfigView {
+    android_sdk: string;
+    android_emulator: string;
+    android_avdmanager: string;
+    android_system_image: string;
+    ios_simctl: string;
+    detected: EmulatorConfig;
+    status: EmulatorToolStatus;
+    android_system_images: string[];
+}
+
 export const FILE_TYPE_LIST = ["file", "directory"] as const;
 export type DeviceFileType = (typeof FILE_TYPE_LIST)[number];
 

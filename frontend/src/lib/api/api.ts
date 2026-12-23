@@ -42,6 +42,11 @@ import type {
   ApiToken,
   ApiTokenRole,
   UserRecord,
+  Emulator,
+  EmulatorConfig,
+  EmulatorConfigView,
+  EmulatorCreateRequest,
+  EmulatorList,
 } from "./schemas";
 import type { OpenAPIDocument } from "./openapi";
 
@@ -897,6 +902,55 @@ export async function setMYTConfig(token: string, config: MYTConfig): Promise<MY
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
+}
+
+// --- Emulator management (Android AVDs and iOS simulators) ---
+export async function getEmulatorConfig(token: string): Promise<EmulatorConfigView> {
+  const res = await api.get<EmulatorConfigView>("/api/v1/emulator/config", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function setEmulatorConfig(token: string, config: EmulatorConfig): Promise<EmulatorConfigView> {
+  const res = await api.put<EmulatorConfigView>("/api/v1/emulator/config", config, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function listEmulators(token: string): Promise<EmulatorList> {
+  const res = await api.get<EmulatorList>("/api/v1/emulators", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function createEmulator(token: string, request: EmulatorCreateRequest): Promise<Emulator> {
+  const res = await api.post<Emulator>("/api/v1/emulators", request, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function startEmulator(token: string, id: string): Promise<Emulator> {
+  const res = await api.post<Emulator>(`/api/v1/emulators/${encodeURIComponent(id)}/start`, {}, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function stopEmulator(token: string, id: string): Promise<Emulator> {
+  const res = await api.post<Emulator>(`/api/v1/emulators/${encodeURIComponent(id)}/stop`, {}, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function deleteEmulator(token: string, id: string): Promise<void> {
+  await api.delete(`/api/v1/emulators/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
 }
 
 // --- Device file management ---

@@ -40,18 +40,42 @@ func (d *AndroidDevice) ensureYadbPushed() error {
 // or its size differs, which covers embedded helper binaries that ship with
 // the app instead of being installed.
 func (d *AndroidDevice) ensureFilePushed(remotePath string, data []byte, mode uint32) error {
-	device := d.getAdbkitDevice()
-	if stat, err := device.Stat(remotePath); err == nil && stat.Size == uint32(len(data)) {
+	if size, err := d.fileSize(remotePath); err == nil && size == uint32(len(data)) {
 		return nil
 	}
-	return device.Push(bytes.NewReader(data), remotePath, mode)
+	return d.pushFile(remotePath, data, mode)
 }
 
-// runYadb runs yadb on the device via app_process and returns its output.
-func (d *AndroidDevice) runYadb(args []string, timeoutMs int64) (string, error) {
-	if err := d.ensureYadbPushed(); err != nil {
-		return "", err
+// fileSize returns the remote file size reported by adbkit.
+func (d *AndroidDevice) fileSize(path string) (uint32, error) {
+	if d.fileSizeFn != nil {
+		return d.fileSizeFn(path)
 	}
+	stat, err := d.getAdbkitDevice().Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return stat.Size, nil
+}
+
+// pushFile writes data to remotePath through adbkit.
+func (d *AndroidDevice) pushFile(path string, data []byte, mode uint32) error {
+	if d.pushFileFn != nil {
+		return d.pushFileFn(path, data, mode)
+	}
+	return d.getAdbkitDevice().Push(bytes.NewReader(data), path, mode)
+}
+
+// readFile pulls a remote file through adbkit.
+func (d *AndroidDevice) readFile(path string) ([]byte, error) {
+	if d.readFileFn != nil {
+		return d.readFileFn(path)
+	}
+	return d.getAdbkitDevice().ReadFile(path)
+}
+
+// yadbCommand builds the app_process command that runs yadb with args.
+func yadbCommand(args []string) string {
 	shellArgs := []string{
 		"app_process",
 		"-Djava.class.path=" + yadbRemotePath,
@@ -59,7 +83,24 @@ func (d *AndroidDevice) runYadb(args []string, timeoutMs int64) (string, error) 
 		"com.ysbing.yadb.Main",
 	}
 	shellArgs = append(shellArgs, args...)
-	return d.RunShell(utils.ShellJoin(shellArgs), timeoutMs)
+	return utils.ShellJoin(shellArgs)
+}
+
+// runYadb runs yadb on the device via app_process and returns its output.
+func (d *AndroidDevice) runYadb(args []string, timeoutMs int64) (string, error) {
+	if err := d.ensureYadbPushed(); err != nil {
+		return "", err
+	}
+	return d.runShell(yadbCommand(args), timeoutMs)
+}
+
+// runYadbAsShellUser runs yadb as the Android shell user when adb shell is
+// root, for yadb commands that interact with the clipboard service.
+func (d *AndroidDevice) runYadbAsShellUser(args []string, timeoutMs int64) (string, error) {
+	if err := d.ensureYadbPushed(); err != nil {
+		return "", err
+	}
+	return d.runShellAsShellUser(yadbCommand(args), timeoutMs)
 }
 
 var yadbTempSeq atomic.Uint64
@@ -72,7 +113,7 @@ func yadbTempPath(name, ext string) string {
 
 // removeRemoteFile best-effort removes a temporary file created on the device.
 func (d *AndroidDevice) removeRemoteFile(path string) {
-	if _, err := d.RunShell("rm -f "+path, 5000); err != nil {
+	if _, err := d.runShell("rm -f "+path, 5000); err != nil {
 		slog.Warn("failed to remove yadb temp file", "path", path, "error", err)
 	}
 }
@@ -88,7 +129,7 @@ func (d *AndroidDevice) screenshotByYadb() (image.Image, error) {
 	if !strings.Contains(output, "screenshot success") {
 		return nil, fmt.Errorf("yadb screenshot failed: %s", output)
 	}
-	data, err := d.getAdbkitDevice().ReadFile(path)
+	data, err := d.readFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read yadb screenshot")
 	}
@@ -110,7 +151,7 @@ func (d *AndroidDevice) getPageXMLByYadb() ([]byte, error) {
 	if !strings.Contains(output, "layout dumped to:") {
 		return nil, fmt.Errorf("yadb layout dump failed: %s", output)
 	}
-	data, err := d.getAdbkitDevice().ReadFile(path)
+	data, err := d.readFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read yadb layout dump")
 	}
@@ -120,7 +161,7 @@ func (d *AndroidDevice) getPageXMLByYadb() ([]byte, error) {
 // inputTextByYadb inputs text by writing it to the device clipboard and
 // pasting it, which supports non-ASCII text such as Chinese.
 func (d *AndroidDevice) inputTextByYadb(text string) error {
-	output, err := d.runYadb([]string{"-keyboard", text}, 5000)
+	output, err := d.runYadbAsShellUser([]string{"-keyboard", text}, 5000)
 	if err != nil {
 		return errors.Wrap(err, "failed to run yadb keyboard")
 	}

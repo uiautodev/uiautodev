@@ -16,17 +16,8 @@ uiautodev 是一个用电脑控制 Android、iOS、鸿蒙（HarmonyOS）手机�
 
 ---
 
-. **[Overview](#overview)** .
-**[Features](#features)** .
-**[Supported platforms](#supported-platforms)** .
-**[Quickstart](#quickstart)** .
-**[Web UI](#web-ui)** .
-**[Documentation](#documentation)** .
-
-. **[Download](#download)** .
-**[Support](#support)** .
-**[Contributing](#contributing)** .
-**[Credits](#credits)** .
+**[Overview](#overview)** · **[Features](#features)** · **[Supported platforms](#supported-platforms)** · **[Quickstart](#quickstart)** · **[Web UI](#web-ui)** · **[Documentation](#documentation)**<br>
+**[Download](#download)** · **[Support](#support)** · **[Contributing](#contributing)** · **[Credits](#credits)**
 
 ---
 
@@ -96,6 +87,7 @@ uiautodev-server -open
 - [API 参考](docs/api.md)：接口清单；运行时打开 `/docs` 查看内置 API 文档，`GET /openapi.json` 获取 OpenAPI 3.1 文档
 - [插件开发](plugin.md) 与 [插件市场 API](plugin-market-api.md)
 - [开发文档](DEVELOP.md)：构建、调试、打包与发布
+- [仓库结构](DEVELOP.md#仓库结构)：目录说明、npm 与桌面端发布流程
 
 ## Download
 

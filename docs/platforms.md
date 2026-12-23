@@ -21,8 +21,9 @@
 旧版本的缓存目录会被清理。如果系统 PATH 里已经有对应程序，会优先使用 PATH 里的版本；
 Linux 服务端暂不托管 adb，需要自行安装。
 
-每个归档的 sha256 固定写在代码里（`webserver/device/{adb,hdc}_binary.go` 的
-`*ArchiveSHA256`），校验不通过不会解压或执行；解压后的单文件和总大小都有上限，避免
+每个归档的 sha256 固定写在代码里（`webserver/device/android/adb_binary.go` 的
+`adbArchiveSHA256`、`webserver/device/harmony/hdc_binary.go` 的 `hdcArchiveSHA256`），
+校验不通过不会解压或执行；解压后的单文件和总大小都有上限，避免
 恶意或损坏的归档写满磁盘。下载超时为 2 分钟，失败后回退到 PATH 并在 5 分钟后自动重试，
 不需要重启服务。
 

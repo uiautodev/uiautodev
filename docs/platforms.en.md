@@ -24,8 +24,9 @@ clients pick up refreshed archives, and older version directories are removed on
 current one resolves. A helper already present on the system PATH takes precedence.
 Linux servers still need to install `adb` themselves.
 
-Each archive's sha256 is pinned in code (`*ArchiveSHA256` in
-`webserver/device/{adb,hdc}_binary.go`); a mismatch is never unpacked or executed, and
+Each archive's sha256 is pinned in code (`adbArchiveSHA256` in
+`webserver/device/android/adb_binary.go`, `hdcArchiveSHA256` in
+`webserver/device/harmony/hdc_binary.go`); a mismatch is never unpacked or executed, and
 both per-file and total unpacked size are capped so a corrupt or hostile archive cannot
 fill the disk. Downloads time out after two minutes; on failure the helper falls back to
 PATH and the download is retried after five minutes without restarting the server.

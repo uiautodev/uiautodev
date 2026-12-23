@@ -9,6 +9,7 @@
 | `-addr` | `:33299` | HTTP listen address (all interfaces by default) |
 | `-open` | | Open the home page in a browser after the server starts (when `-addr` is of the form `:port`, opens `http://localhost:port/`) |
 | `-auth <user:pass>` | | Basic auth credentials (can be specified multiple times) |
+| `-cors` | | Allow cross-origin requests (when a browser page on another origin calls the API) |
 | `-proxy-log <file>` | | Proxy log path (no logging when empty) |
 | `-config-dir <dir>` | `~/.config/uiautodev` | Config directory holding `config.json` and the default plugin directory `<config-dir>/plugins`; use it to isolate state when running several servers |
 | `-plugin-dir <dir>` | `<config-dir>/plugins` | Directory where user plugins are installed and loaded (highest priority; a plugin with the same name overrides older/bundled ones) |

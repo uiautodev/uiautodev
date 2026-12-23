@@ -16,17 +16,8 @@ uiautodev is a desktop app and web server for controlling Android, iOS and Harmo
 
 ---
 
-. **[Overview](#overview)** .
-**[Features](#features)** .
-**[Supported platforms](#supported-platforms)** .
-**[Quickstart](#quickstart)** .
-**[Web UI](#web-ui)** .
-**[Documentation](#documentation)** .
-
-. **[Download](#download)** .
-**[Support](#support)** .
-**[Contributing](#contributing)** .
-**[Credits](#credits)** .
+**[Overview](#overview)** · **[Features](#features)** · **[Supported platforms](#supported-platforms)** · **[Quickstart](#quickstart)** · **[Web UI](#web-ui)** · **[Documentation](#documentation)**<br>
+**[Download](#download)** · **[Support](#support)** · **[Contributing](#contributing)** · **[Credits](#credits)**
 
 ---
 
@@ -96,6 +87,7 @@ See [docs/server.en.md](docs/server.en.md) for all command line flags, device ac
 - [API reference](docs/api.md): endpoint inventory; open `/docs` at runtime for the built-in API docs and `GET /openapi.json` for OpenAPI 3.1
 - [Plugin development](plugin.md) and [Plugin market API](plugin-market-api.md)
 - [Development](DEVELOP.md): building, debugging, packaging and releasing
+- [Repository layout](DEVELOP.md#仓库结构): directory overview, npm and desktop release flow
 
 ## Download
 

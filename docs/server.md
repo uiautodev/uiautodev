@@ -9,6 +9,7 @@
 | `-addr` | `:33299` | HTTP 监听地址（默认监听全部网卡） |
 | `-open` | | 服务启动后自动在浏览器中打开首页（当 `-addr` 为 `:port` 形式时会打开 `http://localhost:port/`） |
 | `-auth <user:pass>` | | 基础认证账号（可多次指定） |
+| `-cors` | | 允许跨域请求（浏览器从其它域名访问 API 时使用） |
 | `-proxy-log <file>` | | 代理日志路径（留空则不记录） |
 | `-config-dir <dir>` | `~/.config/uiautodev` | 配置目录，存放 `config.json` 及默认插件目录 `<config-dir>/plugins`；部署多个 server 时用它隔离各自的状态 |
 | `-plugin-dir <dir>` | `<config-dir>/plugins` | 用户插件的安装与加载目录（最高优先级，同名插件覆盖旧版/内置目录） |

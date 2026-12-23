@@ -9,6 +9,7 @@ import { useLocalStorage } from "$lib/utils/localstorage.svelte";
 export const dumpBackendStore = useLocalStorage<DumpBackend>("device-dump-backend", "a11y");
 
 export const deviceStore = $state({
+  deviceId: "" as string,
   node: null as UINode | null,
   nodeSelected: null as UINode | null,
   dumpImage: null as Blob | null,
@@ -24,8 +25,9 @@ export const deviceStore = $state({
   loading: false,
   error: null as string | null,
 
-  async ensureDeviceInfo(): Promise<void> {
-    const deviceId = page.params.id as string;
+  async ensureDeviceInfo(targetDeviceId?: string): Promise<void> {
+    const deviceId = targetDeviceId || this.deviceId || (page.params.id as string);
+    if (!deviceId) return;
 
     // 如果已有缓存且 ID 匹配，直接返回
     if (this.deviceInfo?.id === deviceId) {
@@ -44,6 +46,7 @@ export const deviceStore = $state({
   },
 
   clear() {
+    this.deviceId = "";
     this.node = null;
     this.nodeSelected = null;
     this.dumpImage = null;
@@ -54,7 +57,7 @@ export const deviceStore = $state({
   async dumpHierarchy() {
     this.dumping = true;
     try {
-      const node = await getUiTree(page.params.id as string, dumpBackendStore.current);
+      const node = await getUiTree(this.deviceId || (page.params.id as string), dumpBackendStore.current);
       this.node = node;
     } finally {
       this.dumping = false;
@@ -64,7 +67,7 @@ export const deviceStore = $state({
     this.freezing = true;
     this.dumpImage = null;
     try {
-      const blob = (await snapshot?.()) ?? (await getScreenshot(page.params.id as string));
+      const blob = (await snapshot?.()) ?? (await getScreenshot(this.deviceId || (page.params.id as string)));
       if (blob) {
         this.dumpImage = blob;
       }

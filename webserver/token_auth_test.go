@@ -182,15 +182,14 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 		t.Fatalf("alice acquire failed: %+v", perr)
 	}
 
-	body := `{"x":1,"y":2}`
-	path := "/api/v1/devices/" + deviceID + "/actions/tap"
-	busy := request(http.MethodPost, path, user.Token, body)
+	body := `{"mode":"control"}`
+	path := "/api/v1/devices/" + deviceID + "/presence"
+	busy := request(http.MethodPut, path, user.Token, body)
 	require.Equal(t, http.StatusLocked, busy.Code, busy.Body.String())
 
 	// Under the none takeover policy neither a user token nor an admin token may
-	// take the device over; the handler may still reject the fake device, but
-	// the presence gate must return device_busy for both.
-	taken := request(http.MethodPost, path, admin.Token, body)
+	// take the device over.
+	taken := request(http.MethodPut, path, admin.Token, body)
 	require.Equal(t, http.StatusLocked, taken.Code, taken.Body.String())
 
 	// With the admin takeover policy the admin token can take over, while the user
@@ -199,14 +198,18 @@ func TestAPITokenThroughRealServerMiddleware(t *testing.T) {
 	_, err = setAccessConfig(cfg)
 	require.NoError(t, err)
 
-	stillBusy := request(http.MethodPost, path, user.Token, body)
+	stillBusy := request(http.MethodPut, path, user.Token, body)
 	require.Equal(t, http.StatusLocked, stillBusy.Code, stillBusy.Body.String())
 
-	taken = request(http.MethodPost, path, admin.Token, body)
-	require.NotEqual(t, http.StatusLocked, taken.Code, taken.Body.String())
-	mode, ok := presenceManagerInstance.Mode(deviceID, hashShort(admin.Token))
-	require.True(t, ok)
-	assert.Equal(t, AccessModeControl, mode)
+	taken = request(http.MethodPut, path, admin.Token, `{"mode":"control","takeover":true}`)
+	require.Equal(t, http.StatusOK, taken.Code, taken.Body.String())
+	var occ Occupancy
+	require.NoError(t, json.Unmarshal(taken.Body.Bytes(), &struct {
+		Data *Occupancy `json:"data"`
+	}{Data: &occ}))
+	assert.Equal(t, OccupancyMine, occ.State)
+	require.NotEmpty(t, occ.SessionID)
+	assert.Equal(t, AccessModeControl, occ.Mode)
 }
 
 func TestMCPIdentityMiddlewareCarriesEveryIdentitySource(t *testing.T) {

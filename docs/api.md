@@ -117,6 +117,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | POST | `/api/v1/ui/xpath_query` | Runs an XPath query against a UI tree. |
 | GET | `/api/v1/update` | Checks the release service for a newer version. |
 | POST | `/api/v1/update` | Starts downloading and installing the latest update. |
+| GET | `/api/v1/update/releases` | Lists the release notes for every version between the running version and the latest release. |
 | GET | `/api/v1/update/status` | Returns the progress of an update in flight. |
 | GET | `/api/v1/users` | Lists authenticated user tokens, optionally filtered by a substring query. |
 | PATCH | `/api/v1/users/:id` | Updates the role of an authenticated user. |
@@ -128,6 +129,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
 | GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
 | GET | `/stream/devices/:device_id/terminal` | Bridges a WebSocket to an interactive device shell. |
+| GET | `/stream/sessions/:session_id` | sessionEventsHandler streams session lifecycle events over a WebSocket. |
 
 ## Endpoints
 
@@ -587,7 +589,7 @@ Acquires or renews the caller's presence session on a device. A device that does
 Parameters:
 - `device_id` (path): string
 
-- Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h for API token/MCP control)}
+- Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
 - Response: APIResponse{data: Occupancy}
 
 #### `GET /api/v1/devices/:device_id/screens`
@@ -934,7 +936,7 @@ Returns the occupancy snapshot visible to the caller.
 
 Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired.
 
-- Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h for API token/MCP control)}}}
+- Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
 - Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 
 ### `server`
@@ -1045,6 +1047,13 @@ Starts downloading and installing the latest update.
 
 - Request: none
 - Response: APIResponse<{version: string = "1.2.4"}>
+
+#### `GET /api/v1/update/releases`
+
+Lists the release notes for every version between the running version and the latest release.
+
+- Request: none
+- Response: APIResponse<update.ReleaseList>
 
 #### `GET /api/v1/update/status`
 
@@ -1159,6 +1168,16 @@ Parameters:
 - Request: WebSocket upgrade; query `rows` and `cols` set the PTY size
 - Response: WebSocket<device.TerminalMessage>
 - Notes: Binary frames carry raw PTY output; text frames carry resize, exit and error control messages.
+
+#### `GET /stream/sessions/:session_id`
+
+sessionEventsHandler streams session lifecycle events over a WebSocket.
+
+Parameters:
+- `session_id` (path): string
+
+- Request: WebSocket `GET /stream/sessions/:session_id`
+- Response: WebSocket<SessionEvent>
 
 ## Schemas
 
@@ -1702,13 +1721,15 @@ Occupancy is the occupancy snapshot of one device for one caller.
 | `can_observe` | boolean | yes |  |
 | `can_takeover` | boolean | yes |  |
 | `device_id` | string | yes |  |
-| `expires_at` | string | no | ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream (the sweeper never reaps a streaming session, so the deadline would be misleading). |
+| `expires_at` | string | no | ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream or event subscription (the sweeper never reaps those, so the deadline would be misleading). |
 | `in_use` | boolean | yes |  |
 | `mine` | boolean | yes |  |
+| `mode` | [DeviceAccessMode](#deviceaccessmode) | no | Mode is the caller's session mode (control or readonly), omitted without a session. |
 | `notice` | [Notice](#notice) | no |  |
 | `observers` | [][Occupant](#occupant) | no |  |
 | `occupants` | [][Occupant](#occupant) | no |  |
 | `policy` | [TakeoverPolicy](#takeoverpolicy) | yes | Policy is the deprecated alias of Takeover kept for clients that still read the pre-rename occupancy field. It mirrors Takeover and will be removed after one release. |
+| `session_id` | string | no | SessionID is the caller's device session on this device, when one exists. Clients address the device with this ID on every later request and stream. |
 | `since` | string | no |  |
 | `state` | [OccupancyState](#occupancystate) | yes |  |
 | `takeover` | [TakeoverPolicy](#takeoverpolicy) | yes |  |
@@ -1831,6 +1852,27 @@ Rect represents a rectangle on screen.
 | `x` | integer | yes |  |
 | `y` | integer | yes |  |
 
+### `Release`
+
+Release is one version's release notes so clients several versions behind can show every update they skipped.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `notes` | string | no |  |
+| `published_at` | string | no |  |
+| `release_url` | string | no |  |
+| `version` | string | yes |  |
+
+### `ReleaseList`
+
+ReleaseList is the release notes between the current and latest version, newest first.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `current` | string | yes |  |
+| `latest` | string | yes |  |
+| `updates` | [][Release](#release) | yes |  |
+
 ### `Screen`
 
 Screen represents a display/screen on the device
@@ -1859,6 +1901,42 @@ update global.d.ts if adding new fields here
 | `disable_device_listing` | boolean | yes |  |
 | `git_commit` | string | yes |  |
 | `version` | string | yes |  |
+
+### `SessionEndReason`
+
+SessionEndReason explains why a device session ended.
+
+```json
+{
+  "description": "SessionEndReason explains why a device session ended.",
+  "enum": [
+    "stopped",
+    "released",
+    "preempted",
+    "expired",
+    "device_offline",
+    "token_revoked",
+    "device_reset"
+  ],
+  "type": "string"
+}
+```
+
+### `SessionEvent`
+
+SessionEvent is one JSON message on /stream/sessions/:session_id.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | [Occupant](#occupant) | no |  |
+| `code` | string | no |  |
+| `device_id` | string | no |  |
+| `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
+| `notice` | [Notice](#notice) | no |  |
+| `occupancy` | [Occupancy](#occupancy) | no |  |
+| `reason` | [SessionEndReason](#sessionendreason) | no |  |
+| `session_id` | string | no |  |
+| `type` | string | yes |  |
 
 ### `ShellRequest`
 
@@ -2224,4 +2302,4 @@ presencePutRequest is the body of the single-device presence endpoint.
 | --- | --- | --- | --- |
 | `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
 | `takeover` | boolean | no |  |
-| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty applies the default 12h lease for API token/MCP control acquires that never had a lease; an existing lease is kept and browser/anonymous/read-only callers stay on idle_timeout. |
+| `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty keeps the session's current lease. |

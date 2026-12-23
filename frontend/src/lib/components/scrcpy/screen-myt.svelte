@@ -15,7 +15,8 @@
   import { isWebCodecsUsable } from "./webcodecs";
   import { annexBIsKeyframe, avccToAnnexB } from "./myt-avcc";
   import { RotatingCanvasRenderer, clearCanvas, drawRotatedSource, normalizeMytRotation } from "./myt-screen";
-  import { baseWSURL } from "$lib/api/api";
+  import { rewriteDeviceStreamURL, baseWSURL } from "$lib/api/api";
+  import { deviceSessions } from "$lib/stores/device-sessions";
   import {
     ConnectionController,
     ConnectionStatus,
@@ -43,7 +44,8 @@
   });
   let streamMessage = $state("");
 
-  const framesURL = `${baseWSURL}/stream/devices/${encodeURIComponent(deviceId)}/screen/frames`;
+  const reactiveSessionId = $derived($deviceSessions.byDevice[deviceId]?.sessionId ?? "");
+  const framesURL = $derived(rewriteDeviceStreamURL(`${baseWSURL}/stream/devices/${encodeURIComponent(deviceId)}/screen/frames`, deviceId, reactiveSessionId));
   const webCodecs = isWebCodecsUsable();
 
   let socket: WebSocket | undefined;

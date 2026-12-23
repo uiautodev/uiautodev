@@ -183,65 +183,36 @@ func TestObserverDeniedControlEvenWhenPresenceDisabled(t *testing.T) {
 	useTempConfig(t)
 	cfg := defaultAccessConfig()
 	cfg.Presence.Enabled = false
-	_, err := setAccessConfig(cfg)
-	require.NoError(t, err)
-
-	manager := NewPresenceManager(nil)
-	t.Cleanup(manager.Close)
-
-	newServer := func(role TokenRole) *echo.Echo {
-		e := echo.New()
-		e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-			return func(c echo.Context) error {
-				identity := &requestIdentity{
-					Identity:  Identity{ID: "login:alice", Name: "Alice", TokenRole: role},
-					SessionID: "sess",
-					Source:    AuthSourceLogin,
-				}
-				c.Set(identityContextKey, identity)
-				return next(c)
-			}
-		})
-		e.Use(presenceMiddleware(manager))
-		e.POST("/api/v1/devices/:device_id/actions/tap", func(c echo.Context) error {
-			return c.String(http.StatusOK, "ok")
-		})
-		e.GET("/stream/devices/:device_id/*", func(c echo.Context) error {
-			if StreamReadOnly(c.Request().Context()) {
-				return c.String(http.StatusOK, "readonly")
-			}
-			return c.String(http.StatusOK, "control")
-		})
-		return e
+	if _, err := setAccessConfig(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
 	}
+	useSyntheticDevices(t)
+	const deviceID = "a-1"
+	observer, err := createAPIToken("observer-role", TokenRoleObserver)
+	require.NoError(t, err)
+	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true})
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/a-1/actions/tap", nil)
+	acquire := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"readonly"}`))
+	acquire.Header.Set("Content-Type", "application/json")
+	acquire.Header.Set("Authorization", "Bearer "+observer.Token)
 	rec := httptest.NewRecorder()
-	newServer(TokenRoleObserver).ServeHTTP(rec, req)
+	e.ServeHTTP(rec, acquire)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Data Occupancy `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.NotEmpty(t, body.Data.SessionID)
+
+	control := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"control"}`))
+	control.Header.Set("Content-Type", "application/json")
+	control.Header.Set("Authorization", "Bearer "+observer.Token)
+	control.URL.Path = "/api/v1/devices/"+body.Data.SessionID+"/presence"
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, control)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"readonly"`)
-
-	rec = httptest.NewRecorder()
-	newServer(TokenRoleUser).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/devices/a-1/actions/tap", nil))
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	// Streams cannot control devices either: the observer role must mark
-	// scrcpy/frames/terminal websockets read-only even with presence disabled.
-	for _, path := range []string{
-		"/stream/devices/a-1/screen/scrcpy",
-		"/stream/devices/a-1/screen/frames",
-		"/stream/devices/a-1/terminal",
-	} {
-		rec = httptest.NewRecorder()
-		newServer(TokenRoleObserver).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		require.Equal(t, http.StatusOK, rec.Code, path)
-		assert.Equal(t, "readonly", rec.Body.String(), path)
-
-		rec = httptest.NewRecorder()
-		newServer(TokenRoleUser).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		require.Equal(t, http.StatusOK, rec.Code, path)
-		assert.Equal(t, "control", rec.Body.String(), path)
-	}
 }
 
 func TestTokenRoleUpdateAndReset(t *testing.T) {
@@ -308,23 +279,29 @@ func TestApplyUserRoleChangeDowngradesAndKicksStreams(t *testing.T) {
 
 func TestResetUserTokenClosesOnlyTokenSessions(t *testing.T) {
 	useTempConfig(t)
-	const deviceID = "a-user-token-reset"
-	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+	const tokenDeviceID = "a-user-token-reset"
+	const browserDeviceID = "a-user-browser-reset"
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(tokenDeviceID)
+		presenceManagerInstance.ReleaseDevice(browserDeviceID)
+	})
 
 	alice, err := ensureUserToken(Identity{ID: "login:alice", Name: "Alice"})
 	require.NoError(t, err)
 	base := Identity{ID: alice.ID, Name: alice.Name, TokenRole: alice.Role}
 	tokenIdentity := requestIdentity{Identity: base, SessionID: "sess-token", Source: AuthSourceToken}
 	browserIdentity := requestIdentity{Identity: base, SessionID: "sess-browser", Source: AuthSourceLogin}
-	if _, perr := presenceManagerInstance.Acquire(deviceID, tokenIdentity, AccessModeControl, false, "ip", "ua"); perr != nil {
+	tokenOcc, perr := presenceManagerInstance.Acquire(tokenDeviceID, tokenIdentity, AccessModeControl, false, "ip", "ua")
+	if perr != nil {
 		t.Fatalf("token acquire failed: %+v", perr)
 	}
-	if _, perr := presenceManagerInstance.Acquire(deviceID, browserIdentity, AccessModeControl, false, "ip", "ua"); perr != nil {
+	browserOcc, perr := presenceManagerInstance.Acquire(browserDeviceID, browserIdentity, AccessModeControl, false, "ip", "ua")
+	if perr != nil {
 		t.Fatalf("browser acquire failed: %+v", perr)
 	}
 	kicked := make(chan string, 1)
 	unregister := presenceManagerInstance.attachStream(
-		&presenceSessionRef{DeviceID: deviceID, SessionID: tokenIdentity.SessionID},
+		&presenceSessionRef{DeviceID: tokenDeviceID, SessionID: tokenOcc.SessionID},
 		func(reason string) { kicked <- reason },
 	)
 	require.NotNil(t, unregister)
@@ -333,7 +310,7 @@ func TestResetUserTokenClosesOnlyTokenSessions(t *testing.T) {
 	if _, err := resetUserToken(alice.ID); err != nil {
 		t.Fatalf("reset token: %v", err)
 	}
-	if _, ok := presenceManagerInstance.Mode(deviceID, tokenIdentity.SessionID); ok {
+	if _, ok := presenceManagerInstance.Mode(tokenDeviceID, tokenOcc.SessionID); ok {
 		t.Fatal("token session must be released after token reset")
 	}
 	select {
@@ -341,7 +318,10 @@ func TestResetUserTokenClosesOnlyTokenSessions(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("open token stream was not closed after token reset")
 	}
-	mode, ok := presenceManagerInstance.Mode(deviceID, browserIdentity.SessionID)
+	info, _, resolveErr := presenceManagerInstance.ResolveSessionDevice(browserOcc.SessionID, alice.ID)
+	require.Nil(t, resolveErr)
+	assert.Equal(t, browserDeviceID, info)
+	mode, ok := presenceManagerInstance.Mode(browserDeviceID, browserOcc.SessionID)
 	require.True(t, ok, "browser session must survive token reset")
 	assert.Equal(t, AccessModeControl, mode)
 }

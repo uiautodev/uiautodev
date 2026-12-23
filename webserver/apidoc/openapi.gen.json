@@ -1001,7 +1001,7 @@
             "type": "string"
           },
           "expires_at": {
-            "description": "ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream (the sweeper never reaps a streaming session, so the deadline would be misleading).",
+            "description": "ExpiresAt is when the caller's own session is due to be reaped: the later of its lease deadline and lastSeen + idle_timeout. It tells an API client when a lease has to be renewed. Omitted when the caller has no session on the device, or while that session has an open stream or event subscription (the sweeper never reaps those, so the deadline would be misleading).",
             "format": "date-time",
             "type": "string"
           },
@@ -1010,6 +1010,10 @@
           },
           "mine": {
             "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DeviceAccessMode",
+            "description": "Mode is the caller's session mode (control or readonly), omitted without a session."
           },
           "notice": {
             "$ref": "#/components/schemas/Notice"
@@ -1029,6 +1033,11 @@
           "policy": {
             "$ref": "#/components/schemas/TakeoverPolicy",
             "description": "Policy is the deprecated alias of Takeover kept for clients that still read the pre-rename occupancy field. It mirrors Takeover and will be removed after one release."
+          },
+          "session_id": {
+            "description": "SessionID is the caller's device session on this device, when one exists. Clients address the device with this ID on every later request and stream.",
+            "example": "s-0123456789abcdef0123456789abcdef",
+            "type": "string"
           },
           "since": {
             "format": "date-time",
@@ -1337,6 +1346,56 @@
         ],
         "type": "object"
       },
+      "Release": {
+        "description": "Release is one version's release notes so clients several versions behind can show every update they skipped.",
+        "properties": {
+          "notes": {
+            "example": "Fixes device reconnect issues.",
+            "type": "string"
+          },
+          "published_at": {
+            "example": "2026-01-15T08:00:00Z",
+            "type": "string"
+          },
+          "release_url": {
+            "example": "https://github.com/uiautodev/uiautodev/releases/tag/v1.2.3",
+            "type": "string"
+          },
+          "version": {
+            "example": "1.2.3",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "ReleaseList": {
+        "description": "ReleaseList is the release notes between the current and latest version, newest first.",
+        "properties": {
+          "current": {
+            "example": "1.2.3",
+            "type": "string"
+          },
+          "latest": {
+            "example": "1.2.4",
+            "type": "string"
+          },
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "current",
+          "latest",
+          "updates"
+        ],
+        "type": "object"
+      },
       "Screen": {
         "description": "Screen represents a display/screen on the device",
         "properties": {
@@ -1397,6 +1456,55 @@
           "build_time",
           "git_commit",
           "audience"
+        ],
+        "type": "object"
+      },
+      "SessionEndReason": {
+        "description": "SessionEndReason explains why a device session ended.",
+        "enum": [
+          "stopped",
+          "released",
+          "preempted",
+          "expired",
+          "device_offline",
+          "token_revoked",
+          "device_reset"
+        ],
+        "type": "string"
+      },
+      "SessionEvent": {
+        "description": "SessionEvent is one JSON message on /stream/sessions/:session_id.",
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/Occupant"
+          },
+          "code": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/DeviceAccessMode"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/Notice"
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SessionEndReason"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
         ],
         "type": "object"
       },
@@ -2044,7 +2152,7 @@
             "type": "boolean"
           },
           "ttl": {
-            "description": "TTL is an optional Go duration string (\"2h\", \"30m\") requesting an explicit lease on the device. Empty applies the default 12h lease for API token/MCP control acquires that never had a lease; an existing lease is kept and browser/anonymous/read-only callers stay on idle_timeout.",
+            "description": "TTL is an optional Go duration string (\"2h\", \"30m\") requesting an explicit lease on the device. Empty keeps the session's current lease.",
             "example": "30m",
             "type": "string"
           }
@@ -5763,6 +5871,50 @@
               }
             },
             "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "summary": "Releases the caller's presence session on a device.",
@@ -10465,6 +10617,88 @@
         ]
       }
     },
+    "/api/v1/update/releases": {
+      "get": {
+        "operationId": "getApiV1UpdateReleases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReleaseList"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "summary": "Lists the release notes for every version between the running version and the latest release.",
+        "tags": [
+          "update"
+        ]
+      }
+    },
     "/api/v1/update/status": {
       "get": {
         "operationId": "getApiV1UpdateStatus",
@@ -11136,6 +11370,60 @@
           }
         },
         "summary": "Bridges a WebSocket to an interactive device shell.",
+        "tags": [
+          "stream"
+        ],
+        "x-websocket": true
+      }
+    },
+    "/stream/sessions/{session_id}": {
+      "get": {
+        "operationId": "getStreamSessionsSessionId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "sessionEventsHandler streams session lifecycle events over a WebSocket.",
         "tags": [
           "stream"
         ],

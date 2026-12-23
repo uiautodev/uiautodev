@@ -145,16 +145,19 @@ func TestClusterDirectMode(t *testing.T) {
 	assert.True(t, found.Remote)
 	assert.Equal(t, "Direct LAN", found.SlaveName)
 
+	client := newSessionTestHTTPClient(t)
+	setup := func(req *http.Request) { req.AddCookie(nicknameCookie("direct-test")) }
+	sessionID := testAcquireHTTPSession(t, client, server.URL, remoteID, setup, "control")
 	{
 		req, err := http.NewRequest(
 			http.MethodPost,
-			server.URL+"/api/v1/devices/"+remoteID+"/shell",
+			server.URL+"/api/v1/devices/"+sessionID+"/shell",
 			strings.NewReader(`{"command":"echo hi"}`),
 		)
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(nicknameCookie("direct-test"))
-		resp, err = http.DefaultClient.Do(req)
+		resp, err = client.Do(req)
 		require.NoError(t, err)
 	}
 	defer resp.Body.Close()
@@ -520,11 +523,15 @@ func TestClusterDirectInternalRequestsCarryPresenceMode(t *testing.T) {
 		return false
 	})
 
+	client := newSessionTestHTTPClient(t)
+	sessionID := testAcquireHTTPSession(t, client, server.URL, globalID, func(req *http.Request) {
+		req.AddCookie(nicknameCookie("direct-mode-test"))
+	}, "control")
 	do := func(method string) *http.Response {
-		req, err := http.NewRequest(method, server.URL+"/api/v1/devices/"+globalID+"/connect", nil)
+		req, err := http.NewRequest(method, server.URL+"/api/v1/devices/"+sessionID+"/connect", nil)
 		require.NoError(t, err)
 		req.AddCookie(nicknameCookie("direct-mode-test"))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		require.NoError(t, err)
 		return resp
 	}

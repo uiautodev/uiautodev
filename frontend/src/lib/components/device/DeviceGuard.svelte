@@ -1,216 +1,455 @@
 <script lang="ts">
   import { onDestroy, onMount, type Snippet } from "svelte";
-  import { goto } from "$app/navigation";
   import { t } from "svelte-i18n";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
-  import { deleteDevicePresenceKeepalive, putDevicePresence } from "$lib/api/api";
+  import {
+    acquireDeviceSession,
+    connectSessionEvents,
+    parseSessionError,
+    updateDeviceSession,
+    type SessionEventPayload,
+  } from "$lib/api/api";
   import { alertStore } from "$lib/stores/alert.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
+  import { deviceSessions } from "$lib/stores/device-sessions";
+  import { isSessionId, legacyEmbedPath, replaceDocumentPath, sessionEmbedPath, sessionPath } from "$lib/utils/device-route";
   import type { DeviceAccessMode, Occupancy } from "$lib/api/schemas";
   import { Eye, Lock, ShieldAlert } from "lucide-svelte";
 
+  export interface DeviceView {
+    deviceId: string;
+    sessionId: string;
+    mode: DeviceAccessMode;
+    occupancy: Occupancy;
+  }
+
   let {
-    deviceId,
-    initialMode = "control",
+    routeId,
+    requestedMode = "control",
     embedded = false,
     allowTakeover = true,
     onstate,
+    onresolved,
     children,
   }: {
-    deviceId: string;
-    initialMode?: DeviceAccessMode;
-    /** Inside an iframe: no navigation back to the device list, no read-only banner or chrome. */
+    /** Route parameter: session id (s-...) or legacy device id. */
+    routeId: string;
+    /** Mode requested by a legacy device-id address before a session exists. */
+    requestedMode?: DeviceAccessMode;
     embedded?: boolean;
-    /** Whether a read-only session may ask for control of a busy device. */
     allowTakeover?: boolean;
     onstate?: (occupancy: Occupancy | null) => void;
-    children: Snippet;
+    onresolved?: (deviceId: string) => void;
+    children: Snippet<[DeviceView]>;
   } = $props();
 
-  const heartbeatIntervalMs = 30_000;
-
   let occupancy = $state<Occupancy | null>(null);
-  let mode = $state<DeviceAccessMode>("control");
+  let mode = $state<DeviceAccessMode>("readonly");
+  let resolvedDeviceId = $state("");
+  let sessionId = $state("");
   let ready = $state(false);
   let blocked = $state<Occupancy | null>(null);
+  let unavailable = $state<string>("");
+  let ended = $state<{ reason: string; deviceId?: string; invalid?: boolean } | null>(null);
   let error = $state("");
   let pending = $state(false);
+  let loading = $state(true);
 
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let heartbeatInFlight: Promise<void> | undefined;
+  let closeEvents: (() => void) | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let unmounted = false;
+  let endedLocally = false;
 
   const mineId = $derived(identityStore.me?.id ?? "");
-  // An embedded read-only page has no actions to offer when the device is busy.
-  const embeddedReadOnly = $derived(embedded && !allowTakeover);
-  const busyDescriptionKey = $derived(
-    embeddedReadOnly
-      ? "presence.busyEmbed"
-      : blocked?.can_takeover
-        ? "presence.busyDesc"
-        : "presence.busyDescNoTakeover",
+  const busyDescriptionKey = $derived(blocked?.can_takeover ? "presence.busyDesc" : "presence.busyDescNoTakeover");
+  const observersDisabled = $derived(
+    blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine),
   );
-  // With presence.allow_observers=false the server rejects every read-only
-  // session (423) even when the device is idle, so "in use by someone else"
-  // would be wrong: name the disabled observer policy instead. `mine` is true
-  // when this page already acquired a control session for the device, which
-  // is not another controller either.
-  const observersDisabled = $derived(blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine));
+  const canRequestControl = $derived(
+    ready &&
+      mode === "readonly" &&
+      allowTakeover &&
+      !embedded &&
+      identityStore.me?.role !== "observer" &&
+      occupancy !== null &&
+      (!occupancy.in_use || occupancy.can_takeover),
+  );
 
   function emit(next: Occupancy | null) {
     occupancy = next;
     onstate?.(next);
   }
 
-  function stopHeartbeat() {
-    if (heartbeat) {
-      clearInterval(heartbeat);
-      heartbeat = undefined;
+  function legacyPath(deviceId: string): string {
+    return embedded ? legacyEmbedPath(deviceId) : `/device/${encodeURIComponent(deviceId)}`;
+  }
+
+  function setActiveSession(deviceId: string, sid: string, next: Occupancy, nextMode?: DeviceAccessMode) {
+    resolvedDeviceId = deviceId;
+    sessionId = sid;
+    const effectiveMode = nextMode ?? next.mode ?? "readonly";
+    mode = effectiveMode;
+    emit(next);
+    deviceSessions.set({ sessionId: sid, deviceId, mode: effectiveMode, occupancy: next });
+    onresolved?.(deviceId);
+  }
+
+  function stopEvents() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (closeEvents) {
+      const close = closeEvents;
+      closeEvents = null;
+      close();
     }
   }
 
-  function readPresenceError(e: unknown): { status?: number; occupancy?: Occupancy } {
-    const response = (e as { response?: { status?: number; data?: { data?: Occupancy } } }).response;
-    const payload = response?.data?.data;
-    const occupancy = payload && typeof payload === "object" && "state" in payload ? payload : undefined;
-    return { status: response?.status, occupancy };
+  function sessionReasonMessage(event: SessionEventPayload): string {
+    const byName = event.by?.name;
+    switch (event.reason) {
+      case "preempted":
+        return $t("presence.preemptedToast", { values: { name: byName ?? $t("presence.someone") } });
+      case "stopped":
+        return $t("presence.sessionStopped");
+      case "expired":
+        return $t("presence.sessionExpired");
+      case "device_offline":
+        return $t("presence.sessionDeviceOffline");
+      default:
+        return $t("presence.sessionEnded");
+    }
   }
 
-  function handleError(e: unknown) {
-    const { status, occupancy: next } = readPresenceError(e);
-    if (status === 423 && next) {
-      blocked = next;
+  function leaveDevicePage(message?: string, closeTab = false) {
+    endedLocally = true;
+    stopEvents();
+    if (message) alertStore.warning(message);
+    if (closeTab) {
+      // Browsers only allow window.close() for tabs they consider script-opened;
+      // if the tab cannot close itself, fall back to the device list.
+      window.close();
+      window.setTimeout(() => {
+        window.location.href = "/";
+      }, 150);
+      return;
+    }
+    window.location.href = "/";
+  }
+
+  function handleSessionEndedEvent(event: SessionEventPayload) {
+    const reason = event.reason ?? "ended";
+    const deviceId = event.device_id ?? resolvedDeviceId;
+    endedLocally = true;
+    stopEvents();
+    deviceSessions.removeBySession(sessionId || (routeId.startsWith("s-") ? routeId : ""));
+    if (embedded) {
+      ended = { reason, deviceId };
       ready = false;
-      emit(next);
       return;
     }
-    if (status === 403 && next) {
-      blocked = null;
-      mode = "readonly";
-      ready = true;
-      emit(next);
-      return;
-    }
-    if (status === 409) {
-      const message = $t("presence.preemptedToast", {
-        values: { name: next?.notice?.by?.name ?? $t("presence.someone") },
-      });
-      // An embedded page has nowhere to navigate back to, so show the reason.
-      if (embedded) {
-        error = message;
-        ready = false;
+    const closeTab = event.reason === "stopped" || event.reason === "released";
+    leaveDevicePage(sessionReasonMessage(event), closeTab);
+  }
+
+  function handleSocketError(event: SessionEventPayload) {
+    if (event.code === "session_forbidden") {
+      stopEvents();
+      if (event.device_id) {
+        window.location.replace(`${legacyPath(event.device_id)}${window.location.search}`);
         return;
       }
-      alertStore.warning(message);
-      goto("/");
+      ended = { reason: "forbidden", invalid: true };
+      loading = false;
       return;
     }
-    error = e instanceof Error ? e.message : String(e);
-    if (next) emit(next);
+    if (event.code === "session_ended" || event.code === "session_not_found") {
+      stopEvents();
+      deviceSessions.removeBySession(sessionId || routeId);
+      ended = {
+        reason: event.reason ?? event.code,
+        deviceId: event.device_id,
+        invalid: event.code === "session_not_found",
+      };
+      ready = false;
+      loading = false;
+      return;
+    }
+    ended = { reason: event.code ?? "error", invalid: true };
+    loading = false;
+    stopEvents();
   }
 
-  async function enter(nextMode: DeviceAccessMode, takeover = false) {
-    if (pending) return;
+  function openSessionEvents(sid: string, reconnecting = false) {
+    if (unmounted || endedLocally || !sid) return;
+    if (closeEvents) {
+      const previous = closeEvents;
+      closeEvents = null;
+      previous();
+    }
+    let opened = false;
+    let stopped = false;
+    const close = connectSessionEvents(sid, {
+      onEvent: (event) => {
+        if (event.type === "session") {
+          opened = true;
+          if (event.device_id && event.occupancy) {
+            setActiveSession(event.device_id, sid, event.occupancy, event.mode);
+            loading = false;
+            ready = true;
+          }
+          return;
+        }
+        if (event.type === "session_updated") {
+          if (event.occupancy) {
+            const next = event.occupancy;
+            emit(next);
+            if (event.mode) mode = event.mode;
+            deviceSessions.updateOccupancy(sid, next);
+            if (resolvedDeviceId) {
+              deviceSessions.set({ sessionId: sid, deviceId: resolvedDeviceId, mode: event.mode ?? mode, occupancy: next });
+            }
+            if (mode === "readonly") blocked = null;
+          } else if (event.mode) {
+            mode = event.mode;
+          }
+          return;
+        }
+        if (event.type === "session_ended") {
+          handleSessionEndedEvent(event);
+          return;
+        }
+        if (event.type === "error") {
+          if (reconnecting && event.code === "session_not_found") {
+            handleSocketError(event);
+            return;
+          }
+          handleSocketError(event);
+        }
+      },
+      onClose: () => {
+        if (stopped) return;
+        if (unmounted || endedLocally || ended) return;
+        if (!opened && !reconnecting) {
+          // Initial handshake failed without a structured error frame.
+          if (!ready) {
+            error = $t("presence.acquireError");
+            loading = false;
+          }
+          return;
+        }
+        if (reconnectTimer) return;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          openSessionEvents(sid, true);
+        }, 1000);
+      },
+    });
+    closeEvents = () => {
+      stopped = true;
+      close();
+    };
+  }
+
+  function handleUpdateError(e: unknown) {
+    const info = parseSessionError(e);
+    if (info.status === 409) {
+      leaveDevicePage(
+        $t("presence.preemptedToast", {
+          values: { name: info.occupancy?.notice?.by?.name ?? $t("presence.someone") },
+        }),
+      );
+      return;
+    }
+    if (info.status === 410 || info.status === 404 || info.code === "session_ended" || info.code === "session_not_found") {
+      endedLocally = true;
+      stopEvents();
+      deviceSessions.removeBySession(sessionId);
+      if (embedded) {
+        ended = { reason: info.occupancy?.notice?.reason ?? info.code ?? "ended", deviceId: resolvedDeviceId };
+        ready = false;
+      } else {
+        leaveDevicePage($t("presence.sessionEnded"));
+      }
+      return;
+    }
+    if (info.status === 423 && info.occupancy) {
+      blocked = info.occupancy;
+      ready = false;
+      emit(info.occupancy);
+      return;
+    }
+    if (info.status === 403 && info.code === "readonly") {
+      mode = "readonly";
+      if (info.occupancy) emit(info.occupancy);
+      alertStore.warning($t("presence.readonly"));
+      return;
+    }
+    alertStore.error(info.message || $t("presence.acquireError"));
+  }
+
+  async function requestControl() {
+    if (pending || !resolvedDeviceId || !sessionId) return;
     pending = true;
-    error = "";
     try {
-      const next = await putDevicePresence(deviceId, nextMode, takeover);
-      mode = nextMode;
+      const takeover = occupancy?.can_takeover === true;
+      const next = await updateDeviceSession(resolvedDeviceId, sessionId, { mode: "control", takeover });
+      mode = next.mode ?? "control";
       blocked = null;
-      ready = true;
       emit(next);
-      startHeartbeat();
+      deviceSessions.set({ sessionId, deviceId: resolvedDeviceId, mode, occupancy: next });
     } catch (e) {
-      handleError(e);
+      handleUpdateError(e);
     } finally {
       pending = false;
     }
   }
 
-  function heartbeatOnce(): Promise<void> {
-    if (!ready) return Promise.resolve();
-    if (heartbeatInFlight) return heartbeatInFlight;
-    const current = (async () => {
-      try {
-        const next = await putDevicePresence(deviceId, mode);
-        emit(next);
-      } catch (e) {
-        handleError(e);
-      }
-    })();
-    heartbeatInFlight = current;
-    void current.then(
-      () => {
-        if (heartbeatInFlight === current) heartbeatInFlight = undefined;
-      },
-      () => {
-        if (heartbeatInFlight === current) heartbeatInFlight = undefined;
-      },
-    );
-    return current;
+  function readonlyFailureMessage(info: ReturnType<typeof parseSessionError>): string {
+    switch (info.code) {
+      case "device_busy":
+        return $t("presence.unavailableBusy");
+      case "observers_disabled":
+        return $t("presence.observeDisabledDesc");
+      case "device_not_found":
+        return $t("presence.unavailableDeviceNotFound");
+      case "session_forbidden":
+        return $t("presence.sessionForbidden");
+      default:
+        return info.message || $t("presence.acquireError");
+    }
   }
 
-  // The desktop app runs without device occupancy, so there is no session to
-  // acquire and no heartbeat to renew: show the device right away. Observing
-  // another user's session does not exist there either, so the requested mode
-  // is always control.
-  async function enterWithIdentity() {
-    if (identityStore.loaded && identityStore.me?.presence_enabled === false) {
-      ready = true;
-      emit(null);
+  function handleLegacyError(e: unknown, attemptedMode: DeviceAccessMode) {
+    const info = parseSessionError(e);
+    if (info.occupancy) emit(info.occupancy);
+    if (attemptedMode === "readonly") {
+      loading = false;
+      ready = false;
+      blocked = null;
+      unavailable = readonlyFailureMessage(info);
       return;
     }
-    // Start /me and the presence handshake in parallel: /me only decides
-    // whether occupancy applies, so a slow or hanging /me must not keep the
-    // page on the acquiring spinner.
-    const mePromise = identityStore.ensure();
-    await enter(initialMode);
-    const me = await mePromise;
-    if (me?.presence_enabled === false) {
-      // The desktop server ignores presence; drop the session state and
-      // heartbeat so the UI never shows or renews an occupancy.
-      stopHeartbeat();
-      mode = "control";
-      blocked = null;
+    if (info.status === 423 && info.occupancy) {
+      blocked = info.occupancy;
+      ready = false;
+      return;
+    }
+    if (info.status === 403 && info.code === "readonly") {
+      void acquireLegacy("readonly", false);
+      return;
+    }
+    if (info.status === 409) {
+      leaveDevicePage(
+        $t("presence.preemptedToast", {
+          values: { name: info.occupancy?.notice?.by?.name ?? $t("presence.someone") },
+        }),
+      );
+      return;
+    }
+    error = info.message || $t("presence.acquireError");
+    loading = false;
+  }
+
+  async function acquireLegacy(nextMode: DeviceAccessMode, takeover: boolean) {
+    if (pending) return;
+    pending = true;
+    error = "";
+    try {
+      const next = await acquireDeviceSession(routeId, nextMode, takeover);
+      if (!next.session_id || !next.device_id) {
+        throw new Error($t("presence.sessionMissing"));
+      }
+      const deviceId = next.device_id;
+      setActiveSession(deviceId, next.session_id, next, next.mode ?? nextMode);
+      replaceDocumentPath(embedded ? sessionEmbedPath(next.session_id) : sessionPath(next.session_id), window.location.search);
+      loading = false;
       ready = true;
-      emit(null);
+      blocked = null;
+      openSessionEvents(next.session_id);
+    } catch (e) {
+      handleLegacyError(e, nextMode);
+    } finally {
+      pending = false;
     }
   }
 
-  function startHeartbeat() {
-    stopHeartbeat();
-    heartbeat = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void heartbeatOnce();
-    }, heartbeatIntervalMs);
+  function initialize() {
+    loading = true;
+    if (isSessionId(routeId)) {
+      sessionId = routeId;
+      openSessionEvents(routeId);
+      return;
+    }
+    void acquireLegacy(requestedMode, false);
   }
 
-  function onVisibilityChange() {
-    if (!document.hidden && ready) void heartbeatOnce();
-  }
-
-  function onPageHide() {
-    deleteDevicePresenceKeepalive(deviceId);
+  function reopenLegacy() {
+    const deviceId = ended?.deviceId ?? resolvedDeviceId;
+    if (deviceId) {
+      window.location.href = `${legacyPath(deviceId)}${window.location.search}`;
+    } else {
+      window.location.href = "/";
+    }
   }
 
   onMount(() => {
-    void enterWithIdentity();
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
+    void identityStore.ensure();
+    initialize();
   });
 
   onDestroy(() => {
-    stopHeartbeat();
-    document.removeEventListener("visibilitychange", onVisibilityChange);
-    window.removeEventListener("pagehide", onPageHide);
-    deleteDevicePresenceKeepalive(deviceId);
+    unmounted = true;
+    stopEvents();
+    if (sessionId) deviceSessions.removeBySession(sessionId);
+    if (resolvedDeviceId) deviceSessions.removeByDevice(resolvedDeviceId);
   });
+
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  {#if mode === "readonly" && ready && !embedded}
+  {#if ended}
+    <div class="flex w-full items-center justify-center p-6">
+      <Card.Root class="w-full max-w-md">
+        <Card.Header>
+          <Card.Title>{$t(ended.invalid ? "presence.sessionInvalidTitle" : "presence.sessionEndedTitle")}</Card.Title>
+          <Card.Description>
+            {#if ended.invalid}
+              {$t("presence.sessionInvalidDesc")}
+            {:else}
+              {sessionReasonMessage({ type: "session_ended", reason: ended.reason })}
+            {/if}
+          </Card.Description>
+        </Card.Header>
+        <Card.Footer class="flex flex-wrap justify-end gap-2">
+          {#if !embedded}
+            <Button variant="outline" onclick={() => (window.location.href = "/")}>{$t("presence.cancel")}</Button>
+          {/if}
+          {#if ended.deviceId}
+            <Button onclick={reopenLegacy}>{$t("presence.reopenDevice")}</Button>
+          {/if}
+        </Card.Footer>
+      </Card.Root>
+    </div>
+  {:else if unavailable}
+    <div class="flex w-full items-center justify-center p-6">
+      <Card.Root class="w-full max-w-md">
+        <Card.Header>
+          <Card.Title>{$t("presence.unavailableTitle")}</Card.Title>
+          <Card.Description>{unavailable}</Card.Description>
+        </Card.Header>
+        <Card.Footer class="flex justify-end gap-2">
+          {#if !embedded}
+            <Button variant="outline" onclick={() => (window.location.href = "/")}>{$t("presence.cancel")}</Button>
+          {/if}
+        </Card.Footer>
+      </Card.Root>
+    </div>
+  {:else if ready && mode === "readonly" && !embedded}
     <div
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
       <Eye class="size-4" />
@@ -220,10 +459,10 @@
         {#if occupancy?.occupants?.length}
           <AvatarStack occupants={occupancy.occupants} {mineId} size={20} max={3} />
         {/if}
-        {#if occupancy?.can_takeover && allowTakeover}
-          <Button size="sm" variant="outline" onclick={() => enter("control", true)} disabled={pending}>
+        {#if canRequestControl}
+          <Button size="sm" variant="outline" onclick={requestControl} disabled={pending}>
             <Lock class="size-4 mr-1" />
-            {$t("presence.requestControl")}
+            {$t(occupancy?.in_use ? "presence.takeover" : "presence.requestControl")}
           </Button>
         {/if}
       </div>
@@ -231,7 +470,14 @@
   {/if}
 
   <div class="flex min-h-0 flex-1">
-    {#if !ready && blocked}
+    {#if ended || unavailable}
+      <!-- ended/unavailable cards are rendered above -->
+    {:else if !ready && loading && !blocked && !error}
+      <div class="flex w-full flex-col items-center justify-center gap-3">
+        <Spinner class="size-8" />
+        <span class="text-sm text-muted-foreground">{$t("presence.acquiring")}</span>
+      </div>
+    {:else if !ready && blocked}
       <div class="flex w-full items-center justify-center p-6">
         <Card.Root class="w-full max-w-md">
           <Card.Header>
@@ -258,22 +504,19 @@
             {:else}
               <p class="text-sm text-muted-foreground">{$t(busyDescriptionKey)}</p>
             {/if}
-            {#if !embeddedReadOnly && !observersDisabled}
-              <p class="text-xs text-muted-foreground">{$t("presence.freeHint")}</p>
-            {/if}
           </Card.Content>
           <Card.Footer class="flex flex-wrap justify-end gap-2">
             {#if !embedded}
-              <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
+              <Button variant="outline" onclick={() => (window.location.href = "/")}>{$t("presence.cancel")}</Button>
             {/if}
-            {#if blocked.can_observe && !embeddedReadOnly}
-              <Button variant="secondary" onclick={() => enter("readonly")} disabled={pending}>
+            {#if blocked.can_observe && !embedded}
+              <Button variant="secondary" onclick={() => acquireLegacy("readonly", false)} disabled={pending}>
                 <Eye class="size-4 mr-1" />
                 {$t("presence.observeOnly")}
               </Button>
             {/if}
             {#if blocked.can_takeover && allowTakeover}
-              <Button onclick={() => enter("control", true)} disabled={pending}>
+              <Button onclick={() => acquireLegacy("control", true)} disabled={pending}>
                 <Lock class="size-4 mr-1" />
                 {$t("presence.takeover")}
               </Button>
@@ -290,9 +533,9 @@
           </Card.Header>
           <Card.Footer class="justify-end gap-2">
             {#if !embedded}
-              <Button variant="outline" onclick={() => goto("/")}>{$t("presence.cancel")}</Button>
+              <Button variant="outline" onclick={() => (window.location.href = "/")}>{$t("presence.cancel")}</Button>
             {/if}
-            <Button onclick={() => enter(embedded ? initialMode : "control")} disabled={pending}>
+            <Button onclick={initialize} disabled={pending}>
               {$t("common.refresh")}
             </Button>
           </Card.Footer>
@@ -303,8 +546,13 @@
         <Spinner class="size-8" />
         <span class="text-sm text-muted-foreground">{$t("presence.acquiring")}</span>
       </div>
+    {:else if occupancy && resolvedDeviceId && sessionId}
+      {@render children({ deviceId: resolvedDeviceId, sessionId, mode, occupancy })}
     {:else}
-      {@render children()}
+      <div class="flex w-full flex-col items-center justify-center gap-3">
+        <Spinner class="size-8" />
+        <span class="text-sm text-muted-foreground">{$t("presence.acquiring")}</span>
+      </div>
     {/if}
   </div>
 </div>

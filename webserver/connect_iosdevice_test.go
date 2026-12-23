@@ -64,6 +64,7 @@ func TestIOSConnectEndpointRewritesHost(t *testing.T) {
 			req.Host = "172.23.172.21:8080"
 			req.Header.Set("Authorization", "Bearer token-connect")
 			req.AddCookie(nicknameCookie("connect-tester"))
+			attachTestSession(t, e, deviceID, req, "control")
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

@@ -16,6 +16,7 @@
   import { APP_SCOPE_LIST, type AppScope, type Plugin } from "$lib/api/schemas.js";
   import { clampPluginHeight, pluginCardHeight, pluginMaxHeight, pluginReportedHeight } from "$lib/plugin.js";
   import { deviceStore } from "$lib/stores/device.svelte";
+  import { deviceSessions } from "$lib/stores/device-sessions";
   import { onScreenTap } from "$lib/stores/screen-events.js";
   import { getScrcpyTapInjector } from "$lib/stores/scrcpy-tap.js";
   import { onScreenModeChange, setScreenMode, ScreenMode } from "$lib/stores/screen-mode.svelte";
@@ -70,6 +71,8 @@
     const base = baseURL || window.location.origin;
     const url = new URL(plugin.src, base);
     url.searchParams.set("deviceId", deviceId);
+    const sessionId = deviceSessions.forDevice(deviceId)?.sessionId;
+    if (sessionId) url.searchParams.set("session_id", sessionId);
     windowSearchParams.forEach((value, key) => {
       url.searchParams.set(key, value);
     });

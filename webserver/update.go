@@ -118,6 +118,25 @@ func updateInfoHandler() echo.HandlerFunc {
 	}
 }
 
+// Lists the release notes for every version between the running version and
+// the latest release.
+//
+// Request: none
+// Response: APIResponse<update.ReleaseList>
+func updateReleasesHandler() echo.HandlerFunc {
+	return func(c echo.Context) error {
+		client, err := currentUpdateClient()
+		if err != nil {
+			return updateError(c, http.StatusInternalServerError, err)
+		}
+		releases, err := client.Releases(c.Request().Context(), version.Version)
+		if err != nil {
+			return updateError(c, http.StatusBadGateway, err)
+		}
+		return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: "ok", Data: releases}, "  ")
+	}
+}
+
 // Starts downloading and installing the latest update.
 //
 // Request: none

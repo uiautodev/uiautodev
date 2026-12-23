@@ -170,10 +170,16 @@ func TestDeviceFilesHandlers(t *testing.T) {
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
 	registerFakeFileDevice(t, deviceID, fake)
 
+	probe := httptest.NewRequest(http.MethodGet, "/", nil)
+	probe.Header.Set("Authorization", "Bearer token-files")
+	probe.AddCookie(nicknameCookie("files-tester"))
+	filesSession := testAcquireSessionForRequest(t, e, deviceID, probe, "control")
+
 	do := func(method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer token-files")
+		req.URL.Path = strings.Replace(req.URL.Path, "/api/v1/devices/"+deviceID+"/", "/api/v1/devices/"+filesSession+"/", 1)
 		req.AddCookie(nicknameCookie("files-tester"))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
@@ -235,7 +241,12 @@ func TestDeviceFilesHandlers(t *testing.T) {
 		presenceManagerInstance.ReleaseDevice(demoID)
 		deviceManagerInstance.ReleaseDevice(demoID)
 	})
-	rec = do(http.MethodGet, "/api/v1/devices/"+demoID+"/files/sdcard", "")
+	demoReq := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+demoID+"/files/sdcard", nil)
+	demoReq.Header.Set("Authorization", "Bearer token-files")
+	demoReq.AddCookie(nicknameCookie("files-tester"))
+	attachTestSession(t, e, demoID, demoReq, "control")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, demoReq)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
@@ -291,6 +302,7 @@ func TestDeviceFilesDeviceErrorMapping(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/files/sdcard/missing", nil)
 	req.Header.Set("Authorization", "Bearer token-files-err")
 	req.AddCookie(nicknameCookie("files-tester"))
+	attachTestSession(t, e, deviceID, req, "control")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)

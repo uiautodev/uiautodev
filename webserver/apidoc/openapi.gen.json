@@ -2102,7 +2102,7 @@
             "type": "boolean"
           },
           "ttl": {
-            "description": "TTL is an optional Go duration string (\"2h\", \"30m\") requesting an explicit lease on the device. Empty keeps the session's current lease.",
+            "description": "TTL is an optional Go duration string (\"2h\", \"30m\") requesting an explicit lease on the device. Empty keeps the session's current lease; a fresh API token/MCP control session without a lease gets the default 12h lease, while browser/anonymous/read-only callers stay on idle_timeout.",
             "example": "30m",
             "type": "string"
           }

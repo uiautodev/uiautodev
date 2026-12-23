@@ -1724,7 +1724,9 @@ type presencePutRequest struct {
 	Mode     DeviceAccessMode `json:"mode,omitempty"`
 	Takeover bool             `json:"takeover,omitempty"`
 	// TTL is an optional Go duration string ("2h", "30m") requesting an
-	// explicit lease on the device. Empty keeps the session's current lease.
+	// explicit lease on the device. Empty keeps the session's current lease;
+	// a fresh API token/MCP control session without a lease gets the default
+	// 12h lease, while browser/anonymous/read-only callers stay on idle_timeout.
 	TTL string `json:"ttl,omitempty" example:"30m"`
 }
 
@@ -1785,7 +1787,7 @@ func presenceEnabled() bool {
 // 503; renewing an existing session still succeeds so a heartbeat survives a
 // temporary inventory failure.
 //
-// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string}
+// Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h for API token/MCP control)}
 // Response: APIResponse{data: Occupancy}
 func presencePutHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
@@ -1904,7 +1906,7 @@ func presenceSnapshotHandler(c echo.Context) error {
 // reject the whole request with 404 and an inventory failure with 503 before
 // any session is acquired.
 //
-// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl?}}}
+// Request: JSON {devices: {<device_id>: {mode?, takeover?, ttl? (default 12h for API token/MCP control)}}}
 // Response: APIResponse{data: {devices: {<device_id>: Occupancy} = {"emulator-5554": {"device_id": "emulator-5554", "state": "free", "takeover": "none"}}}}
 func presenceBatchPutHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)

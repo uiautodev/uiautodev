@@ -3,13 +3,17 @@ package android
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
+
+var fakeSerialSeq atomic.Int64
 
 type fakeAndroidShell struct {
 	uid    string
@@ -22,14 +26,20 @@ type fakeAndroidShell struct {
 	explicitShellOnly bool
 	// probeFails makes both su probes unusable.
 	probeFails bool
+	// optionProbeErr makes the first su probe fail like a timeout.
+	optionProbeErr error
 
+	serial   string
 	handle   func(command string) (string, error)
 	calls    []string
 	readData []byte
 }
 
 func (f *fakeAndroidShell) newDevice() *AndroidDevice {
-	d := &AndroidDevice{serial: "test"}
+	if f.serial == "" {
+		f.serial = fmt.Sprintf("test-%d", fakeSerialSeq.Add(1))
+	}
+	d := &AndroidDevice{serial: f.serial}
 	d.shellRunner = func(command string, _ int64) (string, error) {
 		f.calls = append(f.calls, command)
 		switch command {
@@ -44,6 +54,9 @@ func (f *fakeAndroidShell) newDevice() *AndroidDevice {
 			}
 			return f.su, nil
 		case `su 2000 -c 'id -u'`:
+			if f.optionProbeErr != nil {
+				return "", f.optionProbeErr
+			}
 			if f.probeFails || f.explicitShellOnly {
 				return "/system/bin/sh: -c: not found\n", nil
 			}
@@ -90,6 +103,7 @@ func TestClipboardShellUserStyle(t *testing.T) {
 		uidErr            error
 		suErr             error
 		explicitShellOnly bool
+		optionProbeErr    error
 		probeFails        bool
 		want              shellUserStyle
 		wantCalls         []string
@@ -131,6 +145,14 @@ func TestClipboardShellUserStyle(t *testing.T) {
 			wantCalls: []string{"id -u", suProbe},
 		},
 		{
+			name:           "root with option probe timeout skips explicit shell",
+			uid:            "0\n",
+			su:             "/system/bin/su\n",
+			optionProbeErr: errors.New("context deadline exceeded"),
+			want:           shellUserDisabled,
+			wantCalls:      []string{"id -u", suProbe, `su 2000 -c 'id -u'`},
+		},
+		{
 			name:       "root with unusable su falls back",
 			uid:        "0\n",
 			su:         "/system/bin/su\n",
@@ -153,18 +175,34 @@ func TestClipboardShellUserStyle(t *testing.T) {
 				uidErr:            tt.uidErr,
 				suErr:             tt.suErr,
 				explicitShellOnly: tt.explicitShellOnly,
+				optionProbeErr:    tt.optionProbeErr,
 				probeFails:        tt.probeFails,
 			}
+			t.Cleanup(clearShellUserStyleCache)
 			d := f.newDevice()
 
 			assert.Equal(t, tt.want, d.clipboardShellUserStyle())
 			assert.Equal(t, tt.wantCalls, f.calls)
 
-			// The probe result is cached per device instance.
+			// The probe result is cached per serial across device instances.
 			assert.Equal(t, tt.want, d.clipboardShellUserStyle())
+			assert.Equal(t, tt.want, f.newDevice().clipboardShellUserStyle())
 			assert.Equal(t, tt.wantCalls, f.calls)
 		})
 	}
+}
+
+func TestClearShellUserStyleCache(t *testing.T) {
+	t.Cleanup(clearShellUserStyleCache)
+	f := &fakeAndroidShell{uid: "0\n", su: "/system/bin/su\n"}
+	d := f.newDevice()
+	assert.Equal(t, shellUserOption, d.clipboardShellUserStyle())
+	assert.Len(t, f.calls, 3)
+
+	clearShellUserStyleCache()
+	d = f.newDevice()
+	assert.Equal(t, shellUserOption, d.clipboardShellUserStyle())
+	assert.Len(t, f.calls, 6)
 }
 
 func TestShellUserCommand(t *testing.T) {

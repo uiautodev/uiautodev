@@ -112,11 +112,6 @@ type AndroidDevice struct {
 	fileSizeFn  func(path string) (uint32, error)
 	pushFileFn  func(path string, data []byte, mode uint32) error
 	readFileFn  func(path string) ([]byte, error)
-
-	// shellUserOnce caches how clipboard commands must drop from root to the
-	// Android shell uid (2000).
-	shellUserOnce  sync.Once
-	shellUserStyle shellUserStyle
 }
 
 func NewAndroidDevice(serial string) *AndroidDevice {

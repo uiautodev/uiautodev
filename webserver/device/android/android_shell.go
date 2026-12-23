@@ -2,6 +2,7 @@ package android
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/uiautodev/uiautodev/webserver/utils"
 )
@@ -12,7 +13,7 @@ import (
 // because uid 2000 is denied MediaStore access.
 const shellUserID = "2000"
 
-const shellProbeTimeoutMs = 5000
+const shellProbeTimeoutMs = 2000
 
 // shellUserStyle selects how to run a command as the Android shell user.
 type shellUserStyle int
@@ -27,6 +28,34 @@ const (
 	// the executable and its arguments.
 	shellUserExplicitShell
 )
+
+// shellUserStyleCache keeps the probe result per device serial because
+// AndroidDevice values are created per request.
+var shellUserStyleCache = struct {
+	sync.RWMutex
+	styles map[string]shellUserStyle
+}{styles: map[string]shellUserStyle{}}
+
+func cachedShellUserStyle(serial string) (shellUserStyle, bool) {
+	shellUserStyleCache.RLock()
+	defer shellUserStyleCache.RUnlock()
+	style, ok := shellUserStyleCache.styles[serial]
+	return style, ok
+}
+
+func storeShellUserStyle(serial string, style shellUserStyle) {
+	shellUserStyleCache.Lock()
+	defer shellUserStyleCache.Unlock()
+	shellUserStyleCache.styles[serial] = style
+}
+
+// clearShellUserStyleCache forgets all device probe results, e.g. after a
+// device disconnects or reconnects and may have changed root state.
+func clearShellUserStyleCache() {
+	shellUserStyleCache.Lock()
+	defer shellUserStyleCache.Unlock()
+	shellUserStyleCache.styles = map[string]shellUserStyle{}
+}
 
 // shellUserCommand wraps command for the chosen su style.
 func shellUserCommand(style shellUserStyle, command string) string {
@@ -52,10 +81,12 @@ func (d *AndroidDevice) runShell(command string, timeoutMs int64) (string, error
 // 2000. Ordinary devices and root shells without a usable su stay disabled so
 // the original command is kept.
 func (d *AndroidDevice) clipboardShellUserStyle() shellUserStyle {
-	d.shellUserOnce.Do(func() {
-		d.shellUserStyle = d.detectShellUserStyle()
-	})
-	return d.shellUserStyle
+	if style, ok := cachedShellUserStyle(d.serial); ok {
+		return style
+	}
+	style := d.detectShellUserStyle()
+	storeShellUserStyle(d.serial, style)
+	return style
 }
 
 func (d *AndroidDevice) detectShellUserStyle() shellUserStyle {
@@ -68,12 +99,19 @@ func (d *AndroidDevice) detectShellUserStyle() shellUserStyle {
 		return shellUserDisabled
 	}
 	// su flavors differ in how they accept a command, so probe which form
-	// actually switches to uid 2000 before wrapping clipboard calls.
-	for _, style := range []shellUserStyle{shellUserOption, shellUserExplicitShell} {
-		output, err := d.runShell(shellUserCommand(style, "id -u"), shellProbeTimeoutMs)
-		if err == nil && strings.TrimSpace(output) == shellUserID {
-			return style
-		}
+	// actually switches to uid 2000 before wrapping clipboard calls. A timeout
+	// or transport error disables the wrapper instead of waiting for a second
+	// probe; only a completed probe with the wrong output tries `sh -c`.
+	output, err := d.runShell(shellUserCommand(shellUserOption, "id -u"), shellProbeTimeoutMs)
+	if err != nil {
+		return shellUserDisabled
+	}
+	if strings.TrimSpace(output) == shellUserID {
+		return shellUserOption
+	}
+	output, err = d.runShell(shellUserCommand(shellUserExplicitShell, "id -u"), shellProbeTimeoutMs)
+	if err == nil && strings.TrimSpace(output) == shellUserID {
+		return shellUserExplicitShell
 	}
 	return shellUserDisabled
 }

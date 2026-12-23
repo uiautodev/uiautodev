@@ -83,7 +83,7 @@
     {:else if info}
       {#if info.available}
         <div class="space-y-3">
-          {#if updates.length > 1}
+          {#if updates.length > 0}
             <div
               class="max-h-64 space-y-3 overflow-auto rounded-md border border-border bg-muted p-3"
               aria-label={$t("config.update.releaseNotes")}>

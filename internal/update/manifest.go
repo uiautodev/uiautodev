@@ -64,19 +64,67 @@ func BuildManifest(dir, version, tag, notes, releaseURL, publishedAt string) (Ma
 	}, nil
 }
 
+const (
+	maxHistoryEntries = 100
+	maxHistoryBytes   = 128 << 10
+)
+
 // CleanHistory normalizes release history entries, drops entries without a
-// version and removes the current release so it is represented only by the
-// manifest's top-level fields.
+// version or notes and removes the current release, then keeps the newest
+// entries up to the count and serialized-size caps so latest.json stays well
+// below the client's manifest read limit.
 func CleanHistory(history []Release, currentVersion string) []Release {
 	current := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
-	cleaned := make([]Release, 0, len(history))
+	byVersion := make(map[string]Release)
 	for _, release := range history {
 		version := strings.TrimPrefix(strings.TrimSpace(release.Version), "v")
 		if version == "" || version == current {
 			continue
 		}
 		release.Version = version
+		release.PublishedAt = strings.TrimSpace(release.PublishedAt)
+		release.ReleaseURL = strings.TrimSpace(release.ReleaseURL)
+		release.Notes = strings.TrimSpace(release.Notes)
+		if release.Notes == "" {
+			continue
+		}
+		if _, exists := byVersion[version]; exists {
+			continue
+		}
+		byVersion[version] = release
+	}
+
+	releases := make([]Release, 0, len(byVersion))
+	for _, release := range byVersion {
+		releases = append(releases, release)
+	}
+	sort.Slice(releases, func(i, j int) bool {
+		cmp, ok := compareVersions(releases[i].Version, releases[j].Version)
+		if !ok {
+			return releases[i].Version > releases[j].Version
+		}
+		return cmp > 0
+	})
+
+	cleaned := make([]Release, 0, min(len(releases), maxHistoryEntries))
+	size := len("[]")
+	for _, release := range releases {
+		if len(cleaned) >= maxHistoryEntries {
+			break
+		}
+		encoded, err := json.Marshal(release)
+		if err != nil {
+			continue
+		}
+		extra := len(encoded)
+		if len(cleaned) > 0 {
+			extra++
+		}
+		if size+extra > maxHistoryBytes {
+			break
+		}
 		cleaned = append(cleaned, release)
+		size += extra
 	}
 	return cleaned
 }

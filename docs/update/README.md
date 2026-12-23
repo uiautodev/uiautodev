@@ -16,5 +16,5 @@
 - `https://dl.uiauto.dev/updates/latest.json`
 - `https://dl.uiauto.dev/<version>/release.json`
 
-`release.json` 的 `history` 字段会附带历史版本的发布说明（发布 workflow 从 GitHub Releases 汇总，并去掉当前版本）。
+`release.json` 的 `history` 字段会附带历史版本的发布说明（发布 workflow 从 GitHub Releases 汇总，并去掉当前版本；清理时会过滤空说明，最多保留最近的 100 个版本且序列化不超过 128KB）。
 客户端只读取 `updates/latest.json`，会筛选出当前版本之后到最新版本之间的所有发布说明，安装包和 SHA256 都来自同一份清单。

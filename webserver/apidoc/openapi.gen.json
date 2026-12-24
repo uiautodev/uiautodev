@@ -111,6 +111,18 @@
         ],
         "type": "object"
       },
+      "AndroidBudgets": {
+        "description": "AndroidBudgets groups Android emulator budgets.",
+        "properties": {
+          "emu": {
+            "$ref": "#/components/schemas/PlatformBudget"
+          }
+        },
+        "required": [
+          "emu"
+        ],
+        "type": "object"
+      },
       "Audience": {
         "description": "Audience is the deployment mode of the process. The desktop app is a trusted single-user client, while the standalone server can be shared by many users.",
         "enum": [
@@ -205,6 +217,159 @@
           "image"
         ],
         "type": "string"
+      },
+      "Config": {
+        "description": "Config holds the tool paths used to manage emulators. Empty fields are filled from auto-detection when the config is read or used, so users only need to edit a field when the tools live in a non-standard location.",
+        "properties": {
+          "android_avdmanager": {
+            "example": "/Users/me/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager",
+            "type": "string"
+          },
+          "android_emulator": {
+            "example": "/Users/me/Library/Android/sdk/emulator/emulator",
+            "type": "string"
+          },
+          "android_sdk": {
+            "example": "/Users/me/Library/Android/sdk",
+            "type": "string"
+          },
+          "android_system_image": {
+            "example": "system-images;android-34;google_apis;arm64-v8a",
+            "type": "string"
+          },
+          "ios_simctl": {
+            "example": "/usr/bin/xcrun",
+            "type": "string"
+          },
+          "max_emulators": {
+            "$ref": "#/components/schemas/PlatformLimits",
+            "description": "MaxEmulators overrides the dynamically calculated capacity per emulator family. Omitted values or negative values mean automatic capacity; 0 disallows creating emulators of that family."
+          },
+          "vphone_cli": {
+            "example": "/Library/Application Support/vphone-launchpad/Bundles/2.19.0/VPhone.bundle/Contents/MacOS/vphone-cli",
+            "type": "string"
+          },
+          "vphone_launchpad_cli": {
+            "example": "/Applications/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli",
+            "type": "string"
+          },
+          "vphone_library_root": {
+            "example": "/Users/me/.vphone/machines",
+            "type": "string"
+          }
+        },
+        "required": [
+          "android_sdk",
+          "android_emulator",
+          "android_avdmanager",
+          "android_system_image",
+          "ios_simctl"
+        ],
+        "type": "object"
+      },
+      "ConfigView": {
+        "description": "ConfigView is the resolved emulator configuration: the configured (or auto-detected) paths, the raw persisted values, the raw detected defaults and the availability of every tool. AndroidSystemImages lists the system images installed in the SDK.",
+        "properties": {
+          "android_avdmanager": {
+            "example": "/Users/me/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager",
+            "type": "string"
+          },
+          "android_emulator": {
+            "example": "/Users/me/Library/Android/sdk/emulator/emulator",
+            "type": "string"
+          },
+          "android_sdk": {
+            "example": "/Users/me/Library/Android/sdk",
+            "type": "string"
+          },
+          "android_system_image": {
+            "example": "system-images;android-34;google_apis;arm64-v8a",
+            "type": "string"
+          },
+          "android_system_images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "detected": {
+            "$ref": "#/components/schemas/Config"
+          },
+          "ios_simctl": {
+            "example": "/usr/bin/xcrun",
+            "type": "string"
+          },
+          "max_emulators": {
+            "$ref": "#/components/schemas/PlatformLimits",
+            "description": "MaxEmulators overrides the dynamically calculated capacity per emulator family. Omitted values or negative values mean automatic capacity; 0 disallows creating emulators of that family."
+          },
+          "saved": {
+            "$ref": "#/components/schemas/Config",
+            "description": "Saved holds the raw values persisted by the user; empty fields mean auto-detection and must not be confused with the resolved paths above."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ToolStatus"
+          },
+          "vphone_cli": {
+            "example": "/Library/Application Support/vphone-launchpad/Bundles/2.19.0/VPhone.bundle/Contents/MacOS/vphone-cli",
+            "type": "string"
+          },
+          "vphone_launchpad_cli": {
+            "example": "/Applications/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli",
+            "type": "string"
+          },
+          "vphone_library_root": {
+            "example": "/Users/me/.vphone/machines",
+            "type": "string"
+          }
+        },
+        "required": [
+          "android_sdk",
+          "android_emulator",
+          "android_avdmanager",
+          "android_system_image",
+          "ios_simctl",
+          "saved",
+          "detected",
+          "status",
+          "android_system_images"
+        ],
+        "type": "object"
+      },
+      "CreateRequest": {
+        "description": "CreateRequest asks the server to create one emulator.",
+        "properties": {
+          "device": {
+            "example": "pixel_7",
+            "type": "string"
+          },
+          "name": {
+            "example": "Pixel_7_API_34",
+            "type": "string"
+          },
+          "platform": {
+            "example": "android",
+            "type": "string"
+          },
+          "runtime": {
+            "example": "com.apple.CoreSimulator.SimRuntime.iOS-18-3",
+            "type": "string"
+          },
+          "slave_id": {
+            "description": "SlaveID creates the emulator on that cluster slave instead of locally.",
+            "example": "office-mac",
+            "type": "string"
+          },
+          "system_image": {
+            "example": "system-images;android-34;google_apis;arm64-v8a",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "name"
+        ],
+        "type": "object"
       },
       "CurrentApp": {
         "description": "CurrentApp describes the foreground app.",
@@ -424,6 +589,77 @@
         ],
         "type": "string"
       },
+      "Emulator": {
+        "description": "Emulator is one managed Android virtual device or iOS simulator.",
+        "properties": {
+          "cpu_cores": {
+            "description": "VPhone VM configuration (only set for vphone machines).",
+            "example": 4,
+            "type": "integer"
+          },
+          "device": {
+            "example": "pixel_7",
+            "type": "string"
+          },
+          "device_id": {
+            "description": "DeviceID is the device ID in the main device list once the emulator is running (for example \"a-emulator-5554\" or \"i-\u003cUDID\u003e\"). It is empty while the emulator is stopped.",
+            "example": "a-emulator-5554",
+            "type": "string"
+          },
+          "id": {
+            "example": "a-Pixel_7_API_34",
+            "type": "string"
+          },
+          "memory_mb": {
+            "example": 6144,
+            "type": "integer"
+          },
+          "name": {
+            "example": "Pixel_7_API_34",
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/emulator.Platform",
+            "example": "android"
+          },
+          "remote": {
+            "type": "boolean"
+          },
+          "running": {
+            "example": false,
+            "type": "boolean"
+          },
+          "runtime": {
+            "example": "iOS 18.3",
+            "type": "string"
+          },
+          "slave_id": {
+            "description": "SlaveID, SlaveName and Remote mark emulators aggregated from a cluster slave. Remote emulator IDs use the global \"r-\u003cslave\u003e-\u003cid\u003e\" form.",
+            "example": "office-mac",
+            "type": "string"
+          },
+          "slave_name": {
+            "example": "Office Mac mini",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State",
+            "example": "stopped"
+          },
+          "system_image": {
+            "example": "system-images;android-34;google_apis;arm64-v8a",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "state",
+          "running"
+        ],
+        "type": "object"
+      },
       "EncoderInfo": {
         "properties": {
           "codec": {
@@ -457,6 +693,22 @@
           "directory"
         ],
         "type": "string"
+      },
+      "IOSBudgets": {
+        "description": "IOSBudgets groups iOS simulator and vphone budgets.",
+        "properties": {
+          "sim": {
+            "$ref": "#/components/schemas/PlatformBudget"
+          },
+          "vphone": {
+            "$ref": "#/components/schemas/PlatformBudget"
+          }
+        },
+        "required": [
+          "sim",
+          "vphone"
+        ],
+        "type": "object"
       },
       "IdleTimeout": {
         "description": "IdleTimeout is the configurable period after which an idle device session is released.",
@@ -605,6 +857,58 @@
           "at"
         ],
         "type": "string"
+      },
+      "ListResult": {
+        "description": "ListResult is the response of GET /api/v1/emulators.",
+        "properties": {
+          "android": {
+            "$ref": "#/components/schemas/AndroidBudgets"
+          },
+          "android_error": {
+            "type": "string"
+          },
+          "android_ready": {
+            "type": "boolean"
+          },
+          "emulators": {
+            "items": {
+              "$ref": "#/components/schemas/Emulator"
+            },
+            "type": "array"
+          },
+          "ios": {
+            "$ref": "#/components/schemas/IOSBudgets"
+          },
+          "ios_error": {
+            "type": "string"
+          },
+          "ios_ready": {
+            "type": "boolean"
+          },
+          "nodes": {
+            "description": "Nodes lists every node whose create options are available. The local node has an empty SlaveID; remote entries are added by a cluster master.",
+            "items": {
+              "$ref": "#/components/schemas/emulator.Node"
+            },
+            "type": "array"
+          },
+          "options": {
+            "$ref": "#/components/schemas/emulator.Options"
+          },
+          "vphone_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emulators",
+          "android_ready",
+          "ios_ready",
+          "options",
+          "android",
+          "ios",
+          "nodes"
+        ],
+        "type": "object"
       },
       "MYTConfig": {
         "description": "MYTConfig holds the MYT cloud-phone host configuration.",
@@ -919,52 +1223,6 @@
         "description": "MetaState is a bitmask of modifier keys held during a key event. It mirrors Android's AndroidKeyEventMeta.",
         "type": "integer"
       },
-      "Node": {
-        "description": "Node represents a UI node returned by uiautomator dump",
-        "properties": {
-          "children": {
-            "items": {
-              "$ref": "#/components/schemas/Node"
-            },
-            "type": "array"
-          },
-          "id": {
-            "example": "n-1",
-            "type": "string"
-          },
-          "props": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "example": {
-              "bounds": "[100,200][500,300]",
-              "class": "android.widget.TextView",
-              "text": "Sign in"
-            },
-            "type": "object"
-          },
-          "rect": {
-            "$ref": "#/components/schemas/Rect",
-            "example": {
-              "height": 100,
-              "width": 400,
-              "x": 100,
-              "y": 200
-            }
-          },
-          "tagName": {
-            "example": "android.widget.TextView",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "tagName",
-          "rect",
-          "props"
-        ],
-        "type": "object"
-      },
       "Notice": {
         "description": "Notice is attached to an occupancy after the caller was preempted.",
         "properties": {
@@ -1145,6 +1403,60 @@
           "model",
           "proxy"
         ],
+        "type": "object"
+      },
+      "Option": {
+        "description": "Option is one selectable create option (iOS device type or runtime).",
+        "properties": {
+          "identifier": {
+            "example": "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+            "type": "string"
+          },
+          "name": {
+            "example": "iPhone 16",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PlatformBudget": {
+        "description": "PlatformBudget is the capacity and current usage for one emulator family.",
+        "properties": {
+          "capacity": {
+            "example": 2,
+            "type": "integer"
+          },
+          "usage": {
+            "example": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capacity",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "PlatformLimits": {
+        "description": "PlatformLimits holds optional capacity overrides. A nil or negative value means dynamic capacity; 0 disallows creating that emulator family.",
+        "properties": {
+          "android": {
+            "example": 2,
+            "type": "integer"
+          },
+          "ios": {
+            "example": 1,
+            "type": "integer"
+          },
+          "vphone": {
+            "example": 1,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "PluginInfo": {
@@ -1638,6 +1950,14 @@
         ],
         "type": "object"
       },
+      "State": {
+        "description": "State describes whether an emulator is running.",
+        "enum": [
+          "running",
+          "stopped"
+        ],
+        "type": "string"
+      },
       "SwipeRequest": {
         "description": "SwipeRequest is the request body for the swipe action.",
         "properties": {
@@ -1860,11 +2180,55 @@
         ],
         "type": "string"
       },
+      "ToolStatus": {
+        "description": "ToolStatus reports whether each configured tool path exists and is usable.",
+        "properties": {
+          "android_avdmanager": {
+            "type": "boolean"
+          },
+          "android_emulator": {
+            "type": "boolean"
+          },
+          "android_sdk": {
+            "type": "boolean"
+          },
+          "ios_simctl": {
+            "type": "boolean"
+          },
+          "ios_supported": {
+            "type": "boolean"
+          },
+          "vphone_cli": {
+            "type": "boolean"
+          },
+          "vphone_launchpad_cli": {
+            "type": "boolean"
+          },
+          "vphone_library_root": {
+            "type": "boolean"
+          },
+          "vphone_supported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "android_sdk",
+          "android_emulator",
+          "android_avdmanager",
+          "ios_simctl",
+          "ios_supported",
+          "vphone_cli",
+          "vphone_library_root",
+          "vphone_launchpad_cli",
+          "vphone_supported"
+        ],
+        "type": "object"
+      },
       "UIXMLRequest": {
         "description": "UIXMLRequest represents the request body for UI tree XML conversion.",
         "properties": {
           "uitree": {
-            "$ref": "#/components/schemas/Node"
+            "$ref": "#/components/schemas/uitree.Node"
           }
         },
         "type": "object"
@@ -1939,7 +2303,7 @@
         "description": "XPathQueryRequest represents the request body for XPath query",
         "properties": {
           "uitree": {
-            "$ref": "#/components/schemas/Node"
+            "$ref": "#/components/schemas/uitree.Node"
           },
           "xpath": {
             "example": "//node[@text='Sign in']",
@@ -2009,6 +2373,81 @@
           "disabled"
         ],
         "type": "object"
+      },
+      "emulator.Node": {
+        "description": "Node describes the emulator tooling of one node for the create dialog.",
+        "properties": {
+          "android": {
+            "$ref": "#/components/schemas/AndroidBudgets"
+          },
+          "android_ready": {
+            "type": "boolean"
+          },
+          "ios": {
+            "$ref": "#/components/schemas/IOSBudgets"
+          },
+          "ios_ready": {
+            "type": "boolean"
+          },
+          "name": {
+            "example": "Office Mac mini",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/emulator.Options"
+          },
+          "slave_id": {
+            "example": "office-mac",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "android_ready",
+          "ios_ready",
+          "options",
+          "android",
+          "ios"
+        ],
+        "type": "object"
+      },
+      "emulator.Options": {
+        "description": "Options lists the values the create dialog can offer for each platform.",
+        "properties": {
+          "android_system_images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ios_device_types": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "type": "array"
+          },
+          "ios_runtimes": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "android_system_images",
+          "ios_device_types",
+          "ios_runtimes"
+        ],
+        "type": "object"
+      },
+      "emulator.Platform": {
+        "description": "Platform identifies the emulator platform.",
+        "enum": [
+          "android",
+          "ios",
+          "vphone"
+        ],
+        "type": "string"
       },
       "localePayload": {
         "properties": {
@@ -2157,6 +2596,52 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "uitree.Node": {
+        "description": "Node represents a UI node returned by uiautomator dump",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/uitree.Node"
+            },
+            "type": "array"
+          },
+          "id": {
+            "example": "n-1",
+            "type": "string"
+          },
+          "props": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "bounds": "[100,200][500,300]",
+              "class": "android.widget.TextView",
+              "text": "Sign in"
+            },
+            "type": "object"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/Rect",
+            "example": {
+              "height": 100,
+              "width": 400,
+              "x": 100,
+              "y": 200
+            }
+          },
+          "tagName": {
+            "example": "android.widget.TextView",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tagName",
+          "rect",
+          "props"
+        ],
         "type": "object"
       }
     }
@@ -6686,7 +7171,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Node"
+                      "$ref": "#/components/schemas/uitree.Node"
                     },
                     "message": {
                       "example": "ok",
@@ -6811,7 +7296,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Node"
+                      "$ref": "#/components/schemas/uitree.Node"
                     },
                     "message": {
                       "example": "ok",
@@ -6974,6 +7459,389 @@
         "summary": "Returns the device screen size.",
         "tags": [
           "devices"
+        ]
+      }
+    },
+    "/api/v1/emulator/config": {
+      "get": {
+        "operationId": "getApiV1EmulatorConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConfigView"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Returns the emulator tool path configuration. Empty fields are prefilled with auto-detected paths and their availability is reported in status.",
+        "tags": [
+          "emulator"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1EmulatorConfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConfigView"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform).",
+        "tags": [
+          "emulator"
+        ]
+      }
+    },
+    "/api/v1/emulators": {
+      "get": {
+        "operationId": "getApiV1Emulators",
+        "parameters": [
+          {
+            "description": "Set to local to return only this node's emulators.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "local"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ListResult"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Lists Android AVDs and iOS simulators with running state and create options. On a cluster master the list and create options also include online slaves; pass scope=local to return only this node.",
+        "tags": [
+          "emulators"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1Emulators",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Emulator"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. With slave_id the emulator is created on that cluster slave; otherwise it is created locally and refused once the node capacity is reached. Creation is serialized per node with about a 5-second cooldown between attempts to limit disk I/O.",
+        "tags": [
+          "emulators"
+        ]
+      }
+    },
+    "/api/v1/emulators/{id}": {
+      "delete": {
+        "operationId": "deleteApiV1EmulatorsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "example": "a-Pixel_7_API_34",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. Remote emulators are forwarded to their cluster slave.",
+        "tags": [
+          "emulators"
+        ]
+      }
+    },
+    "/api/v1/emulators/{id}/reset": {
+      "post": {
+        "operationId": "postApiV1EmulatorsIdReset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Emulator"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Resets an emulator to a clean state. Android emulators are stopped and started again from the clean snapshot (a stopped one is started from the clean snapshot). iOS simulators are shut down, erased with simctl erase and booted fresh, which clears all simulator data. vphone machines are destroyed and recreated with the same name, which can take a long time. Remote emulators are forwarded to their cluster slave.",
+        "tags": [
+          "emulators"
+        ]
+      }
+    },
+    "/api/v1/emulators/{id}/start": {
+      "post": {
+        "operationId": "postApiV1EmulatorsIdStart",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Emulator"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window. A global r-\u003cslave\u003e-\u003cid\u003e is forwarded to that cluster slave.",
+        "tags": [
+          "emulators"
+        ]
+      }
+    },
+    "/api/v1/emulators/{id}/stop": {
+      "post": {
+        "operationId": "postApiV1EmulatorsIdStop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Emulator"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stops a running emulator. Stopping a stopped emulator is a no-op. Remote emulators are forwarded to their cluster slave.",
+        "tags": [
+          "emulators"
         ]
       }
     },
@@ -10353,7 +11221,7 @@
                     },
                     "data": {
                       "items": {
-                        "$ref": "#/components/schemas/Node"
+                        "$ref": "#/components/schemas/uitree.Node"
                       },
                       "type": "array"
                     },
@@ -11454,6 +12322,12 @@
     },
     {
       "name": "docs"
+    },
+    {
+      "name": "emulator"
+    },
+    {
+      "name": "emulators"
     },
     {
       "name": "jev"

@@ -125,6 +125,148 @@ export interface MYTConfig {
     auto_discover: boolean;
 }
 
+export const EMULATOR_PLATFORM_LIST = ["android", "ios", "vphone"] as const;
+export type EmulatorPlatform = (typeof EMULATOR_PLATFORM_LIST)[number];
+
+export const EMULATOR_CREATE_PLATFORM_LIST = ["android", "ios", "vphone"] as const;
+export type EmulatorCreatePlatform = (typeof EMULATOR_CREATE_PLATFORM_LIST)[number];
+
+export interface EmulatorBudget {
+    capacity: number;
+    usage: number;
+}
+
+export interface EmulatorAndroidBudgets {
+    emu: EmulatorBudget;
+}
+
+export interface EmulatorIOSBudgets {
+    sim: EmulatorBudget;
+    vphone: EmulatorBudget;
+}
+
+export const EMULATOR_STATE_LIST = ["running", "stopped"] as const;
+export type EmulatorState = (typeof EMULATOR_STATE_LIST)[number];
+
+export interface Emulator {
+    /** a-<AVD> for Android AVDs, i-<UDID> for iOS simulators. */
+    id: string;
+    name: string;
+    platform: EmulatorPlatform;
+    state: EmulatorState;
+    running: boolean;
+    /** Device profile (Android) or device type name (iOS). */
+    device?: string;
+    system_image?: string;
+    runtime?: string;
+    /** Device list ID while running, e.g. a-emulator-5554. */
+    device_id?: string;
+    /** Cluster slave that owns this emulator. */
+    slave_id?: string;
+    slave_name?: string;
+    remote?: boolean;
+    /** vphone VM configuration. */
+    cpu_cores?: number;
+    memory_mb?: number;
+}
+
+export interface EmulatorOption {
+    identifier: string;
+    name: string;
+}
+
+export interface EmulatorOptions {
+    android_system_images: string[];
+    ios_device_types: EmulatorOption[];
+    ios_runtimes: EmulatorOption[];
+}
+
+export interface EmulatorNode {
+    /** Empty for the local node. */
+    slave_id?: string;
+    name: string;
+    android_ready: boolean;
+    ios_ready: boolean;
+    options: EmulatorOptions;
+    android: EmulatorAndroidBudgets;
+    ios: EmulatorIOSBudgets;
+}
+
+export interface EmulatorList {
+    emulators: Emulator[];
+    android_ready: boolean;
+    ios_ready: boolean;
+    options: EmulatorOptions;
+    android: EmulatorAndroidBudgets;
+    ios: EmulatorIOSBudgets;
+    nodes: EmulatorNode[];
+    android_error?: string;
+    ios_error?: string;
+    vphone_error?: string;
+}
+
+export interface EmulatorCreateRequest {
+    platform: EmulatorCreatePlatform;
+    name: string;
+    /** Android device profile or iOS device type identifier. */
+    device?: string;
+    /** Android system-image package, e.g. system-images;android-34;google_apis;arm64-v8a. */
+    system_image?: string;
+    /** iOS runtime identifier. */
+    runtime?: string;
+    /** Create on this cluster slave instead of locally. */
+    slave_id?: string;
+}
+
+export interface EmulatorPlatformLimits {
+    android?: number | null;
+    ios?: number | null;
+    vphone?: number | null;
+}
+
+export interface EmulatorConfig {
+    android_sdk: string;
+    android_emulator: string;
+    android_avdmanager: string;
+    android_system_image: string;
+    ios_simctl: string;
+    vphone_cli: string;
+    vphone_library_root: string;
+    vphone_launchpad_cli: string;
+    /** Per-platform capacity overrides; null/negative means dynamic, 0 disables creation. */
+    max_emulators?: EmulatorPlatformLimits | null;
+}
+
+export interface EmulatorToolStatus {
+    android_sdk: boolean;
+    android_emulator: boolean;
+    android_avdmanager: boolean;
+    ios_simctl: boolean;
+    ios_supported: boolean;
+    vphone_cli: boolean;
+    vphone_library_root: boolean;
+    vphone_launchpad_cli: boolean;
+    vphone_supported: boolean;
+}
+
+export interface EmulatorConfigView {
+    /** Effective paths (saved values with auto-detected fallbacks). */
+    android_sdk: string;
+    android_emulator: string;
+    android_avdmanager: string;
+    android_system_image: string;
+    ios_simctl: string;
+    vphone_cli: string;
+    vphone_library_root: string;
+    vphone_launchpad_cli: string;
+    max_emulators?: EmulatorPlatformLimits | null;
+    /** Raw persisted values; empty fields mean auto-detect. */
+    saved: EmulatorConfig;
+    detected: EmulatorConfig;
+    status: EmulatorToolStatus;
+    android_system_images: string[];
+}
+
 export const FILE_TYPE_LIST = ["file", "directory"] as const;
 export type DeviceFileType = (typeof FILE_TYPE_LIST)[number];
 

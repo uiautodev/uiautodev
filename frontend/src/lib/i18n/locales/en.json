@@ -61,7 +61,8 @@
       "cluster": "Remote Nodes",
       "update": "Update",
       "access": "Access & Presence",
-      "myt": "MYT"
+      "myt": "MYT",
+      "emulator": "Emulators"
     },
     "update": {
       "title": "Application Update",
@@ -396,6 +397,7 @@
   "home": {
     "title": "Device",
     "groupControl": "Group Control",
+    "emulators": "Emulators",
     "mcp": "MCP",
     "config": "Settings",
     "control": "Use",
@@ -439,6 +441,93 @@
       "myt": "MYT"
     },
     "nested": "Nested"
+  },
+  "emulators": {
+    "title": "Emulators",
+    "desc": "Manage Android emulators (AVDs), iOS simulators and vphone machines: list, create, start, stop, reset, delete and open the device control page; a cluster master can also operate online slaves' emulators.",
+    "openSettings": "Open settings",
+    "empty": "No emulators yet. Create one to get started.",
+    "capacity": "{platform} usage: {usage} / capacity: {capacity}",
+    "localNode": "Local",
+    "platform": {
+      "android": "Android",
+      "ios": "iOS",
+      "vphone": "vphone"
+    },
+    "vphone": {
+      "empty": "No vphone machines yet. Click Create to make one."
+    },
+    "state": {
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "actions": {
+      "start": "Start",
+      "stop": "Stop",
+      "reset": "Reset",
+      "resetTip": "Stop and reload from the clean snapshot",
+      "resetIosTip": "Erase the simulator data and boot fresh",
+      "resetVphoneTip": "Destroy this vphone machine and recreate it with the same name; this can take a while",
+      "open": "Open",
+      "openDisabled": "Waiting for the emulator to come online",
+      "delete": "Delete"
+    },
+    "create": {
+      "title": "Create emulator",
+      "desc": "Create an Android AVD, an iOS simulator or a vphone machine.",
+      "nodeLabel": "Node",
+      "platformLabel": "Platform",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Pixel_9_API_34",
+      "nameHint": "Must start with a letter or number; only letters, numbers, '.', '_', '-' are allowed (iOS also allows spaces).",
+      "nameRequired": "Name is required",
+      "nameInvalid": "Only letters, numbers, '.', '_', '-' are allowed (iOS also allows spaces)",
+      "nameTooLong": "Name must be at most 64 characters",
+      "nameTaken": "An emulator with this name already exists",
+      "systemImageLabel": "System image",
+      "deviceTypeLabel": "Device type",
+      "runtimeLabel": "Runtime",
+      "androidNotReady": "Android emulator or avdmanager not found; configure the paths in Settings > Emulators first.",
+      "iosNotReady": "xcrun simctl not found; iOS simulators are only supported on macOS.",
+      "vphoneHint": "The machine will be created through vphone-launchpad and may take a while.",
+      "submit": "Create"
+    },
+    "delete": {
+      "title": "Delete emulator",
+      "desc": "Delete \"{name}\"? This cannot be undone.",
+      "confirm": "Delete"
+    },
+    "settings": {
+      "title": "Emulator settings",
+      "desc": "Configure the Android SDK, emulator and avdmanager paths; empty fields fall back to auto-detection.",
+      "available": "Available",
+      "missing": "Not found",
+      "androidSDK": "Android SDK path",
+      "androidSDKHint": "SDK root directory, e.g. ~/Library/Android/sdk or the Homebrew android-commandlinetools directory.",
+      "androidEmulator": "emulator binary",
+      "androidEmulatorHint": "emulator/emulator inside the SDK; starts headlessly from the clean snapshot in read-only mode.",
+      "androidAvdManager": "avdmanager binary",
+      "androidAvdManagerHint": "avdmanager under cmdline-tools; the toolsdir flag is added automatically for Homebrew installs.",
+      "androidSystemImage": "Default system image",
+      "androidSystemImageHint": "System-image package used when creating an AVD.",
+      "pickSystemImage": "Pick a system image",
+      "iosSimctl": "xcrun path",
+      "iosSimctlHint": "iOS simulators are managed with simctl on macOS.",
+      "iosUnsupported": "iOS simulators are only supported on macOS",
+      "vphoneCli": "vphone-cli path",
+      "vphoneCliHint": "Used to list, start, stop and delete vphone machines; empty auto-detects it from the Launchpad install.",
+      "vphoneLibraryRoot": "Machine library root",
+      "vphoneLibraryRootHint": "Directory holding vphone machines; empty uses VPHONE_LIBRARY_ROOT or ~/.vphone/machines.",
+      "vphoneLaunchpadCli": "vphone-launchpad-cli path",
+      "vphoneLaunchpadCliHint": "Used to create vphone machines; empty auto-detects the CLI inside vphone-launchpad.app.",
+      "vphoneUnsupported": "vphone is only supported on macOS",
+      "maxEmulators": "Capacity limits",
+      "androidMaxEmulators": "Android capacity limit",
+      "iosMaxEmulators": "iOS capacity limit",
+      "vphoneMaxEmulators": "vphone capacity limit",
+      "maxEmulatorsHint": "Leave blank (auto) or enter a negative value to calculate dynamically from host resources; a non-negative value fixes the limit for that emulator type, and 0 disallows creating it.",
+      "maxEmulatorsInvalid": "Enter an integer (blank or negative uses dynamic capacity)"
+    }
   },
   "device": {
     "back": "Back",

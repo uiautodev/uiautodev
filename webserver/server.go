@@ -709,6 +709,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/update/status", updateStatusHandler())
 	e.GET("/api/v1/update/releases", updateReleasesHandler())
 	e.POST("/api/v1/server/quit", serverQuitHandler(config), managementAuthMiddleware(config))
+	e.POST("/api/v1/cluster/upgrade", clusterUpgradeHandler(config))
 	e.GET("/api/v1/tokens", tokensListHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/tokens", tokensCreateHandler, managementAuthMiddleware(config))
 	e.PATCH("/api/v1/tokens/:id", tokensPatchHandler, managementAuthMiddleware(config))

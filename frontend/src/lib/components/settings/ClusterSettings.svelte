@@ -7,7 +7,7 @@
   import * as Select from "$lib/components/ui/select/index.js";
   import { Switch } from "$lib/components/ui/switch";
   import { CopyButton } from "$lib/components/ui/copy-button";
-  import { Check, Network, Pencil, Plus, RefreshCw, Trash2 } from "lucide-svelte";
+  import { ArrowUpCircle, Check, Network, Pencil, Plus, RefreshCw, Trash2 } from "lucide-svelte";
   import {
     baseURL,
     createClusterSlave,
@@ -15,6 +15,7 @@
     listClusterSlaves,
     rotateClusterSlaveToken,
     updateClusterSlave,
+    upgradeClusterSlave,
   } from "$lib/api/api.js";
   import type {
     ClusterSlave,
@@ -23,6 +24,7 @@
     ClusterSlaveTokenResult,
   } from "$lib/api/schemas.js";
   import { isWailsEnv } from "$lib/compat.js";
+  import { relativeOnlineParts } from "$lib/utils/relative-time.js";
   import { t } from "svelte-i18n";
   import {
     buildClusterEditUpdates,
@@ -58,6 +60,7 @@
   let directSetup = $state<{ url: string; username: string; password: string } | null>(null);
   let tokenDialogOpen = $state(false);
   let busyId = $state("");
+  let notice = $state("");
 
   let editOpen = $state(false);
   let editSlave = $state<ClusterSlave | null>(null);
@@ -104,6 +107,23 @@
     return e instanceof Error ? e.message : fallback;
   }
 
+  async function runSlaveAction(
+    slave: ClusterSlave,
+    fallbackKey: string,
+    action: () => Promise<void>,
+  ): Promise<void> {
+    busyId = slave.id;
+    error = "";
+    notice = "";
+    try {
+      await action();
+    } catch (e) {
+      error = errorMessage(e, $t(fallbackKey));
+    } finally {
+      busyId = "";
+    }
+  }
+
   async function load(silent = false): Promise<boolean> {
     if (!silent && slaves.length === 0) loading = true;
     error = "";
@@ -127,6 +147,15 @@
     refreshDone = true;
     if (refreshDoneTimer) clearTimeout(refreshDoneTimer);
     refreshDoneTimer = setTimeout(() => (refreshDone = false), 1500);
+  }
+
+  async function upgrade(slave: ClusterSlave) {
+    if (!confirm($t("cluster.upgradeConfirm", { values: { name: slave.name } }))) return;
+    await runSlaveAction(slave, "cluster.upgradeFailed", async () => {
+      await upgradeClusterSlave(token, slave.id);
+      notice = $t("cluster.upgradeRequested", { values: { name: slave.name } });
+      await load(true);
+    });
   }
 
   async function add() {
@@ -189,60 +218,36 @@
 
   async function rotate(slave: ClusterSlave) {
     if (!confirm($t("cluster.rotateConfirm", { values: { name: slave.name } }))) return;
-    busyId = slave.id;
-    error = "";
-    try {
+    await runSlaveAction(slave, "cluster.rotateFailed", async () => {
       created = await rotateClusterSlaveToken(token, slave.id);
       directSetup = null;
       tokenDialogOpen = true;
       await load();
-    } catch (e) {
-      error = errorMessage(e, $t("cluster.rotateFailed"));
-    } finally {
-      busyId = "";
-    }
+    });
   }
 
   async function remove(slave: ClusterSlave) {
     if (!confirm($t("cluster.deleteConfirm", { values: { name: slave.name } }))) return;
-    busyId = slave.id;
-    error = "";
-    try {
+    await runSlaveAction(slave, "cluster.deleteFailed", async () => {
       await deleteClusterSlave(token, slave.id);
       await load();
-    } catch (e) {
-      error = errorMessage(e, $t("cluster.deleteFailed"));
-    } finally {
-      busyId = "";
-    }
+    });
   }
 
   async function setEnabled(slave: ClusterSlave, enabled: boolean) {
     if (slave.disabled === !enabled) return;
-    busyId = slave.id;
-    error = "";
-    try {
+    await runSlaveAction(slave, "cluster.updateFailed", async () => {
       await updateClusterSlave(token, slave.id, { disabled: !enabled });
       await load(true);
-    } catch (e) {
-      error = errorMessage(e, $t("cluster.updateFailed"));
-    } finally {
-      busyId = "";
-    }
+    });
   }
 
   async function setIncludeNested(slave: ClusterSlave, includeNested: boolean) {
     if (!!slave.include_nested === includeNested) return;
-    busyId = slave.id;
-    error = "";
-    try {
+    await runSlaveAction(slave, "cluster.updateFailed", async () => {
       await updateClusterSlave(token, slave.id, { include_nested: includeNested });
       await load(true);
-    } catch (e) {
-      error = errorMessage(e, $t("cluster.updateFailed"));
-    } finally {
-      busyId = "";
-    }
+    });
   }
 
   function openEdit(slave: ClusterSlave) {
@@ -268,6 +273,7 @@
     }
     savingEdit = true;
     editError = "";
+    notice = "";
     try {
       await updateClusterSlave(token, editSlave.id, result.updates);
       editOpen = false;
@@ -291,11 +297,25 @@
     return `npx uiautodev run -master-url ${masterOrigin} -token ${result.token ?? ""}`;
   }
 
-  function formatTime(value: string): string {
-    if (!value) return "—";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "—";
-    return date.toLocaleString();
+  function relativeLastSeen(value: string): string {
+    const parts = relativeOnlineParts(value);
+    if (!parts) return "—";
+    switch (parts.unit) {
+      case "never":
+        return $t("cluster.neverOnline");
+      case "now":
+        return $t("cluster.lastSeenJustNow");
+      case "minutes":
+        return $t("cluster.lastSeenMinutes", { values: { count: parts.count } });
+      case "hours":
+        return $t("cluster.lastSeenHours", { values: { count: parts.count } });
+      case "days":
+        return $t("cluster.lastSeenDays", { values: { count: parts.count } });
+      case "months":
+        return $t("cluster.lastSeenMonths", { values: { count: parts.count } });
+      case "years":
+        return $t("cluster.lastSeenYears", { values: { count: parts.count } });
+    }
   }
 
   onMount(() => {
@@ -423,6 +443,8 @@
 
     {#if error}
       <p class="text-sm text-destructive">{error}</p>
+    {:else if notice}
+      <p class="text-sm text-muted-foreground" role="status">{notice}</p>
     {/if}
 
     <div class="rounded-md border border-border">
@@ -461,14 +483,21 @@
                         ? $t("cluster.online")
                         : $t("cluster.offline")}
                   </span>
+                  <Switch
+                    checked={!slave.disabled}
+                    disabled={busyId === slave.id}
+                    title={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
+                    aria-label={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
+                    onCheckedChange={(enabled) => setEnabled(slave, enabled)} />
                 </div>
                 <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                   <span class="font-mono">{slave.id}</span>
                   <span>{$t(slave.mode === "direct" ? "cluster.modeDirect" : "cluster.modePush")}</span>
+                  {#if slave.ip && !slave.url}<span class="font-mono">{$t("cluster.ipLabel")}: {slave.ip}</span>{/if}
                   {#if slave.url}<span class="max-w-full truncate">{slave.url}</span>{/if}
                   {#if slave.version}<span>v{slave.version}</span>{/if}
                   <span>{$t("cluster.devices", { values: { count: slave.device_count } })}</span>
-                  <span>{$t("cluster.lastSeen")}: {formatTime(slave.last_seen)}</span>
+                  <span>{relativeLastSeen(slave.last_seen)}</span>
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -481,15 +510,17 @@
                     onCheckedChange={(includeNested) => setIncludeNested(slave, includeNested)} />
                   {$t("cluster.includeNested")}
                 </label>
-                <Switch
-                  checked={!slave.disabled}
-                  disabled={busyId === slave.id}
-                  title={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
-                  aria-label={$t(slave.disabled ? "cluster.enable" : "cluster.disable")}
-                  onCheckedChange={(enabled) => setEnabled(slave, enabled)} />
                 <Button variant="outline" size="sm" onclick={() => openEdit(slave)} disabled={busyId === slave.id}>
                   <Pencil />
                   {$t("cluster.edit")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onclick={() => upgrade(slave)}
+                  disabled={busyId === slave.id || !slave.online || slave.disabled}>
+                  <ArrowUpCircle />
+                  {$t("cluster.upgrade")}
                 </Button>
                 {#if slave.mode !== "direct"}
                   <Button variant="outline" size="sm" onclick={() => rotate(slave)} disabled={busyId === slave.id}>

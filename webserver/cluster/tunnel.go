@@ -116,8 +116,15 @@ type tunnelRequestContextKey struct{}
 // weakening public same-IP restrictions.
 func withTunnelRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tunnelRequestContextKey{}, true)))
+		next.ServeHTTP(w, r.WithContext(WithTunnelRequest(r.Context())))
 	})
+}
+
+// WithTunnelRequest marks ctx as arriving over the authenticated cluster
+// tunnel. It is exported so HTTP handlers and tests can recognize master
+// requests without accessing the private context key.
+func WithTunnelRequest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, tunnelRequestContextKey{}, true)
 }
 
 // IsTunnelRequest reports whether the request arrived over the cluster tunnel.

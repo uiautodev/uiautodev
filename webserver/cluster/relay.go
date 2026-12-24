@@ -572,6 +572,15 @@ func requestIP(c echo.Context) net.IP {
 	return peerIP(c.Request().RemoteAddr)
 }
 
+// requestIPString returns requestIP as text, or "" when the peer address does
+// not parse as an IP.
+func requestIPString(c echo.Context) string {
+	if ip := requestIP(c); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
 // trustedProxiesNets is the compiled access.auth.trusted_proxies list. The
 // webserver package installs it at startup; cluster cannot import webserver
 // (the import would be circular), so the list crosses a setter instead.

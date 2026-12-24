@@ -150,5 +150,25 @@ test("cluster edit strings exist in every locale", async () => {
     expect(messages.cluster.editDirectDesc.length).toBeGreaterThan(0);
     expect(messages.cluster.editPushDesc.length).toBeGreaterThan(0);
     expect(messages.cluster.nameRequired.length).toBeGreaterThan(0);
+    expect(messages.cluster.upgrade.length).toBeGreaterThan(0);
+    expect(messages.cluster.upgradeConfirm.length).toBeGreaterThan(0);
+    expect(messages.cluster.upgradeRequested.length).toBeGreaterThan(0);
+    expect(messages.cluster.upgradeFailed.length).toBeGreaterThan(0);
+    expect(messages.cluster.neverOnline.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenJustNow.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenMinutes.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenHours.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenDays.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenMonths.length).toBeGreaterThan(0);
+    expect(messages.cluster.lastSeenYears.length).toBeGreaterThan(0);
   }
+});
+
+test("cluster settings show node IP, relative last seen and upgrade action", async () => {
+  const source = await Bun.file(new URL("./ClusterSettings.svelte", import.meta.url)).text();
+  expect(source).toContain('$t("cluster.ipLabel")');
+  expect(source).toContain("relativeLastSeen(slave.last_seen)");
+  expect(source).toContain("notice = $t(\"cluster.upgradeRequested\"");
+  expect(source).toContain("upgradeClusterSlave(token, slave.id)");
+  expect(source).toContain('$t("cluster.upgrade")');
 });

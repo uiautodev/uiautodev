@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -150,11 +151,15 @@ func loadWindowTitle() string {
 func main() {
 	app := NewApp()
 
+	frontendAssets, err := fs.Sub(frontend.Assets, "build")
+	if err != nil {
+		panic(err)
+	}
 	wailsApp := application.New(application.Options{
 		Name:        "Uiautodev Desktop",
 		Description: "UIAutoDev desktop application",
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(frontend.Assets),
+			Handler: newSPAAssetHandler(frontendAssets),
 		},
 		OnShutdown: app.shutdown,
 		Mac: application.MacOptions{

@@ -270,6 +270,7 @@ export interface ClusterSlave {
     name: string;
     mode: ClusterSlaveMode;
     url?: string;
+    ip?: string;
     username?: string;
     has_token: boolean;
     insecure_tls?: boolean;

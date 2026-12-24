@@ -33,6 +33,7 @@
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
   import { deviceType, deviceTypeLabelKey } from "$lib/utils/device-type";
+  import { isWailsEnv } from "$lib/wails-env";
 
   let stoppingIds = $state<Record<string, boolean>>({});
   let devices = $state<APIDevice[]>([]);
@@ -133,7 +134,14 @@
     // Keep the anchor for copying the link, but open via script so the new
     // tab is allowed to close itself after its session is stopped.
     event.preventDefault();
-    window.open(`/device/${encodeURIComponent(device.id)}`, "_blank");
+    const url = `/device/${encodeURIComponent(device.id)}`;
+    if (isWailsEnv()) {
+      // Wails webviews do not open new windows for window.open; navigate the
+      // current window instead (the device page has a back button).
+      window.location.href = url;
+      return;
+    }
+    window.open(url, "_blank");
   }
 
   function clearOwnOccupancy(device: APIDevice): APIDevice {

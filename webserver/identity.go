@@ -222,9 +222,30 @@ func fallbackSessionID(c echo.Context, identity Identity) string {
 	return hashShort(clientIP(c) + "|" + c.Request().UserAgent())
 }
 
+// desktopIdentity returns the fixed identity for the single-user desktop app.
+// Its webview origin (wails://...) makes cookie handling differ between HTTP
+// requests and WebSocket handshakes, so deriving the identity from cookies or
+// User-Agent would make a session owned by one identity and forbidden to the
+// other.
+func desktopIdentity() *requestIdentity {
+	sessionID := hashShort("uiautodev-desktop")
+	return &requestIdentity{
+		Identity: Identity{
+			ID:        "anon:" + sessionID[:8],
+			Name:      "Anonymous",
+			Anonymous: true,
+		},
+		SessionID: sessionID,
+		Source:    AuthSourceAnonymous,
+	}
+}
+
 // resolveIdentity builds the request identity from the trusted proxy headers,
 // the login session or the anonymous session cookie.
 func resolveIdentity(c echo.Context, cfg AccessConfig) *requestIdentity {
+	if currentAudience() == AudienceDesktop {
+		return desktopIdentity()
+	}
 	identity, source := resolveIdentitySource(c, cfg)
 	sessionID := resolveSessionID(c)
 	if sessionID == "" {

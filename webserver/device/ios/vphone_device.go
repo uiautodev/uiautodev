@@ -16,10 +16,10 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
-// A vphone virtual iPhone reaches uiautodev through usbmuxd like a physical
-// device, but it has no WebDriverAgent. Every automation call is served by the
-// machine's control socket instead, so IOSDevice routes vphone UDIDs to
-// VPhoneClient and skips WDA entirely.
+// A vphone virtual iPhone is discovered from its machine library and driven
+// over the machine's control socket; it has no WebDriverAgent. Every automation
+// call is served by the machine's control socket instead, so IOSDevice routes
+// vphone UDIDs to VPhoneClient and skips WDA entirely.
 
 // vphoneClient creates the machine-socket client for a vphone UDID.
 func vphoneClient(udid string) (*VPhoneClient, error) {

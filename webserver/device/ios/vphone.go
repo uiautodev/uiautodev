@@ -210,15 +210,114 @@ func listVPhoneMachinesCached(ctx context.Context) ([]VPhoneMachine, error) {
 	return machines, err
 }
 
+// vphoneProbeTimeout bounds the control-socket ping that decides whether a
+// machine is listed as a connected device. It matches the health-check budget
+// so a busy host or guest does not transiently de-list a running machine.
+var vphoneProbeTimeout = 5 * time.Second
+
+// vphoneRunningSerialsTTL matches the machine-list cache so discovering a
+// newly started or stopped VM stays just as responsive while frequent device
+// list polls do not ping every machine each time.
+const vphoneRunningSerialsTTL = 5 * time.Second
+
+type vphoneRunningSerialsEntry struct {
+	key     string
+	fetched time.Time
+	serials []string
+	err     error
+}
+
+var (
+	vphoneRunningSerialsMu    sync.Mutex
+	vphoneRunningSerialsCache *vphoneRunningSerialsEntry
+)
+
+// listRunningVPhoneSerials returns the UDIDs of the machines that are running.
+// A machine's per-machine usbmuxd socket is not registered with the system
+// usbmuxd, so the device list cannot rely on macOS to surface it; probing the
+// control socket is the only reliable running signal. Results are cached for a
+// few seconds and concurrent callers wait for one probe instead of piling up
+// probes on a slow or stalled guest.
+func listRunningVPhoneSerials(ctx context.Context) ([]string, error) {
+	key := vphoneCLIBundleDir() + "\x00" + VPhoneLibraryRoot()
+	vphoneRunningSerialsMu.Lock()
+	defer vphoneRunningSerialsMu.Unlock()
+	if entry := vphoneRunningSerialsCache; entry != nil && entry.key == key && time.Since(entry.fetched) < vphoneRunningSerialsTTL {
+		return entry.serials, entry.err
+	}
+
+	serials, err := probeRunningVPhoneSerials(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// Never cache a probe interrupted by the caller.
+		return nil, ctxErr
+	}
+	vphoneRunningSerialsCache = &vphoneRunningSerialsEntry{
+		key:     key,
+		fetched: time.Now(),
+		serials: serials,
+		err:     err,
+	}
+	return serials, err
+}
+
+// probeRunningVPhoneSerials pings every machine's control socket concurrently.
+func probeRunningVPhoneSerials(ctx context.Context) ([]string, error) {
+	if VPhoneCLIPath() == "" {
+		return nil, nil
+	}
+	machines, err := listVPhoneMachinesCached(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running := make([]bool, len(machines))
+	var wg sync.WaitGroup
+	for i, machine := range machines {
+		if machine.UDID == "" || machine.Name == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(index int, machine VPhoneMachine) {
+			defer wg.Done()
+			running[index] = vphoneMachineRunning(ctx, machine)
+		}(i, machine)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	serials := make([]string, 0, len(machines))
+	for i, machine := range machines {
+		if running[i] {
+			serials = append(serials, machine.UDID)
+		}
+	}
+	return serials, nil
+}
+
+// vphoneMachineRunning reports whether the machine's control socket answers.
+// It builds the client directly because the machine list already resolved the
+// socket path, and a stopped machine's missing socket fails right away while a
+// stale one is bounded by vphoneProbeTimeout.
+func vphoneMachineRunning(ctx context.Context, machine VPhoneMachine) bool {
+	client := &VPhoneClient{udid: machine.UDID, socketPath: vphoneSocketPath(machine.Name)}
+	return vphonePing(ctx, client)
+}
+
+// vphonePing sends the machine-socket ping under the shared probe timeout.
+func vphonePing(ctx context.Context, client *VPhoneClient) bool {
+	pingCtx, cancel := context.WithTimeout(ctx, vphoneProbeTimeout)
+	defer cancel()
+	return client.Ping(pingCtx) == nil
+}
+
 // vphoneSocketAlive reports whether the machine's control socket answers ping.
 func vphoneSocketAlive(udid string) bool {
 	client, err := NewVPhoneClient(udid)
 	if err != nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return client.Ping(ctx) == nil
+	return vphonePing(context.Background(), client)
 }
 
 // ErrVPhoneNotRunning reports a vphone machine that is not answering, usually

@@ -91,14 +91,16 @@ WebDriverAgent, Xcode build or code signing is involved.
 ## vphone virtual iPhones
 
 [vphone-cli](https://github.com/Lakr233/vphone-cli) runs virtual iPhones on Apple Silicon Macs
-through Virtualization.framework. A running machine shows up on usbmuxd as a virtual USB
-device, so it appears in the device list with the same `i-<UDID>` device ID (`platform` is
-`ios`, `device_type` is `vphone`, `props.vphone` is `true`, with the machine name, hardware
-`product_type` such as `iPhone14,2`, its marketing `model` name, and the iOS version attached). It has no WebDriverAgent;
-uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
-the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
-keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /
-stop / IPA install, opening URLs, and accessibility UI trees.
+through Virtualization.framework. uiautodev reads the machine list through the
+Launchpad-installed `vphone-cli` (default library `~/.vphone/machines`) and probes each
+machine's control socket, so a running machine does not need to be attached to the system
+usbmuxd to appear in the device list with the same `i-<UDID>` device ID (`platform` is `ios`,
+`device_type` is `vphone`, `props.vphone` is `true`, with the machine name, hardware
+`product_type` such as `iPhone14,2`, its marketing `model` name, and the iOS version attached).
+It has no WebDriverAgent; automation uses the same resolved machine and the per-machine control
+socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes, keys, text input,
+screenshots and the live screen stream, text clipboard, app listing / launch / stop / IPA
+install, opening URLs, and accessibility UI trees.
 
 - Start the machine from vphone-launchpad first; uiautodev only connects to machines that are
   already running and never starts or stops a VM itself unless `VPHONE_API_AUTO_RESTART=1` is

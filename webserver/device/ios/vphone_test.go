@@ -144,6 +144,9 @@ func clearVPhoneCaches(t *testing.T) {
 	vphoneMachineListMu.Lock()
 	vphoneMachineListCache = nil
 	vphoneMachineListMu.Unlock()
+	vphoneRunningSerialsMu.Lock()
+	vphoneRunningSerialsCache = nil
+	vphoneRunningSerialsMu.Unlock()
 }
 
 // vphoneWakeSettleDelay and vphoneStreamWakeInterval would stall the wake
@@ -160,6 +163,75 @@ func withVPhoneStreamWakeInterval(t *testing.T, interval time.Duration) {
 	original := vphoneStreamWakeInterval
 	vphoneStreamWakeInterval = interval
 	t.Cleanup(func() { vphoneStreamWakeInterval = original })
+}
+
+// Running machines are discovered from the control socket instead of usbmuxd,
+// because a per-machine usbmuxd socket is not registered with the system one.
+func TestListRunningVPhoneSerials(t *testing.T) {
+	clearVPhoneCaches(t)
+	var pings atomic.Int64
+	server := newVPhoneTestServer(t, func(t *testing.T, req map[string]any) string {
+		assert.Equal(t, "ping", req["t"])
+		pings.Add(1)
+		return `{"ok":true}` + "\n"
+	})
+	vphoneStubCLIWithList(t, `[{"name":"Running","udid":"UDID-RUNNING"},`+
+		`{"name":"Stopped","udid":"UDID-STOPPED"},`+
+		`{"name":"Stale","udid":"UDID-STALE"},{"name":"","udid":""}]`)
+
+	library := VPhoneLibraryRoot()
+	for _, name := range []string{"Running", "Stopped", "Stale"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(library, name), 0755))
+	}
+	// The running machine answers; the stopped one has no socket and the stale
+	// one points at a socket path that no process owns.
+	require.NoError(t, os.Symlink(server.socketPath, filepath.Join(library, "Running", "vphone.sock")))
+	require.NoError(t, os.Symlink(filepath.Join(library, "missing.sock"), filepath.Join(library, "Stale", "vphone.sock")))
+
+	serials, err := listRunningVPhoneSerials(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"UDID-RUNNING"}, serials)
+
+	// A second poll within the cache TTL reuses the probe result.
+	serials, err = listRunningVPhoneSerials(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"UDID-RUNNING"}, serials)
+	assert.Equal(t, int64(1), pings.Load())
+}
+
+func TestListRunningVPhoneSerialsProbeTimeout(t *testing.T) {
+	clearVPhoneCaches(t)
+	oldTimeout := vphoneProbeTimeout
+	vphoneProbeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { vphoneProbeTimeout = oldTimeout })
+
+	base, err := os.MkdirTemp("/tmp", "vpt-")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(base) })
+	socketPath := filepath.Join(base, "stalled.sock")
+	listener, err := net.Listen("unix", socketPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+	// Never accept or reply: connections queue in the backlog and the ping
+	// must time out instead of listing the machine.
+	vphoneStubCLIWithList(t, `[{"name":"Stalled","udid":"UDID-STALLED"}]`)
+	library := VPhoneLibraryRoot()
+	require.NoError(t, os.MkdirAll(filepath.Join(library, "Stalled"), 0755))
+	require.NoError(t, os.Symlink(socketPath, filepath.Join(library, "Stalled", "vphone.sock")))
+
+	start := time.Now()
+	serials, err := listRunningVPhoneSerials(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, serials)
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+func TestListRunningVPhoneSerialsWithoutCLI(t *testing.T) {
+	t.Setenv("VPHONE_BUNDLE_DIR", filepath.Join(t.TempDir(), "missing"))
+	clearVPhoneCaches(t)
+	serials, err := listRunningVPhoneSerials(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, serials)
 }
 
 func TestVPhoneClientTap(t *testing.T) {

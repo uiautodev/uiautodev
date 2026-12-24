@@ -387,12 +387,12 @@ func firstUnassignedPortLocked(port int) int {
 	return port
 }
 
-// mergeIOSSerials adds simulator UDIDs to the usbmuxd device list, preserving
-// order and removing duplicates.
-func mergeIOSSerials(physical, simulators []string) []string {
-	serials := make([]string, 0, len(physical)+len(simulators))
-	seen := make(map[string]bool, len(physical)+len(simulators))
-	for _, serial := range append(append([]string(nil), physical...), simulators...) {
+// mergeIOSSerials merges secondary UDIDs (simulators and vphone machines) into
+// the usbmuxd device list, preserving order and removing duplicates.
+func mergeIOSSerials(physical, additional []string) []string {
+	serials := make([]string, 0, len(physical)+len(additional))
+	seen := make(map[string]bool, len(physical)+len(additional))
+	for _, serial := range append(append([]string(nil), physical...), additional...) {
 		if serial == "" || seen[serial] {
 			continue
 		}

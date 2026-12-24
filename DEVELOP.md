@@ -39,6 +39,9 @@ bindings 生成优先用已安装的 `wails3`，没有时用 `go run` 按 `go.mo
 
 ### 桌面端
 
+调试桌面端直接运行 `make desktop`（Wails dev 模式：前端热更新、改动 Go 代码自动重启，
+自带 `devtools,private_mac_apis` 标签，可打开开发者工具；与 `make dev` 的独立服务端互不影响）。
+
 桌面端（Wails）与单独部署的 server 共用同一套后端，但有几点差异：
 
 - 桌面端是单用户客户端，**不使用设备占用（presence）**：`Audience=desktop` 时后端强制关闭占用，

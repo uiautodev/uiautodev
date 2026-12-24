@@ -15,6 +15,11 @@ export default defineConfig({
 	server: {
 		host: "0.0.0.0",
 		allowedHosts: true,
+		// Wails generates bindings under frontend/bindings (inside the project
+		// root); keep the root readable and list bindings explicitly.
+		fs: {
+			allow: [".", "./bindings"]
+		},
 		proxy: {
 			"/api": { target: "http://127.0.0.1:33299", ws: true, changeOrigin: true },
 			"/avatars": "http://127.0.0.1:33299",

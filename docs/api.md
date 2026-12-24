@@ -37,7 +37,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | PATCH | `/api/v1/cluster/slaves/:slave_id` | Updates a registered cluster slave. |
 | POST | `/api/v1/cluster/slaves/:slave_id/rotate-token` | Rotates a push slave token and returns the new secret once. |
 | POST | `/api/v1/cluster/slaves/:slave_id/upgrade` | Asks a running slave to quit so its supervisor can restart it with the latest release. |
-| POST | `/api/v1/cluster/upgrade` | Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters authenticate with an admin/user API token or Basic Auth. |
+| POST | `/api/v1/cluster/upgrade` | Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters must authenticate with an admin-role named API token. Login sessions (JWT/Basic Auth), persisted user tokens and user/observer API tokens are refused because restarting the process is a management-level action. |
 | GET | `/api/v1/config` | Returns the server configuration and version metadata. |
 | GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. MYT cloud phones run Android and are returned by the android filter with device_type "myt". The legacy myt filter is accepted as a deprecated alias that returns only MYT cloud phones. |
 | GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
@@ -274,7 +274,7 @@ Parameters:
 
 #### `POST /api/v1/cluster/upgrade`
 
-Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters authenticate with an admin/user API token or Basic Auth.
+Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters must authenticate with an admin-role named API token. Login sessions (JWT/Basic Auth), persisted user tokens and user/observer API tokens are refused because restarting the process is a management-level action.
 
 - Request: none
 - Response: APIResponse<{status: string = "upgrading"}>

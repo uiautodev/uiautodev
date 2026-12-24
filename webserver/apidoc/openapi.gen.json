@@ -3675,7 +3675,7 @@
             "description": "Conflict"
           }
         },
-        "summary": "Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters authenticate with an admin/user API token or Basic Auth.",
+        "summary": "Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters must authenticate with an admin-role named API token. Login sessions (JWT/Basic Auth), persisted user tokens and user/observer API tokens are refused because restarting the process is a management-level action.",
         "tags": [
           "cluster"
         ]

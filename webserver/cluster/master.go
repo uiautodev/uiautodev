@@ -1500,7 +1500,9 @@ func (m *Master) upgradeSlaveHandler() echo.HandlerFunc {
 					// A slave credential problem must not look like the
 					// management session on the master expired.
 					status = http.StatusBadGateway
-				case respErr.Status == http.StatusNotFound:
+				case respErr.Status == http.StatusNotFound || respErr.Status == http.StatusMethodNotAllowed || respErr.Status == http.StatusNotImplemented:
+					// Old nodes without this route answer 404, or 405 from the
+					// GET /* SPA fallback, or 501 from a bare mux.
 					status = http.StatusConflict
 					message = "slave does not support upgrade; upgrade it manually first"
 				case respErr.Status >= 400 && respErr.Status <= 599:

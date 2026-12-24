@@ -199,8 +199,10 @@ func serverQuitHandler(config ServerConfig) echo.HandlerFunc {
 // Quits this node so a supervisor can restart it on the latest release. Unlike
 // /api/v1/server/quit, which requires a management session, this endpoint is
 // meant for the upstream master: tunnel requests are already authenticated by
-// the slave token, while direct-mode masters authenticate with an admin/user
-// API token or Basic Auth.
+// the slave token, while direct-mode masters must authenticate with an
+// admin-role named API token. Login sessions (JWT/Basic Auth), persisted user
+// tokens and user/observer API tokens are refused because restarting the
+// process is a management-level action.
 //
 // Request: none
 // Response: APIResponse<{status: string = "upgrading"}>
@@ -242,10 +244,14 @@ func clusterUpgradeAuthorized(c echo.Context) bool {
 	if !ok || identity.Anonymous {
 		return false
 	}
-	if identity.Source != AuthSourceLogin && identity.Source != AuthSourceToken {
+	// Direct-mode masters use a named admin API token. Login sessions
+	// (including Basic Auth users) and persisted per-user tokens are ordinary
+	// device credentials and must not be able to stop the process; named
+	// tokens are issued through the management API.
+	if identity.Source != AuthSourceToken || identity.UserToken != "" {
 		return false
 	}
-	return tokenRoleAllowsControl(identity.TokenRole)
+	return identity.TokenRole == TokenRoleAdmin
 }
 
 func updateError(c echo.Context, status int, err error) error {

@@ -141,3 +141,57 @@ func TestMasterUpgradeSlaveRejectsOfflineAndDisabled(t *testing.T) {
 	defer resp2.Body.Close()
 	assert.Equal(t, http.StatusConflict, resp2.StatusCode)
 }
+
+func TestMasterUpgradeSlaveMapsUnsupportedSlaveStatus(t *testing.T) {
+	for _, slaveStatus := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+		t.Run(http.StatusText(slaveStatus), func(t *testing.T) {
+			const (
+				slaveID = "oldslave"
+				secret  = "old-secret" // pragma: allowlist secret
+			)
+			store := newMemoryStore()
+			require.NoError(t, store.SaveSlave(SlaveRecord{
+				ID:        slaveID,
+				Name:      "old-node",
+				TokenHash: HashSecret(secret),
+				CreatedAt: time.Now(),
+			}))
+			master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
+			defer master.Close()
+
+			e := echo.New()
+			master.RegisterRoutes(e, nil)
+			server := httptest.NewServer(e)
+			defer server.Close()
+
+			handler := http.NewServeMux()
+			handler.HandleFunc("/api/v1/cluster/devices", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": Snapshot{}})
+			})
+			handler.HandleFunc("/api/v1/cluster/upgrade", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(slaveStatus)
+			})
+			agent, err := NewAgent(AgentConfig{
+				MasterURL: server.URL,
+				Token:     NewToken(slaveID, secret),
+				Name:      "old-node",
+				Version:   "0.9.0",
+			}, handler)
+			require.NoError(t, err)
+			agent.Start(context.Background())
+			defer agent.Stop()
+			waitFor(t, 5*time.Second, func() bool { return master.currentSession(slaveID, SessionControl) != nil })
+
+			resp, err := http.Post(server.URL+"/api/v1/cluster/slaves/"+slaveID+"/upgrade", "application/json", nil)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			require.Equal(t, http.StatusConflict, resp.StatusCode)
+			var body struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			assert.Equal(t, "slave does not support upgrade; upgrade it manually first", body.Message)
+		})
+	}
+}

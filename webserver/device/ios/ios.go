@@ -149,8 +149,9 @@ func getDeviceWithRsdProvider(udid string) (ios.DeviceEntry, error) {
 type IOSDeviceManager struct{}
 
 // ListSerials returns a list of iOS device serial numbers, including booted
-// simulators. Simulators are not on usbmuxd, so a failure there is not fatal
-// when the host still has simulators to offer.
+// simulators and running vphone machines. Neither simulators nor vphone
+// machines need to appear on usbmuxd, so a failure there is not fatal when the
+// host still has either to offer.
 func (m *IOSDeviceManager) ListSerials() ([]string, error) {
 	physical := make([]string, 0)
 	result, err := ios.ListDevices()
@@ -162,20 +163,26 @@ func (m *IOSDeviceManager) ListSerials() ([]string, error) {
 		}
 	}
 
-	simulators := make([]string, 0)
+	additional := make([]string, 0)
 	booted, simErr := listBootedSimulators()
 	if simErr != nil {
 		slog.Debug("list booted iOS simulators failed", "error", simErr)
 	} else {
 		for _, simulator := range booted {
-			simulators = append(simulators, simulator.UDID)
+			additional = append(additional, simulator.UDID)
 		}
 	}
 
-	if err != nil && len(simulators) == 0 {
+	vphones, vphoneErr := listRunningVPhoneSerials(context.Background())
+	if vphoneErr != nil {
+		slog.Debug("list running vphone machines failed", "error", vphoneErr)
+	}
+	additional = append(additional, vphones...)
+
+	if err != nil && len(additional) == 0 {
 		return nil, err
 	}
-	return mergeIOSSerials(physical, simulators), nil
+	return mergeIOSSerials(physical, additional), nil
 }
 
 type IOSDevice struct {

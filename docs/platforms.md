@@ -74,10 +74,13 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 ## vphone 虚拟 iPhone
 
 [vphone-cli](https://github.com/Lakr233/vphone-cli) 在 Apple Silicon Mac 上通过
-Virtualization.framework 运行虚拟 iPhone。运行中的机器会作为虚拟 USB 设备出现在 usbmuxd
-里，因此同样以 `i-<UDID>` 出现在设备列表（`platform` 为 `ios`，`device_type` 为 `vphone`，
-`props.vphone` 为 `true`，附带机器名、硬件标识 `product_type`（如 `iPhone14,2`）、对应的 `model` 机型名和 iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `vphone-cli` 解析机器，
-再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`（vphoned）：支持
+Virtualization.framework 运行虚拟 iPhone。uiautodev 通过 Launchpad 安装的 `vphone-cli`
+读取机器列表（默认在 `~/.vphone/machines`）并探测每台机器控制 socket 的应答，因此运行中的
+机器不需要接入系统 usbmuxd，也会以 `i-<UDID>` 出现在设备列表（`platform` 为 `ios`，
+`device_type` 为 `vphone`，`props.vphone` 为 `true`，附带机器名、硬件标识 `product_type`
+（如 `iPhone14,2`）、对应的 `model` 机型名和 iOS 版本）。操作不走 WebDriverAgent，而是
+基于同一份机器列表，再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`
+（vphoned）：支持
 点击、滑动、按键、输入文本、截图与实时画面、剪贴板文本、应用列表 / 启动 / 停止 / 安装 IPA、打开链接
 以及无障碍 UI 树。
 

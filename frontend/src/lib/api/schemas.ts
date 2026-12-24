@@ -12,6 +12,7 @@ export interface APIDevice {
     props: {
         serial: string;
         model?: string;
+        product_type?: string;
         product?: string;
         os_version?: string;
         [key: string]: any;

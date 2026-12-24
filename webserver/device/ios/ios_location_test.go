@@ -148,17 +148,17 @@ func resetIOSLocationCachesForTest() {
 
 func setPhysicalIOSVersionForTest(t *testing.T, udid, version string) {
 	t.Helper()
-	original := iosProductVersionLookup
-	iosProductVersionLookup = func(got string) string {
+	original := iosPhysicalInfoLookup
+	iosPhysicalInfoLookup = func(got string) iosPhysicalInfo {
 		if got != udid {
 			t.Errorf("version lookup for %q, want %q", got, udid)
 		}
-		return version
+		return iosPhysicalInfo{version: version}
 	}
 	resetIOSVersionCacheForTest()
 	resetIOSLocationCachesForTest()
 	t.Cleanup(func() {
-		iosProductVersionLookup = original
+		iosPhysicalInfoLookup = original
 		resetIOSVersionCacheForTest()
 		resetIOSLocationCachesForTest()
 	})
@@ -562,22 +562,22 @@ func TestLegacySimLocationRetriesOnceOnFailure(t *testing.T) {
 func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
 	t.Run("retries empty cached version lookup", func(t *testing.T) {
 		udid := "00008110-000A1C2E0A888121"
-		originalLookup := iosProductVersionLookup
+		originalLookup := iosPhysicalInfoLookup
 		lookupCalls := 0
-		iosProductVersionLookup = func(got string) string {
+		iosPhysicalInfoLookup = func(got string) iosPhysicalInfo {
 			if got != udid {
 				t.Errorf("version lookup for %q, want %q", got, udid)
 			}
 			lookupCalls++
 			if lookupCalls == 1 {
-				return ""
+				return iosPhysicalInfo{}
 			}
-			return "18.2"
+			return iosPhysicalInfo{version: "18.2"}
 		}
 		resetIOSVersionCacheForTest()
 		resetIOSLocationCachesForTest()
 		t.Cleanup(func() {
-			iosProductVersionLookup = originalLookup
+			iosPhysicalInfoLookup = originalLookup
 			resetIOSVersionCacheForTest()
 			resetIOSLocationCachesForTest()
 		})
@@ -621,12 +621,12 @@ func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
 
 	t.Run("probes RSD when version stays unknown", func(t *testing.T) {
 		udid := "00008110-000A1C2E0A888122"
-		originalLookup := iosProductVersionLookup
-		iosProductVersionLookup = func(string) string { return "" }
+		originalLookup := iosPhysicalInfoLookup
+		iosPhysicalInfoLookup = func(string) iosPhysicalInfo { return iosPhysicalInfo{} }
 		resetIOSVersionCacheForTest()
 		resetIOSLocationCachesForTest()
 		t.Cleanup(func() {
-			iosProductVersionLookup = originalLookup
+			iosPhysicalInfoLookup = originalLookup
 			resetIOSVersionCacheForTest()
 			resetIOSLocationCachesForTest()
 		})
@@ -675,12 +675,12 @@ func TestPhysicalLocationUnknownVersionDispatch(t *testing.T) {
 
 	t.Run("falls back to legacy when RSD is unavailable", func(t *testing.T) {
 		udid := "00008110-000A1C2E0A888123"
-		originalLookup := iosProductVersionLookup
-		iosProductVersionLookup = func(string) string { return "" }
+		originalLookup := iosPhysicalInfoLookup
+		iosPhysicalInfoLookup = func(string) iosPhysicalInfo { return iosPhysicalInfo{} }
 		resetIOSVersionCacheForTest()
 		resetIOSLocationCachesForTest()
 		t.Cleanup(func() {
-			iosProductVersionLookup = originalLookup
+			iosPhysicalInfoLookup = originalLookup
 			resetIOSVersionCacheForTest()
 			resetIOSLocationCachesForTest()
 		})

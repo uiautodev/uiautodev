@@ -246,6 +246,10 @@ func (d *IOSDevice) Info() core.DeviceInfo {
 	if d.simulator {
 		props["simulator"] = true
 		props["power_button"] = true
+		if productType := simulatorProductType(d.udid); productType != "" {
+			props["product_type"] = productType
+			props["model"] = iosModelName(productType)
+		}
 		if version := simulatorOSVersion(d.udid); version != "" {
 			props["os_version"] = version
 		}
@@ -253,11 +257,15 @@ func (d *IOSDevice) Info() core.DeviceInfo {
 	if d.vphone {
 		props = vphoneInfoProps(d.udid)
 	} else if !d.simulator {
-		version := physicalIOSVersion(d.udid)
-		if version != "" {
-			props["os_version"] = version
+		info := physicalIOSInfo(d.udid)
+		if info.productType != "" {
+			props["product_type"] = info.productType
+			props["model"] = iosModelName(info.productType)
 		}
-		if d.udid != "" && iosMajorVersion(version) >= iosnative.NativeControlMinMajorVersion {
+		if info.version != "" {
+			props["os_version"] = info.version
+		}
+		if d.udid != "" && iosMajorVersion(info.version) >= iosnative.NativeControlMinMajorVersion {
 			props["stream_touch"] = true
 			props["power_button"] = true
 		}
@@ -326,64 +334,144 @@ func cachedIOSVersion(key string, lookup func() string) string {
 	return version
 }
 
-// iosProductVersionLookup reads the iOS version from lockdown. It is a
-// variable so tests can stub the device connection.
-var iosProductVersionLookup = lookupIOSProductVersion
-
-// iosProductVersionTimeout bounds lockdown lookups because go-ios does not
-// support context cancellation or socket read deadlines.
-var iosProductVersionTimeout = 2 * time.Second
-
-// lookupIOSProductVersion returns the ProductVersion of a physical iOS device.
-func lookupIOSProductVersion(udid string) string {
-	device, err := ios.GetDevice(udid)
-	if err != nil {
-		return ""
-	}
-	version, err := ios.GetProductVersion(device)
-	if err != nil || version == nil {
-		return ""
-	}
-	return version.String()
+type iosPhysicalInfo struct {
+	productType string
+	version     string
 }
 
-// lookupPhysicalIOSVersionTimed runs the lockdown version lookup under the
-// timeout because go-ios does not support context cancellation or socket read
-// deadlines.
-func lookupPhysicalIOSVersionTimed(udid string) string {
-	result := make(chan string, 1)
-	lookup := iosProductVersionLookup
+// iosPhysicalInfoLookup reads ProductType and ProductVersion from one lockdown
+// query. It is a variable so tests can stub the device connection.
+var iosPhysicalInfoLookup = lookupIOSPhysicalInfo
+
+// iosPhysicalInfoTimeout bounds the lockdown lookup because go-ios does not
+// support context cancellation or socket read deadlines.
+var iosPhysicalInfoTimeout = 2 * time.Second
+
+// lookupIOSPhysicalInfo returns the hardware product identifier and OS version
+// of a physical iOS device from a single lockdown query.
+func lookupIOSPhysicalInfo(udid string) iosPhysicalInfo {
+	device, err := ios.GetDevice(udid)
+	if err != nil {
+		return iosPhysicalInfo{}
+	}
+	values, err := ios.GetValues(device)
+	if err != nil {
+		return iosPhysicalInfo{}
+	}
+	return iosPhysicalInfo{
+		productType: strings.TrimSpace(values.Value.ProductType),
+		version:     strings.TrimSpace(values.Value.ProductVersion),
+	}
+}
+
+// lookupPhysicalIOSInfoTimed runs the lockdown lookup under the timeout because
+// go-ios does not support context cancellation or socket read deadlines.
+func lookupPhysicalIOSInfoTimed(udid string) iosPhysicalInfo {
+	result := make(chan iosPhysicalInfo, 1)
+	lookup := iosPhysicalInfoLookup
 	go func() {
 		result <- lookup(udid)
 	}()
-	timer := time.NewTimer(iosProductVersionTimeout)
+	timer := time.NewTimer(iosPhysicalInfoTimeout)
 	defer timer.Stop()
 	select {
-	case version := <-result:
-		return version
+	case info := <-result:
+		return info
 	case <-timer.C:
-		slog.Warn("iOS product version lookup timed out", "udid", udid)
-		return ""
+		slog.Warn("iOS lockdown info lookup timed out", "udid", udid)
+		return iosPhysicalInfo{}
 	}
+}
+
+type iosPhysicalInfoCacheEntry struct {
+	info    iosPhysicalInfo
+	expires time.Time
+}
+
+type iosPhysicalInfoCall struct {
+	done chan struct{}
+	info iosPhysicalInfo
+}
+
+var (
+	iosPhysicalInfoCacheMu  sync.Mutex
+	iosPhysicalInfoCache    = map[string]iosPhysicalInfoCacheEntry{}
+	iosPhysicalInfoInflight = map[string]*iosPhysicalInfoCall{}
+)
+
+// cachedPhysicalIOSInfo caches ProductType and ProductVersion together so a
+// cold Info() request makes one lockdown query instead of two serial ones.
+func cachedPhysicalIOSInfo(udid string) iosPhysicalInfo {
+	now := time.Now()
+	iosPhysicalInfoCacheMu.Lock()
+	if entry, ok := iosPhysicalInfoCache[udid]; ok && now.Before(entry.expires) {
+		info := entry.info
+		iosPhysicalInfoCacheMu.Unlock()
+		return info
+	}
+	if call, ok := iosPhysicalInfoInflight[udid]; ok {
+		iosPhysicalInfoCacheMu.Unlock()
+		<-call.done
+		return call.info
+	}
+	call := &iosPhysicalInfoCall{done: make(chan struct{})}
+	iosPhysicalInfoInflight[udid] = call
+	iosPhysicalInfoCacheMu.Unlock()
+
+	info := lookupPhysicalIOSInfoTimed(udid)
+
+	call.info = info
+	iosPhysicalInfoCacheMu.Lock()
+	iosPhysicalInfoCache[udid] = iosPhysicalInfoCacheEntry{info: info, expires: time.Now().Add(iosOSVersionCacheTTL)}
+	delete(iosPhysicalInfoInflight, udid)
+	iosPhysicalInfoCacheMu.Unlock()
+	close(call.done)
+	return info
+}
+
+// physicalIOSInfo returns the cached lockdown info of a physical iOS device.
+func physicalIOSInfo(udid string) iosPhysicalInfo {
+	return cachedPhysicalIOSInfo(udid)
 }
 
 // physicalIOSVersion returns the cached OS version of a physical iOS device.
 func physicalIOSVersion(udid string) string {
-	return cachedIOSVersion("physical:"+udid, func() string {
-		return lookupPhysicalIOSVersionTimed(udid)
-	})
+	return physicalIOSInfo(udid).version
 }
 
-func rememberPhysicalIOSVersion(udid, version string) {
-	if iosMajorVersion(version) == 0 {
+func rememberPhysicalIOSInfo(udid string, info iosPhysicalInfo) {
+	if info.productType == "" && iosMajorVersion(info.version) == 0 {
 		return
 	}
-	iosOSVersionCacheMu.Lock()
-	iosOSVersionCache["physical:"+udid] = iosOSVersionCacheEntry{
-		version: version,
+	iosPhysicalInfoCacheMu.Lock()
+	iosPhysicalInfoCache[udid] = iosPhysicalInfoCacheEntry{
+		info:    info,
 		expires: time.Now().Add(iosOSVersionCacheTTL),
 	}
-	iosOSVersionCacheMu.Unlock()
+	iosPhysicalInfoCacheMu.Unlock()
+}
+
+// simulatorProductType finds the hardware product identifier of a booted
+// simulator from simctl's stable device type identifier, never from the
+// user-editable device name.
+func simulatorProductType(udid string) string {
+	return cachedIOSVersion("simulator-product-type:"+udid, func() string {
+		devices, err := listBootedSimulatorsCached()
+		if err != nil {
+			return ""
+		}
+		for _, simulator := range devices {
+			if simulator.UDID != udid {
+				continue
+			}
+			types, err := listSimulatorDeviceTypesCached()
+			if err != nil {
+				return ""
+			}
+			return strings.TrimSpace(types[simulator.DeviceTypeIdentifier])
+		}
+		return ""
+	})
 }
 
 // simulatorOSVersion finds the cached runtime version of a booted simulator.

@@ -340,7 +340,9 @@
                   <DevicePropsValue value={deviceProps(device).os_version} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  <DevicePropsValue value={deviceProps(device).product} loading={isDevicePropsLoading(device)} />
+                  <DevicePropsValue
+                    value={deviceProps(device).product || deviceProps(device).product_type}
+                    loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 max-w-[220px]">
                   <DeviceRemark deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />

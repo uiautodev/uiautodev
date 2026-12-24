@@ -56,7 +56,7 @@ func vphoneCheckAlive(udid string) bool {
 }
 
 // vphoneInfoProps builds the device info props for a vphone machine, pulling
-// the model and iOS version from the machine list when it can.
+// the product type, model and iOS version from the machine list when it can.
 func vphoneInfoProps(udid string) map[string]interface{} {
 	props := map[string]interface{}{
 		"udid":         udid,
@@ -74,8 +74,13 @@ func vphoneInfoProps(udid string) map[string]interface{} {
 				continue
 			}
 			props["name"] = machine.Name
-			if machine.RestoreInfo.Device != "" {
-				props["model"] = machine.RestoreInfo.Device
+			productType := machine.RestoreInfo.Device
+			if productType == "" {
+				productType = machine.Device
+			}
+			if productType != "" {
+				props["product_type"] = productType
+				props["model"] = iosModelName(productType)
 			}
 			if machine.RestoreInfo.IOS.Version != "" {
 				props["os_version"] = machine.RestoreInfo.IOS.Version

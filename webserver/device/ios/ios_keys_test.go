@@ -64,11 +64,11 @@ func (f *fakeKeyNativeControl) PressKey(key iosnative.KeyName, meta iosnative.Me
 
 func stubPhysicalIOSVersion(t *testing.T, version string) {
 	t.Helper()
-	origLookup := iosProductVersionLookup
-	iosProductVersionLookup = func(string) string { return version }
+	origLookup := iosPhysicalInfoLookup
+	iosPhysicalInfoLookup = func(string) iosPhysicalInfo { return iosPhysicalInfo{version: version} }
 	resetIOSVersionCacheForTest()
 	t.Cleanup(func() {
-		iosProductVersionLookup = origLookup
+		iosPhysicalInfoLookup = origLookup
 		resetIOSVersionCacheForTest()
 	})
 }

@@ -39,6 +39,7 @@ same `i-<UDID>` device ID. Simulators are driven by the prebuilt
 WebDriverAgent, Xcode build or code signing is involved.
 
 - Start the simulator with Device Hub or `xcrun simctl boot <UDID>`; only booted simulators are listed.
+- A simulator's `product_type` and `model` are resolved from its stable simctl `deviceTypeIdentifier`, independent of any user-defined device name.
 - The first interaction downloads the pinned runner from GitHub Releases (about 10 MB, FSL-1.1,
   fetched at runtime and not bundled with the installer), installs it and caches it under
   `~/Library/Application Support/uiautodev/devicekit-ios/sim/`. The download goes through the
@@ -92,8 +93,8 @@ WebDriverAgent, Xcode build or code signing is involved.
 [vphone-cli](https://github.com/Lakr233/vphone-cli) runs virtual iPhones on Apple Silicon Macs
 through Virtualization.framework. A running machine shows up on usbmuxd as a virtual USB
 device, so it appears in the device list with the same `i-<UDID>` device ID (`platform` is
-`ios`, `device_type` is `vphone`, `props.vphone` is `true`, with the machine name, model and
-iOS version attached). It has no WebDriverAgent;
+`ios`, `device_type` is `vphone`, `props.vphone` is `true`, with the machine name, hardware
+`product_type` such as `iPhone14,2`, its marketing `model` name, and the iOS version attached). It has no WebDriverAgent;
 uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
 the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
 keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /

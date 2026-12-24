@@ -13,7 +13,6 @@ func TestIOSModelNameMapping(t *testing.T) {
 	assert.Equal(t, "iPhone SE 2nd", iosModelName("iPhone12,8"))
 	assert.Equal(t, "Unknown99,1", iosModelName("Unknown99,1"))
 	assert.Equal(t, "iPhone17,1", iosProductTypeForModelName("iPhone 16 Pro"))
-	assert.Equal(t, "iPhone12,8", iosProductTypeForModelName("iPhone SE (2nd generation)"))
 	assert.Equal(t, "", iosProductTypeForModelName("Unknown Model"))
 }
 

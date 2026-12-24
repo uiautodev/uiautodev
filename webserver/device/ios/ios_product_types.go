@@ -204,14 +204,6 @@ var iosModelProductTypes = func() map[string]string {
 	return out
 }()
 
-// iosModelAliases maps simulator marketing names to product types whose
-// display name uses a localized or shorter label.
-var iosModelAliases = map[string]string{
-	"iPhone SE (2020)":           "iPhone12,8",
-	"iPhone SE (2nd generation)": "iPhone12,8",
-	"iPhone SE 第二代":              "iPhone12,8",
-}
-
 // iosModelName resolves a product identifier such as "iPhone14,2" to its
 // marketing model name ("iPhone 13 Pro"). Unknown identifiers fall back to the
 // identifier itself so the model field is never empty when a product type is
@@ -227,8 +219,5 @@ func iosModelName(productType string) string {
 // "iPhone 16 Pro" to its product identifier. It returns "" for unknown or
 // ambiguous names.
 func iosProductTypeForModelName(model string) string {
-	if productType, ok := iosModelProductTypes[model]; ok {
-		return productType
-	}
-	return iosModelAliases[model]
+	return iosModelProductTypes[model]
 }

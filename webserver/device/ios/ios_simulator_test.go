@@ -62,6 +62,9 @@ func resetSimulatorDeviceListCacheForTest() {
 	simulatorDeviceListCacheMu.Lock()
 	simulatorDeviceListCache = nil
 	simulatorDeviceListCacheMu.Unlock()
+	simulatorDeviceTypeCacheMu.Lock()
+	simulatorDeviceTypeCache = nil
+	simulatorDeviceTypeCacheMu.Unlock()
 }
 
 func TestSimulatorOSVersionCachesDeviceList(t *testing.T) {
@@ -101,7 +104,7 @@ func TestParseSimctlDeviceList(t *testing.T) {
 	  "devices": {
 	    "com.apple.CoreSimulator.SimRuntime.iOS-18-3": [
 	      {"udid": "BBBBBBBB-1111-2222-3333-444444444444", "name": "iPhone 15", "state": "Shutdown", "isAvailable": true},
-	      {"udid": "AAAAAAAA-1111-2222-3333-444444444444", "name": "iPhone 16", "state": "Booted", "isAvailable": true},
+	      {"udid": "AAAAAAAA-1111-2222-3333-444444444444", "name": "My iPhone", "state": "Booted", "isAvailable": true, "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"},
 	      {"udid": "CCCCCCCC-1111-2222-3333-444444444444", "name": "Old iPad", "state": "Booted", "isAvailable": false}
 	    ],
 	    "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
@@ -116,12 +119,40 @@ func TestParseSimctlDeviceList(t *testing.T) {
 	if len(devices) != 2 {
 		t.Fatalf("got %d devices, want 2: %+v", len(devices), devices)
 	}
-	if devices[0].UDID != "AAAAAAAA-1111-2222-3333-444444444444" || devices[0].Name != "iPhone 16" {
+	if devices[0].UDID != "AAAAAAAA-1111-2222-3333-444444444444" || devices[0].Name != "My iPhone" ||
+		devices[0].DeviceTypeIdentifier != "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro" {
 		t.Errorf("unexpected first device: %+v", devices[0])
 	}
 	// A missing isAvailable (older simctl) is treated as available.
 	if devices[1].UDID != "DDDDDDDD-1111-2222-3333-444444444444" {
 		t.Errorf("unexpected second device: %+v", devices[1])
+	}
+}
+
+func TestParseSimctlDeviceTypeList(t *testing.T) {
+	sample := `{
+	  "devicetypes": [
+	    {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro", "name": "iPhone 16 Pro", "modelIdentifier": "iPhone17,1"},
+	    {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4", "name": "iPad Air 11-inch (M4)", "modelIdentifier": "iPad16,9"},
+	    {"identifier": "", "modelIdentifier": "iPhone99,1"},
+	    {"identifier": "com.apple.CoreSimulator.SimDeviceType.NoModel"}
+	  ]
+	}`
+	types, err := parseSimctlDeviceTypeList([]byte(sample))
+	if err != nil {
+		t.Fatalf("parseSimctlDeviceTypeList() error: %v", err)
+	}
+	if len(types) != 2 {
+		t.Fatalf("got %d device types, want 2: %+v", len(types), types)
+	}
+	if types["com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"] != "iPhone17,1" {
+		t.Errorf("unexpected iPhone 16 Pro model identifier: %+v", types)
+	}
+	if types["com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4"] != "iPad16,9" {
+		t.Errorf("unexpected iPad Air model identifier: %+v", types)
+	}
+	if _, err := parseSimctlDeviceTypeList([]byte("{")); err == nil {
+		t.Fatal("expected an error for invalid JSON")
 	}
 }
 

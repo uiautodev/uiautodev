@@ -57,14 +57,18 @@ func resetIOSVersionCacheForTest() {
 	iosOSVersionCache = map[string]iosOSVersionCacheEntry{}
 	iosOSVersionInflight = map[string]*iosOSVersionCall{}
 	iosOSVersionCacheMu.Unlock()
+	iosPhysicalInfoCacheMu.Lock()
+	iosPhysicalInfoCache = map[string]iosPhysicalInfoCacheEntry{}
+	iosPhysicalInfoInflight = map[string]*iosPhysicalInfoCall{}
+	iosPhysicalInfoCacheMu.Unlock()
 }
 
 func TestIOSInfoIsOnline(t *testing.T) {
-	orig := iosProductVersionLookup
-	iosProductVersionLookup = func(string) string { return "" }
+	orig := iosPhysicalInfoLookup
+	iosPhysicalInfoLookup = func(string) iosPhysicalInfo { return iosPhysicalInfo{} }
 	resetIOSVersionCacheForTest()
 	t.Cleanup(func() {
-		iosProductVersionLookup = orig
+		iosPhysicalInfoLookup = orig
 		resetIOSVersionCacheForTest()
 	})
 	device := NewIOSDevice("udid-test")
@@ -81,18 +85,18 @@ func TestIOSInfoIsOnline(t *testing.T) {
 }
 
 func TestIOSInfoPhysicalOSVersion(t *testing.T) {
-	orig := iosProductVersionLookup
+	orig := iosPhysicalInfoLookup
 	calls := 0
-	iosProductVersionLookup = func(udid string) string {
+	iosPhysicalInfoLookup = func(udid string) iosPhysicalInfo {
 		if udid != "udid-version" {
 			t.Errorf("lookup udid = %q", udid)
 		}
 		calls++
-		return "17.4"
+		return iosPhysicalInfo{productType: "iPhone14,2", version: "17.4"}
 	}
 	resetIOSVersionCacheForTest()
 	t.Cleanup(func() {
-		iosProductVersionLookup = orig
+		iosPhysicalInfoLookup = orig
 		resetIOSVersionCacheForTest()
 	})
 
@@ -101,26 +105,29 @@ func TestIOSInfoPhysicalOSVersion(t *testing.T) {
 		if got := info.Props["os_version"]; got != "17.4" {
 			t.Errorf("Info().Props[os_version] = %v, want 17.4", got)
 		}
+		if got := info.Props["product_type"]; got != "iPhone14,2" {
+			t.Errorf("Info().Props[product_type] = %v, want iPhone14,2", got)
+		}
 	}
 	if calls != 1 {
-		t.Errorf("version lookup called %d times, want 1 cached lookup", calls)
+		t.Errorf("lockdown info lookup called %d times, want 1 cached lookup", calls)
 	}
 }
 
 func TestIOSInfoPhysicalVersionTimeout(t *testing.T) {
-	origLookup := iosProductVersionLookup
-	origTimeout := iosProductVersionTimeout
+	origLookup := iosPhysicalInfoLookup
+	origTimeout := iosPhysicalInfoTimeout
 	unblock := make(chan struct{})
-	iosProductVersionLookup = func(string) string {
+	iosPhysicalInfoLookup = func(string) iosPhysicalInfo {
 		<-unblock
-		return "17.4"
+		return iosPhysicalInfo{productType: "iPhone14,2", version: "17.4"}
 	}
-	iosProductVersionTimeout = 20 * time.Millisecond
+	iosPhysicalInfoTimeout = 20 * time.Millisecond
 	resetIOSVersionCacheForTest()
 	t.Cleanup(func() {
 		close(unblock)
-		iosProductVersionLookup = origLookup
-		iosProductVersionTimeout = origTimeout
+		iosPhysicalInfoLookup = origLookup
+		iosPhysicalInfoTimeout = origTimeout
 		resetIOSVersionCacheForTest()
 	})
 
@@ -131,6 +138,9 @@ func TestIOSInfoPhysicalVersionTimeout(t *testing.T) {
 	}
 	if _, ok := info.Props["os_version"]; ok {
 		t.Errorf("timed out lookup set os_version = %v", info.Props["os_version"])
+	}
+	if _, ok := info.Props["product_type"]; ok {
+		t.Errorf("timed out lookup set product_type = %v", info.Props["product_type"])
 	}
 }
 

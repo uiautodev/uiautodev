@@ -43,9 +43,10 @@ var simulatorUUIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0
 
 // simulatorDevice is one simulator reported by `simctl list devices`.
 type simulatorDevice struct {
-	UDID    string
-	Name    string
-	Runtime string
+	UDID                 string
+	Name                 string
+	Runtime              string
+	DeviceTypeIdentifier string
 }
 
 // isSimulatorUDID reports whether a serial is a simulator UUID. Real devices
@@ -66,10 +67,11 @@ type simctlDeviceList struct {
 }
 
 type simctlDevice struct {
-	UDID        string `json:"udid"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	IsAvailable *bool  `json:"isAvailable"`
+	UDID                 string `json:"udid"`
+	Name                 string `json:"name"`
+	State                string `json:"state"`
+	IsAvailable          *bool  `json:"isAvailable"`
+	DeviceTypeIdentifier string `json:"deviceTypeIdentifier"`
 }
 
 // parseSimctlDeviceList keeps available, booted simulators. A missing
@@ -92,14 +94,43 @@ func parseSimctlDeviceList(data []byte) ([]simulatorDevice, error) {
 				continue
 			}
 			devices = append(devices, simulatorDevice{
-				UDID:    entry.UDID,
-				Name:    entry.Name,
-				Runtime: runtimeName,
+				UDID:                 entry.UDID,
+				Name:                 entry.Name,
+				Runtime:              runtimeName,
+				DeviceTypeIdentifier: entry.DeviceTypeIdentifier,
 			})
 		}
 	}
 	sort.Slice(devices, func(i, j int) bool { return devices[i].UDID < devices[j].UDID })
 	return devices, nil
+}
+
+// simctlDeviceTypeList is the subset of `simctl list devicetypes -j` needed
+// to resolve a stable deviceTypeIdentifier to its hardware model identifier.
+type simctlDeviceTypeList struct {
+	DeviceTypes []simctlDeviceType `json:"devicetypes"`
+}
+
+type simctlDeviceType struct {
+	Identifier      string `json:"identifier"`
+	ModelIdentifier string `json:"modelIdentifier"`
+}
+
+func parseSimctlDeviceTypeList(data []byte) (map[string]string, error) {
+	var list simctlDeviceTypeList
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, errors.Wrap(err, "parse simctl device type list")
+	}
+	types := make(map[string]string, len(list.DeviceTypes))
+	for _, entry := range list.DeviceTypes {
+		identifier := strings.TrimSpace(entry.Identifier)
+		modelIdentifier := strings.TrimSpace(entry.ModelIdentifier)
+		if identifier == "" || modelIdentifier == "" {
+			continue
+		}
+		types[identifier] = modelIdentifier
+	}
+	return types, nil
 }
 
 // simulatorsSupported reports whether the host can run iOS simulators.
@@ -197,6 +228,64 @@ func listBootedSimulatorsCached() ([]simulatorDevice, error) {
 	simulatorDeviceListCache = &simulatorDeviceListCacheEntry{fetched: time.Now(), devices: devices, err: err}
 	simulatorDeviceListCacheMu.Unlock()
 	return devices, err
+}
+
+const simulatorDeviceTypeCacheTTL = 5 * time.Minute
+
+type simulatorDeviceTypeCacheEntry struct {
+	fetched time.Time
+	types   map[string]string
+	err     error
+}
+
+var (
+	simulatorDeviceTypeCacheMu   sync.Mutex
+	simulatorDeviceTypeCache     *simulatorDeviceTypeCacheEntry
+	simulatorDeviceTypeRefreshMu sync.Mutex
+	simulatorDeviceTypeLister    = func() (map[string]string, error) {
+		return listSimulatorDeviceTypesWithTimeout(simulatorVersionLookupTimeout)
+	}
+)
+
+func listSimulatorDeviceTypesWithTimeout(timeout time.Duration) (map[string]string, error) {
+	if !simulatorsSupported() {
+		return map[string]string{}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	output, err := runSimctl(ctx, "list", "devicetypes", "-j")
+	if err != nil {
+		return nil, err
+	}
+	return parseSimctlDeviceTypeList(output)
+}
+
+// listSimulatorDeviceTypesCached caches the device type table so Info() does
+// not spawn simctl once per simulator on every request.
+func listSimulatorDeviceTypesCached() (map[string]string, error) {
+	simulatorDeviceTypeCacheMu.Lock()
+	if entry := simulatorDeviceTypeCache; entry != nil && time.Since(entry.fetched) < simulatorDeviceTypeCacheTTL {
+		types, err := entry.types, entry.err
+		simulatorDeviceTypeCacheMu.Unlock()
+		return types, err
+	}
+	simulatorDeviceTypeCacheMu.Unlock()
+
+	simulatorDeviceTypeRefreshMu.Lock()
+	defer simulatorDeviceTypeRefreshMu.Unlock()
+	simulatorDeviceTypeCacheMu.Lock()
+	if entry := simulatorDeviceTypeCache; entry != nil && time.Since(entry.fetched) < simulatorDeviceTypeCacheTTL {
+		types, err := entry.types, entry.err
+		simulatorDeviceTypeCacheMu.Unlock()
+		return types, err
+	}
+	simulatorDeviceTypeCacheMu.Unlock()
+
+	types, err := simulatorDeviceTypeLister()
+	simulatorDeviceTypeCacheMu.Lock()
+	simulatorDeviceTypeCache = &simulatorDeviceTypeCacheEntry{fetched: time.Now(), types: types, err: err}
+	simulatorDeviceTypeCacheMu.Unlock()
+	return types, err
 }
 
 // bootedSimulatorUDIDs is the sorted UDID list used to hand out ports.

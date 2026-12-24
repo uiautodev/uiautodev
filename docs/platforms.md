@@ -35,6 +35,7 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 交互，不需要 WebDriverAgent，也不需要自己用 Xcode 编译或签名。
 
 - 先用 Device Hub 或 `xcrun simctl boot <UDID>` 启动模拟器；只列出已启动的模拟器。
+- 模拟器的 `product_type` 和 `model` 由 `simctl` 的稳定 `deviceTypeIdentifier` 解析得到，与用户在设备上自定义的名称无关。
 - 首次操作某个模拟器时会从 GitHub Releases 下载固定版本的 runner（约 10 MB，FSL-1.1
   许可，运行时下载、不随安装包分发），安装并启动后缓存到
   `~/Library/Application Support/uiautodev/devicekit-ios/sim/`。下载优先走

@@ -39,6 +39,7 @@ same `i-<UDID>` device ID. Simulators are driven by the prebuilt
 WebDriverAgent, Xcode build or code signing is involved.
 
 - Start the simulator with Device Hub or `xcrun simctl boot <UDID>`; only booted simulators are listed.
+- A simulator's `product_type` and `model` are resolved from its stable simctl `deviceTypeIdentifier`, independent of any user-defined device name.
 - The first interaction downloads the pinned runner from GitHub Releases (about 10 MB, FSL-1.1,
   fetched at runtime and not bundled with the installer), installs it and caches it under
   `~/Library/Application Support/uiautodev/devicekit-ios/sim/`. The download goes through the

@@ -190,20 +190,6 @@ var iosProductTypeModels = map[string]string{
 	"iPod9,1":     "iPod touch 7",
 }
 
-var iosModelProductTypes = func() map[string]string {
-	counts := make(map[string]int, len(iosProductTypeModels))
-	for _, model := range iosProductTypeModels {
-		counts[model]++
-	}
-	out := make(map[string]string, len(iosProductTypeModels))
-	for productType, model := range iosProductTypeModels {
-		if counts[model] == 1 {
-			out[model] = productType
-		}
-	}
-	return out
-}()
-
 // iosModelName resolves a product identifier such as "iPhone14,2" to its
 // marketing model name ("iPhone 13 Pro"). Unknown identifiers fall back to the
 // identifier itself so the model field is never empty when a product type is
@@ -213,11 +199,4 @@ func iosModelName(productType string) string {
 		return model
 	}
 	return productType
-}
-
-// iosProductTypeForModelName resolves a marketing model name such as
-// "iPhone 16 Pro" to its product identifier. It returns "" for unknown or
-// ambiguous names.
-func iosProductTypeForModelName(model string) string {
-	return iosModelProductTypes[model]
 }

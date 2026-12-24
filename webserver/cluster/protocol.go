@@ -127,6 +127,7 @@ type SlaveView struct {
 	Name          string    `json:"name" example:"Office Mac mini"`
 	Mode          SlaveMode `json:"mode"`
 	URL           string    `json:"url,omitempty" example:"https://slave.example.com:8443"`
+	IP            string    `json:"ip,omitempty" example:"192.168.1.10"`
 	Username      string    `json:"username,omitempty" example:"admin"`
 	HasToken      bool      `json:"has_token" example:"true"`
 	InsecureTLS   bool      `json:"insecure_tls,omitempty"`

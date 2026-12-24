@@ -948,7 +948,7 @@ func TestAttachUsesLatestStoredRecord(t *testing.T) {
 	master := NewMaster(store, MasterConfig{Version: "test", Relay: ADBRelayConfig{Bind: "127.0.0.1"}})
 
 	stale := SlaveRecord{ID: "attachslave", Name: "Old Name"}
-	master.attach(stale, Hello{Name: "reported-hostname"}, SessionControl, new(yamux.Session))
+	master.attach(stale, Hello{Name: "reported-hostname"}, SessionControl, new(yamux.Session), "")
 
 	record, ok, err := store.GetSlave("attachslave")
 	require.NoError(t, err)

@@ -19,7 +19,9 @@ uiautodev-server -addr :33299 -auth admin:pass
 
 桌面版同样内置 Master，但只监听 `localhost`，因此只能接收同机 Slave 或通过隧道/端口映射接入的 Slave。
 
-在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Slave 已有的 API Token（在 Slave 设置页的 Token 页创建，列表只显示是否已配置 Token，不返回明文）。节点列表中的「编辑」可以修改节点名称，直连节点还可以修改 Slave 地址、API Token 或 Basic Auth 凭据。
+在 Web 设置页「远程节点」中添加 Slave。传统模式会生成一次性 Token（只显示一次，Master 只保存哈希）；直连模式填写 Slave URL 和 Slave 已有的 API Token（在 Slave 设置页的 Token 页创建，列表只显示是否已配置 Token，不返回明文）。节点列表中的「编辑」可以修改节点名称，直连节点还可以修改 Slave 地址、API Token 或 Basic Auth 凭据；列表会显示节点版本、设备数和相对当前时间多久之前在线，传统模式节点还会显示 Master 观察到的连接来源 IP（直连模式的 URL 已包含地址，不重复显示）。
+
+节点列表的「升级」会让子节点退出，由外部守护进程（例如 pm2 / supervisor 运行的 `npx uiautodev run`）重新拉起并拉取最新版本；升级期间该节点会短暂离线，重启回来后会显示新版本。直连模式的升级请求必须使用配置的 admin 角色具名 API Token；登录会话（JWT/Basic Auth）、用户持久化 Token 以及 user/observer 角色 API Token 都不能升级节点。
 
 默认情况下，Master 只展示 Slave 本机的设备；Slave 自己接的下级节点的设备不会向上聚合（避免重复和环路）。需要级联展示时，在从节点条目上打开「包含下级设备」，Master 就会把该 Slave 聚合到的设备一并展示。级联可以多层，但每一跳都需要在对应从节点上开启；聚合时用节点身份（`config.json` 的 `cluster.node_id`）组成链路做环路检测，互相连接或成环的 Master 不会产生重复设备。
 

@@ -127,8 +127,38 @@ func handleStaticSPA(e *echo.Echo, assets fs.FS, subdir string) error {
 	return nil
 }
 
+// newEchoServerWithQuit builds the Echo server and installs a shutdown callback
+// that closes shared cluster services before stopping the listener. onQuit
+// releases caller-owned state; slave mode uses it to unblock its main
+// goroutine after the listener stops.
+func newEchoServerWithQuit(cfg *webserver.ServerConfig, logMessage string, onQuit func()) *echo.Echo {
+	var server *echo.Echo
+	cfg.Quit = func() {
+		slog.Info(logMessage)
+		webserver.CloseCluster()
+		webserver.CloseProxyLogger()
+		if server != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				slog.Error("graceful shutdown failed", "error", err)
+			}
+		}
+		if onQuit != nil {
+			onQuit()
+		}
+	}
+	server = webserver.CreateEchoServerWithConfig(*cfg)
+	return server
+}
+
 func runSlave(addr string, cfg webserver.ServerConfig, assets fs.FS, masterURL, token, name string, insecureTLS bool) error {
-	e := webserver.CreateEchoServerWithConfig(cfg)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Quitting from the upstream master lets this node's supervisor restart it
+	// and pull the latest release, mirroring the master-mode quit flow.
+	e := newEchoServerWithQuit(&cfg, "shutdown requested from cluster upgrade", stop)
 	e.Logger.SetLevel(log.DEBUG)
 
 	if strings.TrimSpace(addr) != "" {
@@ -154,8 +184,6 @@ func runSlave(addr string, cfg webserver.ServerConfig, assets fs.FS, masterURL, 
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	agent.Start(ctx)
 	slog.Info("slave mode started", "master", masterURL, "name", name, "local_addr", addr)
 	<-ctx.Done()
@@ -272,22 +300,7 @@ func main() {
 	// running `npx uiautodev`) start the process again and pick up the latest
 	// release. Close the background services before stopping the listener so
 	// the restart does not inherit orphaned tunnels or log handles.
-	var echoServer *echo.Echo
-	cfg.Quit = func() {
-		slog.Info("shutdown requested from dashboard")
-		webserver.CloseCluster()
-		webserver.CloseProxyLogger()
-		if echoServer != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := echoServer.Shutdown(ctx); err != nil {
-				slog.Error("graceful shutdown failed", "error", err)
-			}
-		}
-	}
-
-	e := webserver.CreateEchoServerWithConfig(cfg)
-	echoServer = e
+	e := newEchoServerWithQuit(&cfg, "shutdown requested from dashboard", nil)
 
 	// mount embedded frontend build located under `frontend_build` in the embed.FS
 	if err := handleStaticSPA(e, assets, "frontend_build"); err != nil {

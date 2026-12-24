@@ -566,6 +566,14 @@ export async function rotateClusterSlaveToken(token: string, id: string): Promis
   return res.data;
 }
 
+export async function upgradeClusterSlave(token: string, id: string): Promise<void> {
+  await api.post(
+    `/api/v1/cluster/slaves/${id}/upgrade`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+}
+
 // --- API tokens ---
 
 export async function listTokens(token: string): Promise<ApiToken[]> {

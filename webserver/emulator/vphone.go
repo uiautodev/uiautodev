@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/uiautodev/uiautodev/webserver/device/ios"
-	"golang.org/x/sys/unix"
 )
 
 // Hooks keep vphone management testable without a real vphone-cli install.
@@ -29,25 +28,11 @@ const vphoneOperationTimeout = 3 * time.Minute
 // template has to be built from an IPSW.
 const vphoneResetMinDiskBytes = 50 << 30
 
-func detectVPhoneCLI() string {
+func detectVPhonePaths() (cli, libraryRoot, launchpadCLI string) {
 	if goos != "darwin" {
-		return ""
+		return "", "", ""
 	}
-	return ios.DetectVPhoneCLIPath()
-}
-
-func detectVPhoneLibraryRoot() string {
-	if goos != "darwin" {
-		return ""
-	}
-	return ios.DetectVPhoneLibraryRoot()
-}
-
-func detectVPhoneLaunchpadCLI() string {
-	if goos != "darwin" {
-		return ""
-	}
-	return ios.DetectVPhoneLaunchpadCLIPath()
+	return ios.DetectVPhoneCLIPath(), ios.DetectVPhoneLibraryRoot(), ios.DetectVPhoneLaunchpadCLIPath()
 }
 
 // ApplyVPhoneConfig applies the raw persisted vphone path overrides to the
@@ -159,12 +144,14 @@ func resetVPhone(udid string) (Emulator, error) {
 	// Check before destroying the existing machine so a failed recreate does
 	// not leave the user without a VM.
 	root := ios.VPhoneLibraryRoot()
-	free, ok := vphoneDiskFreeFn(root)
-	if ok && free+dirDiskUsage(vphoneMachineDir(root, machine.Name)) < vphoneResetMinDiskBytes {
-		return Emulator{}, &ValidationError{Message: fmt.Sprintf(
-			"vphone reset requires at least %.0f GiB of free disk space on %s; only %.1f GiB is available (including space that would be freed by deleting this machine)",
-			float64(vphoneResetMinDiskBytes)/(1024*1024*1024), root, float64(free+dirDiskUsage(vphoneMachineDir(root, machine.Name)))/(1024*1024*1024),
-		)}
+	if free, ok := vphoneDiskFreeFn(root); ok {
+		available := free + dirDiskUsage(vphoneMachineDir(root, machine.Name))
+		if available < vphoneResetMinDiskBytes {
+			return Emulator{}, &ValidationError{Message: fmt.Sprintf(
+				"vphone reset requires at least %.0f GiB of free disk space on %s; only %.1f GiB is available (including space that would be freed by deleting this machine)",
+				float64(vphoneResetMinDiskBytes)/(1024*1024*1024), root, float64(available)/(1024*1024*1024),
+			)}
+		}
 	}
 	createMu.Lock()
 	defer createMu.Unlock()
@@ -180,14 +167,6 @@ func resetVPhone(udid string) (Emulator, error) {
 
 func vphoneMachineDir(root, name string) string {
 	return filepath.Join(root, name)
-}
-
-func vphoneDiskFreeBytes(path string) (uint64, bool) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(path, &st); err != nil {
-		return 0, false
-	}
-	return uint64(st.Bavail) * uint64(st.Bsize), true
 }
 
 func dirDiskUsage(path string) uint64 {

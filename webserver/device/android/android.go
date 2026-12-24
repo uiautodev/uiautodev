@@ -106,6 +106,12 @@ type AndroidDevice struct {
 	adbkitMu     sync.Mutex
 	adbkitServer *tcpusb.Server
 	adbkitPort   int // Track the port used for adbkit
+
+	// shellRunner and file helpers are test seams; nil uses adbkit directly.
+	shellRunner func(command string, timeoutMs int64) (string, error)
+	fileSizeFn  func(path string) (uint32, error)
+	pushFileFn  func(path string, data []byte, mode uint32) error
+	readFileFn  func(path string) ([]byte, error)
 }
 
 func NewAndroidDevice(serial string) *AndroidDevice {

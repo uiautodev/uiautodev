@@ -1,4 +1,4 @@
-import type { EmulatorPlatform } from "$lib/api/schemas";
+import type { EmulatorCreatePlatform } from "$lib/api/schemas";
 
 export const MAX_EMULATOR_NAME_LENGTH = 64;
 
@@ -17,7 +17,7 @@ export type EmulatorNameErrorKey = (typeof EMULATOR_NAME_ERROR_KEYS)[number];
  * letter or number. Returns an i18n key, or null when the name is fine.
  */
 export function validateEmulatorName(
-  platform: EmulatorPlatform,
+  platform: EmulatorCreatePlatform,
   rawName: string,
   existingNames: string[],
 ): EmulatorNameErrorKey | null {

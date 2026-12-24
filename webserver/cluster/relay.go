@@ -466,7 +466,7 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 	ctx := c.Request().Context()
 	connectInfo, err := m.slaveConnect(ctx, slaveID, localID)
 	if err != nil {
-		var responseErr *slaveResponseError
+		var responseErr *SlaveAPIError
 		if errors.As(err, &responseErr) && responseErr.Status >= 400 && responseErr.Status < 500 {
 			if responseErr.Status == http.StatusNotFound {
 				m.relays.CloseDevice(deviceID)

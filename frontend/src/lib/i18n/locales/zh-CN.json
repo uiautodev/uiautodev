@@ -442,12 +442,18 @@
   },
   "emulators": {
     "title": "模拟器",
-    "desc": "管理 Android 模拟器（AVD）与 iOS 模拟器：列表、创建、启动、停止、删除并打开设备控制页。",
+    "desc": "管理 Android 模拟器（AVD）、iOS 模拟器与 vphone 虚拟机：列表、创建、启动、停止、重置、删除并打开设备控制页；集群 Master 也能操作在线 Slave 的模拟器。",
     "openSettings": "前往设置",
     "empty": "还没有模拟器。点击「新建」创建一个。",
+    "capacity": "{platform} 用量：{usage} / 容量：{capacity}",
+    "localNode": "本机",
     "platform": {
       "android": "Android",
-      "ios": "iOS"
+      "ios": "iOS",
+      "vphone": "vphone"
+    },
+    "vphone": {
+      "empty": "没有 vphone 虚拟机。点击「创建」新建一台。"
     },
     "state": {
       "running": "运行中",
@@ -456,13 +462,18 @@
     "actions": {
       "start": "启动",
       "stop": "停止",
+      "reset": "重置",
+      "resetTip": "停止并从干净快照重新加载",
+      "resetIosTip": "清除模拟器数据并重新启动",
+      "resetVphoneTip": "销毁当前 vphone 并使用相同名称重新创建，可能需要较长时间",
       "open": "打开",
       "openDisabled": "等待模拟器上线",
       "delete": "删除"
     },
     "create": {
       "title": "新建模拟器",
-      "desc": "创建 Android AVD 或 iOS 模拟器。",
+      "desc": "创建 Android AVD、iOS 模拟器或 vphone 虚拟机。",
+      "nodeLabel": "节点",
       "platformLabel": "平台",
       "nameLabel": "名称",
       "namePlaceholder": "例如 Pixel_9_API_34",
@@ -476,6 +487,7 @@
       "runtimeLabel": "运行时",
       "androidNotReady": "未检测到 Android 模拟器或 avdmanager，请先在设置中配置路径。",
       "iosNotReady": "未检测到 xcrun simctl，仅 macOS 支持 iOS 模拟器。",
+      "vphoneHint": "将通过 vphone-launchpad 创建虚拟机，可能需要较长时间。",
       "submit": "创建"
     },
     "delete": {
@@ -499,7 +511,20 @@
       "pickSystemImage": "选择系统镜像",
       "iosSimctl": "xcrun 路径",
       "iosSimctlHint": "macOS 上通过 simctl 管理 iOS 模拟器。",
-      "iosUnsupported": "iOS 模拟器仅支持 macOS"
+      "iosUnsupported": "iOS 模拟器仅支持 macOS",
+      "vphoneCli": "vphone-cli 路径",
+      "vphoneCliHint": "用于列出、启动、停止和删除 vphone 虚拟机；留空时自动从 Launchpad 安装目录检测。",
+      "vphoneLibraryRoot": "虚拟机库目录",
+      "vphoneLibraryRootHint": "存放 vphone 虚拟机的目录；留空使用 VPHONE_LIBRARY_ROOT 或 ~/.vphone/machines。",
+      "vphoneLaunchpadCli": "vphone-launchpad-cli 路径",
+      "vphoneLaunchpadCliHint": "用于创建 vphone 虚拟机；留空时自动检测 vphone-launchpad.app 内的 CLI。",
+      "vphoneUnsupported": "vphone 仅支持 macOS",
+      "maxEmulators": "容量上限",
+      "androidMaxEmulators": "Android 容量上限",
+      "iosMaxEmulators": "iOS 容量上限",
+      "vphoneMaxEmulators": "vphone 容量上限",
+      "maxEmulatorsHint": "留空（auto）或输入负数按本机资源动态计算；设为非负整数时作为该类型的固定上限，0 表示禁止创建。",
+      "maxEmulatorsInvalid": "请输入整数（留空或负数表示动态容量）"
     }
   },
   "device": {

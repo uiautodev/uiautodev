@@ -78,12 +78,13 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/uitree` | Returns the UI hierarchy of the device. |
 | GET | `/api/v1/devices/:device_id/window/size` | Returns the device screen size. |
 | GET | `/api/v1/emulator/config` | Returns the emulator tool path configuration. Empty fields are prefilled with auto-detected paths and their availability is reported in status. |
-| PUT | `/api/v1/emulator/config` | Saves the emulator tool paths. Empty fields fall back to auto-detection. |
-| GET | `/api/v1/emulators` | Lists Android AVDs and iOS simulators with running state and create options. |
-| POST | `/api/v1/emulators` | Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. |
-| DELETE | `/api/v1/emulators/:id` | Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. |
-| POST | `/api/v1/emulators/:id/start` | Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window. |
-| POST | `/api/v1/emulators/:id/stop` | Stops a running emulator. Stopping a stopped emulator is a no-op. |
+| PUT | `/api/v1/emulator/config` | Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform). |
+| GET | `/api/v1/emulators` | Lists Android AVDs and iOS simulators with running state and create options. On a cluster master the list and create options also include online slaves; pass scope=local to return only this node. |
+| POST | `/api/v1/emulators` | Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. With slave_id the emulator is created on that cluster slave; otherwise it is created locally and refused once the node capacity is reached. Creation is serialized per node with about a 5-second cooldown between attempts to limit disk I/O. |
+| DELETE | `/api/v1/emulators/:id` | Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. Remote emulators are forwarded to their cluster slave. |
+| POST | `/api/v1/emulators/:id/reset` | Resets an emulator to a clean state. Android emulators are stopped and started again from the clean snapshot (a stopped one is started from the clean snapshot). iOS simulators are shut down, erased with simctl erase and booted fresh, which clears all simulator data. vphone machines are destroyed and recreated with the same name, which can take a long time. Remote emulators are forwarded to their cluster slave. |
+| POST | `/api/v1/emulators/:id/start` | Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window. A global r-<slave>-<id> is forwarded to that cluster slave. |
+| POST | `/api/v1/emulators/:id/stop` | Stops a running emulator. Stopping a stopped emulator is a no-op. Remote emulators are forwarded to their cluster slave. |
 | GET | `/api/v1/jev/config` | Returns the Jev provider settings with the API key masked. |
 | PUT | `/api/v1/jev/config` | Saves the Jev provider settings. |
 | POST | `/api/v1/jev/decisions` | Forwards a Jev/System One decision request to the configured provider. |
@@ -714,7 +715,7 @@ Returns the emulator tool path configuration. Empty fields are prefilled with au
 
 #### `PUT /api/v1/emulator/config`
 
-Saves the emulator tool paths. Empty fields fall back to auto-detection.
+Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform).
 
 - Request: JSON emulator.Config
 - Response: APIResponse<emulator.ConfigView>
@@ -723,21 +724,24 @@ Saves the emulator tool paths. Empty fields fall back to auto-detection.
 
 #### `GET /api/v1/emulators`
 
-Lists Android AVDs and iOS simulators with running state and create options.
+Lists Android AVDs and iOS simulators with running state and create options. On a cluster master the list and create options also include online slaves; pass scope=local to return only this node.
+
+Parameters:
+- `scope` (query): string (one of local) — Set to local to return only this node's emulators.
 
 - Request: none
 - Response: APIResponse<emulator.ListResult>
 
 #### `POST /api/v1/emulators`
 
-Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique.
+Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. With slave_id the emulator is created on that cluster slave; otherwise it is created locally and refused once the node capacity is reached. Creation is serialized per node with about a 5-second cooldown between attempts to limit disk I/O.
 
 - Request: JSON emulator.CreateRequest
 - Response: APIResponse<emulator.Emulator>
 
 #### `DELETE /api/v1/emulators/:id`
 
-Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first.
+Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. Remote emulators are forwarded to their cluster slave.
 
 Parameters:
 - `id` (path): string
@@ -745,9 +749,19 @@ Parameters:
 - Request: none
 - Response: APIResponse<{id: string = "a-Pixel_7_API_34"}>
 
+#### `POST /api/v1/emulators/:id/reset`
+
+Resets an emulator to a clean state. Android emulators are stopped and started again from the clean snapshot (a stopped one is started from the clean snapshot). iOS simulators are shut down, erased with simctl erase and booted fresh, which clears all simulator data. vphone machines are destroyed and recreated with the same name, which can take a long time. Remote emulators are forwarded to their cluster slave.
+
+Parameters:
+- `id` (path): string
+
+- Request: none
+- Response: APIResponse<emulator.Emulator>
+
 #### `POST /api/v1/emulators/:id/start`
 
-Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window.
+Starts an emulator. Android emulators start headlessly from the clean snapshot with -read-only, -no-window, -no-audio and -gpu host so the browser can control them without a local window. A global r-<slave>-<id> is forwarded to that cluster slave.
 
 Parameters:
 - `id` (path): string
@@ -757,7 +771,7 @@ Parameters:
 
 #### `POST /api/v1/emulators/:id/stop`
 
-Stops a running emulator. Stopping a stopped emulator is a no-op.
+Stops a running emulator. Stopping a stopped emulator is a no-op. Remote emulators are forwarded to their cluster slave.
 
 Parameters:
 - `id` (path): string
@@ -1287,6 +1301,14 @@ AccessConfig is the persisted access section of config.json.
 | `auth` | [AuthAccessConfig](#authaccessconfig) | yes |  |
 | `presence` | [PresenceAccessConfig](#presenceaccessconfig) | yes |  |
 
+### `AndroidBudgets`
+
+AndroidBudgets groups Android emulator budgets.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `emu` | [PlatformBudget](#platformbudget) | yes |  |
+
 ### `Audience`
 
 Audience is the deployment mode of the process. The desktop app is a trusted single-user client, while the standalone server can be shared by many users.
@@ -1375,6 +1397,10 @@ Config holds the tool paths used to manage emulators. Empty fields are filled fr
 | `android_sdk` | string | yes |  |
 | `android_system_image` | string | yes |  |
 | `ios_simctl` | string | yes |  |
+| `max_emulators` | [PlatformLimits](#platformlimits) | no | MaxEmulators overrides the dynamically calculated capacity per emulator family. Omitted values or negative values mean automatic capacity; 0 disallows creating emulators of that family. |
+| `vphone_cli` | string | no |  |
+| `vphone_launchpad_cli` | string | no |  |
+| `vphone_library_root` | string | no |  |
 
 ### `ConfigView`
 
@@ -1389,8 +1415,12 @@ ConfigView is the resolved emulator configuration: the configured (or auto-detec
 | `android_system_images` | []string | yes |  |
 | `detected` | [Config](#config) | yes |  |
 | `ios_simctl` | string | yes |  |
+| `max_emulators` | [PlatformLimits](#platformlimits) | no | MaxEmulators overrides the dynamically calculated capacity per emulator family. Omitted values or negative values mean automatic capacity; 0 disallows creating emulators of that family. |
 | `saved` | [Config](#config) | yes | Saved holds the raw values persisted by the user; empty fields mean auto-detection and must not be confused with the resolved paths above. |
 | `status` | [ToolStatus](#toolstatus) | yes |  |
+| `vphone_cli` | string | no |  |
+| `vphone_launchpad_cli` | string | no |  |
+| `vphone_library_root` | string | no |  |
 
 ### `CreateRequest`
 
@@ -1402,6 +1432,7 @@ CreateRequest asks the server to create one emulator.
 | `name` | string | yes |  |
 | `platform` | string | yes |  |
 | `runtime` | string | no |  |
+| `slave_id` | string | no | SlaveID creates the emulator on that cluster slave instead of locally. |
 | `system_image` | string | no |  |
 
 ### `CurrentApp`
@@ -1547,13 +1578,18 @@ Emulator is one managed Android virtual device or iOS simulator.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `cpu_cores` | integer | no | VPhone VM configuration (only set for vphone machines). |
 | `device` | string | no |  |
 | `device_id` | string | no | DeviceID is the device ID in the main device list once the emulator is running (for example "a-emulator-5554" or "i-<UDID>"). It is empty while the emulator is stopped. |
 | `id` | string | yes |  |
+| `memory_mb` | integer | no |  |
 | `name` | string | yes |  |
 | `platform` | [emulator.Platform](#emulatorplatform) | yes |  |
+| `remote` | boolean | no |  |
 | `running` | boolean | yes |  |
 | `runtime` | string | no |  |
+| `slave_id` | string | no | SlaveID, SlaveName and Remote mark emulators aggregated from a cluster slave. Remote emulator IDs use the global "r-<slave>-<id>" form. |
+| `slave_name` | string | no |  |
 | `state` | [State](#state) | yes |  |
 | `system_image` | string | no |  |
 
@@ -1580,6 +1616,15 @@ FileType distinguishes entries returned by the device file API.
   "type": "string"
 }
 ```
+
+### `IOSBudgets`
+
+IOSBudgets groups iOS simulator and vphone budgets.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sim` | [PlatformBudget](#platformbudget) | yes |  |
+| `vphone` | [PlatformBudget](#platformbudget) | yes |  |
 
 ### `IdleTimeout`
 
@@ -1690,12 +1735,16 @@ ListResult is the response of GET /api/v1/emulators.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `android` | [AndroidBudgets](#androidbudgets) | yes |  |
 | `android_error` | string | no |  |
 | `android_ready` | boolean | yes |  |
 | `emulators` | [][Emulator](#emulator) | yes |  |
+| `ios` | [IOSBudgets](#iosbudgets) | yes |  |
 | `ios_error` | string | no |  |
 | `ios_ready` | boolean | yes |  |
+| `nodes` | [][emulator.Node](#emulatornode) | yes | Nodes lists every node whose create options are available. The local node has an empty SlaveID; remote entries are added by a cluster master. |
 | `options` | [emulator.Options](#emulatoroptions) | yes |  |
+| `vphone_error` | string | no |  |
 
 ### `MYTConfig`
 
@@ -1828,18 +1877,6 @@ MetaState is a bitmask of modifier keys held during a key event. It mirrors Andr
 }
 ```
 
-### `Node`
-
-Node represents a UI node returned by uiautomator dump
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `children` | [][Node](#node) | no |  |
-| `id` | string | yes |  |
-| `props` | map[string]string | yes |  |
-| `rect` | [Rect](#rect) | yes |  |
-| `tagName` | string | yes |  |
-
 ### `Notice`
 
 Notice is attached to an occupancy after the caller was preempted.
@@ -1925,6 +1962,25 @@ Option is one selectable create option (iOS device type or runtime).
 | --- | --- | --- | --- |
 | `identifier` | string | yes |  |
 | `name` | string | yes |  |
+
+### `PlatformBudget`
+
+PlatformBudget is the capacity and current usage for one emulator family.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `capacity` | integer | yes |  |
+| `usage` | integer | yes |  |
+
+### `PlatformLimits`
+
+PlatformLimits holds optional capacity overrides. A nil or negative value means dynamic capacity; 0 disallows creating that emulator family.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android` | integer | no |  |
+| `ios` | integer | no |  |
+| `vphone` | integer | no |  |
 
 ### `PluginInfo`
 
@@ -2341,6 +2397,10 @@ ToolStatus reports whether each configured tool path exists and is usable.
 | `android_sdk` | boolean | yes |  |
 | `ios_simctl` | boolean | yes |  |
 | `ios_supported` | boolean | yes |  |
+| `vphone_cli` | boolean | yes |  |
+| `vphone_launchpad_cli` | boolean | yes |  |
+| `vphone_library_root` | boolean | yes |  |
+| `vphone_supported` | boolean | yes |  |
 
 ### `UIXMLRequest`
 
@@ -2348,7 +2408,7 @@ UIXMLRequest represents the request body for UI tree XML conversion.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `uitree` | [Node](#node) | no |  |
+| `uitree` | [uitree.Node](#uitreenode) | no |  |
 
 ### `UserRecord`
 
@@ -2381,7 +2441,7 @@ XPathQueryRequest represents the request body for XPath query
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `uitree` | [Node](#node) | no |  |
+| `uitree` | [uitree.Node](#uitreenode) | no |  |
 | `xpath` | string | yes |  |
 
 ### `cluster.Device`
@@ -2400,6 +2460,20 @@ Device is a device as reported by a slave, or the master's view of it.
 | `slave_id` | string | no |  |
 | `slave_name` | string | no |  |
 | `slave_online` | boolean | no |  |
+
+### `emulator.Node`
+
+Node describes the emulator tooling of one node for the create dialog.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `android` | [AndroidBudgets](#androidbudgets) | yes |  |
+| `android_ready` | boolean | yes |  |
+| `ios` | [IOSBudgets](#iosbudgets) | yes |  |
+| `ios_ready` | boolean | yes |  |
+| `name` | string | yes |  |
+| `options` | [emulator.Options](#emulatoroptions) | yes |  |
+| `slave_id` | string | no |  |
 
 ### `emulator.Options`
 
@@ -2420,7 +2494,8 @@ Platform identifies the emulator platform.
   "description": "Platform identifies the emulator platform.",
   "enum": [
     "android",
-    "ios"
+    "ios",
+    "vphone"
   ],
   "type": "string"
 }
@@ -2502,3 +2577,15 @@ presencePutRequest is the body of the single-device presence endpoint.
 | `mode` | [DeviceAccessMode](#deviceaccessmode) | no |  |
 | `takeover` | boolean | no |  |
 | `ttl` | string | no | TTL is an optional Go duration string ("2h", "30m") requesting an explicit lease on the device. Empty keeps the session's current lease. |
+
+### `uitree.Node`
+
+Node represents a UI node returned by uiautomator dump
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `children` | [][uitree.Node](#uitreenode) | no |  |
+| `id` | string | yes |  |
+| `props` | map[string]string | yes |  |
+| `rect` | [Rect](#rect) | yes |  |
+| `tagName` | string | yes |  |

@@ -429,6 +429,9 @@ func List(cfg Config) (ListResult, error) {
 		},
 	}
 	result.Emulators = append(result.Emulators, listAndroidAVDs(effective, androidRunningMap(effective))...)
+	vphones, vphoneErr := listVPhones()
+	result.Emulators = append(result.Emulators, vphones...)
+	result.VPhoneError = vphoneErr
 	if !status.AndroidEmulator || !status.AndroidAvdManager {
 		result.AndroidError = "Android emulator or avdmanager not found; configure the paths in Settings > Emulators"
 	}
@@ -453,14 +456,63 @@ func List(cfg Config) (ListResult, error) {
 		}
 		return strings.ToLower(result.Emulators[i].Name) < strings.ToLower(result.Emulators[j].Name)
 	})
+	running := platformRunning{}
+	for _, emu := range result.Emulators {
+		if !emu.Running {
+			continue
+		}
+		switch emu.Platform {
+		case PlatformAndroid:
+			running.AndroidEmu++
+		case PlatformIOS:
+			running.IOSSim++
+		case PlatformVPhone:
+			running.IOSVPhone++
+		}
+	}
+	budgets := capacityFor(effective, running)
+	result.Android = budgets.Android
+	result.IOS = budgets.IOS
+	result.Nodes = []Node{{
+		Name:         localNodeName(),
+		AndroidReady: result.AndroidReady,
+		IOSReady:     result.IOSReady,
+		Options:      result.Options,
+		Android:      budgets.Android,
+		IOS:          budgets.IOS,
+	}}
 	return result, nil
 }
 
-// Create creates a new Android AVD or iOS simulator.
+func localNodeName() string {
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		return host
+	}
+	return "local"
+}
+
+// createMu serializes emulator creation on this machine so concurrent
+// avdmanager/simctl calls do not saturate disk I/O. After every creation
+// attempt the next one waits createInterval so disk activity has time to settle.
+var (
+	createMu          sync.Mutex
+	createInterval    = 5 * time.Second
+	nextCreateAllowed time.Time
+)
+
+func waitForCreateSlot() {
+	if wait := time.Until(nextCreateAllowed); wait > 0 {
+		time.Sleep(wait)
+	}
+}
+
+// Create creates a new Android AVD or iOS simulator. Creation on one machine
+// is serialized and spaced by createInterval (5 seconds) to limit disk I/O.
 func Create(cfg Config, req CreateRequest) (Emulator, error) {
 	effective, _, _ := Resolve(cfg)
 	name := strings.TrimSpace(req.Name)
-	if platform := Platform(strings.ToLower(strings.TrimSpace(req.Platform))); platform == PlatformIOS {
+	platform := Platform(strings.ToLower(strings.TrimSpace(req.Platform)))
+	if platform == PlatformIOS {
 		if err := ValidateIOSName(name); err != nil {
 			return Emulator{}, err
 		}
@@ -469,14 +521,35 @@ func Create(cfg Config, req CreateRequest) (Emulator, error) {
 			return Emulator{}, err
 		}
 	}
+	if !platform.Valid() {
+		return Emulator{}, &ValidationError{Message: "platform must be android, ios or vphone"}
+	}
+
+	createMu.Lock()
+	defer createMu.Unlock()
+	waitForCreateSlot()
+
+	budgets := capacityFor(effective, runningEmulatorCounts(effective))
+	budget := budgetFor(budgets, platform)
+	if budget.Usage >= budget.Capacity {
+		return Emulator{}, &ConflictError{Message: fmt.Sprintf(
+			"emulator capacity reached (%s: usage %d, capacity %d)",
+			budgetLabel(platform), budget.Usage, budget.Capacity,
+		)}
+	}
 	req.Name = name
-	switch Platform(strings.ToLower(strings.TrimSpace(req.Platform))) {
+	defer func() {
+		nextCreateAllowed = time.Now().Add(createInterval)
+	}()
+	switch platform {
 	case PlatformAndroid:
 		return createAndroid(effective, req)
 	case PlatformIOS:
 		return createIOS(effective, req)
+	case PlatformVPhone:
+		return createVPhone(name)
 	default:
-		return Emulator{}, &ValidationError{Message: "platform must be android or ios"}
+		return Emulator{}, &ValidationError{Message: "platform must be android, ios or vphone"}
 	}
 }
 
@@ -531,16 +604,23 @@ func Start(cfg Config, id string) (Emulator, error) {
 		return Emulator{}, err
 	}
 	effective, _, _ := Resolve(cfg)
-	if platform == PlatformIOS {
+	switch platform {
+	case PlatformIOS:
 		return startIOS(effective, raw)
+	case PlatformVPhone:
+		return startVPhone(raw)
+	default:
+		return startAndroid(effective, raw)
 	}
-	return startAndroid(effective, raw)
 }
 
 func startAndroid(cfg Config, name string) (Emulator, error) {
 	unlock := lockAVDOperation(name)
 	defer unlock()
+	return startAndroidLocked(cfg, name)
+}
 
+func startAndroidLocked(cfg Config, name string) (Emulator, error) {
 	emu, ok := findAndroidAVD(cfg, name)
 	if !ok {
 		return Emulator{}, &NotFoundError{Message: "emulator not found"}
@@ -604,13 +684,36 @@ func Stop(cfg Config, id string) (Emulator, error) {
 		return Emulator{}, err
 	}
 	effective, _, _ := Resolve(cfg)
-	if platform == PlatformIOS {
+	switch platform {
+	case PlatformIOS:
 		return stopIOS(effective, raw)
+	case PlatformVPhone:
+		return stopVPhone(raw)
+	default:
+		return stopAndroid(effective, raw)
 	}
-	return stopAndroid(effective, raw)
 }
 
-func stopAndroid(cfg Config, name string) (Emulator, error) {
+// Reset restores an emulator to a clean state. Android emulators restart
+// from the clean snapshot; iOS simulators have no snapshots, so their data is
+// erased with simctl erase and they boot fresh.
+func Reset(cfg Config, id string) (Emulator, error) {
+	platform, raw, err := ParseID(id)
+	if err != nil {
+		return Emulator{}, err
+	}
+	effective, _, _ := Resolve(cfg)
+	switch platform {
+	case PlatformIOS:
+		return resetIOS(effective, raw)
+	case PlatformVPhone:
+		return resetVPhone(raw)
+	default:
+		return resetAndroid(effective, raw)
+	}
+}
+
+func resetAndroid(cfg Config, name string) (Emulator, error) {
 	unlock := lockAVDOperation(name)
 	defer unlock()
 
@@ -618,7 +721,30 @@ func stopAndroid(cfg Config, name string) (Emulator, error) {
 	if !ok {
 		return Emulator{}, &NotFoundError{Message: "emulator not found"}
 	}
-	if !emu.Running {
+	if !isExecutable(cfg.AndroidEmulator) {
+		return Emulator{}, &ValidationError{Message: "Android emulator binary not found: " + cfg.AndroidEmulator}
+	}
+	if _, alive := trackedAlive(name); emu.Running || alive {
+		if _, err := stopAndroidLocked(cfg, name); err != nil {
+			return Emulator{}, err
+		}
+	}
+	return startAndroidLocked(cfg, name)
+}
+
+func stopAndroid(cfg Config, name string) (Emulator, error) {
+	unlock := lockAVDOperation(name)
+	defer unlock()
+	return stopAndroidLocked(cfg, name)
+}
+
+func stopAndroidLocked(cfg Config, name string) (Emulator, error) {
+	emu, ok := findAndroidAVD(cfg, name)
+	if !ok {
+		return Emulator{}, &NotFoundError{Message: "emulator not found"}
+	}
+	entry, alive := trackedAlive(name)
+	if !emu.Running && !alive {
 		return emu, nil
 	}
 	serial := androidRunningMap(cfg)[name]
@@ -630,26 +756,51 @@ func stopAndroid(cfg Config, name string) (Emulator, error) {
 		cancel()
 		if err == nil {
 			stopped = true
+			if alive && entry != nil && entry.cmd != nil && entry.cmd.Process != nil {
+				stopped = waitTrackedExit(entry, 10*time.Second)
+			}
 		}
 	}
-	if !stopped {
-		if entry, alive := trackedAlive(name); alive && entry.cmd != nil && entry.cmd.Process != nil {
-			if err := killProcessTree(entry.cmd.Process); err == nil {
-				select {
-				case <-entry.done:
-					stopped = true
-				case <-time.After(5 * time.Second):
-				}
-			}
+	if !stopped && alive && entry != nil && entry.cmd != nil && entry.cmd.Process != nil {
+		if err := killProcessTree(entry.cmd.Process); err == nil {
+			stopped = waitTrackedExit(entry, 5*time.Second)
 		}
 	}
 	if !stopped {
 		return Emulator{}, fmt.Errorf("failed to stop emulator %s", name)
 	}
+	if serial != "" && !waitAndroidStopped(cfg, name, 5*time.Second) {
+		return Emulator{}, fmt.Errorf("emulator %s is still stopping", name)
+	}
 	emu.Running = false
 	emu.State = StateStopped
 	emu.DeviceID = ""
 	return emu, nil
+}
+
+func waitTrackedExit(entry *trackedProcess, timeout time.Duration) bool {
+	if entry == nil {
+		return true
+	}
+	select {
+	case <-entry.done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func waitAndroidStopped(cfg Config, name string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if androidRunningMap(cfg)[name] == "" {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // Delete removes an Android AVD or iOS simulator. Running emulators must be
@@ -660,10 +811,14 @@ func Delete(cfg Config, id string) error {
 		return err
 	}
 	effective, _, _ := Resolve(cfg)
-	if platform == PlatformIOS {
+	switch platform {
+	case PlatformIOS:
 		return deleteIOS(effective, raw)
+	case PlatformVPhone:
+		return deleteVPhone(raw)
+	default:
+		return deleteAndroid(effective, raw)
 	}
-	return deleteAndroid(effective, raw)
 }
 
 // cleanRealPath returns an absolute, symlink-resolved path. When the path

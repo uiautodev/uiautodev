@@ -82,11 +82,16 @@ i-00008101-000A1B2C # iPhone
 
 ## 模拟器管理
 
-`/emulators` 页可以管理本机的 Android 模拟器（AVD）与 iOS 模拟器：列表、创建、启动、停止、删除，启动后可直接打开设备控制页。所有接口（`/api/v1/emulators`、`/api/v1/emulator/config`）都需要管理密码（与设置页共用会话），桌面端无需密码。
+`/emulators` 页按 Android、iOS、vphone 三个标签管理本机模拟器：Android 模拟器（AVD）、iOS 模拟器与 vphone 虚拟机均支持列表、创建、启动、停止、重置、删除，启动后都可直接打开设备控制页。所有接口（`/api/v1/emulators`、`/api/v1/emulator/config`）都需要管理会话、管理员 API Token 或集群隧道身份，桌面端无需密码。
 
 - Android：通过 `emulator -avd <名称> -snapshot clean -read-only -no-window -no-audio -gpu host` 无窗口启动，不污染 AVD 状态；创建 AVD 走 `avdmanager`，Homebrew 安装的 avdmanager 会自动补 `-Dcom.android.sdkmanager.toolsdir=...`。
+- 重置（`POST /api/v1/emulators/:id/reset`）：Android 模拟器会停止后重新从 clean 快照启动（未运行时直接从 clean 快照启动）；iOS 模拟器没有快照，改为 `xcrun simctl erase` 清除模拟器数据后重新启动（保留原 UDID，注意会清空模拟器内应用与数据）；vphone 会先销毁现有虚拟机（运行中的先停止），再用相同名称通过 `vphone-launchpad-cli` 重新创建，耗时可能较长。如果本机没有可复用的模板，vphone-cli 要求库所在卷至少有 50 GiB 可用空间；不足时会返回 400，且不会先删除现有虚拟机。
 - iOS：仅 macOS，通过 `xcrun simctl` 列出、创建、启动、停止、删除模拟器。
 - 工具路径在设置页「模拟器」标签中配置，留空时自动检测（`ANDROID_HOME`、常见安装目录与 PATH），检测到即显示勾号。
+- vphone：仅 macOS，通过 `vphone-cli` 列出本机 vphone 虚拟机（ID 为 `v-<UDID>`），支持启动（`vm launch --detach --api-listen`）、停止（`vm stop`）、删除（`vm delete`）、创建（通过 `vphone-launchpad-cli vm create`，可能较慢）、重置（销毁后用同名重新创建）和打开设备页。`vphone-cli`、虚拟机库目录与 `vphone-launchpad-cli` 路径在设置页「模拟器」标签的 vphone 区域配置，留空时自动检测。
+- 容量：Android 模拟器、iOS 模拟器和 vphone 分别动态计算（可用内存是硬上限，同时受 CPU、磁盘余量和 GPU 并发上限约束，三者使用不同的资源系数）。`GET /api/v1/emulators` 在 `android.emu`、`ios.sim`、`ios.vphone` 下分别返回 `{capacity, usage}`；节点的 `nodes[]` 也使用相同结构。在设置页「模拟器」标签对应区域或 `config.json` 的 `emulator.max_emulators`（例如 `{"android": 2, "ios": 1, "vphone": 1}`）可分别固定容量：每项留空/省略或负数保持动态，`0` 表示禁止创建该类模拟器；创建时对应类型的用量达到容量上限会返回 409。
+- 创建串行：同一节点同一时间只执行一个创建请求，并且两次创建尝试之间至少间隔约 5 秒，避免 `avdmanager` / `simctl` 并发写盘打满磁盘 IO；集群中每个节点各自排队。
+- 集群：Master 的同一组模拟器接口会聚合在线 Slave 的模拟器，远端 ID 为 `r-<slave>-<本地ID>`；启动、停止、重置、删除以及创建（请求体 `slave_id` 指定节点）都会转发到对应 Slave。`GET /api/v1/emulators?scope=local` 只返回本机；每个节点独立计算并执行自己的容量限制。直连模式的 Slave 需要配置管理员 API Token（推送模式经集群隧道鉴权即可）。
 
 ## API Token 与 MCP 认证
 

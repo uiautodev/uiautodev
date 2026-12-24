@@ -23,7 +23,9 @@ func testEnv(t *testing.T) string {
 	home := t.TempDir()
 	avdDir := filepath.Join(home, "avd")
 	require.NoError(t, os.MkdirAll(avdDir, 0755))
-	origGetenv, origHomeDir := getenv, homeDir
+	origGetenv, origHomeDir, origGoos := getenv, homeDir, goos
+	origHostResources := hostResourcesHook
+	origCreateInterval, origNextCreateAllowed := createInterval, nextCreateAllowed
 	getenv = func(key string) string {
 		if key == "ANDROID_AVD_HOME" {
 			return avdDir
@@ -31,8 +33,21 @@ func testEnv(t *testing.T) string {
 		return origGetenv(key)
 	}
 	homeDir = func() (string, error) { return home, nil }
+	goos = "linux"
+	createInterval = 0
+	nextCreateAllowed = time.Time{}
+	hostResourcesHook = func() hostResources {
+		return hostResources{
+			totalMemoryBytes:     32 << 30,
+			availableMemoryBytes: 16 << 30,
+			logicalCPU:           8,
+			diskFreeBytes:        100 << 30,
+		}
+	}
 	t.Cleanup(func() {
-		getenv, homeDir = origGetenv, origHomeDir
+		getenv, homeDir, goos = origGetenv, origHomeDir, origGoos
+		createInterval, nextCreateAllowed = origCreateInterval, origNextCreateAllowed
+		hostResourcesHook = origHostResources
 		resetTrackedProcessesForTest()
 	})
 	return avdDir
@@ -105,6 +120,72 @@ func TestListAndroidAVDsMapsRunningSerials(t *testing.T) {
 	assert.False(t, stopped.Running)
 	assert.Equal(t, StateStopped, stopped.State)
 	assert.Equal(t, "system-images;android-33;default;x86_64", stopped.SystemImage)
+}
+
+func TestCreateAndroidSerializesWithInterval(t *testing.T) {
+	avdHome := testEnv(t)
+	sdk := t.TempDir()
+	avdmanager := filepath.Join(sdk, "cmdline-tools", "latest", "bin", "avdmanager")
+	writeFileExecutable(t, avdmanager)
+	cfg := Config{
+		AndroidSDK:         sdk,
+		AndroidAvdManager:  avdmanager,
+		AndroidSystemImage: "system-images;android-34;google_apis;arm64-v8a",
+	}
+
+	createInterval = 120 * time.Millisecond
+	nextCreateAllowed = time.Time{}
+	t.Cleanup(func() { nextCreateAllowed = time.Time{} })
+
+	type commandSpan struct{ start, end time.Time }
+	spans := make(chan commandSpan, 2)
+	results := make(chan error, 2)
+	var active, maxActive int32
+	origRun := runCommandHook
+	runCommandHook = func(ctx context.Context, tool string, args []string, env []string, stdin string) ([]byte, error) {
+		if len(args) < 4 || args[0] != "create" {
+			// adb probing (devices / emu avd name) reports no running emulators.
+			return []byte{}, nil
+		}
+		cur := atomic.AddInt32(&active, 1)
+		for {
+			prev := atomic.LoadInt32(&maxActive)
+			if cur <= prev || atomic.CompareAndSwapInt32(&maxActive, prev, cur) {
+				break
+			}
+		}
+		start := time.Now()
+		name := args[3]
+		fakeAVD(t, avdHome, name, map[string]string{})
+		time.Sleep(20 * time.Millisecond)
+		end := time.Now()
+		atomic.AddInt32(&active, -1)
+		spans <- commandSpan{start: start, end: end}
+		return []byte{}, nil
+	}
+	t.Cleanup(func() { runCommandHook = origRun })
+
+	for _, name := range []string{"First_AVD", "Second_AVD"} {
+		go func(name string) {
+			_, err := Create(cfg, CreateRequest{Platform: "android", Name: name})
+			results <- err
+		}(name)
+	}
+	for i := 0; i < 2; i++ {
+		require.NoError(t, <-results)
+	}
+	close(spans)
+	var got []commandSpan
+	for span := range spans {
+		got = append(got, span)
+	}
+	require.Len(t, got, 2)
+	if got[1].start.Before(got[0].start) {
+		got[0], got[1] = got[1], got[0]
+	}
+	assert.Equal(t, int32(1), atomic.LoadInt32(&maxActive), "creates must not overlap")
+	gap := got[1].start.Sub(got[0].end)
+	assert.GreaterOrEqual(t, gap, 100*time.Millisecond, "second create must wait for the cooldown")
 }
 
 func TestCreateAndroidValidatesNamesAndRunsAvdManager(t *testing.T) {
@@ -213,6 +294,105 @@ func TestStartStopDeleteAndroidLifecycle(t *testing.T) {
 	var notFoundErr *NotFoundError
 	err = deleteAndroid(cfg, name)
 	assert.ErrorAs(t, err, &notFoundErr)
+}
+
+func TestResetAndroidReloadsCleanSnapshot(t *testing.T) {
+	avdHome := testEnv(t)
+	name := "Reset_API_34"
+	fakeAVD(t, avdHome, name, map[string]string{
+		"image.sysdir.1": "system-images/android-34/google_apis/arm64-v8a/",
+	})
+	sdk := t.TempDir()
+	emu := filepath.Join(sdk, "emulator", "emulator")
+	writeFileExecutable(t, emu)
+	cfg := Config{AndroidSDK: sdk, AndroidEmulator: emu, AndroidAvdManager: filepath.Join(sdk, "avdmanager")}
+
+	serials := map[string]string{}
+	var startedArgs [][]string
+	exitChans := []chan struct{}{}
+	origRun, origStart := runCommandHook, startProcessHook
+	runCommandHook = func(ctx context.Context, tool string, args []string, env []string, stdin string) ([]byte, error) {
+		if len(args) >= 4 && args[2] == "emu" && args[3] == "kill" {
+			delete(serials, args[1])
+			if len(exitChans) > 0 {
+				close(exitChans[len(exitChans)-1])
+			}
+			return []byte("OK: killing emulator\n"), nil
+		}
+		return fakeAdbCommand(serials)(ctx, tool, args, env, stdin)
+	}
+	startProcessHook = func(cmd *exec.Cmd) (func() error, error) {
+		// Make the fake process look started so stop waits for its wait func.
+		cmd.Process = &os.Process{Pid: 424242}
+		startedArgs = append(startedArgs, append([]string{}, cmd.Args[1:]...))
+		ch := make(chan struct{})
+		exitChans = append(exitChans, ch)
+		return func() error {
+			<-ch
+			return nil
+		}, nil
+	}
+	t.Cleanup(func() {
+		runCommandHook = origRun
+		startProcessHook = origStart
+		for _, ch := range exitChans {
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+	})
+
+	started, err := startAndroid(cfg, name)
+	require.NoError(t, err)
+	require.True(t, started.Running)
+	serials["emulator-5554"] = name
+
+	reset, err := resetAndroid(cfg, name)
+	require.NoError(t, err)
+	assert.True(t, reset.Running)
+	require.Len(t, startedArgs, 2, "reset must stop the old process and start a fresh one")
+	wantArgs := []string{"-avd", name, "-snapshot", "clean", "-read-only", "-no-window", "-no-audio", "-gpu", "host"}
+	assert.Equal(t, wantArgs, startedArgs[0])
+	assert.Equal(t, wantArgs, startedArgs[1])
+}
+
+func TestResetIOSErasesAndBoots(t *testing.T) {
+	cfg := iosTestEnv(t)
+	orig := runCommandHook
+	var calls [][]string
+	runCommandHook = func(ctx context.Context, name string, args []string, env []string, stdin string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "simctl" && (args[1] == "shutdown" || args[1] == "erase" || args[1] == "boot") {
+			calls = append(calls, append([]string{}, args[:3]...))
+		}
+		return orig(ctx, name, args, env, stdin)
+	}
+	t.Cleanup(func() { runCommandHook = orig })
+
+	bootedUDID := "CCCCCCCC-1111-2222-3333-444444444444"
+	reset, err := Reset(cfg, IOSID(bootedUDID))
+	require.NoError(t, err)
+	assert.True(t, reset.Running)
+	assert.Equal(t, StateRunning, reset.State)
+	assert.Equal(t, IOSID(bootedUDID), reset.DeviceID)
+	assert.Equal(t, [][]string{
+		{"simctl", "shutdown", bootedUDID},
+		{"simctl", "erase", bootedUDID},
+		{"simctl", "boot", bootedUDID},
+	}, calls)
+
+	// A stopped simulator is erased and booted without a preceding shutdown.
+	calls = nil
+	stoppedUDID := "AAAAAAAA-1111-2222-3333-444444444444"
+	reset, err = Reset(cfg, IOSID(stoppedUDID))
+	require.NoError(t, err)
+	assert.True(t, reset.Running)
+	assert.Equal(t, IOSID(stoppedUDID), reset.DeviceID)
+	assert.Equal(t, [][]string{
+		{"simctl", "erase", stoppedUDID},
+		{"simctl", "boot", stoppedUDID},
+	}, calls)
 }
 
 func TestConcurrentStartAndroidLaunchesOnce(t *testing.T) {

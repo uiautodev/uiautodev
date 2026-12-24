@@ -654,16 +654,16 @@ type apiEnvelope struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// slaveResponseError carries the HTTP status returned by a slave so callers can
+// SlaveAPIError carries the HTTP status returned by a slave so callers can
 // distinguish a missing device from an offline tunnel.
-type slaveResponseError struct {
+type SlaveAPIError struct {
 	Status  int
 	Message string
 	// Data is the slave's error payload, e.g. the occupancy of a busy device.
 	Data json.RawMessage
 }
 
-func (e *slaveResponseError) Error() string {
+func (e *SlaveAPIError) Error() string {
 	if e.Message != "" {
 		return e.Message
 	}
@@ -683,19 +683,19 @@ func (m *Master) getJSON(ctx context.Context, slaveID, path string, out any) err
 	var envelope apiEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		if resp.StatusCode/100 != 2 {
-			return &slaveResponseError{Status: resp.StatusCode}
+			return &SlaveAPIError{Status: resp.StatusCode}
 		}
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		return &slaveResponseError{Status: resp.StatusCode, Message: envelope.Message, Data: envelope.Data}
+		return &SlaveAPIError{Status: resp.StatusCode, Message: envelope.Message, Data: envelope.Data}
 	}
 	if envelope.Code != 0 {
 		status := envelope.Code
 		if status < 400 || status > 599 {
 			status = http.StatusBadGateway
 		}
-		return &slaveResponseError{Status: status, Message: envelope.Message, Data: envelope.Data}
+		return &SlaveAPIError{Status: status, Message: envelope.Message, Data: envelope.Data}
 	}
 	if out != nil && len(envelope.Data) > 0 {
 		return json.Unmarshal(envelope.Data, out)
@@ -790,7 +790,7 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		Version string `json:"version"`
 	}
 	if err := m.getJSON(ctx, slaveID, "/api/v1/cluster/info", &info); err != nil {
-		var respErr *slaveResponseError
+		var respErr *SlaveAPIError
 		if errors.As(err, &respErr) && (respErr.Status == http.StatusUnauthorized || respErr.Status == http.StatusForbidden) {
 			return snapshot, "", "", err
 		}
@@ -865,7 +865,7 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 		var devices []Device
 		err := m.getJSON(ctx, slaveID, "/api/v1/devices?platform="+platform+querySuffix, &devices)
 		if err != nil {
-			var respErr *slaveResponseError
+			var respErr *SlaveAPIError
 			if errors.As(err, &respErr) && respErr.Status != http.StatusUnauthorized && respErr.Status != http.StatusForbidden {
 				// Unsupported platform or device listing disabled; skip it.
 				continue

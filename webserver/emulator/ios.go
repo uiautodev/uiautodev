@@ -348,6 +348,30 @@ func stopIOS(cfg Config, udid string) (Emulator, error) {
 	return emu, nil
 }
 
+// resetIOS erases all simulator content and boots it fresh. Erasing keeps the
+// existing UDID (unlike delete + create) so the device identity stays stable.
+func resetIOS(cfg Config, udid string) (Emulator, error) {
+	emu, err := findIOS(cfg, udid)
+	if err != nil {
+		return Emulator{}, err
+	}
+	if emu.Running {
+		if _, err := runSimctl(cfg, time.Minute, "", "shutdown", udid); err != nil {
+			return Emulator{}, err
+		}
+	}
+	if _, err := runSimctl(cfg, 2*time.Minute, "", "erase", udid); err != nil {
+		return Emulator{}, err
+	}
+	if _, err := runSimctl(cfg, 2*time.Minute, "", "boot", udid); err != nil {
+		return Emulator{}, err
+	}
+	emu.Running = true
+	emu.State = StateRunning
+	emu.DeviceID = IOSID(udid)
+	return emu, nil
+}
+
 func deleteIOS(cfg Config, udid string) error {
 	emu, err := findIOS(cfg, udid)
 	if err != nil {

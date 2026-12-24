@@ -21,6 +21,9 @@
       android_avdmanager: "",
       android_system_image: "",
       ios_simctl: "",
+      vphone_cli: "",
+      vphone_library_root: "",
+      vphone_launchpad_cli: "",
     };
   }
 
@@ -29,6 +32,9 @@
   // placeholders so saving never turns auto-detected paths into config.
   let savedConfig = $state<EmulatorConfig>(emptyConfig());
   let effective = $state<EmulatorConfig>(emptyConfig());
+  let maxAndroid = $state("");
+  let maxIOS = $state("");
+  let maxVPhone = $state("");
   let status = $state<EmulatorToolStatus | null>(null);
   let systemImages = $state<string[]>([]);
   let loading = $state(true);
@@ -47,6 +53,9 @@
       android_avdmanager: view.android_avdmanager ?? "",
       android_system_image: view.android_system_image ?? "",
       ios_simctl: view.ios_simctl ?? "",
+      vphone_cli: view.vphone_cli ?? "",
+      vphone_library_root: view.vphone_library_root ?? "",
+      vphone_launchpad_cli: view.vphone_launchpad_cli ?? "",
     };
     savedConfig = {
       android_sdk: view.saved?.android_sdk ?? "",
@@ -54,7 +63,13 @@
       android_avdmanager: view.saved?.android_avdmanager ?? "",
       android_system_image: view.saved?.android_system_image ?? "",
       ios_simctl: view.saved?.ios_simctl ?? "",
+      vphone_cli: view.saved?.vphone_cli ?? "",
+      vphone_library_root: view.saved?.vphone_library_root ?? "",
+      vphone_launchpad_cli: view.saved?.vphone_launchpad_cli ?? "",
     };
+    maxAndroid = view.saved?.max_emulators?.android == null ? "" : String(view.saved.max_emulators.android);
+    maxIOS = view.saved?.max_emulators?.ios == null ? "" : String(view.saved.max_emulators.ios);
+    maxVPhone = view.saved?.max_emulators?.vphone == null ? "" : String(view.saved.max_emulators.vphone);
     status = view.status;
     systemImages = view.android_system_images ?? [];
   }
@@ -74,9 +89,30 @@
     }
   }
 
+  function parseLimitInput(raw: string): { value: number | null; valid: boolean } {
+    const trimmed = raw.trim();
+    if (trimmed === "") return { value: null, valid: true };
+    const parsed = Number(trimmed);
+    if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(parsed)) {
+      return { value: null, valid: false };
+    }
+    return { value: parsed, valid: true };
+  }
+
   async function save() {
-    saving = true;
     error = "";
+    const androidLimit = parseLimitInput(maxAndroid);
+    const iosLimit = parseLimitInput(maxIOS);
+    const vphoneLimit = parseLimitInput(maxVPhone);
+    if (!androidLimit.valid || !iosLimit.valid || !vphoneLimit.valid) {
+      error = $t("emulators.settings.maxEmulatorsInvalid");
+      return;
+    }
+    const limits =
+      androidLimit.value === null && iosLimit.value === null && vphoneLimit.value === null
+        ? null
+        : { android: androidLimit.value, ios: iosLimit.value, vphone: vphoneLimit.value };
+    saving = true;
     try {
       const config: EmulatorConfig = {
         android_sdk: savedConfig.android_sdk.trim(),
@@ -84,6 +120,10 @@
         android_avdmanager: savedConfig.android_avdmanager.trim(),
         android_system_image: savedConfig.android_system_image.trim(),
         ios_simctl: savedConfig.ios_simctl.trim(),
+        vphone_cli: savedConfig.vphone_cli.trim(),
+        vphone_library_root: savedConfig.vphone_library_root.trim(),
+        vphone_launchpad_cli: savedConfig.vphone_launchpad_cli.trim(),
+        max_emulators: limits,
       };
       applyConfig(await setEmulatorConfig(token, config));
       saved = true;
@@ -202,6 +242,21 @@
           {/if}
           <p class="text-xs text-muted-foreground">{$t("emulators.settings.androidSystemImageHint")}</p>
         </div>
+        <div class="space-y-1">
+          <label for="android-max-emulators" class="text-sm font-medium text-foreground">
+            {$t("emulators.settings.androidMaxEmulators")}
+          </label>
+          <Input
+            id="android-max-emulators"
+            type="text"
+            inputmode="numeric"
+            bind:value={maxAndroid}
+            placeholder="auto"
+            disabled={saving}
+            autocomplete="off"
+            class="max-w-40" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.maxEmulatorsHint")}</p>
+        </div>
       </section>
 
       <section class="space-y-4 border-t border-border pt-4">
@@ -226,6 +281,93 @@
             autocomplete="off"
             class="font-mono text-xs" />
           <p class="text-xs text-muted-foreground">{$t("emulators.settings.iosSimctlHint")}</p>
+        </div>
+        <div class="space-y-1">
+          <label for="ios-max-emulators" class="text-sm font-medium text-foreground">
+            {$t("emulators.settings.iosMaxEmulators")}
+          </label>
+          <Input
+            id="ios-max-emulators"
+            type="text"
+            inputmode="numeric"
+            bind:value={maxIOS}
+            placeholder="auto"
+            disabled={saving}
+            autocomplete="off"
+            class="max-w-40" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.maxEmulatorsHint")}</p>
+        </div>
+      </section>
+
+      <section class="space-y-4 border-t border-border pt-4">
+        <h3 class="text-sm font-semibold text-foreground">
+          {$t("emulators.platform.vphone")}
+          {#if status && !status.vphone_supported}
+            <span class="ml-2 text-xs font-normal text-muted-foreground">{$t("emulators.settings.vphoneUnsupported")}</span>
+          {/if}
+        </h3>
+        <div class="space-y-1">
+          <label for="vphone-cli" class="flex items-center gap-2 text-sm font-medium text-foreground">
+            {$t("emulators.settings.vphoneCli")}
+            {@render statusIcon(status?.vphone_cli)}
+          </label>
+          <Input
+            id="vphone-cli"
+            type="text"
+            bind:value={savedConfig.vphone_cli}
+            placeholder={effective.vphone_cli}
+            disabled={saving}
+            spellcheck="false"
+            autocomplete="off"
+            class="font-mono text-xs" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.vphoneCliHint")}</p>
+        </div>
+        <div class="space-y-1">
+          <label for="vphone-library-root" class="flex items-center gap-2 text-sm font-medium text-foreground">
+            {$t("emulators.settings.vphoneLibraryRoot")}
+            {@render statusIcon(status?.vphone_library_root)}
+          </label>
+          <Input
+            id="vphone-library-root"
+            type="text"
+            bind:value={savedConfig.vphone_library_root}
+            placeholder={effective.vphone_library_root}
+            disabled={saving}
+            spellcheck="false"
+            autocomplete="off"
+            class="font-mono text-xs" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.vphoneLibraryRootHint")}</p>
+        </div>
+        <div class="space-y-1">
+          <label for="vphone-launchpad-cli" class="flex items-center gap-2 text-sm font-medium text-foreground">
+            {$t("emulators.settings.vphoneLaunchpadCli")}
+            {@render statusIcon(status?.vphone_launchpad_cli)}
+          </label>
+          <Input
+            id="vphone-launchpad-cli"
+            type="text"
+            bind:value={savedConfig.vphone_launchpad_cli}
+            placeholder={effective.vphone_launchpad_cli}
+            disabled={saving}
+            spellcheck="false"
+            autocomplete="off"
+            class="font-mono text-xs" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.vphoneLaunchpadCliHint")}</p>
+        </div>
+        <div class="space-y-1">
+          <label for="vphone-max-emulators" class="text-sm font-medium text-foreground">
+            {$t("emulators.settings.vphoneMaxEmulators")}
+          </label>
+          <Input
+            id="vphone-max-emulators"
+            type="text"
+            inputmode="numeric"
+            bind:value={maxVPhone}
+            placeholder="auto"
+            disabled={saving}
+            autocomplete="off"
+            class="max-w-40" />
+          <p class="text-xs text-muted-foreground">{$t("emulators.settings.maxEmulatorsHint")}</p>
         </div>
       </section>
     {/if}

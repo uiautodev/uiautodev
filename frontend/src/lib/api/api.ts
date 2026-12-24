@@ -947,6 +947,13 @@ export async function stopEmulator(token: string, id: string): Promise<Emulator>
   return res.data;
 }
 
+export async function resetEmulator(token: string, id: string): Promise<Emulator> {
+  const res = await api.post<Emulator>(`/api/v1/emulators/${encodeURIComponent(id)}/reset`, {}, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
 export async function deleteEmulator(token: string, id: string): Promise<void> {
   await api.delete(`/api/v1/emulators/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${token}` },

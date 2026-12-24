@@ -20,15 +20,17 @@ const (
 	PlatformAndroid Platform = "android"
 	// PlatformIOS is an iOS simulator managed by simctl.
 	PlatformIOS Platform = "ios"
+	// PlatformVPhone is a virtual iPhone managed by vphone-cli / Launchpad.
+	PlatformVPhone Platform = "vphone"
 )
 
-// PlatformList lists every supported platform.
-var PlatformList = []Platform{PlatformAndroid, PlatformIOS}
+// PlatformList lists every platform supported by the emulator manager.
+var PlatformList = []Platform{PlatformAndroid, PlatformIOS, PlatformVPhone}
 
 // Valid reports whether the platform is supported.
 func (p Platform) Valid() bool {
 	switch p {
-	case PlatformAndroid, PlatformIOS:
+	case PlatformAndroid, PlatformIOS, PlatformVPhone:
 		return true
 	default:
 		return false
@@ -67,15 +69,26 @@ type Config struct {
 	AndroidAvdManager  string `json:"android_avdmanager" example:"/Users/me/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager"`
 	AndroidSystemImage string `json:"android_system_image" example:"system-images;android-34;google_apis;arm64-v8a"`
 	IOSSimctl          string `json:"ios_simctl" example:"/usr/bin/xcrun"`
+	VPhoneCLI          string `json:"vphone_cli,omitempty" example:"/Library/Application Support/vphone-launchpad/Bundles/2.19.0/VPhone.bundle/Contents/MacOS/vphone-cli"`
+	VPhoneLibraryRoot  string `json:"vphone_library_root,omitempty" example:"/Users/me/.vphone/machines"`
+	VPhoneLaunchpadCLI string `json:"vphone_launchpad_cli,omitempty" example:"/Applications/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli"`
+	// MaxEmulators overrides the dynamically calculated capacity per emulator
+	// family. Omitted values or negative values mean automatic capacity; 0
+	// disallows creating emulators of that family.
+	MaxEmulators *PlatformLimits `json:"max_emulators,omitempty"`
 }
 
 // ToolStatus reports whether each configured tool path exists and is usable.
 type ToolStatus struct {
-	AndroidSDK        bool `json:"android_sdk"`
-	AndroidEmulator   bool `json:"android_emulator"`
-	AndroidAvdManager bool `json:"android_avdmanager"`
-	IOSSimctl         bool `json:"ios_simctl"`
-	IOSSupported      bool `json:"ios_supported"`
+	AndroidSDK         bool `json:"android_sdk"`
+	AndroidEmulator    bool `json:"android_emulator"`
+	AndroidAvdManager  bool `json:"android_avdmanager"`
+	IOSSimctl          bool `json:"ios_simctl"`
+	IOSSupported       bool `json:"ios_supported"`
+	VPhoneCLI          bool `json:"vphone_cli"`
+	VPhoneLibraryRoot  bool `json:"vphone_library_root"`
+	VPhoneLaunchpadCLI bool `json:"vphone_launchpad_cli"`
+	VPhoneSupported    bool `json:"vphone_supported"`
 }
 
 // ConfigView is the resolved emulator configuration: the configured (or
@@ -276,6 +289,9 @@ func Detect() Config {
 		AndroidAvdManager:  detectAvdManager(sdk),
 		AndroidSystemImage: detectDefaultSystemImage(sdk),
 		IOSSimctl:          detectSimctl(),
+		VPhoneCLI:          detectVPhoneCLI(),
+		VPhoneLibraryRoot:  detectVPhoneLibraryRoot(),
+		VPhoneLaunchpadCLI: detectVPhoneLaunchpadCLI(),
 	}
 }
 
@@ -310,14 +326,27 @@ func Resolve(saved Config) (Config, ToolStatus, []string) {
 	if strings.TrimSpace(effective.IOSSimctl) == "" {
 		effective.IOSSimctl = detected.IOSSimctl
 	}
+	if strings.TrimSpace(effective.VPhoneCLI) == "" {
+		effective.VPhoneCLI = detected.VPhoneCLI
+	}
+	if strings.TrimSpace(effective.VPhoneLibraryRoot) == "" {
+		effective.VPhoneLibraryRoot = detected.VPhoneLibraryRoot
+	}
+	if strings.TrimSpace(effective.VPhoneLaunchpadCLI) == "" {
+		effective.VPhoneLaunchpadCLI = detected.VPhoneLaunchpadCLI
+	}
 
 	images := listSystemImages(effective.AndroidSDK)
 	status := ToolStatus{
-		AndroidSDK:        dirExists(effective.AndroidSDK),
-		AndroidEmulator:   isExecutable(effective.AndroidEmulator),
-		AndroidAvdManager: isExecutable(effective.AndroidAvdManager),
-		IOSSimctl:         goos == "darwin" && isExecutable(effective.IOSSimctl),
-		IOSSupported:      goos == "darwin",
+		AndroidSDK:         dirExists(effective.AndroidSDK),
+		AndroidEmulator:    isExecutable(effective.AndroidEmulator),
+		AndroidAvdManager:  isExecutable(effective.AndroidAvdManager),
+		IOSSimctl:          goos == "darwin" && isExecutable(effective.IOSSimctl),
+		IOSSupported:       goos == "darwin",
+		VPhoneCLI:          goos == "darwin" && isExecutable(effective.VPhoneCLI),
+		VPhoneLibraryRoot:  goos == "darwin" && dirExists(effective.VPhoneLibraryRoot),
+		VPhoneLaunchpadCLI: goos == "darwin" && isExecutable(effective.VPhoneLaunchpadCLI),
+		VPhoneSupported:    goos == "darwin",
 	}
 	return effective, status, images
 }

@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VITE_PORT="${DESKTOP_VITE_PORT:-9245}"
-API_PORT="${DESKTOP_API_PORT:-44944}"
+# The embedded API port is fixed at localhost:44944 in desktop/app.go; API_PORT
+# is only used to stop a leftover desktop app before starting Wails dev.
+API_PORT=44944
 
 port_pids() {
 	local port="$1"

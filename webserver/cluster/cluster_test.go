@@ -204,6 +204,12 @@ func TestTunnelDeviceProxyAndRemoteDevice(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
 	})
 	var forwardedURL string
+	// An old style slave answers the canonical POST with 405 and exposes only
+	// the legacy path, so the master must retry on method-not-allowed too.
+	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open-url", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(`{"code":405,"message":"Method Not Allowed"}`))
+	})
 	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open_url", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			URL string `json:"url"`
@@ -582,7 +588,10 @@ func TestTokenRotationAndDuplicateSession(t *testing.T) {
 		return current != nil && current != first
 	})
 
-	resp, err := http.Post(server.URL+"/api/v1/cluster/slaves/"+slaveID+"/rotate-token", "application/json", nil)
+	tokenReq, err := http.NewRequest(http.MethodPut, server.URL+"/api/v1/cluster/slaves/"+slaveID+"/token", nil)
+	require.NoError(t, err)
+	tokenReq.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(tokenReq)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)

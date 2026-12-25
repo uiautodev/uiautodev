@@ -82,6 +82,9 @@ func isSPAFallbackRequest(r *http.Request, cleanPath string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
+	if cleanPath == "/api" || strings.HasPrefix(cleanPath, "/api/") {
+		return false
+	}
 	if strings.HasPrefix(cleanPath, "/_app/") || cleanPath == "/_app" || cleanPath == "/favicon.ico" {
 		return false
 	}

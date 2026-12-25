@@ -265,17 +265,19 @@ func resolveIdentity(c echo.Context, cfg AccessConfig) *requestIdentity {
 }
 
 // identityRequiredPath reports whether require_identity applies to the request.
-// Only API traffic is rejected (except /api/v1/me and the OpenAPI document,
-// which the frontend needs to render the signed-out state and the API browser).
-// The document lives at /openapi.json; its /api/v1/openapi.json alias stays
-// reachable so old links receive the redirect instead of a 401. Uploaded
-// avatars are rejected too so anonymous callers cannot fetch them by identity
-// ID when identity is required. The MCP endpoints authenticate with their own
-// token and the frontend shell plus static assets stay reachable so the page
-// can show the 401 instead of raw JSON.
-func identityRequiredPath(path string) bool {
+// The signed-out frontend still needs GET /api/v1/me to render its state, but
+// other methods on that resource (such as PATCH to set a nickname) remain
+// gated like the rest of the API. Only API traffic is rejected except for the
+// OpenAPI document; uploaded avatars are rejected too so anonymous callers
+// cannot fetch them by identity ID when identity is required. The MCP
+// endpoints authenticate with their own token and the frontend shell plus
+// static assets stay reachable so the page can show the 401 instead of raw
+// JSON.
+func identityRequiredPath(method, path string) bool {
 	switch {
-	case path == "/api/v1/me", path == "/api/v1/openapi.json":
+	case (method == http.MethodGet || method == http.MethodHead) && path == "/api/v1/me":
+		return false
+	case path == "/api/v1/openapi.json":
 		return false
 	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/avatars/"),
 		strings.HasPrefix(path, "/proxy/"), strings.HasPrefix(path, "/stream/"):
@@ -313,7 +315,7 @@ func identityMiddleware() echo.MiddlewareFunc {
 				}
 			}
 
-			if cfg.Auth.RequireIdentity && identity.Anonymous && identityRequiredPath(c.Request().URL.Path) {
+			if cfg.Auth.RequireIdentity && identity.Anonymous && identityRequiredPath(c.Request().Method, c.Request().URL.Path) {
 				return c.JSONPretty(http.StatusUnauthorized, APIResponse{
 					Code:    401,
 					Message: "identity required",

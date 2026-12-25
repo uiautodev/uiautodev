@@ -40,7 +40,7 @@ func newDirectSlaveServer(t *testing.T, username, password string, onRequest ...
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/server/config", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(w, r) {
 			return
 		}
@@ -304,11 +304,13 @@ func TestClusterDirectCreateAndEdit(t *testing.T) {
 	assert.False(t, updated.HasToken)
 	assert.Equal(t, "user", updated.Username)
 
-	resp, err = http.Post(
-		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID+"/rotate-token",
-		"application/json",
+	tokenReq, err := http.NewRequest(
+		http.MethodPut,
+		server.URL+"/api/v1/cluster/slaves/"+created.Data.Slave.ID+"/token",
 		nil,
 	)
+	require.NoError(t, err)
+	resp, err = http.DefaultClient.Do(tokenReq)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -458,7 +460,7 @@ func TestClusterDirectInternalRequestsCarryPresenceMode(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/cluster/info":
 			write(map[string]any{"node_id": "node-direct-slave", "version": "1.0.0"})
-		case "/api/v1/config":
+		case "/api/v1/server/config":
 			write(map[string]any{"version": "1.0.0"})
 		case "/api/v1/cluster/devices":
 			write(cluster.Snapshot{Devices: []cluster.Device{{

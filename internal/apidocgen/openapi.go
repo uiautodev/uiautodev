@@ -293,6 +293,9 @@ func toOpenAPIPath(path string) string {
 		if strings.HasPrefix(segment, ":") {
 			segments[i] = "{" + strings.TrimPrefix(segment, ":") + "}"
 		}
+		if segment == "*" {
+			segments[i] = "{path}"
+		}
 	}
 	return strings.Join(segments, "/")
 }
@@ -302,6 +305,9 @@ func pathParamNames(path string) []string {
 	for _, segment := range strings.Split(path, "/") {
 		if strings.HasPrefix(segment, ":") {
 			names = append(names, strings.TrimPrefix(segment, ":"))
+		}
+		if segment == "*" {
+			names = append(names, "path")
 		}
 	}
 	return names
@@ -314,6 +320,9 @@ func operationID(method, path string) string {
 		segment = strings.Trim(segment, "{}:")
 		if segment == "" {
 			continue
+		}
+		if segment == "*" {
+			segment = "path"
 		}
 		parts := strings.FieldsFunc(segment, func(r rune) bool {
 			return r == '_' || r == '-' || r == '.'
@@ -358,7 +367,7 @@ func renderMarkdown(routes []Route, registry *typeRegistry) []byte {
 		if route.Deprecated {
 			summary += " (deprecated)"
 		}
-		fmt.Fprintf(&b, "| %s | `%s` | %s |\n", route.Method, route.Path, escapeCell(summary))
+		fmt.Fprintf(&b, "| %s | `%s` | %s |\n", route.Method, toOpenAPIPath(route.Path), escapeCell(summary))
 	}
 	b.WriteString("\n## Endpoints\n")
 
@@ -369,7 +378,7 @@ func renderMarkdown(routes []Route, registry *typeRegistry) []byte {
 			currentTag = tag
 			fmt.Fprintf(&b, "\n### `%s`\n", tag)
 		}
-		fmt.Fprintf(&b, "\n#### `%s %s`\n\n", route.Method, route.Path)
+		fmt.Fprintf(&b, "\n#### `%s %s`\n\n", route.Method, toOpenAPIPath(route.Path))
 		if route.Deprecated {
 			b.WriteString("> Deprecated.\n\n")
 		}

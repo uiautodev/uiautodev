@@ -15,6 +15,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLegacySlaveActionPath(t *testing.T) {
+	cases := map[string]string{
+		"/api/v1/devices/a-1/actions/press-key":  "/api/v1/devices/a-1/actions/press_key",
+		"/api/v1/devices/a-1/actions/input-text": "/api/v1/devices/a-1/actions/input_text",
+		"/api/v1/devices/a-1/actions/clear-text": "/api/v1/devices/a-1/actions/clear_text",
+		"/api/v1/devices/a-1/actions/open-url":   "/api/v1/devices/a-1/actions/open_url",
+		"/api/v1/devices/a-1/actions/tap":        "/api/v1/devices/a-1/actions/tap",
+	}
+	for path, want := range cases {
+		assert.Equal(t, want, legacySlaveActionPath(path))
+	}
+}
+
 func TestIsAppInstallRequest(t *testing.T) {
 	assert.True(t, isAppInstallRequest(http.MethodPost, "/api/v1/devices/c-1/apps"))
 	assert.False(t, isAppInstallRequest(http.MethodGet, "/api/v1/devices/c-1/apps"))
@@ -86,6 +99,37 @@ func TestProxyRewritesTaskDeviceIDsToGlobal(t *testing.T) {
 	assert.Equal(t, globalID, list.Data.Tasks[0].DeviceID)
 	// A nested master's task already carries its global ID; do not double-wrap.
 	assert.Equal(t, "r-nested-a-2", list.Data.Tasks[1].DeviceID)
+}
+
+func TestProxyRewritesCanonicalActionForOldSlave(t *testing.T) {
+	var receivedPath string
+	slave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedPath = r.URL.Path
+		if !strings.HasSuffix(r.URL.Path, "/actions/open_url") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":404,"message":"Not Found"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+	}))
+	defer slave.Close()
+
+	master := newDirectTestMaster(t, slave.URL)
+	e := echo.New()
+	e.Use(master.DeviceRouteMiddleware())
+	e.POST("/api/v1/devices/:device_id/actions/open-url", func(c echo.Context) error {
+		return c.NoContent(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	globalID := GlobalDeviceID("s9", "a-1")
+	resp, err := http.Post(server.URL+"/api/v1/devices/"+globalID+"/actions/open-url",
+		"application/json", strings.NewReader(`{"url":"https://example.com"}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "/api/v1/devices/a-1/actions/open_url", receivedPath)
 }
 
 func TestProxyTransportGivesAppInstallsALongerHeaderTimeout(t *testing.T) {

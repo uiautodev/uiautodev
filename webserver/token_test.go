@@ -156,7 +156,9 @@ func TestTokenHandlers(t *testing.T) {
 	e := echo.New()
 	e.GET("/api/v1/tokens", tokensListHandler)
 	e.POST("/api/v1/tokens", tokensCreateHandler)
-	e.DELETE("/api/v1/tokens/:id", tokensDeleteHandler)
+	e.PATCH("/api/v1/tokens/:token_id", tokensPatchHandler)
+	e.PUT("/api/v1/tokens/:token_id/token", tokensResetHandler)
+	e.DELETE("/api/v1/tokens/:token_id", tokensDeleteHandler)
 
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", strings.NewReader(body))
@@ -183,6 +185,22 @@ func TestTokenHandlers(t *testing.T) {
 	e.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil))
 	require.Equal(t, http.StatusOK, list.Code)
 	assert.Contains(t, list.Body.String(), "Alice")
+
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/tokens/"+createdResp.Data.ID,
+		strings.NewReader(`{"role":"observer"}`))
+	patchReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	patchRec := httptest.NewRecorder()
+	e.ServeHTTP(patchRec, patchReq)
+	require.Equal(t, http.StatusOK, patchRec.Code, patchRec.Body.String())
+	var patchedResp struct {
+		Data APIToken `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(patchRec.Body.Bytes(), &patchedResp))
+	assert.Equal(t, TokenRoleObserver, patchedResp.Data.Role)
+
+	resetRec := httptest.NewRecorder()
+	e.ServeHTTP(resetRec, httptest.NewRequest(http.MethodPut, "/api/v1/tokens/"+createdResp.Data.ID+"/token", nil))
+	require.Equal(t, http.StatusOK, resetRec.Code, resetRec.Body.String())
 
 	deleteRec := httptest.NewRecorder()
 	e.ServeHTTP(deleteRec, httptest.NewRequest(http.MethodDelete, "/api/v1/tokens/"+createdResp.Data.ID, nil))

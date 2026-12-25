@@ -684,25 +684,27 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/healthz", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
-	e.GET("/api/v1/config", configHandler(config))
+	e.GET(serverConfigPath, configHandler(config))
 	e.GET("/openapi.json", apidoc.Handler)
 	e.GET("/api/v1/openapi.json", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/openapi.json")
 	})
-	e.GET("/api/v1/me", meHandler)
-	e.PUT("/api/v1/me/nickname", nicknamePutHandler)
+	e.GET(mePath, meHandler)
+	e.PATCH(mePath, nicknamePatchHandler)
+	// Deprecated: use PATCH /api/v1/me. Kept for backward compatibility.
+	e.PUT(legacyMeNicknamePath, nicknamePatchHandler)
 	e.PUT("/api/v1/me/avatar", avatarPutHandler)
 	e.DELETE("/api/v1/me/avatar", avatarDeleteHandler)
 	e.GET("/avatars/:id", avatarGetHandler)
-	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsAccessPath, accessConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsAccessPath, accessConfigPutHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/presence", presenceSnapshotHandler)
 	e.PUT("/api/v1/presence", presenceBatchPutHandler)
 	e.PUT("/api/v1/devices/:device_id/presence", presencePutHandler)
 	e.DELETE("/api/v1/devices/:device_id/presence", presenceDeleteHandler)
 	e.GET("/stream/sessions/:session_id", sessionEventsHandler)
-	e.GET("/api/v1/locale", localeGetHandler())
-	e.PUT("/api/v1/locale", localePutHandler(config))
+	e.GET(settingsLocalePath, localeGetHandler())
+	e.PUT(settingsLocalePath, localePutHandler(config))
 	e.GET("/api/v1/version/latest", versionLatestHandler())
 	e.GET("/api/v1/update", updateInfoHandler())
 	e.POST("/api/v1/update", updateApplyHandler(), managementAuthMiddleware(config))
@@ -712,12 +714,12 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/cluster/upgrade", clusterUpgradeHandler(config))
 	e.GET("/api/v1/tokens", tokensListHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/tokens", tokensCreateHandler, managementAuthMiddleware(config))
-	e.PATCH("/api/v1/tokens/:id", tokensPatchHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/tokens/:id/token", tokensResetHandler, managementAuthMiddleware(config))
-	e.DELETE("/api/v1/tokens/:id", tokensDeleteHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/tokens/:token_id", tokensPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/tokens/:token_id/token", tokensResetHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/tokens/:token_id", tokensDeleteHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/users", usersListHandler, managementAuthMiddleware(config))
-	e.PATCH("/api/v1/users/:id", usersPatchHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/users/:id/token", usersResetTokenHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/users/:user_id", usersPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/users/:user_id/token", usersResetTokenHandler, managementAuthMiddleware(config))
 	if !config.DisableDeviceListing {
 		e.GET("/api/v1/devices", devicesHandler)
 		e.GET("/stream/devices", deviceListStreamHandler)
@@ -745,9 +747,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/start", appStartHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/stop", appStopHandler)
 	e.DELETE("/api/v1/devices/:device_id/apps/:app_id", appUninstallHandler)
-	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
-	// Deprecated: use /uitree instead. Kept for backward compatibility.
-	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)
+	e.GET(deviceUITreePath, deviceUITreeHandler)
 	e.GET("/api/v1/devices/:device_id/connect", deviceConnectHandler)
 	e.DELETE("/api/v1/devices/:device_id/connect", deviceDeleteHandler)
 	e.GET("/api/v1/devices/:device_id/files", deviceFilesGetHandler)
@@ -756,18 +756,28 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.DELETE("/api/v1/devices/:device_id/files/*", deviceFilesDeleteHandler)
 	e.PUT("/api/v1/devices/:device_id/directories/*", deviceDirectoriesPutHandler)
 	e.POST("/api/v1/devices/:device_id/shell", deviceShellHandler)
-	e.POST("/api/v1/devices/:device_id/actions/tap", deviceTapHandler)
-	e.POST("/api/v1/devices/:device_id/actions/swipe", deviceSwipeHandler)
-	e.POST("/api/v1/devices/:device_id/actions/press_key", devicePressKeyHandler)
-	e.POST("/api/v1/devices/:device_id/actions/input_text", deviceInputTextHandler)
-	e.POST("/api/v1/devices/:device_id/actions/clear_text", deviceClearTextHandler)
-	e.POST("/api/v1/devices/:device_id/actions/open_url", deviceOpenURLHandler)
+	e.POST(deviceActionTapPath, deviceTapHandler)
+	e.POST(deviceActionSwipePath, deviceSwipeHandler)
+	e.POST(deviceActionPressKeyPath, devicePressKeyHandler)
+	// Deprecated: use /actions/press-key. Kept for backward compatibility.
+	e.POST(deviceActionPressKeyLegacyPath, devicePressKeyHandler)
+	e.POST(deviceActionInputTextPath, deviceInputTextHandler)
+	// Deprecated: use /actions/input-text. Kept for backward compatibility.
+	e.POST(deviceActionInputTextLegacyPath, deviceInputTextHandler)
+	e.POST(deviceActionClearTextPath, deviceClearTextHandler)
+	// Deprecated: use /actions/clear-text. Kept for backward compatibility.
+	e.POST(deviceActionClearTextLegacyPath, deviceClearTextHandler)
+	e.POST(deviceActionOpenURLPath, deviceOpenURLHandler)
+	// Deprecated: use /actions/open-url. Kept for backward compatibility.
+	e.POST(deviceActionOpenURLLegacyPath, deviceOpenURLHandler)
 	e.GET("/stream/devices/:device_id/screen/scrcpy", device.WSScrcpyHandler)
 	e.GET("/stream/devices/:device_id/screen/mjpeg", device.MJPEGHandler)
 	e.GET("/stream/devices/:device_id/screen/frames", device.WSScreenFramesHandler)
 	e.GET("/stream/devices/:device_id/terminal", device.WSTerminalHandler)
 	// UI tree routes
-	e.POST("/api/v1/ui/xpath_query", uiXPathQueryHandler)
+	e.POST(uiXPathQueryPath, uiXPathQueryHandler)
+	// Deprecated: use /ui/xpath-query. Kept for backward compatibility.
+	e.POST(uiXPathQueryLegacyPath, uiXPathQueryHandler)
 	e.POST("/api/v1/ui/xml", uiXMLHandler)
 	e.Any("/proxy/request/*", proxyRequestHandler)
 	e.Any("/proxy/devices/:device_id/:socket_addr/*", deviceProxyHandler)
@@ -784,14 +794,14 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/plugins/auth", managementAuthStatusHandler)
 	e.POST("/api/v1/plugins/auth", managementAuthLoginHandler)
 	e.POST("/api/v1/plugins/auth/setup", managementAuthSetupHandler)
-	e.PUT("/api/v1/plugins/:id", pluginUpdateHandler, managementAuthMiddleware(config))
-	e.DELETE("/api/v1/plugins/:id", pluginUninstallHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/plugins/:plugin_id", pluginUpdateHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/plugins/:plugin_id", pluginUninstallHandler, managementAuthMiddleware(config))
 
 	// Plugin market routes (client side of the registry, guarded by management auth)
 	e.GET("/api/v1/market/plugins", marketListHandler(), managementAuthMiddleware(config))
-	e.POST("/api/v1/market/plugins/:id/install", marketInstallHandler(), managementAuthMiddleware(config))
-	e.GET("/api/v1/market/source", marketSourceGetHandler(), managementAuthMiddleware(config))
-	e.PUT("/api/v1/market/source", marketSourcePutHandler(), managementAuthMiddleware(config))
+	e.POST("/api/v1/market/plugins/:plugin_id/install", marketInstallHandler(), managementAuthMiddleware(config))
+	e.GET(settingsMarketPath, marketSourceGetHandler(), managementAuthMiddleware(config))
+	e.PUT(settingsMarketPath, marketSourcePutHandler(), managementAuthMiddleware(config))
 
 	// Plugin market account (device login flow against the registry)
 	e.POST("/api/v1/account/login", accountLoginStartHandler(config.Audience), managementAuthMiddleware(config))
@@ -801,18 +811,18 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/account/logout", accountLogoutHandler(), managementAuthMiddleware(config))
 
 	// OpenAI provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/openai/config", openaiConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/openai/config", openaiConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsOpenAIPath, openaiConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsOpenAIPath, openaiConfigPutHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/openai/models", openaiModelsHandler, managementAuthMiddleware(config))
 	// Chat completions proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/openai/chat/completions", openAIChatCompletionsHandler)
 
 	// Jev provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/jev/config", jevConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/jev/config", jevConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsJevPath, jevConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsJevPath, jevConfigPutHandler, managementAuthMiddleware(config))
 	// MYT cloud-phone host config (guarded by the same management auth)
-	e.GET("/api/v1/myt/config", mytConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/myt/config", mytConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsMytPath, mytConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsMytPath, mytConfigPutHandler, managementAuthMiddleware(config))
 	// Jev decision proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/jev/decisions", jevDecisionsHandler)
 
@@ -844,7 +854,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// The cluster relay honors X-Forwarded-For only from these proxies when it
 	// records the source IP of a /connect request. Installing them here keeps
 	// the relay in sync with the identity middleware's trusted proxy list, and
-	// a later PUT /api/v1/access/config refreshes it through the hook.
+	// a later PUT /api/v1/settings/access refreshes it through the hook.
 	cluster.SetTrustedProxies(compileTrustedProxies(getAccessConfig().Auth.TrustedProxies))
 	setAccessConfigHook(func(cfg AccessConfig) {
 		cluster.SetTrustedProxies(compileTrustedProxies(cfg.Auth.TrustedProxies))

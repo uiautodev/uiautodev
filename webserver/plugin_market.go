@@ -600,7 +600,7 @@ type marketInstallRequest struct {
 // Response: APIResponse<{id: string = "device-doctor", name: string = "Device Doctor", version: string = "1.0.0", official: boolean}>
 func marketInstallHandler() echo.HandlerFunc {
 	return func(c echo.Context) error {
-		id := c.Param("id")
+		id := c.Param("plugin_id")
 		if err := validatePluginID(id); err != nil {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
 		}

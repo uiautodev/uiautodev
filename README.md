@@ -40,6 +40,7 @@ uiautodev 是一个用电脑控制 Android、iOS、鸿蒙（HarmonyOS）手机�
 - 设备画面可通过 iframe 嵌入其它页面，支持只读（`readonly`）和控制（`control`）两种模式
 - UI 层级树、XPath 查询、应用管理与安装包上传安装（也可直接拖到手机画面安装）
 - 设备剪贴板、系统语言设置（Android 模拟器 / iOS 模拟器）、模拟定位（Android 模拟器 / iOS 模拟器 / iPhone / vphone / MYT 云机）、在设备上打开链接（Android / iOS 模拟器 / vphone / MYT 云机）
+- 在「常用」中获取调试连接地址：Android / MYT 为 `adb connect`，iOS 为 WDA / devicekit 地址，复制到本机终端即可连接
 - MCP Server：让 AI / 自动化客户端直接操作设备，复用 API Token 与设备占用规则
 - 插件扩展，以及可直接在浏览器使用的 Web 服务端
 - 集群聚合、多用户设备占用、中英文界面与暗黑模式

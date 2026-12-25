@@ -457,6 +457,16 @@
     "remarkEdit": "编辑备注",
     "remarkEmpty": "添加备注",
     "remarkPlaceholder": "输入备注",
+    "connect": {
+      "title": "调试连接",
+      "description": "在你的电脑上执行以下命令连接该设备",
+      "iosDescription": "在电脑上用该地址连接设备的调试服务（WDA / devicekit）",
+      "loading": "正在获取连接地址…",
+      "failed": "获取连接地址失败：{error}",
+      "retry": "重试",
+      "refresh": "刷新连接地址",
+      "readonly": "只读会话无法获取调试连接地址"
+    },
     "iosSettings": {
       "title": "iOS 连接配置",
       "wdaPort": "WDA 端口",

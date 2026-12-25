@@ -40,6 +40,7 @@ Whether it is a physical device, a simulator or a cloud phone, you can watch the
 - Embed a device screen into another page with an iframe, either read-only (`readonly`) or controllable (`control`)
 - UI hierarchy tree, XPath queries, app management with package upload and install (or drop a package onto the phone screen)
 - Device clipboard, system language settings (Android emulators / iOS simulators), simulated location (Android emulators / iOS simulators / iPhones / vphone / MYT cloud phones), and opening URLs (Android / iOS simulators / vphone / MYT cloud phones)
+- Get the debug connection address from the common tab: `adb connect` on Android / MYT, a WDA / devicekit address on iOS, ready to paste into your own terminal or debug tool
 - MCP server: let AI and automation clients operate devices directly, reusing API token and device presence rules
 - Plugin extensibility and a web server you can use from any browser
 - Cluster aggregation, multi-user device presence, Chinese/English UI and dark mode

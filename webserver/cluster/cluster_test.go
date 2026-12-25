@@ -204,6 +204,8 @@ func TestTunnelDeviceProxyAndRemoteDevice(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
 	})
 	var forwardedURL string
+	// The slave deliberately exposes only the legacy path to exercise the
+	// master's canonical-first compatibility retry.
 	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open_url", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			URL string `json:"url"`
@@ -582,7 +584,10 @@ func TestTokenRotationAndDuplicateSession(t *testing.T) {
 		return current != nil && current != first
 	})
 
-	resp, err := http.Post(server.URL+"/api/v1/cluster/slaves/"+slaveID+"/rotate-token", "application/json", nil)
+	tokenReq, err := http.NewRequest(http.MethodPut, server.URL+"/api/v1/cluster/slaves/"+slaveID+"/token", nil)
+	require.NoError(t, err)
+	tokenReq.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(tokenReq)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)

@@ -22,7 +22,7 @@ func TestMYTConfigGetSetHandlers(t *testing.T) {
 	t.Cleanup(device.ResetMYTForTest)
 
 	// GET returns an empty host list when nothing is configured.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/myt/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/settings/myt", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)
 	require.NoError(t, mytConfigGetHandler(c))
@@ -37,7 +37,7 @@ func TestMYTConfigGetSetHandlers(t *testing.T) {
 	// Invalid hosts are rejected (IPv6, hostname, empty).
 	for _, invalid := range []string{"::1", "example.com", ""} {
 		body, _ := json.Marshal(MYTConfig{Hosts: []MYTHost{{IP: invalid}}, AutoDiscover: true})
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/myt/config", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/myt", bytes.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(req, rec)
@@ -50,7 +50,7 @@ func TestMYTConfigGetSetHandlers(t *testing.T) {
 		Hosts:        []MYTHost{{IP: " 127.0.0.1 "}, {IP: "127.0.0.1"}, {IP: "127.0.0.2"}},
 		AutoDiscover: true,
 	})
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/myt/config", bytes.NewReader(body))
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/settings/myt", bytes.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec = httptest.NewRecorder()
 	c = echo.New().NewContext(req, rec)

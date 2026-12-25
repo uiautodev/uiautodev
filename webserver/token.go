@@ -72,7 +72,7 @@ func tokensCreateHandler(c echo.Context) error {
 // Request: none
 // Response: APIResponse{code, message}
 func tokensDeleteHandler(c echo.Context) error {
-	if err := deleteAPIToken(c.Param("id")); err != nil {
+	if err := deleteAPIToken(c.Param("token_id")); err != nil {
 		if errors.Is(err, errTokenNotFound) {
 			return c.JSONPretty(http.StatusNotFound, APIResponse{
 				Code:    404,
@@ -104,7 +104,7 @@ func tokensPatchHandler(c echo.Context) error {
 			Message: "invalid request body: " + err.Error(),
 		}, "  ")
 	}
-	updated, err := updateAPITokenRole(c.Param("id"), req.Role)
+	updated, err := updateAPITokenRole(c.Param("token_id"), req.Role)
 	switch {
 	case errors.Is(err, errTokenNotFound):
 		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "token not found"}, "  ")
@@ -119,7 +119,7 @@ func tokensPatchHandler(c echo.Context) error {
 // Request: none
 // Response: APIResponse<APIToken>
 func tokensResetHandler(c echo.Context) error {
-	updated, err := resetAPIToken(c.Param("id"))
+	updated, err := resetAPIToken(c.Param("token_id"))
 	switch {
 	case errors.Is(err, errTokenNotFound):
 		return c.JSONPretty(http.StatusNotFound, APIResponse{Code: 404, Message: "token not found"}, "  ")

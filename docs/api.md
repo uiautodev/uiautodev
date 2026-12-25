@@ -21,8 +21,6 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/v1/access/config` | Returns the stored access configuration (authentication and presence). |
-| PUT | `/api/v1/access/config` | Saves the access configuration used by the standalone server. |
 | GET | `/api/v1/account` | Returns the signed-in market account. `refresh=1` re-reads it from the registry (profile + points) and clears it when the token was revoked. |
 | DELETE | `/api/v1/account/login` | Abandons the in-flight device login. |
 | GET | `/api/v1/account/login` | Polls the in-flight device login. |
@@ -33,123 +31,108 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/cluster/info` | Returns this node's cluster identity. |
 | GET | `/api/v1/cluster/slaves` | Lists registered cluster slaves with their online state. |
 | POST | `/api/v1/cluster/slaves` | Registers a push or direct cluster slave. |
-| DELETE | `/api/v1/cluster/slaves/:slave_id` | Deletes a registered cluster slave. |
-| PATCH | `/api/v1/cluster/slaves/:slave_id` | Updates a registered cluster slave. |
-| POST | `/api/v1/cluster/slaves/:slave_id/rotate-token` | Rotates a push slave token and returns the new secret once. |
-| POST | `/api/v1/cluster/slaves/:slave_id/upgrade` | Asks a running slave to quit so its supervisor can restart it with the latest release. |
+| DELETE | `/api/v1/cluster/slaves/{slave_id}` | Deletes a registered cluster slave. |
+| PATCH | `/api/v1/cluster/slaves/{slave_id}` | Updates a registered cluster slave. |
+| PUT | `/api/v1/cluster/slaves/{slave_id}/token` | Rotates a push slave token and returns the new secret once. |
+| POST | `/api/v1/cluster/slaves/{slave_id}/upgrade` | Asks a running slave to quit so its supervisor can restart it with the latest release. |
 | POST | `/api/v1/cluster/upgrade` | Quits this node so a supervisor can restart it on the latest release. Unlike /api/v1/server/quit, which requires a management session, this endpoint is meant for the upstream master: tunnel requests are already authenticated by the slave token, while direct-mode masters must authenticate with an admin-role named API token. Login sessions (JWT/Basic Auth), persisted user tokens and user/observer API tokens are refused because restarting the process is a management-level action. |
-| GET | `/api/v1/config` | Returns the server configuration and version metadata. |
 | GET | `/api/v1/devices` | Lists connected devices, optionally filtered by platform. MYT cloud phones run Android and are returned by the android filter with device_type "myt". The legacy myt filter is accepted as a deprecated alias that returns only MYT cloud phones. |
-| GET | `/api/v1/devices/:device_id` | Returns one device with metadata and occupancy. |
-| POST | `/api/v1/devices/:device_id/actions/clear_text` | Clears the focused text field on the device. |
-| POST | `/api/v1/devices/:device_id/actions/input_text` | Types text into the focused field. |
-| POST | `/api/v1/devices/:device_id/actions/open_url` | Opens a URL on the device. |
-| POST | `/api/v1/devices/:device_id/actions/press_key` | Presses a key on the device. |
-| POST | `/api/v1/devices/:device_id/actions/swipe` | Swipes between two points on the device. |
-| POST | `/api/v1/devices/:device_id/actions/tap` | Taps a point on the device. |
-| GET | `/api/v1/devices/:device_id/apps` | Lists installed apps on the device. |
-| POST | `/api/v1/devices/:device_id/apps` | Uploads or downloads a device package and starts installing it. |
-| DELETE | `/api/v1/devices/:device_id/apps/:app_id` | Uninstalls an installed app. |
-| POST | `/api/v1/devices/:device_id/apps/:app_id/start` | Starts an installed app. |
-| POST | `/api/v1/devices/:device_id/apps/:app_id/stop` | Stops an installed app. |
-| GET | `/api/v1/devices/:device_id/apps/current` | Returns the app currently in the foreground. |
-| GET | `/api/v1/devices/:device_id/clipboard` | Returns the device clipboard. |
-| PUT | `/api/v1/devices/:device_id/clipboard` | Replaces the device clipboard. |
-| DELETE | `/api/v1/devices/:device_id/connect` | Releases every presence session holding the device. |
-| GET | `/api/v1/devices/:device_id/connect` | Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS. |
-| PUT | `/api/v1/devices/:device_id/directories/*` | Creates a device directory. |
-| GET | `/api/v1/devices/:device_id/encoders` | Lists the video and audio encoders an Android device supports. |
-| GET | `/api/v1/devices/:device_id/files` | Lists a device directory or downloads a device file. |
-| DELETE | `/api/v1/devices/:device_id/files/*` | Deletes a device file or directory. |
-| GET | `/api/v1/devices/:device_id/files/*` | Lists a device directory or downloads a device file. |
-| PUT | `/api/v1/devices/:device_id/files/*` | Uploads a file to the device. |
-| DELETE | `/api/v1/devices/:device_id/location` | Clears the device's simulated location. |
-| PUT | `/api/v1/devices/:device_id/location` | Sets the device's simulated location. |
-| DELETE | `/api/v1/devices/:device_id/meta` | Removes the stored metadata of a device. |
-| GET | `/api/v1/devices/:device_id/meta` | Returns the stored metadata of a device. |
-| PUT | `/api/v1/devices/:device_id/meta` | Replaces the stored metadata of a device. |
-| DELETE | `/api/v1/devices/:device_id/presence` | Releases the caller's presence session on a device. |
-| PUT | `/api/v1/devices/:device_id/presence` | Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure. |
-| GET | `/api/v1/devices/:device_id/screens` | Lists the displays or screens available on the device. |
-| GET | `/api/v1/devices/:device_id/screenshot` | Captures a PNG screenshot of the device. |
-| GET | `/api/v1/devices/:device_id/settings` | Returns the device's current system language. |
-| PATCH | `/api/v1/devices/:device_id/settings` | Updates the device's system language, country and/or timezone. |
-| POST | `/api/v1/devices/:device_id/shell` | Runs a shell command on the device. |
-| GET | `/api/v1/devices/:device_id/tasks` | Lists asynchronous tasks for one device. |
-| GET | `/api/v1/devices/:device_id/ui/tree` | Returns the UI hierarchy of the device. (deprecated) |
-| GET | `/api/v1/devices/:device_id/uitree` | Returns the UI hierarchy of the device. |
-| GET | `/api/v1/devices/:device_id/window/size` | Returns the device screen size. |
-| GET | `/api/v1/jev/config` | Returns the Jev provider settings with the API key masked. |
-| PUT | `/api/v1/jev/config` | Saves the Jev provider settings. |
+| GET | `/api/v1/devices/{device_id}` | Returns one device with metadata and occupancy. |
+| POST | `/api/v1/devices/{device_id}/actions/clear-text` | Clears the focused text field on the device. |
+| POST | `/api/v1/devices/{device_id}/actions/input-text` | Types text into the focused field. |
+| POST | `/api/v1/devices/{device_id}/actions/open-url` | Opens a URL on the device. |
+| POST | `/api/v1/devices/{device_id}/actions/press-key` | Presses a key on the device. |
+| POST | `/api/v1/devices/{device_id}/actions/swipe` | Swipes between two points on the device. |
+| POST | `/api/v1/devices/{device_id}/actions/tap` | Taps a point on the device. |
+| GET | `/api/v1/devices/{device_id}/apps` | Lists installed apps on the device. |
+| POST | `/api/v1/devices/{device_id}/apps` | Uploads or downloads a device package and starts installing it. |
+| DELETE | `/api/v1/devices/{device_id}/apps/{app_id}` | Uninstalls an installed app. |
+| POST | `/api/v1/devices/{device_id}/apps/{app_id}/start` | Starts an installed app. |
+| POST | `/api/v1/devices/{device_id}/apps/{app_id}/stop` | Stops an installed app. |
+| GET | `/api/v1/devices/{device_id}/apps/current` | Returns the app currently in the foreground. |
+| GET | `/api/v1/devices/{device_id}/clipboard` | Returns the device clipboard. |
+| PUT | `/api/v1/devices/{device_id}/clipboard` | Replaces the device clipboard. |
+| DELETE | `/api/v1/devices/{device_id}/connect` | Releases every presence session holding the device. |
+| GET | `/api/v1/devices/{device_id}/connect` | Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS. |
+| PUT | `/api/v1/devices/{device_id}/directories/{path}` | Creates a device directory. |
+| GET | `/api/v1/devices/{device_id}/encoders` | Lists the video and audio encoders an Android device supports. |
+| GET | `/api/v1/devices/{device_id}/files` | Lists a device directory or downloads a device file. |
+| DELETE | `/api/v1/devices/{device_id}/files/{path}` | Deletes a device file or directory. |
+| GET | `/api/v1/devices/{device_id}/files/{path}` | Lists a device directory or downloads a device file. |
+| PUT | `/api/v1/devices/{device_id}/files/{path}` | Uploads a file to the device. |
+| DELETE | `/api/v1/devices/{device_id}/location` | Clears the device's simulated location. |
+| PUT | `/api/v1/devices/{device_id}/location` | Sets the device's simulated location. |
+| DELETE | `/api/v1/devices/{device_id}/meta` | Removes the stored metadata of a device. |
+| GET | `/api/v1/devices/{device_id}/meta` | Returns the stored metadata of a device. |
+| PUT | `/api/v1/devices/{device_id}/meta` | Replaces the stored metadata of a device. |
+| DELETE | `/api/v1/devices/{device_id}/presence` | Releases the caller's presence session on a device. |
+| PUT | `/api/v1/devices/{device_id}/presence` | Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure. |
+| GET | `/api/v1/devices/{device_id}/screens` | Lists the displays or screens available on the device. |
+| GET | `/api/v1/devices/{device_id}/screenshot` | Captures a PNG screenshot of the device. |
+| GET | `/api/v1/devices/{device_id}/settings` | Returns the device's current system language. |
+| PATCH | `/api/v1/devices/{device_id}/settings` | Updates the device's system language, country and/or timezone. |
+| POST | `/api/v1/devices/{device_id}/shell` | Runs a shell command on the device. |
+| GET | `/api/v1/devices/{device_id}/tasks` | Lists asynchronous tasks for one device. |
+| GET | `/api/v1/devices/{device_id}/uitree` | Returns the UI hierarchy of the device. |
+| GET | `/api/v1/devices/{device_id}/window/size` | Returns the device screen size. |
 | POST | `/api/v1/jev/decisions` | Forwards a Jev/System One decision request to the configured provider. |
-| GET | `/api/v1/locale` | Returns the UI locale configured on the server. |
-| PUT | `/api/v1/locale` | Changes the UI locale configured on the server. |
 | GET | `/api/v1/market/plugins` | Lists plugins from the configured market. |
-| POST | `/api/v1/market/plugins/:id/install` | Installs a plugin from the configured market. |
-| GET | `/api/v1/market/source` | Returns the configured plugin market source. |
-| PUT | `/api/v1/market/source` | Changes the plugin market source. |
+| POST | `/api/v1/market/plugins/{plugin_id}/install` | Installs a plugin from the configured market. |
 | GET | `/api/v1/me` | Returns the authenticated identity of the caller. |
+| PATCH | `/api/v1/me` | Updates the display name of the anonymous caller. |
 | DELETE | `/api/v1/me/avatar` | Removes the caller's uploaded avatar, restoring the default or proxy avatar. |
 | PUT | `/api/v1/me/avatar` | Uploads or replaces the caller's avatar image. |
-| PUT | `/api/v1/me/nickname` | Sets the display name of the anonymous caller. |
-| GET | `/api/v1/myt/config` | Returns the MYT host configuration. |
-| PUT | `/api/v1/myt/config` | Saves the MYT host configuration. Hosts must be IPv4 addresses. |
 | POST | `/api/v1/openai/chat/completions` | Forwards an OpenAI-compatible chat completion request to the configured provider. |
-| GET | `/api/v1/openai/config` | Returns the OpenAI provider settings with the API key masked. |
-| PUT | `/api/v1/openai/config` | Saves the OpenAI provider settings. |
 | POST | `/api/v1/openai/models` | Lists the models exposed by the OpenAI-compatible provider. |
 | GET | `/api/v1/plugins` | Lists installed plugins. |
 | POST | `/api/v1/plugins` | Installs a plugin from an uploaded zip archive. |
-| DELETE | `/api/v1/plugins/:id` | Removes an installed plugin. |
-| PUT | `/api/v1/plugins/:id` | Updates an installed plugin's enabled state and/or display mode. |
+| DELETE | `/api/v1/plugins/{plugin_id}` | Removes an installed plugin. |
+| PUT | `/api/v1/plugins/{plugin_id}` | Updates an installed plugin's enabled state and/or display mode. |
 | GET | `/api/v1/plugins/auth` | Reports the plugin-management auth state and config location. |
 | POST | `/api/v1/plugins/auth` | Verifies the plugin-management password and issues a session token. |
 | POST | `/api/v1/plugins/auth/setup` | Sets the first plugin-management password and issues a session token. |
 | GET | `/api/v1/presence` | Returns the occupancy snapshot visible to the caller. |
 | PUT | `/api/v1/presence` | Acquires or renews presence for several devices in one call. Unknown devices reject the whole request with 404 and an inventory failure with 503 before any session is acquired. |
+| GET | `/api/v1/server/config` | Returns the server configuration and version metadata. |
 | POST | `/api/v1/server/quit` | Asks the server process to exit so a supervisor can start it again. |
+| GET | `/api/v1/settings/access` | Returns the stored access configuration (authentication and presence). |
+| PUT | `/api/v1/settings/access` | Saves the access configuration used by the standalone server. |
+| GET | `/api/v1/settings/jev` | Returns the Jev provider settings with the API key masked. |
+| PUT | `/api/v1/settings/jev` | Saves the Jev provider settings. |
+| GET | `/api/v1/settings/locale` | Returns the UI locale configured on the server. |
+| PUT | `/api/v1/settings/locale` | Changes the UI locale configured on the server. |
+| GET | `/api/v1/settings/market` | Returns the configured plugin market source. |
+| PUT | `/api/v1/settings/market` | Changes the plugin market source. |
+| GET | `/api/v1/settings/myt` | Returns the MYT host configuration. |
+| PUT | `/api/v1/settings/myt` | Saves the MYT host configuration. Hosts must be IPv4 addresses. |
+| GET | `/api/v1/settings/openai` | Returns the OpenAI provider settings with the API key masked. |
+| PUT | `/api/v1/settings/openai` | Saves the OpenAI provider settings. |
 | GET | `/api/v1/tasks` | Lists asynchronous tasks across all devices. |
-| GET | `/api/v1/tasks/:task_id` | Returns one asynchronous task. |
+| GET | `/api/v1/tasks/{task_id}` | Returns one asynchronous task. |
 | GET | `/api/v1/tokens` | Lists API tokens without their secrets. |
 | POST | `/api/v1/tokens` | Creates an API token; the server generates its value. |
-| DELETE | `/api/v1/tokens/:id` | Deletes an API token by id. |
-| PATCH | `/api/v1/tokens/:id` | Updates the role of an API token. |
-| PUT | `/api/v1/tokens/:id/token` | Resets the secret of an API token to a freshly generated value. |
+| DELETE | `/api/v1/tokens/{token_id}` | Deletes an API token by id. |
+| PATCH | `/api/v1/tokens/{token_id}` | Updates the role of an API token. |
+| PUT | `/api/v1/tokens/{token_id}/token` | Resets the secret of an API token to a freshly generated value. |
 | POST | `/api/v1/ui/xml` | Converts a UI tree to Android-style XML. |
-| POST | `/api/v1/ui/xpath_query` | Runs an XPath query against a UI tree. |
+| POST | `/api/v1/ui/xpath-query` | Runs an XPath query against a UI tree. |
 | GET | `/api/v1/update` | Checks the release service for a newer version. |
 | POST | `/api/v1/update` | Starts downloading and installing the latest update. |
 | GET | `/api/v1/update/releases` | Lists the release notes for every version between the running version and the latest release. |
 | GET | `/api/v1/update/status` | Returns the progress of an update in flight. |
 | GET | `/api/v1/users` | Lists authenticated user tokens, optionally filtered by a substring query. |
-| PATCH | `/api/v1/users/:id` | Updates the role of an authenticated user. |
-| PUT | `/api/v1/users/:id/token` | Resets the token of an authenticated user to a freshly generated value. |
+| PATCH | `/api/v1/users/{user_id}` | Updates the role of an authenticated user. |
+| PUT | `/api/v1/users/{user_id}/token` | Resets the token of an authenticated user to a freshly generated value. |
 | GET | `/api/v1/version/latest` | Checks cached upstream version information. |
 | GET | `/openapi.json` | Serves the generated OpenAPI 3.1 document as application/json. |
 | GET | `/stream/devices` | Streams device list changes over a WebSocket. MYT cloud phones run Android and are streamed by the android filter with device_type "myt". The legacy myt filter is accepted as a deprecated alias for MYT-only streams. |
-| GET | `/stream/devices/:device_id/screen/frames` | Streams encoded screen frames over a WebSocket. |
-| GET | `/stream/devices/:device_id/screen/mjpeg` | Streams the device screen as MJPEG. |
-| GET | `/stream/devices/:device_id/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
-| GET | `/stream/devices/:device_id/terminal` | Bridges a WebSocket to an interactive device shell. |
-| GET | `/stream/sessions/:session_id` | sessionEventsHandler streams session lifecycle events over a WebSocket. |
+| GET | `/stream/devices/{device_id}/screen/frames` | Streams encoded screen frames over a WebSocket. |
+| GET | `/stream/devices/{device_id}/screen/mjpeg` | Streams the device screen as MJPEG. |
+| GET | `/stream/devices/{device_id}/screen/scrcpy` | Streams scrcpy video and control traffic over a WebSocket. |
+| GET | `/stream/devices/{device_id}/terminal` | Bridges a WebSocket to an interactive device shell. |
+| GET | `/stream/sessions/{session_id}` | sessionEventsHandler streams session lifecycle events over a WebSocket. |
 
 ## Endpoints
-
-### `access`
-
-#### `GET /api/v1/access/config`
-
-Returns the stored access configuration (authentication and presence).
-
-- Request: none
-- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
-
-#### `PUT /api/v1/access/config`
-
-Saves the access configuration used by the standalone server.
-
-- Request: JSON AccessConfig
-- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
 
 ### `account`
 
@@ -232,7 +215,7 @@ Registers a push or direct cluster slave.
 - Request: JSON {name, mode?: `push`|`direct`, direct?: {url, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse<{slave: SlaveView, token?: string = "slave-token"}>
 
-#### `DELETE /api/v1/cluster/slaves/:slave_id`
+#### `DELETE /api/v1/cluster/slaves/{slave_id}`
 
 Deletes a registered cluster slave.
 
@@ -242,7 +225,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `PATCH /api/v1/cluster/slaves/:slave_id`
+#### `PATCH /api/v1/cluster/slaves/{slave_id}`
 
 Updates a registered cluster slave.
 
@@ -252,7 +235,7 @@ Parameters:
 - Request: JSON {name?, disabled?, direct?: {url?, token?, username?, password?, insecure_tls?}, include_nested?}
 - Response: APIResponse{data: {slave: SlaveView}}
 
-#### `POST /api/v1/cluster/slaves/:slave_id/rotate-token`
+#### `PUT /api/v1/cluster/slaves/{slave_id}/token`
 
 Rotates a push slave token and returns the new secret once.
 
@@ -262,7 +245,7 @@ Parameters:
 - Request: none
 - Response: APIResponse<{slave: SlaveView, token: string = "slave-token"}>
 
-#### `POST /api/v1/cluster/slaves/:slave_id/upgrade`
+#### `POST /api/v1/cluster/slaves/{slave_id}/upgrade`
 
 Asks a running slave to quit so its supervisor can restart it with the latest release.
 
@@ -279,15 +262,6 @@ Quits this node so a supervisor can restart it on the latest release. Unlike /ap
 - Request: none
 - Response: APIResponse<{status: string = "upgrading"}>
 
-### `config`
-
-#### `GET /api/v1/config`
-
-Returns the server configuration and version metadata.
-
-- Request: none
-- Response: APIResponse{data: ServerConfig}
-
 ### `devices`
 
 #### `GET /api/v1/devices`
@@ -300,7 +274,7 @@ Parameters:
 - Request: query `platform`: `android`, `ios`, `harmony`, `demo` or deprecated alias `myt`
 - Response: APIResponse{data: []APIDevice}
 
-#### `GET /api/v1/devices/:device_id`
+#### `GET /api/v1/devices/{device_id}`
 
 Returns one device with metadata and occupancy.
 
@@ -310,7 +284,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: APIDevice}
 
-#### `POST /api/v1/devices/:device_id/actions/clear_text`
+#### `POST /api/v1/devices/{device_id}/actions/clear-text`
 
 Clears the focused text field on the device.
 
@@ -320,7 +294,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `POST /api/v1/devices/:device_id/actions/input_text`
+#### `POST /api/v1/devices/{device_id}/actions/input-text`
 
 Types text into the focused field.
 
@@ -330,7 +304,7 @@ Parameters:
 - Request: JSON device.InputTextRequest
 - Response: APIResponse{code, message}
 
-#### `POST /api/v1/devices/:device_id/actions/open_url`
+#### `POST /api/v1/devices/{device_id}/actions/open-url`
 
 Opens a URL on the device.
 
@@ -341,7 +315,7 @@ Parameters:
 - Response: APIResponse{code, message}
 - Notes: Supported on Android, MYT cloud phones, iOS simulators and vphone devices; other platforms return 400.
 
-#### `POST /api/v1/devices/:device_id/actions/press_key`
+#### `POST /api/v1/devices/{device_id}/actions/press-key`
 
 Presses a key on the device.
 
@@ -351,7 +325,7 @@ Parameters:
 - Request: JSON device.PressKeyRequest
 - Response: APIResponse{code, message}
 
-#### `POST /api/v1/devices/:device_id/actions/swipe`
+#### `POST /api/v1/devices/{device_id}/actions/swipe`
 
 Swipes between two points on the device.
 
@@ -361,7 +335,7 @@ Parameters:
 - Request: JSON device.SwipeRequest
 - Response: APIResponse{code, message}
 
-#### `POST /api/v1/devices/:device_id/actions/tap`
+#### `POST /api/v1/devices/{device_id}/actions/tap`
 
 Taps a point on the device.
 
@@ -371,7 +345,7 @@ Parameters:
 - Request: JSON device.TapRequest
 - Response: APIResponse{code, message}
 
-#### `GET /api/v1/devices/:device_id/apps`
+#### `GET /api/v1/devices/{device_id}/apps`
 
 Lists installed apps on the device.
 
@@ -382,7 +356,7 @@ Parameters:
 - Request: query `scope`: `user` (default), `system` or `all`
 - Response: APIResponse{data: {apps: []string = ["com.android.settings","com.android.chrome"]}}
 
-#### `POST /api/v1/devices/:device_id/apps`
+#### `POST /api/v1/devices/{device_id}/apps`
 
 Uploads or downloads a device package and starts installing it.
 
@@ -393,7 +367,7 @@ Parameters:
 - Response: 202 with APIResponse<Task>
 - Notes: A JSON body queues a server-side download from an http(s) URL instead of reading an upload; it returns before the download starts so clients can poll the task's downloading, installing and finalizing stages. Downloads are streamed into a temporary package carrying the device's extension (so URLs without a file extension still work), under the same size limit as an upload. Loopback, private and link-local targets (including cloud metadata addresses) are rejected at dial time so the endpoint cannot be used as an SSRF probe. When the master proxies this route to a slave, the returned task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`), matching the ID used in the request path.
 
-#### `DELETE /api/v1/devices/:device_id/apps/:app_id`
+#### `DELETE /api/v1/devices/{device_id}/apps/{app_id}`
 
 Uninstalls an installed app.
 
@@ -404,7 +378,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: {app_id: string = "com.android.settings"}}
 
-#### `POST /api/v1/devices/:device_id/apps/:app_id/start`
+#### `POST /api/v1/devices/{device_id}/apps/{app_id}/start`
 
 Starts an installed app.
 
@@ -415,7 +389,7 @@ Parameters:
 - Request: JSON {activity?: string = ".Settings"}
 - Response: APIResponse{data: CurrentApp{app_id, activity}}
 
-#### `POST /api/v1/devices/:device_id/apps/:app_id/stop`
+#### `POST /api/v1/devices/{device_id}/apps/{app_id}/stop`
 
 Stops an installed app.
 
@@ -426,7 +400,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: {app_id: string = "com.android.settings"}}
 
-#### `GET /api/v1/devices/:device_id/apps/current`
+#### `GET /api/v1/devices/{device_id}/apps/current`
 
 Returns the app currently in the foreground.
 
@@ -436,7 +410,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: CurrentApp{app_id, activity}}
 
-#### `GET /api/v1/devices/:device_id/clipboard`
+#### `GET /api/v1/devices/{device_id}/clipboard`
 
 Returns the device clipboard.
 
@@ -446,7 +420,7 @@ Parameters:
 - Request: none
 - Response: APIResponse<device.ClipboardContent>
 
-#### `PUT /api/v1/devices/:device_id/clipboard`
+#### `PUT /api/v1/devices/{device_id}/clipboard`
 
 Replaces the device clipboard.
 
@@ -456,7 +430,7 @@ Parameters:
 - Request: JSON {"kind":"text","text":string} or {"kind":"image","image":{"mime":string,"data":base64}}
 - Response: APIResponse{code, message}
 
-#### `DELETE /api/v1/devices/:device_id/connect`
+#### `DELETE /api/v1/devices/{device_id}/connect`
 
 Releases every presence session holding the device.
 
@@ -466,7 +440,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `GET /api/v1/devices/:device_id/connect`
+#### `GET /api/v1/devices/{device_id}/connect`
 
 Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS.
 
@@ -476,17 +450,18 @@ Parameters:
 - Request: none
 - Response: APIResponse<device.DeviceConnectInfo>
 
-#### `PUT /api/v1/devices/:device_id/directories/*`
+#### `PUT /api/v1/devices/{device_id}/directories/{path}`
 
 Creates a device directory.
 
 Parameters:
 - `device_id` (path): string
+- `path` (path): string
 
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `GET /api/v1/devices/:device_id/encoders`
+#### `GET /api/v1/devices/{device_id}/encoders`
 
 Lists the video and audio encoders an Android device supports.
 
@@ -496,7 +471,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: {video: []EncoderInfo, audio: []EncoderInfo}}
 
-#### `GET /api/v1/devices/:device_id/files`
+#### `GET /api/v1/devices/{device_id}/files`
 
 Lists a device directory or downloads a device file.
 
@@ -507,38 +482,41 @@ Parameters:
 - Response: APIResponse<device.DeviceFileList>
 - Notes: A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.
 
-#### `DELETE /api/v1/devices/:device_id/files/*`
+#### `DELETE /api/v1/devices/{device_id}/files/{path}`
 
 Deletes a device file or directory.
 
 Parameters:
 - `device_id` (path): string
+- `path` (path): string
 
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `GET /api/v1/devices/:device_id/files/*`
+#### `GET /api/v1/devices/{device_id}/files/{path}`
 
 Lists a device directory or downloads a device file.
 
 Parameters:
 - `device_id` (path): string
+- `path` (path): string
 
 - Request: none
 - Response: APIResponse<device.DeviceFileList>
 - Notes: A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.
 
-#### `PUT /api/v1/devices/:device_id/files/*`
+#### `PUT /api/v1/devices/{device_id}/files/{path}`
 
 Uploads a file to the device.
 
 Parameters:
 - `device_id` (path): string
+- `path` (path): string
 
 - Request: raw file bytes in the request body
 - Response: APIResponse{code, message}
 
-#### `DELETE /api/v1/devices/:device_id/location`
+#### `DELETE /api/v1/devices/{device_id}/location`
 
 Clears the device's simulated location.
 
@@ -549,7 +527,7 @@ Parameters:
 - Response: APIResponse{code, message}
 - Notes: A failed clear returns an error; a later request reconnects and retries instead of reporting success.
 
-#### `PUT /api/v1/devices/:device_id/location`
+#### `PUT /api/v1/devices/{device_id}/location`
 
 Sets the device's simulated location.
 
@@ -560,7 +538,7 @@ Parameters:
 - Response: APIResponse{data: device.DeviceLocation}
 - Notes: Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Unknown versions retry the lookup and probe RSD before falling back. Connection failures are rebuilt and retried once.
 
-#### `DELETE /api/v1/devices/:device_id/meta`
+#### `DELETE /api/v1/devices/{device_id}/meta`
 
 Removes the stored metadata of a device.
 
@@ -570,7 +548,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `GET /api/v1/devices/:device_id/meta`
+#### `GET /api/v1/devices/{device_id}/meta`
 
 Returns the stored metadata of a device.
 
@@ -580,7 +558,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{data: DeviceMeta}
 
-#### `PUT /api/v1/devices/:device_id/meta`
+#### `PUT /api/v1/devices/{device_id}/meta`
 
 Replaces the stored metadata of a device.
 
@@ -591,7 +569,7 @@ Parameters:
 - Response: APIResponse{data: DeviceMeta}
 - Notes: An empty meta removes the device entry.
 
-#### `DELETE /api/v1/devices/:device_id/presence`
+#### `DELETE /api/v1/devices/{device_id}/presence`
 
 Releases the caller's presence session on a device.
 
@@ -601,7 +579,7 @@ Parameters:
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `PUT /api/v1/devices/:device_id/presence`
+#### `PUT /api/v1/devices/{device_id}/presence`
 
 Acquires or renews the caller's presence session on a device. A device that does not currently exist is rejected with 404 and an inventory failure with 503; renewing an existing session still succeeds so a heartbeat survives a temporary inventory failure.
 
@@ -611,7 +589,7 @@ Parameters:
 - Request: JSON {mode?: `control`|`observe`, takeover?: boolean, ttl?: duration string (default 12h for API token/MCP control)}
 - Response: APIResponse{data: Occupancy}
 
-#### `GET /api/v1/devices/:device_id/screens`
+#### `GET /api/v1/devices/{device_id}/screens`
 
 Lists the displays or screens available on the device.
 
@@ -621,7 +599,7 @@ Parameters:
 - Request: none
 - Response: APIResponse<[]device.Screen>
 
-#### `GET /api/v1/devices/:device_id/screenshot`
+#### `GET /api/v1/devices/{device_id}/screenshot`
 
 Captures a PNG screenshot of the device.
 
@@ -632,7 +610,7 @@ Parameters:
 - Response: APIResponse<string = "iVBORw0KGgo=">
 - Notes: The data field is a base64-encoded PNG image.
 
-#### `GET /api/v1/devices/:device_id/settings`
+#### `GET /api/v1/devices/{device_id}/settings`
 
 Returns the device's current system language.
 
@@ -643,7 +621,7 @@ Parameters:
 - Response: APIResponse<device.DeviceSettingsState>
 - Notes: Only Android emulators and iOS simulators support device settings; other devices return 400.
 
-#### `PATCH /api/v1/devices/:device_id/settings`
+#### `PATCH /api/v1/devices/{device_id}/settings`
 
 Updates the device's system language, country and/or timezone.
 
@@ -654,7 +632,7 @@ Parameters:
 - Response: APIResponse<DeviceSettingsPatchRequest>
 - Notes: Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect.
 
-#### `POST /api/v1/devices/:device_id/shell`
+#### `POST /api/v1/devices/{device_id}/shell`
 
 Runs a shell command on the device.
 
@@ -664,7 +642,7 @@ Parameters:
 - Request: JSON device.ShellRequest
 - Response: APIResponse<device.ShellResult>
 
-#### `GET /api/v1/devices/:device_id/tasks`
+#### `GET /api/v1/devices/{device_id}/tasks`
 
 Lists asynchronous tasks for one device.
 
@@ -675,9 +653,7 @@ Parameters:
 - Response: APIResponse{data: {tasks: []Task}}
 - Notes: When the master proxies this route to a slave, each task's `device_id` is rewritten to the master's global namespace (`r-<slave>-<local>`).
 
-#### `GET /api/v1/devices/:device_id/ui/tree`
-
-> Deprecated.
+#### `GET /api/v1/devices/{device_id}/uitree`
 
 Returns the UI hierarchy of the device.
 
@@ -691,21 +667,7 @@ Parameters:
 - Response (application/xml): string
 - Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb. With `format=xml` the response body is Android-style XML generated by device.Node.ToXML, so callers can save it without a second request. It is not the original uiautomator dump: Node.ToXML adds internal `_id`/`_rect`/`_size` attributes, uses `class` values as tag names, and flattens multi-window dumps under one `<hierarchy>` root.
 
-#### `GET /api/v1/devices/:device_id/uitree`
-
-Returns the UI hierarchy of the device.
-
-Parameters:
-- `device_id` (path): string
-- `backend` (query): string (one of a11y, yadb, uiautomator) — Android UI tree backend.
-- `format` (query): string (one of json, xml) — Response encoding; xml returns Node.ToXML output.
-
-- Request: query `backend`: `a11y`, `yadb` or `uiautomator` (Android only)
-- Response: APIResponse<device.Node>
-- Response (application/xml): string
-- Notes: a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb. With `format=xml` the response body is Android-style XML generated by device.Node.ToXML, so callers can save it without a second request. It is not the original uiautomator dump: Node.ToXML adds internal `_id`/`_rect`/`_size` attributes, uses `class` values as tag names, and flattens multi-window dumps under one `<hierarchy>` root.
-
-#### `GET /api/v1/devices/:device_id/window/size`
+#### `GET /api/v1/devices/{device_id}/window/size`
 
 Returns the device screen size.
 
@@ -717,22 +679,6 @@ Parameters:
 
 ### `jev`
 
-#### `GET /api/v1/jev/config`
-
-Returns the Jev provider settings with the API key masked.
-
-- Request: none
-- Response: APIResponse{data: JevConfig}
-- Notes: Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.
-
-#### `PUT /api/v1/jev/config`
-
-Saves the Jev provider settings.
-
-- Request: JSON JevConfig
-- Response: APIResponse{data: JevConfig}
-- Notes: The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.
-
 #### `POST /api/v1/jev/decisions`
 
 Forwards a Jev/System One decision request to the configured provider.
@@ -740,22 +686,6 @@ Forwards a Jev/System One decision request to the configured provider.
 - Request: JSON decision request forwarded to the provider
 - Response: provider JSON response relayed verbatim
 - Notes: The persisted api_key is used, and the configured default model is injected when the request omits model.
-
-### `locale`
-
-#### `GET /api/v1/locale`
-
-Returns the UI locale configured on the server.
-
-- Request: none
-- Response: APIResponse<{locale: string = "zh-CN"}>
-
-#### `PUT /api/v1/locale`
-
-Changes the UI locale configured on the server.
-
-- Request: JSON {locale: string}
-- Response: APIResponse<{locale: string = "zh-CN"}>
 
 ### `market`
 
@@ -775,29 +705,15 @@ Parameters:
 - Request: query `q`, `tag`, `platform`, `author`, `sort`, `page`, `page_size`
 - Response: APIResponse<{source: string = "https://get.uiauto.dev", total: integer, page: integer, page_size: integer, balance: integer, items: []MarketItem}>
 
-#### `POST /api/v1/market/plugins/:id/install`
+#### `POST /api/v1/market/plugins/{plugin_id}/install`
 
 Installs a plugin from the configured market.
 
 Parameters:
-- `id` (path): string
+- `plugin_id` (path): string
 
 - Request: JSON {version?: string}
 - Response: APIResponse<{id: string = "device-doctor", name: string = "Device Doctor", version: string = "1.0.0", official: boolean}>
-
-#### `GET /api/v1/market/source`
-
-Returns the configured plugin market source.
-
-- Request: none
-- Response: APIResponse{data: MarketSourceInfo}
-
-#### `PUT /api/v1/market/source`
-
-Changes the plugin market source.
-
-- Request: JSON {url: string}
-- Response: APIResponse{data: MarketSourceInfo}
 
 ### `me`
 
@@ -806,6 +722,13 @@ Changes the plugin market source.
 Returns the authenticated identity of the caller.
 
 - Request: none
+- Response: APIResponse<MeResponse>
+
+#### `PATCH /api/v1/me`
+
+Updates the display name of the anonymous caller.
+
+- Request: JSON {nickname: string}
 - Response: APIResponse<MeResponse>
 
 #### `DELETE /api/v1/me/avatar`
@@ -822,29 +745,6 @@ Uploads or replaces the caller's avatar image.
 - Request: multipart/form-data with the avatar image in the `file` field (PNG, JPEG or GIF, up to 2 MB, max 1024 pixels per side)
 - Response: APIResponse<MeResponse>
 
-#### `PUT /api/v1/me/nickname`
-
-Sets the display name of the anonymous caller.
-
-- Request: JSON {nickname: string}
-- Response: APIResponse<MeResponse>
-
-### `myt`
-
-#### `GET /api/v1/myt/config`
-
-Returns the MYT host configuration.
-
-- Request: none
-- Response: APIResponse<MYTConfig>
-
-#### `PUT /api/v1/myt/config`
-
-Saves the MYT host configuration. Hosts must be IPv4 addresses.
-
-- Request: JSON MYTConfig
-- Response: APIResponse<MYTConfig>
-
 ### `openai`
 
 #### `POST /api/v1/openai/chat/completions`
@@ -854,22 +754,6 @@ Forwards an OpenAI-compatible chat completion request to the configured provider
 - Request: JSON OpenAI chat completion body (`model` and `stream` are optional)
 - Response: provider JSON completion or SSE stream relayed verbatim
 - Notes: The persisted base_url and api_key are used, and the configured default model is injected when the request omits model.
-
-#### `GET /api/v1/openai/config`
-
-Returns the OpenAI provider settings with the API key masked.
-
-- Request: none
-- Response: APIResponse{data: OpenAIConfig}
-- Notes: Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.
-
-#### `PUT /api/v1/openai/config`
-
-Saves the OpenAI provider settings.
-
-- Request: JSON OpenAIConfig
-- Response: APIResponse{data: OpenAIConfig}
-- Notes: The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.
 
 #### `POST /api/v1/openai/models`
 
@@ -899,22 +783,22 @@ Installs a plugin from an uploaded zip archive.
 - Request: multipart/form-data with the plugin archive in the `file` field
 - Response: APIResponse<PluginInfo>
 
-#### `DELETE /api/v1/plugins/:id`
+#### `DELETE /api/v1/plugins/{plugin_id}`
 
 Removes an installed plugin.
 
 Parameters:
-- `id` (path): string
+- `plugin_id` (path): string
 
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `PUT /api/v1/plugins/:id`
+#### `PUT /api/v1/plugins/{plugin_id}`
 
 Updates an installed plugin's enabled state and/or display mode.
 
 Parameters:
-- `id` (path): string
+- `plugin_id` (path): string
 
 - Request: JSON {enabled?: boolean, display?: "card"|"tab"}
 - Response: APIResponse<{id: string = "device-doctor", enabled: boolean, display: string = "card"}>
@@ -960,6 +844,13 @@ Acquires or renews presence for several devices in one call. Unknown devices rej
 
 ### `server`
 
+#### `GET /api/v1/server/config`
+
+Returns the server configuration and version metadata.
+
+- Request: none
+- Response: APIResponse{data: ServerConfig}
+
 #### `POST /api/v1/server/quit`
 
 Asks the server process to exit so a supervisor can start it again.
@@ -967,6 +858,96 @@ Asks the server process to exit so a supervisor can start it again.
 - Request: none
 - Response: APIResponse<{status: string = "quitting"}>
 - Notes: The dashboard cannot update a standalone server in place. Quitting lets the supervisor (for example `supervisor` running `npx uiautodev`) start the process again, which downloads the latest release. The handler answers before quitting so the caller sees the 202 instead of a dropped connection.
+
+### `settings`
+
+#### `GET /api/v1/settings/access`
+
+Returns the stored access configuration (authentication and presence).
+
+- Request: none
+- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
+
+#### `PUT /api/v1/settings/access`
+
+Saves the access configuration used by the standalone server.
+
+- Request: JSON AccessConfig
+- Response: APIResponse{data: {config: AccessConfig, config_file: string = "/home/user/.config/uiautodev/config.json"}}
+
+#### `GET /api/v1/settings/jev`
+
+Returns the Jev provider settings with the API key masked.
+
+- Request: none
+- Response: APIResponse{data: JevConfig}
+- Notes: Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.
+
+#### `PUT /api/v1/settings/jev`
+
+Saves the Jev provider settings.
+
+- Request: JSON JevConfig
+- Response: APIResponse{data: JevConfig}
+- Notes: The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.
+
+#### `GET /api/v1/settings/locale`
+
+Returns the UI locale configured on the server.
+
+- Request: none
+- Response: APIResponse<{locale: string = "zh-CN"}>
+
+#### `PUT /api/v1/settings/locale`
+
+Changes the UI locale configured on the server.
+
+- Request: JSON {locale: string}
+- Response: APIResponse<{locale: string = "zh-CN"}>
+
+#### `GET /api/v1/settings/market`
+
+Returns the configured plugin market source.
+
+- Request: none
+- Response: APIResponse{data: MarketSourceInfo}
+
+#### `PUT /api/v1/settings/market`
+
+Changes the plugin market source.
+
+- Request: JSON {url: string}
+- Response: APIResponse{data: MarketSourceInfo}
+
+#### `GET /api/v1/settings/myt`
+
+Returns the MYT host configuration.
+
+- Request: none
+- Response: APIResponse<MYTConfig>
+
+#### `PUT /api/v1/settings/myt`
+
+Saves the MYT host configuration. Hosts must be IPv4 addresses.
+
+- Request: JSON MYTConfig
+- Response: APIResponse<MYTConfig>
+
+#### `GET /api/v1/settings/openai`
+
+Returns the OpenAI provider settings with the API key masked.
+
+- Request: none
+- Response: APIResponse{data: OpenAIConfig}
+- Notes: Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.
+
+#### `PUT /api/v1/settings/openai`
+
+Saves the OpenAI provider settings.
+
+- Request: JSON OpenAIConfig
+- Response: APIResponse{data: OpenAIConfig}
+- Notes: The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.
 
 ### `tasks`
 
@@ -978,7 +959,7 @@ Lists asynchronous tasks across all devices.
 - Response: APIResponse{data: {tasks: []Task}}
 - Notes: Tasks aggregated from a cluster slave report `device_id` in the master's global namespace (`r-<slave>-<local>`), the same ID used to reach the device.
 
-#### `GET /api/v1/tasks/:task_id`
+#### `GET /api/v1/tasks/{task_id}`
 
 Returns one asynchronous task.
 
@@ -1004,32 +985,32 @@ Creates an API token; the server generates its value.
 - Request: JSON {name: string, role?: `admin`|`user`|`observer`}
 - Response: APIResponse{data: APIToken}
 
-#### `DELETE /api/v1/tokens/:id`
+#### `DELETE /api/v1/tokens/{token_id}`
 
 Deletes an API token by id.
 
 Parameters:
-- `id` (path): string
+- `token_id` (path): string
 
 - Request: none
 - Response: APIResponse{code, message}
 
-#### `PATCH /api/v1/tokens/:id`
+#### `PATCH /api/v1/tokens/{token_id}`
 
 Updates the role of an API token.
 
 Parameters:
-- `id` (path): string
+- `token_id` (path): string
 
 - Request: JSON {role: `admin`|`user`|`observer`}
 - Response: APIResponse<APIToken>
 
-#### `PUT /api/v1/tokens/:id/token`
+#### `PUT /api/v1/tokens/{token_id}/token`
 
 Resets the secret of an API token to a freshly generated value.
 
 Parameters:
-- `id` (path): string
+- `token_id` (path): string
 
 - Request: none
 - Response: APIResponse<APIToken>
@@ -1044,7 +1025,7 @@ Converts a UI tree to Android-style XML.
 - Response: APIResponse<string = "<hierarchy><node class=\"android.widget.TextView\" text=\"Sign in\"/></hierarchy>">
 - Notes: The data field is the Android-style XML string.
 
-#### `POST /api/v1/ui/xpath_query`
+#### `POST /api/v1/ui/xpath-query`
 
 Runs an XPath query against a UI tree.
 
@@ -1093,22 +1074,22 @@ Parameters:
 - Request: query `q`: case-insensitive match on id, name or email
 - Response: APIResponse{data: []UserRecord}
 
-#### `PATCH /api/v1/users/:id`
+#### `PATCH /api/v1/users/{user_id}`
 
 Updates the role of an authenticated user.
 
 Parameters:
-- `id` (path): string
+- `user_id` (path): string
 
 - Request: JSON {role: `admin`|`user`|`observer`}
 - Response: APIResponse<UserRecord>
 
-#### `PUT /api/v1/users/:id/token`
+#### `PUT /api/v1/users/{user_id}/token`
 
 Resets the token of an authenticated user to a freshly generated value.
 
 Parameters:
-- `id` (path): string
+- `user_id` (path): string
 
 - Request: none
 - Response: APIResponse<UserRecord>
@@ -1143,7 +1124,7 @@ Parameters:
 - Request: WebSocket `GET /stream/devices?platform=android|ios|harmony|demo|myt`
 - Response: WebSocket<{devices?: []APIDevice, error?: string = "failed to list devices"}>
 
-#### `GET /stream/devices/:device_id/screen/frames`
+#### `GET /stream/devices/{device_id}/screen/frames`
 
 Streams encoded screen frames over a WebSocket.
 
@@ -1155,7 +1136,7 @@ Parameters:
 - Request: WebSocket upgrade
 - Response: WebSocket carrying frame metadata and encoded frames
 
-#### `GET /stream/devices/:device_id/screen/mjpeg`
+#### `GET /stream/devices/{device_id}/screen/mjpeg`
 
 Streams the device screen as MJPEG.
 
@@ -1165,7 +1146,7 @@ Parameters:
 - Request: GET with optional stream query parameters
 - Response: multipart/x-mixed-replace response of JPEG frames
 
-#### `GET /stream/devices/:device_id/screen/scrcpy`
+#### `GET /stream/devices/{device_id}/screen/scrcpy`
 
 Streams scrcpy video and control traffic over a WebSocket.
 
@@ -1175,7 +1156,7 @@ Parameters:
 - Request: WebSocket upgrade; the client may send control messages as binary frames
 - Response: WebSocket carrying H.264 video and control frames
 
-#### `GET /stream/devices/:device_id/terminal`
+#### `GET /stream/devices/{device_id}/terminal`
 
 Bridges a WebSocket to an interactive device shell.
 
@@ -1188,7 +1169,7 @@ Parameters:
 - Response: WebSocket<device.TerminalMessage>
 - Notes: Binary frames carry raw PTY output; text frames carry resize, exit and error control messages.
 
-#### `GET /stream/sessions/:session_id`
+#### `GET /stream/sessions/{session_id}`
 
 sessionEventsHandler streams session lifecycle events over a WebSocket.
 
@@ -1513,7 +1494,7 @@ Info is the result of an update check.
 
 ### `InputTextRequest`
 
-InputTextRequest is the request body for the input_text action.
+InputTextRequest is the request body for the input-text action.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1843,7 +1824,7 @@ PresenceAccessConfig configures device occupancy handling.
 
 ### `PressKeyRequest`
 
-PressKeyRequest is the request body for the press_key action.
+PressKeyRequest is the request body for the press-key action.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2265,7 +2246,7 @@ Device is a device as reported by a slave, or the master's view of it.
 | --- | --- | --- | --- |
 | `url` | string | yes |  |
 
-### `nicknamePutRequest`
+### `nicknamePatchRequest`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

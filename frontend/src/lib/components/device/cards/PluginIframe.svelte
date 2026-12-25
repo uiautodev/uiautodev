@@ -176,7 +176,7 @@
         case "inputText": {
           const text = args[0] as string;
           if (typeof text !== "string") throw new Error("inputText expects a string");
-          await api.post(`/api/v1/devices/${deviceId}/actions/input_text`, { text });
+          await api.post(`/api/v1/devices/${deviceId}/actions/input-text`, { text });
           break;
         }
         case "setMode": {
@@ -190,7 +190,7 @@
         case "pressKey": {
           const { key, metaState } = args[0] as { key: string; metaState?: number };
           if (typeof key !== "string") throw new Error("pressKey expects a key string");
-          await api.post(`/api/v1/devices/${deviceId}/actions/press_key`, { key, metaState: metaState ?? 0 });
+          await api.post(`/api/v1/devices/${deviceId}/actions/press-key`, { key, metaState: metaState ?? 0 });
           break;
         }
         case "tap": {

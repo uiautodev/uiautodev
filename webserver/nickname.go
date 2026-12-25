@@ -77,15 +77,15 @@ func setNicknameCookie(c echo.Context, name string) {
 	})
 }
 
-type nicknamePutRequest struct {
+type nicknamePatchRequest struct {
 	Nickname string `json:"nickname" example:"Alice"`
 }
 
-// Sets the display name of the anonymous caller.
+// Updates the display name of the anonymous caller.
 //
 // Request: JSON {nickname: string}
 // Response: APIResponse<MeResponse>
-func nicknamePutHandler(c echo.Context) error {
+func nicknamePatchHandler(c echo.Context) error {
 	identity, ok := identityFrom(c)
 	if !ok {
 		return c.JSONPretty(http.StatusInternalServerError, APIResponse{
@@ -99,7 +99,7 @@ func nicknamePutHandler(c echo.Context) error {
 			Message: "nickname is only available to anonymous callers",
 		}, "  ")
 	}
-	var req nicknamePutRequest
+	var req nicknamePatchRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
 			Code:    400,

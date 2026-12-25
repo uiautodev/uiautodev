@@ -37,12 +37,12 @@ func newOpenURLTestServer(t *testing.T, dev device.Device) *echo.Echo {
 	t.Cleanup(func() { device.RegisterRemoteDeviceResolver(nil) })
 
 	e := echo.New()
-	e.POST("/api/v1/devices/:device_id/actions/open_url", deviceOpenURLHandler)
+	e.POST("/api/v1/devices/:device_id/actions/open-url", deviceOpenURLHandler)
 	return e
 }
 
 func postOpenURLRequest(e *echo.Echo, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/x-test/actions/open_url", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/x-test/actions/open-url", strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -127,7 +127,7 @@ func TestDeviceOpenURLHandlerErrors(t *testing.T) {
 	})
 	t.Run("unknown device", func(t *testing.T) {
 		e := newOpenURLTestServer(t, &stubOpenURLDevice{})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/zz-test/actions/open_url", strings.NewReader(`{"url":"https://example.com"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/zz-test/actions/open-url", strings.NewReader(`{"url":"https://example.com"}`))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)

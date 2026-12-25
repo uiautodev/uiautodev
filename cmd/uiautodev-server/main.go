@@ -70,6 +70,12 @@ func handleStaticSPA(e *echo.Echo, assets fs.FS, subdir string) error {
 
 	// Serve static assets and fallback to index.html for SPA routes
 	e.GET("/*", func(c echo.Context) error {
+		if strings.HasPrefix(c.Request().URL.Path, "/api/") {
+			return c.JSON(http.StatusNotFound, map[string]any{
+				"code":    http.StatusNotFound,
+				"message": "Not Found",
+			})
+		}
 		reqPath := c.Request().URL.Path[1:] // remove leading slash
 		file, err := root.Open(reqPath)
 		if err != nil {

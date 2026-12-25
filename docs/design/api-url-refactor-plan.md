@@ -85,10 +85,9 @@
 
 ### 1.3 UI tree 路由去重
 
-- 规范路由：`GET /api/v1/devices/{device_id}/ui/tree`
-- 旧路由：`GET /api/v1/devices/{device_id}/uitree` 作为隐藏别名保留。
-- 调整当前废弃方向：当前代码注释把 `/ui/tree` 标为 deprecated，改为将 `/uitree` 标为 deprecated 并指向 `/ui/tree`。
-- 同步修改前端 `frontend/src/lib/api/api.ts` 和集群 `webserver/cluster/remote.go` 中的调用路径。
+- 规范路由：`GET /api/v1/devices/{device_id}/uitree`
+- 直接删除 `GET /api/v1/devices/{device_id}/ui/tree`，不再保留别名。
+- 同步检查前端、集群和手工文档中的调用路径，确保只使用 `/uitree`。
 
 ### 1.4 文件/目录通配路径模板
 
@@ -163,7 +162,9 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 
 ### 2.4 配置类接口统一到 `/settings/*`
 
-| 规范 URL | 旧 URL（兼容别名） |
+按当前决定，旧路径不保留兼容别名，直接移除。
+
+| 规范 URL | 旧 URL（直接移除） |
 | --- | --- |
 | `GET/PUT /api/v1/settings/access` | `/api/v1/access/config` |
 | `GET/PUT /api/v1/settings/jev` | `/api/v1/jev/config` |
@@ -176,8 +177,8 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 说明：
 
 - `GET /api/v1/server/config` 返回服务端配置与版本元数据，和 `POST /api/v1/server/quit` 归到 `/server/*` 命名空间。
-- 前端 `api.ts` 中的 settings 调用统一更新；旧路径仅保留兼容。
-- 需要同步检查 `webserver/cluster/master.go` 获取 slave `/api/v1/config` 的逻辑；滚动升级期间新 master 应优先调用新路径并对旧 slave 回退旧路径，或等所有 slave 升级后再切换。
+- 前端 `api.ts` 中的 settings 调用统一更新；旧路径直接移除，不保留兼容。
+- 需要同步检查 `webserver/cluster/master.go` 获取 slave 配置的逻辑；本阶段按“不保留兼容”处理，新 master 直接调用 `/api/v1/server/config`。
 
 ### 2.5 插件鉴权 / Market 安装 / 账号登出
 
@@ -226,7 +227,7 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 - `GET /api/v1/version/latest` 与 `/api/v1/update` 系列：涉及更新流程和多个前端调用点，先保留现有 URL，后续单独评估是否需要合并。
 - `/api/v1/account/login` 的 `GET/POST/DELETE` device login 状态机：保持现状。
 - `/api/v1/devices/{device_id}/presence`、`/api/v1/presence`：保持现状。
-- `/api/v1/devices/{device_id}/meta`、`/clipboard`、`/location`、`/settings`、`/screenshot`、`/screens`、`/window/size`、`/encoders`、`/tasks`、`/ui/tree` 等已符合资源语义的接口保持 URL 不变。
+- `/api/v1/devices/{device_id}/meta`、`/clipboard`、`/location`、`/settings`、`/screenshot`、`/screens`、`/window/size`、`/encoders`、`/tasks`、`/uitree` 等已符合资源语义的接口保持 URL 不变。
 - `/healthz`、`/openapi.json`、`/mcp/*`、`/proxy/*`、`/plugins/*`、`/avatars/*` 等基础设施路径不在本次范围。
 
 ## 兼容与发布策略
@@ -273,6 +274,7 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
   - 每个规范路由和对应旧别名都命中同一 handler。
   - `c.Param` 改名后的取参正确（`token_id`、`user_id`、`plugin_id` 等）。
   - `PATCH /api/v1/me` 与旧 `PUT /api/v1/me/nickname` 行为一致。
+  - `GET /api/v1/devices/{device_id}/uitree` 可用，`/ui/tree` 已移除。
 - [ ] presence / 权限测试：
   - 只读会话通过新旧路径调用控制动作仍然被拒绝。
   - 文件写、app 安装/启停、shell、连接信息等新路径都被 `isControlRequest` / `isDeviceFileWrite` 正确识别。

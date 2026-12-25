@@ -13,7 +13,7 @@ import (
 
 // TestSetAccessConfigUpdatesRelayTrustedProxies verifies the server wiring that
 // keeps the cluster relay's trusted proxy list in sync with access.auth: the
-// list is installed at startup and a PUT /api/v1/access/config refreshes it
+// list is installed at startup and a PUT /api/v1/settings/access refreshes it
 // through the setAccessConfig hook without a restart.
 func TestSetAccessConfigUpdatesRelayTrustedProxies(t *testing.T) {
 	useTempConfig(t)
@@ -42,7 +42,7 @@ func TestSetAccessConfigUpdatesRelayTrustedProxies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal config: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/access/config", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/access", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)

@@ -667,7 +667,7 @@ type pluginUpdateRequest struct {
 // Request: JSON {enabled?: boolean, display?: "card"|"tab"}
 // Response: APIResponse<{id: string = "device-doctor", enabled: boolean, display: string = "card"}>
 func pluginUpdateHandler(c echo.Context) error {
-	pluginID := c.Param("id")
+	pluginID := c.Param("plugin_id")
 	var req pluginUpdateRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
@@ -727,7 +727,7 @@ func pluginUpdateHandler(c echo.Context) error {
 // Request: none
 // Response: APIResponse{code, message}
 func pluginUninstallHandler(c echo.Context) error {
-	pluginID := c.Param("id")
+	pluginID := c.Param("plugin_id")
 	pm := GetPluginManager()
 	pm.LoadAll(getPluginDirs())
 

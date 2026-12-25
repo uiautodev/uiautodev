@@ -27,11 +27,11 @@ Registry 由独立仓库实现，本文档只约束接口，不约束实现。
 - 版本号遵循 semver（`MAJOR.MINOR.PATCH`）。
 - 资源路径以 `/api/v1/market` 为市场根：
   - `/api/v1/market/plugins`（插件集合）
-  - `/api/v1/market/plugins/{id}/versions`（版本子集合）
+  - `/api/v1/market/plugins/{plugin_id}/versions`（版本子集合）
   - `/api/v1/market/tags`（标签集合）
-  - `/api/v1/market/source`（市场源单例资源）
+  - App 端市场源设置：`/api/v1/settings/market`（本地配置，不属于 Registry 资源）
 
-  与插件管理接口 `/api/v1/plugins/:id`、静态资源 `/plugins/:id/*` 完全隔离，避免路由歧义。
+  与插件管理接口 `/api/v1/plugins/:plugin_id`、静态资源 `/plugins/:id/*` 完全隔离，避免路由歧义。
 
 ### ID 规则
 
@@ -346,7 +346,7 @@ GET /api/v1/market/plugins?q=&tag=&platform=&page=&page_size=
 ### B2. 一键安装
 
 ```
-POST /api/v1/market/plugins/{id}/install
+POST /api/v1/market/plugins/{plugin_id}/install
 Authorization: Bearer {token}
 Content-Type: application/json
 ```
@@ -378,7 +378,7 @@ Content-Type: application/json
 8. 记录安装来源与版本到 `config.json` 的 `plugins[<id>]`（`PluginRecord`）。
 9. `LoadAll` 重新加载插件。
 
-- 成功返回 `201 Created`，`Location: /api/v1/plugins/{id}`（指向已安装的插件资源）。
+- 成功返回 `201 Created`，`Location: /api/v1/plugins/{plugin_id}`（指向已安装的插件资源）。
 - 目标版本已安装且无需变更时返回 `200`。
 
 响应 `data`：`{ "name": "Foo", "id": "com.example.foo", "version": "1.2.0", "official": true }`
@@ -386,7 +386,7 @@ Content-Type: application/json
 ### B3. 读取市场源
 
 ```
-GET /api/v1/market/source
+GET /api/v1/settings/market
 ```
 
 响应 `data`：
@@ -404,7 +404,7 @@ GET /api/v1/market/source
 ### B4. 设置市场源
 
 ```
-PUT /api/v1/market/source
+PUT /api/v1/settings/market
 Authorization: Bearer {token}
 Content-Type: application/json
 ```
@@ -571,7 +571,7 @@ POST {base}/api/auth/device/token
   兼容旧配置里的 `plugins` bool 写法；市场安装与本地上传 zip 都写入该记录，卸载时整条删除。
 - 新增 `webserver/plugin_market.go`：Registry 客户端（list / versions / download）+
   App 端 handler（list / install / source），并提供 `resolveMarketSource()` 解析市场源；App 在 `server.go` 以 `/api/v1/market` 为根注册
-  `GET /plugins`、`POST /plugins/:id/install`、`GET|PUT /source`（均需管理鉴权）。
+  `GET /plugins`、`POST /plugins/:plugin_id/install`、`GET|PUT /source`（均需管理鉴权）。
 - 市场的展示元数据（`author` / `tags` / `license` 等）全部来自 Registry 的
   `PluginSummary`，不写入本地 `plugin.json`；`PluginManifest` 字段保持不变。
 - 新增 `internal/pluginsign`：验证根目录 `signature.json` 的 Ed25519 签名并比对文件摘要。

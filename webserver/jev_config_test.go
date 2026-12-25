@@ -18,7 +18,7 @@ func TestJevConfigGetSetHandlers(t *testing.T) {
 	SetConfigFile(filepath.Join(dir, configFileName))
 
 	// GET returns an empty config when nothing is set.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jev/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/settings/jev", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)
 	assert.NoError(t, jevConfigGetHandler(c))
@@ -46,7 +46,7 @@ func TestJevConfigGetSetHandlers(t *testing.T) {
 		Model:       "jev-latest",
 		Proxy:       "socks5://127.0.0.1:1080",
 	})
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/jev/config", bytes.NewReader(body))
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/settings/jev", bytes.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec = httptest.NewRecorder()
 	c = echo.New().NewContext(req, rec)
@@ -54,7 +54,7 @@ func TestJevConfigGetSetHandlers(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	// GET now returns the persisted config.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/jev/config", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/settings/jev", nil)
 	rec = httptest.NewRecorder()
 	c = echo.New().NewContext(req, rec)
 	assert.NoError(t, jevConfigGetHandler(c))
@@ -83,7 +83,7 @@ func TestJevConfigPutKeepsMaskedKey(t *testing.T) {
 	put := func(cfg JevConfig) {
 		t.Helper()
 		body, _ := json.Marshal(cfg)
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/jev/config", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/jev", bytes.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(req, rec)
@@ -110,7 +110,7 @@ func TestJevConfigPutHandler_InvalidProxy(t *testing.T) {
 		APIKey:      "sk-jev", // pragma: allowlist secret
 		Proxy:       "ftp://127.0.0.1:21",
 	})
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/jev/config", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/jev", bytes.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)

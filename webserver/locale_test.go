@@ -43,7 +43,7 @@ func TestLocalePutHandlerRebuildsMenu(t *testing.T) {
 	config := ServerConfig{OnLocaleChange: func(locale string) { changed = locale }}
 
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/locale", strings.NewReader(`{"locale":"en"}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/locale", strings.NewReader(`{"locale":"en"}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -60,7 +60,7 @@ func TestLocaleGetHandler(t *testing.T) {
 	require.NoError(t, err)
 
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/locale", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/settings/locale", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	require.NoError(t, localeGetHandler()(c))

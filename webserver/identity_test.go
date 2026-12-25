@@ -215,25 +215,28 @@ func TestIdentityRequireIdentityOnlyGuardsAPITraffic(t *testing.T) {
 	e.GET("/api/v1/devices", ok)
 	e.GET("/mcp/tools", ok)
 	e.GET("/api/v1/me", ok)
+	e.PATCH("/api/v1/me", ok)
 	e.GET("/avatars/:id", ok)
 
 	cases := []struct {
-		path string
-		want int
+		method string
+		path   string
+		want   int
 	}{
-		{path: "/", want: http.StatusOK},
-		{path: "/mcp/tools", want: http.StatusOK},
-		{path: "/api/v1/me", want: http.StatusOK},
-		{path: "/api/v1/devices", want: http.StatusUnauthorized},
-		{path: "/avatars/proxy:alice", want: http.StatusUnauthorized},
+		{method: http.MethodGet, path: "/", want: http.StatusOK},
+		{method: http.MethodGet, path: "/mcp/tools", want: http.StatusOK},
+		{method: http.MethodGet, path: "/api/v1/me", want: http.StatusOK},
+		{method: http.MethodPatch, path: "/api/v1/me", want: http.StatusUnauthorized},
+		{method: http.MethodGet, path: "/api/v1/devices", want: http.StatusUnauthorized},
+		{method: http.MethodGet, path: "/avatars/proxy:alice", want: http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req := httptest.NewRequest(tc.method, tc.path, nil)
 		req.RemoteAddr = "203.0.113.5:1234"
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
-			t.Errorf("%s: got %d want %d (%s)", tc.path, rec.Code, tc.want, rec.Body.String())
+			t.Errorf("%s %s: got %d want %d (%s)", tc.method, tc.path, rec.Code, tc.want, rec.Body.String())
 		}
 	}
 }

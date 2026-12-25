@@ -37,6 +37,13 @@ func serveSPARequest(h http.Handler, method, target string) *httptest.ResponseRe
 	return rec
 }
 
+func TestSPAAssetHandlerDoesNotServeHTMLForUnknownAPI(t *testing.T) {
+	h := newTestSPAHandler()
+	rec := serveSPARequest(h, http.MethodGet, "/api/v1/devices/a-1/ui/tree")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.NotContains(t, rec.Header().Get("Content-Type"), "text/html")
+}
+
 func TestSPAAssetHandlerFallsBackForDeviceRoutes(t *testing.T) {
 	h := newTestSPAHandler()
 	for _, target := range []string{

@@ -361,10 +361,10 @@ func findUserToken(value string) (UserRecord, bool, error) {
 	return found, matched, nil
 }
 
-// userIDParam returns the decoded :id path parameter. Identity IDs contain
+// userIDParam returns the decoded :user_id path parameter. Identity IDs contain
 // colons (for example proxy:alice), which the frontend percent-encodes.
 func userIDParam(c echo.Context) string {
-	raw := c.Param("id")
+	raw := c.Param("user_id")
 	if decoded, err := url.PathUnescape(raw); err == nil {
 		return decoded
 	}

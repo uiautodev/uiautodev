@@ -204,8 +204,12 @@ func TestTunnelDeviceProxyAndRemoteDevice(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
 	})
 	var forwardedURL string
-	// The slave deliberately exposes only the legacy path to exercise the
-	// master's canonical-first compatibility retry.
+	// An old style slave answers the canonical POST with 405 and exposes only
+	// the legacy path, so the master must retry on method-not-allowed too.
+	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open-url", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(`{"code":405,"message":"Method Not Allowed"}`))
+	})
 	slaveHandler.HandleFunc("/api/v1/devices/"+localID+"/actions/open_url", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			URL string `json:"url"`

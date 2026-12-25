@@ -18,12 +18,14 @@ func TestStaticSPAReturnsJSON404ForUnknownAPIPath(t *testing.T) {
 		"index.html": {Data: []byte("<html>index</html>")},
 	}, ""))
 
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-1/ui/tree", nil))
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(method, "/api/v1/access/config", nil))
 
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.NotContains(t, rec.Header().Get("Content-Type"), "text/html")
-	assert.Contains(t, rec.Body.String(), `"code":404`)
+		assert.Equal(t, http.StatusNotFound, rec.Code, method)
+		assert.NotContains(t, rec.Header().Get("Content-Type"), "text/html", method)
+		assert.Contains(t, rec.Body.String(), `"code":404`, method)
+	}
 }
 
 // TestDefaultAddrListensOnAllInterfaces guards the default -addr: an empty

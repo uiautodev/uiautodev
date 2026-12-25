@@ -810,8 +810,9 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 			return snapshot, "", "", err
 		}
 		// Older slaves do not expose /api/v1/cluster/info (some serve the SPA
-		// fallback page instead); fall back to the config endpoint for the
-		// version and treat the node as legacy.
+		// fallback page instead); read the version from the canonical server
+		// config endpoint when available. Legacy slaves predating that route
+		// leave the version empty.
 		var cfg struct {
 			Version string `json:"version"`
 		}

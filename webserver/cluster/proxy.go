@@ -231,6 +231,8 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 // keeps a new master working with a slave that has not been upgraded yet. The
 // browser request body cannot be replayed, so this rewrite is safer than a
 // canonical-first retry in the reverse proxy.
+//
+// TODO: forward canonical paths once the legacy action aliases are removed.
 func legacySlaveActionPath(path string) string {
 	for canonical, legacy := range map[string]string{
 		"/actions/press-key":  "/actions/press_key",

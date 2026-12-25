@@ -31,6 +31,7 @@
    - 只有无法用资源语义表达的命令才使用 `/actions/{action}`，并且所有设备命令统一收敛到这一命名空间。
 5. **兼容原则**
    - 旧 URL 在至少一个发布周期内保留为别名，不直接删除。
+   - 例外：2.4 的旧 settings/config 路径不保留兼容别名，直接删除；滚动升级期间旧 slave 的版本信息可能为空。
    - 新路由为唯一规范路由，旧别名不进入生成的 API 文档（通过 `internal/apidocgen` 的 `routeAliases` 或等价机制隐藏）。
    - 前端、集群内部调用和文档注释统一迁移到新 URL；旧 URL 只用于兼容外部客户端、旧插件和旧版本集群节点。
 
@@ -232,6 +233,8 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 
 ## 兼容与发布策略
 
+> 例外：2.4 的 settings/config 旧路径不保留别名，集群也不再回退旧配置路径。
+
 1. **先加新路由，再逐项迁移内部调用，最后统一隐藏旧别名**
    - 每个阶段先注册规范路由，同时保留旧路由别名。
    - 将前端 `api.ts`、组件内直接 fetch、集群内部 HTTP 调用、测试全部切到规范路由。
@@ -262,7 +265,7 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 5. **文档与生成产物**
    - 更新涉及路径的 `docs/server.md`、`docs/server.en.md`、`docs/cluster*.md`、`docs/design/*.md` 等手工文档。
    - 每次路由改动后执行 `go generate ./webserver`，提交 `webserver/apidoc/openapi.gen.json` 与 `docs/api.md` 更新。
-   - `internal/apidocgen` 仅登记旧别名隐藏，不改文档格式。
+   - `internal/apidocgen` 登记旧别名隐藏，并将 Markdown 路由模板统一为 `{param}` 形式，不改文档结构。
 
 ## 验证清单
 
@@ -301,7 +304,7 @@ Echo 侧仍可使用 `*` 捕获路径；API 文档和路径参数声明统一输
 
 - **中间件路径匹配漏改**：presence/只读控制判断大量依赖 `strings.HasSuffix` 等字符串判断，漏改会导致只读用户可执行控制操作或 presence 失效。必须集中化 + 表格化测试覆盖新旧路径。
 - **集群跨版本不兼容**：master/slave 内部调用硬编码路径，需要双向兼容与滚动升级测试。
-- **插件直接调用 API**：旧 URL 别名不能立即删除。
+- **插件直接调用 API**：除 2.4 已直接删除的 settings/config 旧路径外，其余旧 URL 别名不能立即删除。
 - **前端直接拼接路径的组件**：除了 `api.ts`，`CurrentApp.svelte`、`PluginIframe.svelte`、`scrcpy/screen-*.svelte` 等有直接拼接路径，需要逐个替换。
 - **旧文档/注释中的路径**：避免只改代码不改文档或测试断言造成生成物/文档不一致。
 

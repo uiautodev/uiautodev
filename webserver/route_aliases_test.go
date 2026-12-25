@@ -55,6 +55,29 @@ func TestSettingsCanonicalRoutes(t *testing.T) {
 	}
 }
 
+func TestSettingsCanonicalHandlers(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true, DisablePluginAuth: true})
+	defer CloseCluster()
+	t.Cleanup(func() { managementAuthDisabled = false })
+
+	for _, path := range []string{
+		"/api/v1/server/config",
+		"/api/v1/settings/access",
+		"/api/v1/settings/jev",
+		"/api/v1/settings/myt",
+		"/api/v1/settings/openai",
+		"/api/v1/settings/market",
+		"/api/v1/settings/locale",
+	} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s: got %d, want %d (%s)", path, rec.Code, http.StatusOK, rec.Body.String())
+		}
+	}
+}
+
 func TestRouteCompatibilityAliases(t *testing.T) {
 	useTempConfig(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})

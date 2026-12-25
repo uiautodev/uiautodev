@@ -571,7 +571,7 @@ POST {base}/api/auth/device/token
   兼容旧配置里的 `plugins` bool 写法；市场安装与本地上传 zip 都写入该记录，卸载时整条删除。
 - 新增 `webserver/plugin_market.go`：Registry 客户端（list / versions / download）+
   App 端 handler（list / install / source），并提供 `resolveMarketSource()` 解析市场源；App 在 `server.go` 以 `/api/v1/market` 为根注册
-  `GET /plugins`、`POST /plugins/:plugin_id/install`、`GET|PUT /source`（均需管理鉴权）。
+  `GET /plugins`、`POST /plugins/:plugin_id/install`、`GET|PUT /api/v1/settings/market`（均需管理鉴权）。
 - 市场的展示元数据（`author` / `tags` / `license` 等）全部来自 Registry 的
   `PluginSummary`，不写入本地 `plugin.json`；`PluginManifest` 字段保持不变。
 - 新增 `internal/pluginsign`：验证根目录 `signature.json` 的 Ed25519 签名并比对文件摘要。

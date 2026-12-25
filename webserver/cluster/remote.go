@@ -92,7 +92,8 @@ func (d *remoteDevice) doJSONCompat(ctx context.Context, method, path, legacyPat
 		return nil
 	}
 	var responseErr *slaveResponseError
-	if errors.As(err, &responseErr) && responseErr.Status == http.StatusNotFound {
+	if errors.As(err, &responseErr) &&
+		(responseErr.Status == http.StatusNotFound || responseErr.Status == http.StatusMethodNotAllowed) {
 		return d.doJSON(ctx, method, legacyPath, body, out)
 	}
 	return err

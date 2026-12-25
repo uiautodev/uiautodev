@@ -68,6 +68,16 @@ func handleStaticSPA(e *echo.Echo, assets fs.FS, subdir string) error {
 		root = s
 	}
 
+	// Unmatched API routes must stay JSON 404, including non-GET methods. The
+	// SPA catch-all below is GET-only and would otherwise turn a removed API
+	// path into a 405 for PUT/PATCH/DELETE.
+	e.Any("/api/*", func(c echo.Context) error {
+		return c.JSON(http.StatusNotFound, map[string]any{
+			"code":    http.StatusNotFound,
+			"message": "Not Found",
+		})
+	})
+
 	// Serve static assets and fallback to index.html for SPA routes
 	e.GET("/*", func(c echo.Context) error {
 		if strings.HasPrefix(c.Request().URL.Path, "/api/") {

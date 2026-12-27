@@ -548,7 +548,8 @@ func mcpSSEHandler(sse, streamable http.Handler) http.Handler {
 	})
 }
 
-func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
+// buildMCPServer registers every MCP tool on a transport-agnostic server.
+func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	gate := newMCPToolGate()
 	mcpServer := server.NewMCPServer("Mobile UI Automation", "0.0.1",
 		server.WithToolHandlerMiddleware(gate.middleware()))
@@ -816,6 +817,12 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 		mcp.WithDescription("Returns the foreground app and activity/ability"),
 		sessionIDOption(),
 	), mcpAppCurrentHandler)
+
+	return mcpServer, toolsOrder
+}
+
+func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
+	mcpServer, toolsOrder := buildMCPServer(disableDeviceListing)
 
 	sseServer := server.NewSSEServer(
 		mcpServer,

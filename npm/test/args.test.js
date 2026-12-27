@@ -185,3 +185,16 @@ test('create accepts --force after it', () => {
 test('create requires a name', () => {
   assert.throws(() => parseArgs(['create']));
 });
+
+test('mcp command passes server flags through', () => {
+  const opts = parseArgs(['mcp', '-allow-remote', '-config-dir', '/tmp/ua']);
+  assert.equal(opts.command, 'mcp');
+  assert.deepEqual(opts.passthrough, ['-allow-remote', '-config-dir', '/tmp/ua']);
+});
+
+test('mcp accepts global flags before it', () => {
+  const opts = parseArgs(['--force', '--version', '0.6.0', 'mcp']);
+  assert.equal(opts.command, 'mcp');
+  assert.equal(opts.force, true);
+  assert.equal(opts.version, '0.6.0');
+});

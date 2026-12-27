@@ -27,6 +27,16 @@ export interface APIDevice {
     occupancy?: Occupancy;
 }
 
+/**
+ * Forwarding endpoint of a device: an adb endpoint for Android or a
+ * WebDriverAgent/devicekit endpoint for iOS.
+ */
+export interface DeviceConnectInfo {
+    type: string;
+    transport: string;
+    endpoint: string;
+}
+
 export interface Rect {
     x: number;
     y: number;

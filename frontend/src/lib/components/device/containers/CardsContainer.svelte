@@ -2,6 +2,7 @@
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import Separator from "../../ui/separator/separator.svelte";
   import AppInstall from "../cards/AppInstall.svelte";
+  import DeviceConnect from "../cards/DeviceConnect.svelte";
   import CurrentApp from "../cards/CurrentApp.svelte";
   import Clipboard from "../cards/Clipboard.svelte";
   import Location from "../cards/Location.svelte";
@@ -19,10 +20,12 @@
   import { api } from "$lib/api/api.js";
   import type { Plugin as PluginData } from "$lib/api/schemas.js";
   import { t } from "svelte-i18n";
-  import { onMount } from "svelte";
+  import { onMount, type Component } from "svelte";
   import { scrollTabsOnWheel } from "$lib/utils/scroll-tabs";
   import { supportsDeviceLocation } from "../location-support";
   import { supportsDeviceLanguage } from "../language-support";
+  import { supportsDeviceConnect } from "../cards/connect-support";
+  import { cardsFor, type DeviceCardKey } from "../cards/cards-for";
 
   let { deviceId, platform, deviceType = "", props = {}, class: className = "", ...restProps } = $props();
 
@@ -36,26 +39,26 @@
   const pluginPlatform = $derived(isMyT ? "myt" : platform);
 
   // define cards here so page doesn't need to manage them
-  // Only the cards that make sense for the platform are shown: iOS app actions
-  // go through WDA and it has no clipboard API, so it only gets the install
-  // card; location is available on all iOS devices, Android emulators and MYT
-  // cloud phones. The demo device has no app management at all.
-  function cardsFor(platform: string, locationSupported: boolean, languageSupported: boolean) {
-    if (platform === "ios") {
-      const cards = [AppInstall];
-      if (languageSupported) cards.push(Language);
-      if (locationSupported) cards.push(Location);
-      return cards;
-    }
-    if (platform === "demo") return [];
-    const cards = [AppInstall, CurrentApp, Clipboard];
-    if (languageSupported) cards.push(Language);
-    if (locationSupported) cards.push(Location);
-    return cards;
-  }
+  // Cards have different props, so the map is intentionally loose; every card
+  // accepts the shared device props at runtime.
+  const CARD_COMPONENTS: Record<DeviceCardKey, Component<any>> = {
+    deviceConnect: DeviceConnect,
+    appInstall: AppInstall,
+    currentApp: CurrentApp,
+    clipboard: Clipboard,
+    language: Language,
+    location: Location,
+  };
+
   const locationSupported = $derived(supportsDeviceLocation(platform, deviceId, props, deviceType));
   const languageSupported = $derived(supportsDeviceLanguage(platform, deviceId, props, deviceType));
-  const cards = $derived(cardsFor(platform, locationSupported, languageSupported));
+  // vphone and iOS 27+ native control have no WDA/devicekit endpoint.
+  const connectSupported = $derived(supportsDeviceConnect(platform, deviceType, props));
+  const cards = $derived(
+    cardsFor(platform, locationSupported, languageSupported).filter(
+      (key) => key !== "deviceConnect" || connectSupported,
+    ),
+  );
   let tabValue = useLocalStorage("device-cards-tab", "inspect");
   let tabsList: HTMLElement | null = $state(null);
 
@@ -132,8 +135,13 @@
       <Plugin plugins={cardPlugins} />
     </TabContent>
     <TabContent value="common" class="common-cards">
-      {#each cards as Card}
-        <Card {deviceId} {platform} {deviceType} />
+      {#each cards as key (key)}
+        {@const Card = CARD_COMPONENTS[key]}
+        {#if key === "deviceConnect"}
+          <Card {deviceId} {platform} active={tabValue.current === "common"} />
+        {:else}
+          <Card {deviceId} {platform} {deviceType} />
+        {/if}
       {/each}
     </TabContent>
     <TabContent value="ai">

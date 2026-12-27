@@ -9,16 +9,25 @@ DEV_BIN="${ROOT}/dist/uiautodev-server-dev"
 BACKEND_LOG="${TMPDIR:-/tmp}/uiautodev-dev-backend.log"
 BACKEND_PID=""
 WATCH_PID=""
+# One registry file per dev.sh run: concurrent starts cannot clobber each
+# other's registration, and each run removes only its own file.
+WATCH_REGISTRY="${TMPDIR:-/tmp}/uiautodev-dev-watch.$(printf '%s' "${ROOT}" | cksum | awk '{print $1}').d"
+WATCH_REGISTRY_FILE="${WATCH_REGISTRY}/$$.pid"
+BUILD_TMP=""
 
 cleanup() {
-	if [[ -n "${WATCH_PID}" ]] && kill -0 "${WATCH_PID}" 2>/dev/null; then
-		kill "${WATCH_PID}" 2>/dev/null || true
-		wait "${WATCH_PID}" 2>/dev/null || true
-	fi
+	stop_watcher
 	stop_backend
-	rm -f "${DEV_BIN}.tmp"
+	[[ -n "${BUILD_TMP}" ]] && rm -f "${BUILD_TMP}"
+	rm -f "${WATCH_REGISTRY_FILE}"
+	rmdir "${WATCH_REGISTRY}" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+# Signal traps must exit: a trap that only cleans up would let bash continue
+# the script after the signal. Exiting runs the EXIT trap, which cleans up.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 stop_backend() {
 	if [[ -n "${BACKEND_PID}" ]] && kill -0 "${BACKEND_PID}" 2>/dev/null; then
@@ -26,6 +35,21 @@ stop_backend() {
 		wait "${BACKEND_PID}" 2>/dev/null || true
 	fi
 	BACKEND_PID=""
+}
+
+# Stop the file watcher and bound the wait: the watcher may be in the middle
+# of a build, and a wedged watcher must not keep the terminal trapped.
+stop_watcher() {
+	[[ -n "${WATCH_PID}" ]] || return 0
+	if kill -0 "${WATCH_PID}" 2>/dev/null; then
+		kill "${WATCH_PID}" 2>/dev/null || true
+		for _ in $(seq 1 50); do
+			kill -0 "${WATCH_PID}" 2>/dev/null || break
+			sleep 0.1
+		done
+		kill -9 "${WATCH_PID}" 2>/dev/null || true
+	fi
+	wait "${WATCH_PID}" 2>/dev/null || true
 }
 
 port_pids() {
@@ -78,20 +102,59 @@ backend_hash() {
 	esac
 }
 
+stop_watcher_pid() {
+	local pid="$1"
+	[[ -n "${pid}" ]] || return 0
+	kill -0 "${pid}" 2>/dev/null || return 0
+	# A recycled PID must not be killed: only stop this script's watcher.
+	case "$(ps -o command= -p "${pid}" 2>/dev/null || true)" in
+	*bash*dev.sh*) ;;
+	*) return 0 ;;
+	esac
+	echo "Stopping a stale dev watcher (pid: ${pid})..."
+	kill "${pid}" 2>/dev/null || true
+	for _ in $(seq 1 50); do
+		kill -0 "${pid}" 2>/dev/null || break
+		sleep 0.1
+	done
+	kill -9 "${pid}" 2>/dev/null || true
+}
+
+# A previous run can leave its file watcher behind when the terminal is closed
+# hard or the script is killed with SIGKILL. The stale watcher would rebuild
+# the backend into the same output path while this run is starting, so stop it
+# first. The registry is scoped to this checkout and holds one file per run.
+stop_stale_watcher() {
+	local file pid
+	for file in "${WATCH_REGISTRY}"/*.pid; do
+		[[ -e "${file}" ]] || continue
+		pid="$(cat "${file}" 2>/dev/null || true)"
+		rm -f "${file}"
+		stop_watcher_pid "${pid}"
+	done
+	rmdir "${WATCH_REGISTRY}" 2>/dev/null || true
+}
+
 build_backend() {
-	rm -f "${DEV_BIN}.tmp"
-	if ! go build -trimpath -o "${DEV_BIN}.tmp" ./cmd/uiautodev-server; then
-		rm -f "${DEV_BIN}.tmp"
+	# Build to a private temporary file: a stale watcher from another run must
+	# never be able to delete this build's output before it is renamed.
+	local tmp
+	tmp="$(mktemp "${DEV_BIN}.XXXXXX")"
+	BUILD_TMP="${tmp}"
+	if ! go build -trimpath -o "${tmp}" ./cmd/uiautodev-server; then
+		rm -f "${tmp}"
+		BUILD_TMP=""
 		return 1
 	fi
-	mv "${DEV_BIN}.tmp" "${DEV_BIN}"
+	mv -f "${tmp}" "${DEV_BIN}"
+	BUILD_TMP=""
 }
 
 start_backend() {
 	"${DEV_BIN}" -addr "127.0.0.1:${BACKEND_PORT}" -proxy-log "${ROOT}/proxy.log" -verbose >>"${BACKEND_LOG}" 2>&1 &
 	BACKEND_PID=$!
 	for _ in $(seq 1 50); do
-		if curl -fsS "${BACKEND_URL}/healthz" >/dev/null 2>&1; then
+		if curl -fsS "${BACKEND_URL}/healthz" >/dev/null 2>&1 && kill -0 "${BACKEND_PID}" 2>/dev/null; then
 			return 0
 		fi
 		if ! kill -0 "${BACKEND_PID}" 2>/dev/null; then
@@ -106,6 +169,11 @@ start_backend() {
 
 watch_backend() {
 	local last current
+	# The main shell cannot see the PID of a backend the watcher restarted, so
+	# the watcher stops its own backend and removes its private build output.
+	# Signal traps must exit so the watcher does not keep looping after a TERM.
+	trap 'rm -f "${BUILD_TMP}"; stop_backend' EXIT
+	trap 'exit 0' TERM HUP
 	last="$(backend_hash)"
 	while true; do
 		sleep 1
@@ -127,6 +195,7 @@ watch_backend() {
 
 # Free both dev ports. Frontend first: killing a previous dev.sh instance lets
 # its own trap stop the backend and file watcher before we start ours.
+stop_stale_watcher
 stop_port_occupant "${FRONTEND_PORT}"
 stop_port_occupant "${BACKEND_PORT}"
 
@@ -145,6 +214,9 @@ fi
 
 cd "${ROOT}"
 mkdir -p dist
+# A SIGKILL during a build can leave a private temporary binary behind. Only
+# purge old ones: a concurrent run may still be writing its own fresh file.
+find "${ROOT}/dist" -maxdepth 1 -name 'uiautodev-server-dev.??????' -mmin +120 -delete 2>/dev/null || true
 echo "Building backend..."
 build_backend
 
@@ -156,8 +228,12 @@ echo "  Log:      ${BACKEND_LOG}"
 echo ""
 
 start_backend
+mkdir -p "${WATCH_REGISTRY}"
 watch_backend &
 WATCH_PID=$!
+printf '%s\n' "${WATCH_PID}" >"${WATCH_REGISTRY_FILE}"
 
 cd "${ROOT}/frontend"
-exec bun run dev --port "${FRONTEND_PORT}" --strictPort
+# No exec: the shell must outlive the dev server so the EXIT trap stops the
+# watcher and backend when the server exits or the terminal closes.
+bun run dev --port "${FRONTEND_PORT}" --strictPort

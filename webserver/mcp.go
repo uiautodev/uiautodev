@@ -69,7 +69,7 @@ func mcpWindowSizeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	if err != nil {
 		return nil, err
 	}
-	w, h, err := d.GetScreenSize()
+	w, h, err := d.GetScreenSizeContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +102,11 @@ func mcpDeviceTapHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if !ok {
 		return nil, fmt.Errorf("invalid y argument")
 	}
-	x, y, err := normalizeTapCoords(xFloat, yFloat, req.GetArguments()["width"], req.GetArguments()["height"], d)
+	x, y, err := normalizeTapCoordsContext(ctx, xFloat, yFloat, req.GetArguments()["width"], req.GetArguments()["height"], d)
 	if err != nil {
 		return nil, err
 	}
-	err = d.Tap(x, y)
+	err = d.TapContext(ctx, x, y)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +118,10 @@ func mcpDeviceTapHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 // width x height space to device pixels. Returns 1,1 when width/height are
 // absent, meaning coordinates are treated as device pixels directly.
 func getNormalizedScale(widthArg, heightArg any, d *device.DeviceWrapper) (float64, float64, error) {
+	return getNormalizedScaleContext(context.Background(), widthArg, heightArg, d)
+}
+
+func getNormalizedScaleContext(ctx context.Context, widthArg, heightArg any, d *device.DeviceWrapper) (float64, float64, error) {
 	widthAbsent := widthArg == nil
 	heightAbsent := heightArg == nil
 	if widthAbsent && heightAbsent {
@@ -137,7 +141,7 @@ func getNormalizedScale(widthArg, heightArg any, d *device.DeviceWrapper) (float
 	if width <= 0 || height <= 0 {
 		return 0, 0, errors.New("width and height must be positive for normalized coordinates")
 	}
-	devW, devH, err := d.GetScreenSize()
+	devW, devH, err := d.GetScreenSizeContext(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to get device screen size for coordinate scaling: %w", err)
 	}
@@ -152,7 +156,11 @@ func normalizedScaleFactors(devW, devH int, width, height float64) (float64, flo
 }
 
 func normalizeTapCoords(x, y float64, widthArg, heightArg any, d *device.DeviceWrapper) (int, int, error) {
-	sx, sy, err := getNormalizedScale(widthArg, heightArg, d)
+	return normalizeTapCoordsContext(context.Background(), x, y, widthArg, heightArg, d)
+}
+
+func normalizeTapCoordsContext(ctx context.Context, x, y float64, widthArg, heightArg any, d *device.DeviceWrapper) (int, int, error) {
+	sx, sy, err := getNormalizedScaleContext(ctx, widthArg, heightArg, d)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -160,7 +168,11 @@ func normalizeTapCoords(x, y float64, widthArg, heightArg any, d *device.DeviceW
 }
 
 func normalizeSwipeCoords(x1, y1, x2, y2 float64, widthArg, heightArg any, d *device.DeviceWrapper) (int, int, int, int, error) {
-	sx, sy, err := getNormalizedScale(widthArg, heightArg, d)
+	return normalizeSwipeCoordsContext(context.Background(), x1, y1, x2, y2, widthArg, heightArg, d)
+}
+
+func normalizeSwipeCoordsContext(ctx context.Context, x1, y1, x2, y2 float64, widthArg, heightArg any, d *device.DeviceWrapper) (int, int, int, int, error) {
+	sx, sy, err := getNormalizedScaleContext(ctx, widthArg, heightArg, d)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
@@ -172,7 +184,7 @@ func mcpScreenshotHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	if err != nil {
 		return nil, err
 	}
-	img, err := d.Screenshot()
+	img, err := d.ScreenshotContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +202,7 @@ func mcpDumpXMLHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if err != nil {
 		return nil, err
 	}
-	xmlData, err := d.DumpXML()
+	xmlData, err := d.DumpXMLContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -222,13 +234,13 @@ func mcpSwipeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 	if !ok {
 		durationFloat = 500 // default duration
 	}
-	x1, y1, x2, y2, err := normalizeSwipeCoords(x1Float, y1Float, x2Float, y2Float,
+	x1, y1, x2, y2, err := normalizeSwipeCoordsContext(ctx, x1Float, y1Float, x2Float, y2Float,
 		req.GetArguments()["width"], req.GetArguments()["height"], d)
 	if err != nil {
 		return nil, err
 	}
 	durationMs := int(durationFloat)
-	err = d.Swipe(x1, y1, x2, y2, durationMs)
+	err = d.SwipeContext(ctx, x1, y1, x2, y2, durationMs)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +256,7 @@ func mcpInputTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if !ok {
 		return nil, fmt.Errorf("invalid text argument")
 	}
-	err = d.InputText(text)
+	err = d.InputTextContext(ctx, text)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +268,7 @@ func mcpClearTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if err != nil {
 		return nil, err
 	}
-	err = d.ClearText()
+	err = d.ClearTextContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +292,7 @@ func mcpPressKeyHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 	if ms, ok := req.GetArguments()["metaState"].(float64); ok {
 		metaState = device.MetaState(int64(ms))
 	}
-	err = d.PressKey(key, metaState)
+	err = d.PressKeyContext(ctx, key, metaState)
 	if err != nil {
 		return nil, err
 	}
@@ -315,14 +327,14 @@ func mcpListElementsOnScreenHandler(ctx context.Context, req mcp.CallToolRequest
 	if err != nil {
 		return nil, err
 	}
-	root, err := d.GetUITree()
+	root, err := d.GetUITreeContext(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// Clip to the real screen: some platform sources also report off-screen
 	// pages. Fall back to the tree root bounds when the size lookup fails.
 	screen := root.Rect
-	if w, h, err := d.GetScreenSize(); err == nil {
+	if w, h, err := d.GetScreenSizeContext(ctx); err == nil {
 		screen = device.Rect{Width: w, Height: h}
 	}
 	elements := device.CollectScreenElements(root, screen)
@@ -407,7 +419,7 @@ func mcpFindElementByXpathHandler(ctx context.Context, req mcp.CallToolRequest) 
 	if !ok {
 		return nil, fmt.Errorf("invalid xpath argument")
 	}
-	xmlContents, err := d.FindElementsByXpath(xpath)
+	xmlContents, err := d.FindElementsByXpathContext(ctx, xpath)
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +452,7 @@ func mcpAppListHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if err != nil {
 		return nil, err
 	}
-	apps, err := controller.ListApps(scope)
+	apps, err := device.ListAppsContext(ctx, controller, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +469,7 @@ func mcpAppStartHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 		return nil, errors.New("missing or invalid app_id argument")
 	}
 	activity, _ := req.GetArguments()["activity"].(string)
-	current, err := controller.StartApp(appID, activity)
+	current, err := device.StartAppContext(ctx, controller, appID, activity)
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +485,7 @@ func mcpAppStopHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if !ok || appID == "" {
 		return nil, errors.New("missing or invalid app_id argument")
 	}
-	if err := controller.StopApp(appID); err != nil {
+	if err := device.StopAppContext(ctx, controller, appID); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"app_id": appID})
@@ -484,7 +496,7 @@ func mcpAppCurrentHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	if err != nil {
 		return nil, err
 	}
-	current, err := controller.CurrentApp()
+	current, err := device.CurrentAppContext(ctx, controller)
 	if err != nil {
 		return nil, err
 	}

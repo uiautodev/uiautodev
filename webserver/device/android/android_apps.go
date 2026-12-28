@@ -1,6 +1,7 @@
 package android
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,12 @@ import (
 
 // ListApps lists installed app IDs for the requested scope.
 func (d *AndroidDevice) ListApps(scope core.AppScope) ([]string, error) {
+	return d.ListAppsContext(context.Background(), scope)
+}
+
+// ListAppsContext lists installed app IDs for the requested scope bounded by
+// ctx.
+func (d *AndroidDevice) ListAppsContext(ctx context.Context, scope core.AppScope) ([]string, error) {
 	command := "pm list packages"
 	switch scope {
 	case core.AppScopeUser:
@@ -23,7 +30,7 @@ func (d *AndroidDevice) ListApps(scope core.AppScope) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("invalid app scope: %s", scope)
 	}
-	output, err := d.RunShell(command, 10000)
+	output, err := d.runShellContext(ctx, command, 10000)
 	if err != nil {
 		return nil, err
 	}
@@ -34,13 +41,18 @@ func (d *AndroidDevice) ListApps(scope core.AppScope) ([]string, error) {
 
 // StartApp starts appID, resolving its launcher activity when activity is empty.
 func (d *AndroidDevice) StartApp(appID, activity string) (core.CurrentApp, error) {
+	return d.StartAppContext(context.Background(), appID, activity)
+}
+
+// StartAppContext starts appID bounded by ctx.
+func (d *AndroidDevice) StartAppContext(ctx context.Context, appID, activity string) (core.CurrentApp, error) {
 	appID = strings.TrimSpace(appID)
 	if !core.ValidAndroidAppID(appID) {
 		return core.CurrentApp{}, fmt.Errorf("invalid app_id %q", appID)
 	}
 	activity = strings.TrimSpace(activity)
 	if activity == "" {
-		resolved, err := d.resolveAndroidActivity(appID)
+		resolved, err := d.resolveAndroidActivityContext(ctx, appID)
 		if err != nil {
 			return core.CurrentApp{}, err
 		}
@@ -50,7 +62,7 @@ func (d *AndroidDevice) StartApp(appID, activity string) (core.CurrentApp, error
 	if err != nil {
 		return core.CurrentApp{}, err
 	}
-	output, err := d.RunShell("am start -n '"+component+"'", 10000)
+	output, err := d.runShellContext(ctx, "am start -n '"+component+"'", 10000)
 	if err != nil {
 		return core.CurrentApp{}, err
 	}
@@ -63,11 +75,15 @@ func (d *AndroidDevice) StartApp(appID, activity string) (core.CurrentApp, error
 }
 
 func (d *AndroidDevice) resolveAndroidActivity(appID string) (string, error) {
+	return d.resolveAndroidActivityContext(context.Background(), appID)
+}
+
+func (d *AndroidDevice) resolveAndroidActivityContext(ctx context.Context, appID string) (string, error) {
 	command := fmt.Sprintf(
 		"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER %s",
 		appID,
 	)
-	output, err := d.RunShell(command, 10000)
+	output, err := d.runShellContext(ctx, command, 10000)
 	if err != nil {
 		return "", err
 	}
@@ -79,11 +95,16 @@ func (d *AndroidDevice) resolveAndroidActivity(appID string) (string, error) {
 
 // StopApp force-stops an app.
 func (d *AndroidDevice) StopApp(appID string) error {
+	return d.StopAppContext(context.Background(), appID)
+}
+
+// StopAppContext force-stops an app bounded by ctx.
+func (d *AndroidDevice) StopAppContext(ctx context.Context, appID string) error {
 	appID = strings.TrimSpace(appID)
 	if !core.ValidAndroidAppID(appID) {
 		return fmt.Errorf("invalid app_id %q", appID)
 	}
-	_, err := d.RunShell("am force-stop "+appID, 10000)
+	_, err := d.runShellContext(ctx, "am force-stop "+appID, 10000)
 	return err
 }
 
@@ -184,13 +205,21 @@ func (d *AndroidDevice) PackageExtension() string {
 
 // CurrentApp returns the foreground app and activity.
 func (d *AndroidDevice) CurrentApp() (core.CurrentApp, error) {
+	return d.CurrentAppContext(context.Background())
+}
+
+// CurrentAppContext returns the foreground app and activity bounded by ctx.
+func (d *AndroidDevice) CurrentAppContext(ctx context.Context) (core.CurrentApp, error) {
 	commands := []string{
 		"dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'",
 		"dumpsys activity activities | grep -E 'mResumedActivity|ResumedActivity'",
 	}
 	for _, command := range commands {
-		output, err := d.RunShell(command, 5000)
+		output, err := d.runShellContext(ctx, command, 5000)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return core.CurrentApp{}, ctxErr
+			}
 			continue
 		}
 		if app, ok := core.ParseAndroidCurrentApp(output); ok {

@@ -1,6 +1,10 @@
 package device
 
-import "github.com/uiautodev/uiautodev/webserver/device/internal/core"
+import (
+	"context"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+)
 
 const (
 	AndroidPackageExtension = core.AndroidPackageExtension
@@ -35,6 +39,60 @@ type AppController interface {
 // many package bytes have been streamed to the device.
 type ProgressAppInstaller interface {
 	InstallAppWithProgress(localPath string, onProgress func(sent, total int64)) error
+}
+
+// ContextAppController is implemented by app controllers that honor a caller
+// context on blocking app operations.
+type ContextAppController interface {
+	ListAppsContext(ctx context.Context, scope AppScope) ([]string, error)
+	StartAppContext(ctx context.Context, appID, activity string) (CurrentApp, error)
+	StopAppContext(ctx context.Context, appID string) error
+	CurrentAppContext(ctx context.Context) (CurrentApp, error)
+}
+
+// ListAppsContext lists apps, passing ctx to controllers that support it.
+func ListAppsContext(ctx context.Context, controller AppController, scope AppScope) ([]string, error) {
+	if c, ok := controller.(ContextAppController); ok {
+		return c.ListAppsContext(ctx, scope)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	return controller.ListApps(scope)
+}
+
+// StartAppContext starts an app, passing ctx to controllers that support it.
+func StartAppContext(ctx context.Context, controller AppController, appID, activity string) (CurrentApp, error) {
+	if c, ok := controller.(ContextAppController); ok {
+		return c.StartAppContext(ctx, appID, activity)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return CurrentApp{}, err
+	}
+	return controller.StartApp(appID, activity)
+}
+
+// StopAppContext stops an app, passing ctx to controllers that support it.
+func StopAppContext(ctx context.Context, controller AppController, appID string) error {
+	if c, ok := controller.(ContextAppController); ok {
+		return c.StopAppContext(ctx, appID)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	return controller.StopApp(appID)
+}
+
+// CurrentAppContext returns the foreground app, passing ctx to controllers that
+// support it.
+func CurrentAppContext(ctx context.Context, controller AppController) (CurrentApp, error) {
+	if c, ok := controller.(ContextAppController); ok {
+		return c.CurrentAppContext(ctx)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return CurrentApp{}, err
+	}
+	return controller.CurrentApp()
 }
 
 var (

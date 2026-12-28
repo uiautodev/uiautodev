@@ -11,9 +11,19 @@ import (
 )
 
 func TestMCPToolTimeoutPolicy(t *testing.T) {
-	assert.Equal(t, defaultMCPToolTimeout, mcpToolTimeout("screenshot"))
-	assert.Equal(t, defaultMCPToolTimeout, mcpToolTimeout("dump_xml"))
+	assert.Equal(t, defaultMCPToolTimeout, mcpToolTimeout("tap"))
+	assert.Equal(t, screenshotMCPToolTimeout, mcpToolTimeout("screenshot"))
+	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("dump_xml"))
+	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("list_elements_on_screen"))
+	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("find_elements_by_xpath"))
 	assert.Equal(t, time.Duration(0), mcpToolTimeout("shell"))
+}
+
+func TestMCPToolTimeoutBudgetsCoverFallbackChains(t *testing.T) {
+	// screenshot: 10s screencap + 15s yadb + push/read/remove/encode headroom.
+	assert.Greater(t, screenshotMCPToolTimeout, 30*time.Second)
+	// UI tree: a11y + two 15s uiautomator dumps + 15s yadb + 10s u2.
+	assert.Greater(t, uiTreeMCPToolTimeout, 65*time.Second)
 }
 
 func TestWithMCPToolTimeoutReturnsResult(t *testing.T) {
@@ -34,6 +44,32 @@ func TestWithMCPToolTimeoutExpires(t *testing.T) {
 	_, err := withMCPToolTimeout("screenshot", 10*time.Millisecond, handler)(context.Background(), mcp.CallToolRequest{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "screenshot timed out after 10ms")
+}
+
+func TestWithMCPToolTimeoutCancelsHandlerContext(t *testing.T) {
+	canceled := make(chan struct{})
+	handler := func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		<-ctx.Done()
+		close(canceled)
+		return nil, ctx.Err()
+	}
+	_, err := withMCPToolTimeout("screenshot", 20*time.Millisecond, handler)(context.Background(), mcp.CallToolRequest{})
+	require.Error(t, err)
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("handler context was not canceled on timeout")
+	}
+}
+
+func TestWithMCPToolTimeoutRecoversPanic(t *testing.T) {
+	handler := func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		panic("boom")
+	}
+	_, err := withMCPToolTimeout("screenshot", time.Second, handler)(context.Background(), mcp.CallToolRequest{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "screenshot panicked")
+	assert.Contains(t, err.Error(), "boom")
 }
 
 func TestWithMCPToolTimeoutZeroDisables(t *testing.T) {

@@ -1,6 +1,7 @@
 package android
 
 import (
+	"context"
 	"strings"
 	"sync"
 
@@ -64,10 +65,19 @@ func shellUserCommand(style shellUserStyle, command string) string {
 
 // runShell executes command through RunShell, or the test seam when set.
 func (d *AndroidDevice) runShell(command string, timeoutMs int64) (string, error) {
+	return d.runShellContext(context.Background(), command, timeoutMs)
+}
+
+// runShellContext executes command through RunShellContext, or the test seam
+// when set.
+func (d *AndroidDevice) runShellContext(ctx context.Context, command string, timeoutMs int64) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if d.shellRunner != nil {
 		return d.shellRunner(command, timeoutMs)
 	}
-	return d.RunShell(command, timeoutMs)
+	return d.RunShellContext(ctx, command, timeoutMs)
 }
 
 // clipboardShellUserStyle reports how to drop from a root adb shell to uid
@@ -129,8 +139,13 @@ func (d *AndroidDevice) detectShellUserStyle() shellUserStyle {
 // runShellAsShellUser runs command as the shell user when the adb shell is
 // root and su is available, otherwise it runs the original command.
 func (d *AndroidDevice) runShellAsShellUser(command string, timeoutMs int64) (string, error) {
+	return d.runShellAsShellUserContext(context.Background(), command, timeoutMs)
+}
+
+// runShellAsShellUserContext is runShellAsShellUser bounded by ctx.
+func (d *AndroidDevice) runShellAsShellUserContext(ctx context.Context, command string, timeoutMs int64) (string, error) {
 	if style := d.clipboardShellUserStyle(); style != shellUserDisabled {
 		command = shellUserCommand(style, command)
 	}
-	return d.runShell(command, timeoutMs)
+	return d.runShellContext(ctx, command, timeoutMs)
 }

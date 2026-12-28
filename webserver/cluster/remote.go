@@ -36,8 +36,11 @@ func newRemoteDevice(master *Master, slaveID, localID, globalID string) device.D
 }
 
 func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
 
 	var reader *bytes.Reader
 	if body != nil {
@@ -146,22 +149,34 @@ func deviceKindFromID(localID string) device.DeviceKind {
 }
 
 func (d *remoteDevice) GetScreenSize() (int, int, error) {
+	return d.GetScreenSizeContext(context.Background())
+}
+
+func (d *remoteDevice) GetScreenSizeContext(ctx context.Context) (int, int, error) {
 	var data device.ScreenSize
-	if err := d.doJSON(context.Background(), http.MethodGet, "/api/v1/devices/"+d.localID+"/window/size", nil, &data); err != nil {
+	if err := d.doJSON(ctx, http.MethodGet, "/api/v1/devices/"+d.localID+"/window/size", nil, &data); err != nil {
 		return 0, 0, err
 	}
 	return data.Width, data.Height, nil
 }
 
 func (d *remoteDevice) Tap(x, y int) error {
-	return d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/tap", device.TapRequest{
+	return d.TapContext(context.Background(), x, y)
+}
+
+func (d *remoteDevice) TapContext(ctx context.Context, x, y int) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/tap", device.TapRequest{
 		X: float64(x),
 		Y: float64(y),
 	}, nil)
 }
 
 func (d *remoteDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
-	return d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/swipe", device.SwipeRequest{
+	return d.SwipeContext(context.Background(), x1, y1, x2, y2, durationMs)
+}
+
+func (d *remoteDevice) SwipeContext(ctx context.Context, x1, y1, x2, y2, durationMs int) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/swipe", device.SwipeRequest{
 		X1:         float64(x1),
 		Y1:         float64(y1),
 		X2:         float64(x2),
@@ -171,23 +186,39 @@ func (d *remoteDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 }
 
 func (d *remoteDevice) InputText(text string) error {
-	return d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/input_text", device.InputTextRequest{Text: text}, nil)
+	return d.InputTextContext(context.Background(), text)
+}
+
+func (d *remoteDevice) InputTextContext(ctx context.Context, text string) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/input_text", device.InputTextRequest{Text: text}, nil)
 }
 
 func (d *remoteDevice) ClearText() error {
-	return d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/clear_text", nil, nil)
+	return d.ClearTextContext(context.Background())
+}
+
+func (d *remoteDevice) ClearTextContext(ctx context.Context) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/clear_text", nil, nil)
 }
 
 func (d *remoteDevice) PressKey(keyName device.KeyName, metaState device.MetaState) error {
-	return d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/press_key", device.PressKeyRequest{
+	return d.PressKeyContext(context.Background(), keyName, metaState)
+}
+
+func (d *remoteDevice) PressKeyContext(ctx context.Context, keyName device.KeyName, metaState device.MetaState) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/press_key", device.PressKeyRequest{
 		Key:       keyName,
 		MetaState: metaState,
 	}, nil)
 }
 
 func (d *remoteDevice) Screenshot() (image.Image, error) {
+	return d.ScreenshotContext(context.Background())
+}
+
+func (d *remoteDevice) ScreenshotContext(ctx context.Context) (image.Image, error) {
 	var encoded string
-	if err := d.doJSON(context.Background(), http.MethodGet, "/api/v1/devices/"+d.localID+"/screenshot", nil, &encoded); err != nil {
+	if err := d.doJSON(ctx, http.MethodGet, "/api/v1/devices/"+d.localID+"/screenshot", nil, &encoded); err != nil {
 		return nil, err
 	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
@@ -206,16 +237,24 @@ func (d *remoteDevice) GetScreens() ([]device.Screen, error) {
 }
 
 func (d *remoteDevice) GetUITree() (*device.Node, error) {
-	return d.GetUITreeWithBackend("")
+	return d.GetUITreeContext(context.Background())
+}
+
+func (d *remoteDevice) GetUITreeContext(ctx context.Context) (*device.Node, error) {
+	return d.GetUITreeWithBackendContext(ctx, "")
 }
 
 func (d *remoteDevice) GetUITreeWithBackend(backend device.UITreeBackend) (*device.Node, error) {
+	return d.GetUITreeWithBackendContext(context.Background(), backend)
+}
+
+func (d *remoteDevice) GetUITreeWithBackendContext(ctx context.Context, backend device.UITreeBackend) (*device.Node, error) {
 	path := "/api/v1/devices/" + d.localID + "/uitree"
 	if backend != "" {
 		path += "?backend=" + url.QueryEscape(string(backend))
 	}
 	var node device.Node
-	if err := d.doJSON(context.Background(), http.MethodGet, path, nil, &node); err != nil {
+	if err := d.doJSON(ctx, http.MethodGet, path, nil, &node); err != nil {
 		return nil, err
 	}
 	return &node, nil
@@ -289,7 +328,12 @@ func forwardLocationError(err error) error {
 
 // SetLocation forwards the simulated-location update to the owning slave.
 func (d *remoteDevice) SetLocation(location device.DeviceLocation) error {
-	if err := d.doJSON(context.Background(), http.MethodPut, "/api/v1/devices/"+d.localID+"/location", location, nil); err != nil {
+	return d.SetLocationContext(context.Background(), location)
+}
+
+// SetLocationContext forwards the simulated-location update bounded by ctx.
+func (d *remoteDevice) SetLocationContext(ctx context.Context, location device.DeviceLocation) error {
+	if err := d.doJSON(ctx, http.MethodPut, "/api/v1/devices/"+d.localID+"/location", location, nil); err != nil {
 		return forwardLocationError(err)
 	}
 	return nil
@@ -297,7 +341,12 @@ func (d *remoteDevice) SetLocation(location device.DeviceLocation) error {
 
 // ClearLocation forwards the simulated-location clear to the owning slave.
 func (d *remoteDevice) ClearLocation() error {
-	if err := d.doJSON(context.Background(), http.MethodDelete, "/api/v1/devices/"+d.localID+"/location", nil, nil); err != nil {
+	return d.ClearLocationContext(context.Background())
+}
+
+// ClearLocationContext forwards the simulated-location clear bounded by ctx.
+func (d *remoteDevice) ClearLocationContext(ctx context.Context) error {
+	if err := d.doJSON(ctx, http.MethodDelete, "/api/v1/devices/"+d.localID+"/location", nil, nil); err != nil {
 		return forwardLocationError(err)
 	}
 	return nil
@@ -316,8 +365,13 @@ func forwardOpenURLError(err error) error {
 
 // OpenURL forwards opening a URL to the slave that owns the device.
 func (d *remoteDevice) OpenURL(rawURL string) error {
+	return d.OpenURLContext(context.Background(), rawURL)
+}
+
+// OpenURLContext forwards opening a URL bounded by ctx.
+func (d *remoteDevice) OpenURLContext(ctx context.Context, rawURL string) error {
 	body := map[string]string{"url": rawURL}
-	if err := d.doJSON(context.Background(), http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/open_url", body, nil); err != nil {
+	if err := d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/open_url", body, nil); err != nil {
 		return forwardOpenURLError(err)
 	}
 	return nil
@@ -334,8 +388,8 @@ func forwardSettingsError(err error) error {
 	return err
 }
 
-func (d *remoteDevice) patchSettings(fields map[string]string) error {
-	if err := d.doJSON(context.Background(), http.MethodPatch, "/api/v1/devices/"+d.localID+"/settings", fields, nil); err != nil {
+func (d *remoteDevice) patchSettings(ctx context.Context, fields map[string]string) error {
+	if err := d.doJSON(ctx, http.MethodPatch, "/api/v1/devices/"+d.localID+"/settings", fields, nil); err != nil {
 		return forwardSettingsError(err)
 	}
 	return nil
@@ -352,15 +406,30 @@ func (d *remoteDevice) GetLanguage() (string, error) {
 
 // SetLanguage forwards a system language change to the owning slave.
 func (d *remoteDevice) SetLanguage(language string) error {
-	return d.patchSettings(map[string]string{"language": language})
+	return d.SetLanguageContext(context.Background(), language)
+}
+
+// SetLanguageContext forwards a system language change bounded by ctx.
+func (d *remoteDevice) SetLanguageContext(ctx context.Context, language string) error {
+	return d.patchSettings(ctx, map[string]string{"language": language})
 }
 
 // SetCountry forwards a system country change to the owning slave.
 func (d *remoteDevice) SetCountry(country string) error {
-	return d.patchSettings(map[string]string{"country": country})
+	return d.SetCountryContext(context.Background(), country)
+}
+
+// SetCountryContext forwards a system country change bounded by ctx.
+func (d *remoteDevice) SetCountryContext(ctx context.Context, country string) error {
+	return d.patchSettings(ctx, map[string]string{"country": country})
 }
 
 // SetTimezone forwards a system timezone change to the owning slave.
 func (d *remoteDevice) SetTimezone(timezone string) error {
-	return d.patchSettings(map[string]string{"timezone": timezone})
+	return d.SetTimezoneContext(context.Background(), timezone)
+}
+
+// SetTimezoneContext forwards a system timezone change bounded by ctx.
+func (d *remoteDevice) SetTimezoneContext(ctx context.Context, timezone string) error {
+	return d.patchSettings(ctx, map[string]string{"timezone": timezone})
 }

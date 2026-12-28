@@ -619,7 +619,7 @@ Parameters:
 
 - Request: none
 - Response: APIResponse<device.DeviceSettingsState>
-- Notes: Only Android emulators and iOS simulators support device settings; other devices return 400.
+- Notes: Only Android emulators, Huawei CPH cloudphones and iOS simulators support device settings; other devices return 400.
 
 #### `PATCH /api/v1/devices/{device_id}/settings`
 
@@ -630,7 +630,7 @@ Parameters:
 
 - Request: JSON DeviceSettingsPatchRequest
 - Response: APIResponse<DeviceSettingsPatchRequest>
-- Notes: Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect.
+- Notes: Only provided fields are applied. Language is a BCP-47 tag such as zh-CN, country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA name such as Asia/Shanghai. Some devices require restarting apps or the device for changes to take effect. Huawei CPH cloudphones support language only; country and timezone stay emulator-only.
 
 #### `POST /api/v1/devices/{device_id}/shell`
 
@@ -1359,6 +1359,7 @@ DeviceKind identifies the concrete kind of a device, exposed as device_type.
     "emulator",
     "simulator",
     "vphone",
+    "cloudphone",
     "demo",
     "myt"
   ],

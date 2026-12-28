@@ -445,6 +445,7 @@
       "vphone": "vphone",
       "simulator": "Simulator",
       "emulator": "Emulator",
+      "cloudphone": "Cloud phone",
       "physical": "Physical",
       "demo": "Demo",
       "myt": "MYT"
@@ -552,7 +553,6 @@
     },
     "language": {
       "title": "Language",
-      "description": "Requires restarting apps or the device to take effect.",
       "current": "Now: {name} · {code}",
       "currentUnavailable": "Now: unavailable",
       "loading": "Reading current language…",

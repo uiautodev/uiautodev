@@ -14,6 +14,12 @@ test("iOS simulators support changing the system language", () => {
   expect(supportsDeviceLanguage("ios", "i-18D3CC49-93D4-404A-9213-2B3799F38DF0", { simulator: true })).toBe(true);
 });
 
+test("Huawei CPH cloudphones support changing the system language", () => {
+  expect(
+    supportsDeviceLanguage("android", "a-hk.pongletter.com:45589", { serial: "hk.pongletter.com:45589", emulator: false }, "cloudphone"),
+  ).toBe(true);
+});
+
 test("physical devices, vphone and other platforms do not support language settings", () => {
   expect(supportsDeviceLanguage("ios", "i-00008110-000A1C2E0A88801E", {})).toBe(false);
   expect(supportsDeviceLanguage("ios", "i-0000FE01-9F706D2A0802C953", { vphone: true })).toBe(false);

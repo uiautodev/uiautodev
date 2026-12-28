@@ -43,8 +43,9 @@ export const DEVICE_LANGUAGES: readonly DeviceLanguageOption[] = [
 /**
  * Whether the device supports reading and setting its system language.
  *
- * The backend supports Android emulators and iOS simulators only; physical
- * devices, vphone, MYT, HarmonyOS and the demo device return unsupported.
+ * The backend supports Android emulators, Huawei CPH cloudphones and iOS
+ * simulators only; physical devices, vphone, MYT, HarmonyOS and the demo device
+ * return unsupported.
  */
 export function supportsDeviceLanguage(
   platform: string,
@@ -55,6 +56,8 @@ export function supportsDeviceLanguage(
   if (deviceType === "myt" || platform === "myt") return false;
   if (platform === "ios") return deviceType === "simulator" || props?.simulator === true;
   if (platform !== "android") return false;
+  // Huawei CPH cloudphones switch languages with `am update-config --locale`.
+  if (deviceType === "cloudphone") return true;
   if (deviceType === "emulator" || props?.emulator === true) return true;
   const serial = typeof props?.serial === "string" ? props.serial : "";
   return serial.startsWith("emulator-") || deviceId.includes("emulator-");

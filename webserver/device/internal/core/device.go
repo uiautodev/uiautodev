@@ -14,18 +14,19 @@ type Screen struct {
 type DeviceKind string
 
 const (
-	DeviceKindPhysical  DeviceKind = "physical"
-	DeviceKindEmulator  DeviceKind = "emulator"
-	DeviceKindSimulator DeviceKind = "simulator"
-	DeviceKindVPhone    DeviceKind = "vphone"
-	DeviceKindDemo      DeviceKind = "demo"
-	DeviceKindMyT       DeviceKind = "myt"
+	DeviceKindPhysical   DeviceKind = "physical"
+	DeviceKindEmulator   DeviceKind = "emulator"
+	DeviceKindSimulator  DeviceKind = "simulator"
+	DeviceKindVPhone     DeviceKind = "vphone"
+	DeviceKindCloudphone DeviceKind = "cloudphone"
+	DeviceKindDemo       DeviceKind = "demo"
+	DeviceKindMyT        DeviceKind = "myt"
 )
 
 // Valid reports whether the kind is one of the known concrete device kinds.
 func (k DeviceKind) Valid() bool {
 	switch k {
-	case DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindDemo, DeviceKindMyT:
+	case DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindCloudphone, DeviceKindDemo, DeviceKindMyT:
 		return true
 	default:
 		return false

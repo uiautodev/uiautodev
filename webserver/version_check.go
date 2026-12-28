@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/uiautodev/uiautodev/internal/update"
 	"github.com/uiautodev/uiautodev/version"
 
 	"github.com/labstack/echo/v4"
@@ -124,6 +125,13 @@ func latestVersion() (string, error) {
 	return latest, nil
 }
 
+// isNewAppVersion reports whether latest is newer than the running app
+// version. The git-describe suffix of current is ignored so a build made just
+// after a release is not reported as older than that release.
+func isNewAppVersion(latest, current string) bool {
+	return isNewerVersion(latest, update.NormalizeVersion(current))
+}
+
 // Checks cached upstream version information.
 //
 // Request: none
@@ -143,7 +151,7 @@ func versionLatestHandler() echo.HandlerFunc {
 			Data: VersionCheckResult{
 				CurrentVersion:  version.Version,
 				LatestVersion:   latest,
-				UpdateAvailable: isNewerVersion(latest, version.Version),
+				UpdateAvailable: isNewAppVersion(latest, version.Version),
 			},
 		}, "  ")
 	}

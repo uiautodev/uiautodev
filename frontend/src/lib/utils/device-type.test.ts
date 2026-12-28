@@ -29,6 +29,13 @@ test("Android detects emulators from the serial and device id", () => {
   expect(deviceType("android", { serial: "R58M123" }, "a-emulator-5556")).toBe("emulator");
 });
 
+test("Android cloudphones come from the reported device type", () => {
+  expect(deviceType("android", { serial: "192.168.0.80:4673" }, "a-192.168.0.80:4673", "cloudphone")).toBe("cloudphone");
+  // Without the reported type a slim list entry stays unknown instead of
+  // claiming physical.
+  expect(deviceType("android", { serial: "192.168.0.80:4673" })).toBeNull();
+});
+
 test("Android does not assume physical before props are loaded", () => {
   expect(deviceType("android", { serial: "R58M123" })).toBeNull();
   expect(deviceType("android", {})).toBeNull();
@@ -62,6 +69,7 @@ test("each device type maps to its i18n label key", () => {
   expect(deviceTypeLabelKey("vphone")).toBe("home.deviceType.vphone");
   expect(deviceTypeLabelKey("simulator")).toBe("home.deviceType.simulator");
   expect(deviceTypeLabelKey("emulator")).toBe("home.deviceType.emulator");
+  expect(deviceTypeLabelKey("cloudphone")).toBe("home.deviceType.cloudphone");
   expect(deviceTypeLabelKey("physical")).toBe("home.deviceType.physical");
   expect(deviceTypeLabelKey("demo")).toBe("home.deviceType.demo");
   expect(deviceTypeLabelKey("myt")).toBe("home.deviceType.myt");

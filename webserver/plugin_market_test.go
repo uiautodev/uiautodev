@@ -367,6 +367,35 @@ func TestMarketInstallRejectsIDMismatch(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "id mismatch")
 }
 
+func TestCheckMinAppVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		min     string
+		current string
+		reject  bool
+	}{
+		{name: "no minimum", min: "", current: "1.27.0", reject: false},
+		{name: "older minimum", min: "1.0.0", current: "1.27.0", reject: false},
+		{name: "newer minimum", min: "99.0.0", current: "1.27.0", reject: true},
+		{name: "described current ignores commits after the tag", min: "1.27.0", current: "1.27.0-5-gfe513bb", reject: false},
+		{name: "dirty current ignores the dirty suffix", min: "1.27.0", current: "1.27.0-dirty", reject: false},
+		{name: "newer minimum with described current", min: "99.0.0", current: "1.27.0-5-gfe513bb", reject: true},
+		{name: "unknown registry tag skips the check", min: "99.0.0", current: "npm-0.7.0-3-gfe513bb", reject: false},
+		{name: "invalid minimum skips the check", min: "not-a-version", current: "1.27.0", reject: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkMinAppVersion(tc.min, tc.current)
+			if tc.reject {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "requires app version")
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestMarketInstallRejectsHighMinAppVersion(t *testing.T) {
 	_, _ = setupMarketTest(t)
 

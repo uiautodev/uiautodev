@@ -25,9 +25,13 @@
 | `-disable-device-listing` | | Disable the device listing API (security hardening) |
 | `-whitelist-file <file>` | | Device whitelist file, one ID per line (`#` comments and blank lines ignored); empty means all devices |
 | `-blacklist-file <file>` | | Device blacklist file, one ID per line; a blacklisted device is invisible to the list, details, operations, MCP and cluster aggregation |
-| `-allow-remote` | | List local Android devices connected over the network (`adb connect ip:port`) on this node; hidden by default on the server, including details, operations and MCP. The desktop app lists them by default; devices aggregated from cluster slaves are unaffected and remain governed by the whitelist/blacklist |
+| `-hide-remote` | | Hide local Android devices connected over the network (`adb connect ip:port`) on this node; they are listed by default. Hidden devices are also rejected for details, operations and MCP. The desktop app always lists them; devices aggregated from cluster slaves are unaffected and remain governed by the whitelist/blacklist |
 | `-verbose` | | Enable debug logging |
 | `-version` | | Print the version and exit |
+
+> **Migration note**: network Android devices are now listed by default (previous versions
+> hid them). The old `-allow-remote` flag is still accepted but deprecated and has no effect;
+> use `-hide-remote` to keep hiding these devices.
 
 ```sh
 # Start the server and open the browser

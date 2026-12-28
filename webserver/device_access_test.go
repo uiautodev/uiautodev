@@ -20,12 +20,12 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
 
-// preserveAllowRemoteAndroid saves and restores the process-wide network
-// Android switch because every desktop server config turns it on.
-func preserveAllowRemoteAndroid(t *testing.T) {
+// preserveHideRemoteAndroid saves and restores the process-wide hide switch
+// because server configs set it during construction.
+func preserveHideRemoteAndroid(t *testing.T) {
 	t.Helper()
-	previous := device.AllowRemoteAndroid()
-	t.Cleanup(func() { device.SetAllowRemoteAndroid(previous) })
+	previous := device.RemoteAndroidHidden()
+	t.Cleanup(func() { device.SetHideRemoteAndroid(previous) })
 }
 
 func TestDeviceAccessFilterAllowed(t *testing.T) {
@@ -56,15 +56,11 @@ func TestDeviceAccessFilterAllowed(t *testing.T) {
 	assert.False(t, nilFilter.Restricted())
 }
 
-func TestDeviceAccessFilterHidesRemoteAndroidByDefault(t *testing.T) {
+func TestDeviceAccessFilterListsRemoteAndroidByDefault(t *testing.T) {
 	filter := newDeviceAccessFilter(nil, nil)
 	for _, id := range []string{
 		"a-192.168.1.2:5555",
 		"a-host.local:5555",
-	} {
-		assert.False(t, filter.Allowed(id), "%s should be hidden by default", id)
-	}
-	for _, id := range []string{
 		"a-R58M12345",
 		"a-emulator-5554",
 		"i-192.168.1.2:5555",
@@ -72,16 +68,25 @@ func TestDeviceAccessFilterHidesRemoteAndroidByDefault(t *testing.T) {
 		"r-slave-a-10.0.0.1:5555",
 		"r-slave-r-nested-a-10.0.0.1:5555",
 	} {
-		assert.True(t, filter.Allowed(id), "%s should remain visible", id)
+		assert.True(t, filter.Allowed(id), "%s should remain visible by default", id)
+	}
+
+	filter.hideRemote = true
+	for _, id := range []string{"a-192.168.1.2:5555", "a-host.local:5555"} {
+		assert.False(t, filter.Allowed(id), "%s should be hidden when hideRemote is set", id)
+	}
+	for _, id := range []string{
+		"a-R58M12345",
+		"a-emulator-5554",
+		"i-192.168.1.2:5555",
+		"r-slave-a-10.0.0.1:5555",
+	} {
+		assert.True(t, filter.Allowed(id), "%s should remain visible when hideRemote is set", id)
 	}
 
 	allowed := newDeviceAccessFilter([]string{"a-192.168.1.2:5555"}, nil)
+	allowed.hideRemote = true
 	assert.False(t, allowed.Allowed("a-192.168.1.2:5555"), "whitelist must not bypass remote hiding")
-
-	filter.allowRemote = true
-	for _, id := range []string{"a-192.168.1.2:5555", "a-host.local:5555", "r-slave-a-10.0.0.1:5555"} {
-		assert.True(t, filter.Allowed(id), "%s should be allowed with allowRemote", id)
-	}
 }
 
 func TestDeviceAccessFilterAppliesListsToClusterRemoteDevices(t *testing.T) {
@@ -98,39 +103,64 @@ func TestDeviceAccessFilterAppliesListsToClusterRemoteDevices(t *testing.T) {
 func TestDesktopAudienceListsRemoteAndroidDevicesByDefault(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisableDeviceListing: true,
 		DisablePluginAuth:    true,
 		Audience:             AudienceDesktop,
 	})
-	assert.True(t, device.AllowRemoteAndroid(), "desktop must list network Android devices")
+	assert.False(t, device.RemoteAndroidHidden(), "desktop must list network Android devices")
 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-192.168.1.2:5555/meta", nil))
 	assert.Equal(t, http.StatusOK, rec.Code, "desktop access filter must allow network Android devices")
 }
 
-func TestServerAudienceHidesRemoteAndroidDevicesByDefault(t *testing.T) {
+func TestServerAudienceListsRemoteAndroidDevicesByDefault(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceServer)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 
 	e := CreateEchoServerWithConfig(ServerConfig{
 		DisableDeviceListing: true,
 		DisablePluginAuth:    true,
 		Audience:             AudienceServer,
 	})
-	assert.False(t, device.AllowRemoteAndroid(), "standalone server must hide network Android devices by default")
+	assert.False(t, device.RemoteAndroidHidden(), "standalone server must list network Android devices by default")
 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-192.168.1.2:5555/meta", nil))
-	assert.Equal(t, http.StatusForbidden, rec.Code, "server access filter must hide network Android devices by default")
+	assert.Equal(t, http.StatusOK, rec.Code, "server access filter must allow network Android devices by default")
 }
 
-func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {
-	e := newDeviceAccessTestServer(t, newDeviceAccessFilter(nil, nil))
+func TestServerAudienceHidesRemoteAndroidDevicesWhenDisabled(t *testing.T) {
+	useTempConfig(t)
+	useAudience(t, AudienceServer)
+	preserveHideRemoteAndroid(t)
+
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisableDeviceListing: true,
+		DisablePluginAuth:    true,
+		Audience:             AudienceServer,
+		HideRemote:           true,
+	})
+	assert.True(t, device.RemoteAndroidHidden(), "HideRemote must hide network Android devices")
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/a-192.168.1.2:5555/meta", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "HideRemote must hide network Android devices")
+}
+
+func TestDeviceAccessMiddlewareRejectsRemoteAndroidWhenHidden(t *testing.T) {
+	useTempConfig(t)
+	preserveHideRemoteAndroid(t)
+	e := CreateEchoServerWithConfig(ServerConfig{
+		DisablePluginAuth: true,
+		Audience:          AudienceServer,
+		DeviceAccess:      newDeviceAccessFilter(nil, nil),
+		HideRemote:        true,
+	})
 	for _, path := range []string{
 		"/api/v1/devices/a-192.168.1.2:5555",
 		"/api/v1/devices/a-host.local:5555",
@@ -144,7 +174,7 @@ func TestDeviceAccessMiddlewareRejectsRemoteAndroidByDefault(t *testing.T) {
 	// must pass the filter and reach the handler instead of being rejected.
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/devices/r-slave-a-10.0.0.1:5555", nil))
-	assert.NotEqual(t, http.StatusForbidden, rec.Code, "cluster remote device must not be hidden by allowRemote")
+	assert.NotEqual(t, http.StatusForbidden, rec.Code, "cluster remote device must not be hidden by hideRemote")
 }
 
 func TestDeviceAccessMiddlewarePublishesDefaultFilter(t *testing.T) {
@@ -155,8 +185,8 @@ func TestDeviceAccessMiddlewarePublishesDefaultFilter(t *testing.T) {
 		if filter == nil {
 			return c.String(http.StatusInternalServerError, "missing filter")
 		}
-		if filter.Allowed("a-192.168.1.2:5555") {
-			return c.String(http.StatusInternalServerError, "remote device allowed")
+		if !filter.Allowed("a-192.168.1.2:5555") {
+			return c.String(http.StatusInternalServerError, "remote device hidden")
 		}
 		if !filter.Allowed("r-slave-a-10.0.0.1:5555") {
 			return c.String(http.StatusInternalServerError, "cluster remote device hidden")
@@ -277,14 +307,15 @@ func TestMCPDeviceAccessFilter(t *testing.T) {
 	_, err := getDeviceFromArgs(deniedCtx, request)
 	require.Error(t, err, "MCP must refuse a device hidden by the filter")
 
-	remoteCtx := context.WithValue(context.Background(), deviceAccessFilterContextKey{},
-		newDeviceAccessFilter(nil, nil))
+	remoteFilter := newDeviceAccessFilter(nil, nil)
+	remoteFilter.hideRemote = true
+	remoteCtx := context.WithValue(context.Background(), deviceAccessFilterContextKey{}, remoteFilter)
 	remoteRequest := mcp.CallToolRequest{Params: mcp.CallToolParams{
 		Name:      "get_device_info",
 		Arguments: map[string]any{argDeviceID: "a-192.168.1.2:5555"},
 	}}
 	_, err = getDeviceFromArgs(remoteCtx, remoteRequest)
-	require.Error(t, err, "MCP must refuse a remote Android device by default")
+	require.Error(t, err, "MCP must refuse a network Android device when hideRemote is set")
 
 	allowedCtx := context.WithValue(context.Background(), deviceAccessFilterContextKey{},
 		newDeviceAccessFilter([]string{"d-demo"}, nil))

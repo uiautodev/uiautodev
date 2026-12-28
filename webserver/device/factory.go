@@ -21,12 +21,13 @@ type DeviceIDInfo = core.DeviceIDInfo
 type DeviceKind = core.DeviceKind
 
 const (
-	DeviceKindPhysical  = core.DeviceKindPhysical
-	DeviceKindEmulator  = core.DeviceKindEmulator
-	DeviceKindSimulator = core.DeviceKindSimulator
-	DeviceKindVPhone    = core.DeviceKindVPhone
-	DeviceKindDemo      = core.DeviceKindDemo
-	DeviceKindMyT       = core.DeviceKindMyT
+	DeviceKindPhysical   = core.DeviceKindPhysical
+	DeviceKindEmulator   = core.DeviceKindEmulator
+	DeviceKindSimulator  = core.DeviceKindSimulator
+	DeviceKindVPhone     = core.DeviceKindVPhone
+	DeviceKindCloudphone = core.DeviceKindCloudphone
+	DeviceKindDemo       = core.DeviceKindDemo
+	DeviceKindMyT        = core.DeviceKindMyT
 )
 
 // ParseDeviceID parses a global device ID into its platform and serial.

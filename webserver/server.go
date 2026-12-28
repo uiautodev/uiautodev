@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/uiautodev/uiautodev/version"
@@ -115,6 +116,79 @@ func remoteDeviceMatchesTypes(deviceTypes []device.DeviceType, platform string, 
 // deviceManagerForType is a test seam for enumerating local devices.
 var deviceManagerForType = device.NewDeviceManager
 
+// newDeviceForInfo is a test seam for the full device probe used to classify
+// devices whose list entry only carries a serial.
+var newDeviceForInfo = device.NewDevice
+
+// localDeviceInfoCacheTTL bounds how long a probe result is reused. The device
+// stream rebuilds the list every few seconds, and probing each network Android
+// device costs an `adb connect` plus a full property dump.
+const localDeviceInfoCacheTTL = 60 * time.Second
+
+type localDeviceInfoCacheEntry struct {
+	info    device.DeviceInfo
+	at      time.Time
+	probing bool
+}
+
+// localDeviceInfoCache stores probe results by device ID. A failed probe is
+// cached too, so an offline device is not probed on every list refresh.
+var localDeviceInfoCache = struct {
+	mu      sync.Mutex
+	entries map[string]localDeviceInfoCacheEntry
+	wg      sync.WaitGroup
+}{entries: map[string]localDeviceInfoCacheEntry{}}
+
+// probeLocalDevice returns the most recent info of a device whose list entry
+// only carries a serial, and triggers a background refresh when the cached
+// entry is missing or stale. List requests never wait on adb: probing a
+// network device can take seconds to connect and read properties. Concurrent
+// requests share one probe.
+func probeLocalDevice(id string) (device.DeviceInfo, bool) {
+	localDeviceInfoCache.mu.Lock()
+	entry, ok := localDeviceInfoCache.entries[id]
+	if ok && time.Since(entry.at) < localDeviceInfoCacheTTL {
+		localDeviceInfoCache.mu.Unlock()
+		return entry.info, entry.info.Props != nil
+	}
+	if !entry.probing {
+		entry.probing = true
+		localDeviceInfoCache.entries[id] = entry
+		localDeviceInfoCache.wg.Add(1)
+		go refreshLocalDeviceInfo(id)
+	}
+	localDeviceInfoCache.mu.Unlock()
+	return entry.info, entry.info.Props != nil
+}
+
+func refreshLocalDeviceInfo(id string) {
+	defer localDeviceInfoCache.wg.Done()
+	info := device.DeviceInfo{}
+	if dev, err := newDeviceForInfo(id); err != nil {
+		slog.Debug("local device probe failed", "id", id, "error", err)
+	} else {
+		info = dev.Info()
+	}
+	localDeviceInfoCache.mu.Lock()
+	localDeviceInfoCache.entries[id] = localDeviceInfoCacheEntry{info: info, at: time.Now()}
+	localDeviceInfoCache.mu.Unlock()
+}
+
+// waitForLocalDeviceProbes waits for in-flight background probes. Tests use it
+// to make the stale-while-revalidate cache deterministic.
+func waitForLocalDeviceProbes() {
+	localDeviceInfoCache.wg.Wait()
+}
+
+// resetLocalDeviceInfoCache drops cached probes. Tests use it to keep probe
+// expectations independent of earlier cases.
+func resetLocalDeviceInfoCache() {
+	waitForLocalDeviceProbes()
+	localDeviceInfoCache.mu.Lock()
+	localDeviceInfoCache.entries = map[string]localDeviceInfoCacheEntry{}
+	localDeviceInfoCache.mu.Unlock()
+}
+
 // buildDeviceList returns the devices of the given platforms, including the
 // devices aggregated from the active cluster master.
 func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevice, error) {
@@ -163,11 +237,11 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 			}
 			disabled := false
 			kind := device.DeviceKindForSerial(deviceType, serial)
-			if deviceType == device.MyT {
-				// MYT device IDs use the full container hash; props.serial and
-				// cloud_id come from the cached cloud-phone inventory.
-				if fullDev, newErr := device.NewDevice(id); newErr == nil {
-					info := fullDev.Info()
+			// MYT IDs carry the full container hash, and Android phones reached
+			// over TCP can be Huawei CPH cloudphones: both need a property read
+			// to classify, which the slim list entry cannot provide.
+			if deviceType == device.MyT || (deviceType == device.Android && device.IsNetworkAndroidSerial(serial)) {
+				if info, probed := probeLocalDevice(id); probed {
 					if info.Props != nil {
 						props = info.Props
 					}
@@ -175,6 +249,13 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 					if info.DeviceType != "" {
 						kind = info.DeviceType
 					}
+				} else {
+					// Do not claim "physical" without a probe: the serial alone
+					// cannot tell a cloudphone from a phone.
+					if deviceType == device.Android {
+						kind = ""
+					}
+					slog.Debug("buildDeviceList: device kind unknown until probe finishes", "id", id)
 				}
 			}
 			dev := APIDevice{Platform: deviceType.Platform(), DeviceType: kind, ID: id, Props: props, Disabled: disabled}
@@ -502,7 +583,7 @@ type ServerConfig struct {
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
-	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port); always true for desktop
+	HideRemote           bool                `json:"-"`        // Hide Android devices connected over the network (adb connect ip:port); network devices are listed by default
 }
 
 var defaultServerConfig = ServerConfig{
@@ -597,12 +678,6 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if config.Audience == "" {
 		config.Audience = AudienceServer
 	}
-	// The desktop app is a single-user client: list Android devices connected
-	// over TCP (adb connect ip:port) by default. The standalone server keeps
-	// them hidden unless --allow-remote is enabled.
-	if config.Audience == AudienceDesktop {
-		config.AllowRemote = true
-	}
 	cleanupStaleAppPackages()
 
 	// Load the device access list files before any route is registered so a
@@ -617,13 +692,13 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		}
 		config.DeviceAccess = filter
 	}
-	config.DeviceAccess.allowRemote = config.AllowRemote
+	config.DeviceAccess.hideRemote = config.HideRemote
 	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
 		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}
 
 	configureUpdateClient(config)
-	device.SetAllowRemoteAndroid(config.AllowRemote)
+	device.SetHideRemoteAndroid(config.HideRemote)
 	if config.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(context.Background(), 0)
 	}

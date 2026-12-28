@@ -2,7 +2,9 @@ package android
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,17 @@ func (d *AndroidDevice) settingsRunnerContext(ctx context.Context) settingsShell
 	}
 }
 
+// shellExitError records the remote exit status of a shell v2 command so
+// callers can tell a missing command (127) from a rejected argument.
+type shellExitError struct {
+	code    int
+	message string
+}
+
+func (e *shellExitError) Error() string {
+	return e.message
+}
+
 // androidSettingsShellResult turns a shell v2 result into stdout/error. Legacy
 // shell commands do not report a remote exit status, so a rejected `settings put`
 // or unknown `cmd` would otherwise look like success.
@@ -57,9 +70,11 @@ func androidSettingsShellResult(result *adb.ShellV2Result, err error) (string, e
 			message = strings.TrimSpace(string(result.Stdout))
 		}
 		if message == "" {
-			return "", fmt.Errorf("shell command exited with status %d", result.ExitCode)
+			message = fmt.Sprintf("shell command exited with status %d", result.ExitCode)
+		} else {
+			message = fmt.Sprintf("shell command exited with status %d: %s", result.ExitCode, message)
 		}
-		return "", fmt.Errorf("shell command exited with status %d: %s", result.ExitCode, message)
+		return "", &shellExitError{code: result.ExitCode, message: message}
 	}
 	return string(result.Stdout), nil
 }
@@ -68,20 +83,30 @@ func androidSettingsArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// GetLanguage returns the emulator's current system language tag.
+// GetLanguage returns the device's current system language tag.
 func (d *AndroidDevice) GetLanguage() (string, error) {
-	if !isAndroidEmulatorSerial(d.serial) {
+	return d.getLanguage(d.settingsRunner())
+}
+
+func (d *AndroidDevice) getLanguage(run settingsShellRunner) (string, error) {
+	kind, err := d.deviceKind(run)
+	if err != nil {
+		return "", err
+	}
+	if !supportsLocale(kind) {
 		return "", core.ErrSettingsUnsupported
 	}
-	tag := d.currentLocaleTag()
+	tag := d.currentLocaleTagWith(run)
 	if tag == "" {
 		return "", fmt.Errorf("failed to read current language")
 	}
 	return tag, nil
 }
 
-// SetLanguage sets the system language using the device_config namespace and
-// falls back to the legacy locale property on older Android versions.
+// SetLanguage switches the system language with the implementation that
+// matches the device kind: emulators write the device_config namespace (falling
+// back to the legacy locale property), Huawei CPH cloudphones use
+// `am update-config`. Other Android kinds are unsupported.
 func (d *AndroidDevice) SetLanguage(language string) error {
 	return d.setLanguage(language, d.settingsRunner())
 }
@@ -96,14 +121,60 @@ func (d *AndroidDevice) setLanguage(language string, run settingsShellRunner) er
 	if err != nil {
 		return err
 	}
-	if !isAndroidEmulatorSerial(d.serial) {
+	kind, err := d.deviceKind(run)
+	if err != nil {
+		return err
+	}
+	switch kind {
+	case core.DeviceKindEmulator:
+		return d.applyAndroidLocaleWith(tag, run)
+	case core.DeviceKindCloudphone:
+		return d.applyCloudphoneLocaleWith(tag, run)
+	default:
 		return core.ErrSettingsUnsupported
+	}
+}
+
+// applyCloudphoneLocaleWith switches the language of a Huawei CPH cloudphone;
+// `am update-config` also refreshes the device locale list. Writing the locale
+// properties has no effect on these images, so the fallback only runs when the
+// am command is missing (an image without the patch); any other failure is
+// returned to the caller instead of reporting a language change that did not
+// happen.
+func (d *AndroidDevice) applyCloudphoneLocaleWith(tag string, run settingsShellRunner) error {
+	out, err := run("am update-config --locale " + androidSettingsArg(tag))
+	if err == nil {
+		return nil
+	}
+	if !isAmUpdateConfigUnavailable(out, err) {
+		return err
 	}
 	return d.applyAndroidLocaleWith(tag, run)
 }
 
-func (d *AndroidDevice) applyAndroidLocale(tag string) error {
-	return d.applyAndroidLocaleWith(tag, d.settingsRunner())
+// isAmUpdateConfigUnavailable reports whether the failure means the image has
+// no `am update-config` command, as opposed to the command rejecting the
+// locale. A missing command ends with shell exit status 127 (or an explicit
+// "unknown command" from `am`), while locale errors can mention "not found".
+func isAmUpdateConfigUnavailable(output string, err error) bool {
+	var exitErr *shellExitError
+	if errors.As(err, &exitErr) && exitErr.code == 127 {
+		return true
+	}
+	text := strings.ToLower(output)
+	if err != nil {
+		text += " " + strings.ToLower(err.Error())
+	}
+	if strings.Contains(text, "unknown command") {
+		return true
+	}
+	marker := "status " + strconv.Itoa(127)
+	for _, tail := range strings.Split(text, marker)[1:] {
+		if len(tail) == 0 || tail[0] < '0' || tail[0] > '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *AndroidDevice) applyAndroidLocaleWith(tag string, run settingsShellRunner) error {
@@ -170,10 +241,6 @@ func (d *AndroidDevice) setTimezone(timezone string, run settingsShellRunner) er
 	}
 	_, err = run("setprop persist.sys.timezone " + androidSettingsArg(name))
 	return err
-}
-
-func (d *AndroidDevice) currentLocaleTag() string {
-	return d.currentLocaleTagWith(d.settingsRunner())
 }
 
 func (d *AndroidDevice) currentLocaleTagWith(run settingsShellRunner) string {

@@ -745,7 +745,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpOpenURLHandler)
 
 	addTool(mcp.NewTool("set_language",
-		mcp.WithDescription("Sets the device's system language. Supported on Android and iOS simulators; other devices return unsupported"),
+		mcp.WithDescription("Sets the device's system language. Supported on Android emulators, Huawei CPH cloudphones and iOS simulators; other devices return unsupported"),
 		sessionIDOption(),
 		mcp.WithString("language",
 			mcp.Required(),
@@ -754,7 +754,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpSetLanguageHandler)
 
 	addTool(mcp.NewTool("set_country",
-		mcp.WithDescription("Sets the device's system country/region. Supported on Android and iOS simulators; other devices return unsupported"),
+		mcp.WithDescription("Sets the device's system country/region. Supported on Android emulators and iOS simulators; other devices return unsupported"),
 		sessionIDOption(),
 		mcp.WithString("country",
 			mcp.Required(),
@@ -763,7 +763,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpSetCountryHandler)
 
 	addTool(mcp.NewTool("set_timezone",
-		mcp.WithDescription("Sets the device's system timezone and disables automatic timezone updates where supported. Supported on Android and iOS simulators; other devices return unsupported"),
+		mcp.WithDescription("Sets the device's system timezone and disables automatic timezone updates where supported. Supported on Android emulators and iOS simulators; other devices return unsupported"),
 		sessionIDOption(),
 		mcp.WithString("timezone",
 			mcp.Required(),

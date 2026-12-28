@@ -20,9 +20,9 @@ import (
 // allows every device. An empty whitelist means "all devices except the
 // blacklisted ones"; an entry in the blacklist always wins.
 type DeviceAccessFilter struct {
-	whitelist   map[string]struct{}
-	blacklist   map[string]struct{}
-	allowRemote bool
+	whitelist  map[string]struct{}
+	blacklist  map[string]struct{}
+	hideRemote bool
 }
 
 // LoadDeviceAccessFilter reads the whitelist and blacklist files. Either path
@@ -94,7 +94,7 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 	if f == nil {
 		return true
 	}
-	if !f.allowRemote && isNetworkAndroidDeviceID(deviceID) {
+	if f.hideRemote && isNetworkAndroidDeviceID(deviceID) {
 		return false
 	}
 	if _, blacklisted := f.blacklist[deviceID]; blacklisted {
@@ -110,7 +110,7 @@ func (f *DeviceAccessFilter) Allowed(deviceID string) bool {
 // isNetworkAndroidDeviceID reports whether deviceID names a local Android
 // device connected over the network (host:port). Cluster global IDs
 // ("r-<slave>-...") name remote devices owned by another node and are not
-// affected by this node's allowRemote switch; the access lists still apply.
+// affected by this node's hideRemote switch; the access lists still apply.
 func isNetworkAndroidDeviceID(deviceID string) bool {
 	serial, ok := strings.CutPrefix(deviceID, "a-")
 	if !ok {

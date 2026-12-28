@@ -1,6 +1,7 @@
 package webserver
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -85,6 +86,117 @@ func TestBuildDeviceListClassifiesMyTUnderAndroid(t *testing.T) {
 	assert.Equal(t, "android", mytDevices[0].Platform)
 	assert.Equal(t, device.DeviceKindMyT, mytDevices[0].DeviceType)
 	assert.Equal(t, "m-192.168.10.200:cloud1", mytDevices[0].ID)
+}
+
+// stubInfoDevice returns a fixed Info, standing in for a real platform device.
+type stubInfoDevice struct {
+	device.Device
+	info device.DeviceInfo
+}
+
+func (d stubInfoDevice) Info() device.DeviceInfo { return d.info }
+
+// stubLocalDevices points the list builder at fixed Android serials and a fake
+// probe, returning a counter of probe calls.
+func stubLocalDevices(t *testing.T, serials []string, probe func(id string) (device.DeviceInfo, error)) *int {
+	t.Helper()
+	SetConfigFile(filepath.Join(t.TempDir(), "config.json"))
+	previousMaster := getActiveClusterMaster()
+	setActiveClusterMaster(nil)
+
+	resetLocalDeviceInfoCache()
+	previousManager := deviceManagerForType
+	deviceManagerForType = func(deviceType device.DeviceType) device.DeviceManager {
+		if deviceType == device.Android {
+			return staticDeviceManager(serials)
+		}
+		return staticDeviceManager{}
+	}
+	previousProbe := newDeviceForInfo
+	calls := 0
+	newDeviceForInfo = func(id string) (*device.DeviceWrapper, error) {
+		calls++
+		info, err := probe(id)
+		if err != nil {
+			return nil, err
+		}
+		return &device.DeviceWrapper{Device: stubInfoDevice{info: info}}, nil
+	}
+	t.Cleanup(func() {
+		deviceManagerForType = previousManager
+		newDeviceForInfo = previousProbe
+		resetLocalDeviceInfoCache()
+		SetConfigFile("")
+		setActiveClusterMaster(previousMaster)
+	})
+	return &calls
+}
+
+func listAndroidDevices(t *testing.T) []APIDevice {
+	t.Helper()
+	types, ok := deviceTypesForPlatform("android")
+	require.True(t, ok)
+	e := echo.New()
+	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+	devices, err := buildDeviceList(c, types)
+	require.NoError(t, err)
+	return devices
+}
+
+func TestBuildDeviceListClassifiesNetworkAndroidCloudphone(t *testing.T) {
+	calls := stubLocalDevices(t, []string{"192.168.10.9:5555"}, func(id string) (device.DeviceInfo, error) {
+		return device.DeviceInfo{
+			Platform:   "android",
+			DeviceType: device.DeviceKindCloudphone,
+			ID:         id,
+			Props: map[string]any{
+				"serial":   "192.168.10.9:5555",
+				"emulator": false,
+				"model":    "cloudphone",
+			},
+		}, nil
+	})
+
+	devices := listAndroidDevices(t)
+	require.Len(t, devices, 1)
+	assert.Equal(t, device.DeviceKindCloudphone, devices[0].DeviceType)
+	assert.Equal(t, "cloudphone", devices[0].Props["model"])
+	if _, ok := devices[0].Props["cloudphone"]; ok {
+		t.Fatal("cloudphone must be reported as device_type, not as a prop")
+	}
+	assert.Equal(t, 1, *calls)
+
+	// The stream rebuilds the list every few seconds: reuse the probe result.
+	listAndroidDevices(t)
+	assert.Equal(t, 1, *calls, "a recent probe must be reused")
+}
+
+func TestBuildDeviceListLeavesKindUnknownWhenProbeFails(t *testing.T) {
+	calls := stubLocalDevices(t, []string{"192.168.10.9:5555"}, func(string) (device.DeviceInfo, error) {
+		return device.DeviceInfo{}, fmt.Errorf("device offline")
+	})
+
+	devices := listAndroidDevices(t)
+	require.Len(t, devices, 1)
+	assert.Equal(t, device.DeviceKind(""), devices[0].DeviceType, "an offline probe must not claim physical")
+	assert.Equal(t, map[string]any{"serial": "192.168.10.9:5555"}, devices[0].Props)
+
+	// A failed probe is cached too, so an offline device is not retried on
+	// every list refresh.
+	listAndroidDevices(t)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestBuildDeviceListDoesNotProbeWiredAndroidDevices(t *testing.T) {
+	calls := stubLocalDevices(t, []string{"R58M1234567"}, func(string) (device.DeviceInfo, error) {
+		t.Error("USB devices must not be probed")
+		return device.DeviceInfo{}, nil
+	})
+
+	devices := listAndroidDevices(t)
+	require.Len(t, devices, 1)
+	assert.Equal(t, device.DeviceKindPhysical, devices[0].DeviceType)
+	assert.Equal(t, 0, *calls)
 }
 
 func TestRemoteDeviceMatchesTypes(t *testing.T) {

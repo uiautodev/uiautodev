@@ -1,6 +1,6 @@
 # 平台与设备接入
 
-本文介绍各平台的设备辅助程序、iOS 模拟器和 vphone 虚拟 iPhone 的接入方式。
+本文介绍各平台的设备辅助程序、华为 CPH 云手机、iOS 模拟器和 vphone 虚拟 iPhone 的接入方式。
 
 ## 设备辅助程序
 
@@ -26,6 +26,20 @@ Linux 服务端暂不托管 adb，需要自行安装。
 校验不通过不会解压或执行；解压后的单文件和总大小都有上限，避免
 恶意或损坏的归档写满磁盘。下载超时为 2 分钟，失败后回退到 PATH 并在 5 分钟后自动重试，
 不需要重启服务。
+
+## 华为 CPH 云手机
+
+通过 `adb connect <host>:<port>` 接入的华为 CPH 云手机会以 `a-<host:port>` 出现在设备列表，
+`device_type` 为 `cloudphone`。服务端按设备属性识别它们：
+`ro.com.cph.cloud_app_engine` 为 `1`，或 `phone_type` 为 `cloudphone`；属性读不到时设备
+显示为「Android」而不是「真机」，避免误判。
+
+这些镜像上的系统语言只能通过 `am update-config --locale <tag>` 切换，写 `system_locales`
+等 locale 属性不会生效；只有缺少该命令的旧镜像才回退到属性写入。语言之外的国家和时区
+仍只支持 Android 模拟器，接口返回 unsupported。其余能力（截图、点击、应用管理、打开链接）
+与其它网络 Android 设备一致。
+
+网络 Android 设备默认列出，需要隐藏时传 `-hide-remote`（服务端配置项 `HideRemote`）。
 
 ## iOS 模拟器
 

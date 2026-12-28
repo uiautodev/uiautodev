@@ -1,6 +1,6 @@
 # Platforms and devices
 
-How helpers, iOS simulators and vphone virtual iPhones are integrated.
+How helpers, Huawei CPH cloudphones, iOS simulators and vphone virtual iPhones are integrated.
 
 ## Device helper binaries
 
@@ -30,6 +30,23 @@ Each archive's sha256 is pinned in code (`adbArchiveSHA256` in
 both per-file and total unpacked size are capped so a corrupt or hostile archive cannot
 fill the disk. Downloads time out after two minutes; on failure the helper falls back to
 PATH and the download is retried after five minutes without restarting the server.
+
+## Huawei CPH cloudphones
+
+A Huawei CPH cloudphone joined with `adb connect <host>:<port>` shows up as `a-<host:port>`
+with `device_type` `cloudphone`. The server identifies them
+from the device properties: `ro.com.cph.cloud_app_engine` equal to `1`, or `phone_type`
+equal to `cloudphone`. When the properties cannot be read the device shows the platform
+name rather than "Physical", so a transient failure is not reported as a wrong kind.
+
+These images only switch their system language through `am update-config --locale <tag>`;
+writing the locale properties (`system_locales`, `persist.sys.locale`) has no effect there.
+Only images without that command fall back to the property write. Country and timezone
+remain emulator-only and return unsupported. Everything else (screen, input, app
+management, opening links) works like any other network Android device.
+
+Network Android devices are listed by default; pass `-hide-remote` (server config
+`HideRemote`) to hide them.
 
 ## iOS simulators
 

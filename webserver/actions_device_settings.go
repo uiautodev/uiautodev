@@ -22,7 +22,8 @@ type DeviceSettingsPatchRequest struct {
 // Request: none
 // Response: APIResponse<device.DeviceSettingsState>
 //
-// Only Android emulators and iOS simulators support device settings; other devices return 400.
+// Only Android emulators, Huawei CPH cloudphones and iOS simulators support
+// device settings; other devices return 400.
 func deviceSettingsGetHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	if len(deviceID) < 2 {
@@ -55,7 +56,8 @@ func deviceSettingsGetHandler(c echo.Context) error {
 // Only provided fields are applied. Language is a BCP-47 tag such as zh-CN,
 // country is an ISO 3166-1 alpha-2 code such as CN, and timezone is an IANA
 // name such as Asia/Shanghai. Some devices require restarting apps or the
-// device for changes to take effect.
+// device for changes to take effect. Huawei CPH cloudphones support language
+// only; country and timezone stay emulator-only.
 func deviceSettingsPatchHandler(c echo.Context) error {
 	deviceID := c.Param("device_id")
 	if len(deviceID) < 2 {

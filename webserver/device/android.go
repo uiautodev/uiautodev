@@ -16,8 +16,8 @@ var (
 	AdbPath                = android.AdbPath
 	NewAndroidDevice       = android.NewAndroidDevice
 	NewScrcpyService       = android.NewScrcpyService
-	SetAllowRemoteAndroid  = android.SetAllowRemoteAndroid
-	AllowRemoteAndroid     = android.AllowRemoteAndroid
+	SetHideRemoteAndroid   = android.SetHideRemoteAndroid
+	RemoteAndroidHidden    = android.RemoteAndroidHidden
 	IsNetworkAndroidSerial = android.IsNetworkAndroidSerial
 	ListAndroidEncoders    = android.ListAndroidEncoders
 )

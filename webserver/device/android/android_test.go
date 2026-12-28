@@ -230,35 +230,76 @@ func TestFilterAndroidSerials(t *testing.T) {
 	serials := []string{"R58M12345", "emulator-5554", "192.168.1.2:5555", "10.0.0.1:5555"}
 
 	got := filterAndroidSerials(serials, false)
-	want := []string{"R58M12345", "emulator-5554"}
-	if len(got) != len(want) {
-		t.Fatalf("filterAndroidSerials(allowRemote=false) = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("filterAndroidSerials(allowRemote=false)[%d] = %q, want %q", i, got[i], want[i])
-		}
+	if len(got) != len(serials) {
+		t.Fatalf("filterAndroidSerials(hideRemote=false) = %v, want %v", got, serials)
 	}
 
 	got = filterAndroidSerials(serials, true)
-	if len(got) != len(serials) {
-		t.Fatalf("filterAndroidSerials(allowRemote=true) = %v, want %v", got, serials)
+	want := []string{"R58M12345", "emulator-5554"}
+	if len(got) != len(want) {
+		t.Fatalf("filterAndroidSerials(hideRemote=true) = %v, want %v", got, want)
 	}
-	for i := range serials {
-		if got[i] != serials[i] {
-			t.Errorf("filterAndroidSerials(allowRemote=true)[%d] = %q, want %q", i, got[i], serials[i])
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("filterAndroidSerials(hideRemote=true)[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
 }
 
-func TestSetAllowRemoteAndroid(t *testing.T) {
-	t.Cleanup(func() { SetAllowRemoteAndroid(false) })
-	SetAllowRemoteAndroid(true)
-	if !AllowRemoteAndroid() {
-		t.Fatal("AllowRemoteAndroid() = false after SetAllowRemoteAndroid(true)")
+func TestSetHideRemoteAndroid(t *testing.T) {
+	t.Cleanup(func() { SetHideRemoteAndroid(false) })
+	SetHideRemoteAndroid(true)
+	if !RemoteAndroidHidden() {
+		t.Fatal("RemoteAndroidHidden() = false after SetHideRemoteAndroid(true)")
 	}
-	SetAllowRemoteAndroid(false)
-	if AllowRemoteAndroid() {
-		t.Fatal("AllowRemoteAndroid() = true after SetAllowRemoteAndroid(false)")
+	SetHideRemoteAndroid(false)
+	if RemoteAndroidHidden() {
+		t.Fatal("RemoteAndroidHidden() = true after SetHideRemoteAndroid(false)")
+	}
+}
+
+func TestAndroidInfoProps(t *testing.T) {
+	props := androidInfoProps("xmobile.intra.didiglobal.com:20008", map[string]string{
+		"ro.product.model":            "cloudphone",
+		"ro.product.name":             "monbox",
+		"ro.com.cph.cloud_app_engine": "1",
+		"ro.build.version.release":    "11",
+	}, "device")
+	if _, ok := props["cloudphone"]; ok {
+		t.Fatalf("cloudphone must stay a device_type, not a prop: %v", props)
+	}
+	if props["emulator"] != false {
+		t.Fatalf("emulator = %v, want false", props["emulator"])
+	}
+	if props["model"] != "cloudphone" || props["product"] != "monbox" {
+		t.Fatalf("unexpected model/product: %v / %v", props["model"], props["product"])
+	}
+	if props["os_version"] != "11" || props["serial"] != "xmobile.intra.didiglobal.com:20008" {
+		t.Fatalf("unexpected os_version/serial: %v / %v", props["os_version"], props["serial"])
+	}
+
+	emulator := androidInfoProps("emulator-5554", map[string]string{}, "device")
+	if emulator["emulator"] != true {
+		t.Fatalf("emulator props = %v, want true", emulator["emulator"])
+	}
+}
+
+func TestAndroidDeviceKind(t *testing.T) {
+	cloudphoneProps := map[string]string{"ro.com.cph.cloud_app_engine": "1"}
+	cases := []struct {
+		serial string
+		props  map[string]string
+		want   core.DeviceKind
+	}{
+		{"emulator-5554", nil, core.DeviceKindEmulator},
+		{"xmobile.intra.didiglobal.com:20010", cloudphoneProps, core.DeviceKindCloudphone},
+		{"192.168.0.80:4673", map[string]string{"phone_type": "cloudphone"}, core.DeviceKindCloudphone},
+		{"R58M1234567", map[string]string{"phone_type": "phone"}, core.DeviceKindPhysical},
+		{"192.168.0.80:4673", nil, core.DeviceKindPhysical},
+	}
+	for _, tc := range cases {
+		if got := androidDeviceKind(tc.serial, tc.props); got != tc.want {
+			t.Errorf("androidDeviceKind(%q, %v) = %q, want %q", tc.serial, tc.props, got, tc.want)
+		}
 	}
 }

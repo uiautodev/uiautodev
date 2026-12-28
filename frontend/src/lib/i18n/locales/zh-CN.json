@@ -445,6 +445,7 @@
       "vphone": "vphone",
       "simulator": "模拟器",
       "emulator": "模拟器",
+      "cloudphone": "云手机",
       "physical": "真机",
       "demo": "演示",
       "myt": "魔云腾"
@@ -552,7 +553,6 @@
     },
     "language": {
       "title": "语言",
-      "description": "需要重启应用或设备后生效。",
       "current": "当前：{name} · {code}",
       "currentUnavailable": "当前语言：不可用",
       "loading": "正在读取当前语言…",

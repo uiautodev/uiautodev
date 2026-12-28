@@ -34,18 +34,18 @@ func getAdbClient() *adb.Client {
 	})
 }
 
-// allowRemoteAndroid controls whether Android devices connected over the
-// network (adb connect ip:port) are listed. They are hidden by default.
-var allowRemoteAndroid atomic.Bool
+// hideRemoteAndroid hides Android devices connected over the network
+// (adb connect ip:port). They are listed by default.
+var hideRemoteAndroid atomic.Bool
 
-// SetAllowRemoteAndroid configures whether network Android devices are listed.
-func SetAllowRemoteAndroid(allow bool) {
-	allowRemoteAndroid.Store(allow)
+// SetHideRemoteAndroid configures whether network Android devices are hidden.
+func SetHideRemoteAndroid(hide bool) {
+	hideRemoteAndroid.Store(hide)
 }
 
-// AllowRemoteAndroid reports whether network Android devices are listed.
-func AllowRemoteAndroid() bool {
-	return allowRemoteAndroid.Load()
+// RemoteAndroidHidden reports whether network Android devices are hidden.
+func RemoteAndroidHidden() bool {
+	return hideRemoteAndroid.Load()
 }
 
 // IsNetworkAndroidSerial reports whether an adb serial is a host:port endpoint
@@ -63,9 +63,9 @@ func IsNetworkAndroidSerial(serial string) bool {
 	return err == nil && p > 0 && p <= 65535
 }
 
-// filterAndroidSerials removes network serials unless allowRemote is set.
-func filterAndroidSerials(serials []string, allowRemote bool) []string {
-	if allowRemote {
+// filterAndroidSerials removes network serials when hideRemote is set.
+func filterAndroidSerials(serials []string, hideRemote bool) []string {
+	if !hideRemote {
 		return serials
 	}
 	filtered := make([]string, 0, len(serials))
@@ -82,7 +82,7 @@ func filterAndroidSerials(serials []string, allowRemote bool) []string {
 type AndroidDeviceManager struct{}
 
 // ListSerials returns a list of Android device serial numbers. Network devices
-// (ip:port) are skipped unless SetAllowRemoteAndroid(true) was called.
+// (ip:port) are skipped when SetHideRemoteAndroid(true) was called.
 func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 	client := getAdbClient()
 	infos, err := client.ListDevices()
@@ -96,7 +96,7 @@ func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 		}
 		serials = append(serials, info.Serial)
 	}
-	return filterAndroidSerials(serials, AllowRemoteAndroid()), nil
+	return filterAndroidSerials(serials, RemoteAndroidHidden()), nil
 }
 
 // AndroidDevice implements Android-specific device operations.
@@ -142,29 +142,29 @@ func (d *AndroidDevice) Info() core.DeviceInfo {
 		return core.DeviceInfo{}
 	}
 
-	model := props["ro.product.model"]
-	product := props["ro.product.name"]
 	state, _ := device.State()
-
-	propsMap := map[string]interface{}{
-		"serial":     d.serial,
-		"product":    product,
-		"model":      model,
-		"state":      state,
-		"emulator":   isAndroidEmulatorSerial(d.serial),
-		"os_version": androidOSVersion(props),
-	}
+	propsMap := androidInfoProps(d.serial, props, state)
 	disabled := state != "device" && state != "online"
-	kind := core.DeviceKindPhysical
-	if isAndroidEmulatorSerial(d.serial) {
-		kind = core.DeviceKindEmulator
-	}
+	kind := androidDeviceKind(d.serial, props)
 	return core.DeviceInfo{
 		Platform:   "android",
 		DeviceType: kind,
 		ID:         "a-" + d.serial,
 		Props:      propsMap,
 		Disabled:   disabled,
+	}
+}
+
+// androidInfoProps is the API-facing subset of the device properties. It is
+// separate from Info so the mapping can be tested without a live device.
+func androidInfoProps(serial string, props map[string]string, state string) map[string]interface{} {
+	return map[string]interface{}{
+		"serial":     serial,
+		"product":    props["ro.product.name"],
+		"model":      props["ro.product.model"],
+		"state":      state,
+		"emulator":   isAndroidEmulatorSerial(serial),
+		"os_version": androidOSVersion(props),
 	}
 }
 

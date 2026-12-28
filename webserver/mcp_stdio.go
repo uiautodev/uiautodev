@@ -13,7 +13,7 @@ import (
 // MCPStdioConfig configures the standalone stdio MCP server.
 type MCPStdioConfig struct {
 	DisableDeviceListing bool
-	AllowRemote          bool
+	HideRemote           bool
 	StartIOSWDAWatcher   bool
 	DeviceAccess         *DeviceAccessFilter
 	Stdin                io.Reader
@@ -38,9 +38,9 @@ func newMCPStdioIdentity() *requestIdentity {
 // RunMCPStdio serves MCP directly over stdio without starting the HTTP server.
 func RunMCPStdio(ctx context.Context, cfg MCPStdioConfig) error {
 	if cfg.DeviceAccess != nil {
-		cfg.DeviceAccess.allowRemote = cfg.AllowRemote
+		cfg.DeviceAccess.hideRemote = cfg.HideRemote
 	}
-	device.SetAllowRemoteAndroid(cfg.AllowRemote)
+	device.SetHideRemoteAndroid(cfg.HideRemote)
 	if cfg.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(ctx, 0)
 	}

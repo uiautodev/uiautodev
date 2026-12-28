@@ -61,7 +61,107 @@ func TestAndroidGetLanguageUnsupportedOnRealDevice(t *testing.T) {
 	d := &AndroidDevice{serial: "R58M1234567"}
 	_, err := d.GetLanguage()
 	require.ErrorIs(t, err, core.ErrSettingsUnsupported)
-	assert.Empty(t, *cmds)
+	// Only the cloudphone property probes run; nothing is changed.
+	require.NotEmpty(t, *cmds)
+	for _, cmd := range *cmds {
+		assert.True(t, strings.HasPrefix(cmd, "getprop "), cmd)
+	}
+}
+
+func TestAndroidGetLanguageOnHuaweiCloudphone(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "1\n", nil
+		case strings.Contains(cmd, "get system system_locales"):
+			return "zh-CN\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN", tag)
+	assert.Contains(t, (*cmds)[0], "getprop ro.com.cph.cloud_app_engine")
+	assert.Contains(t, *cmds, "settings get system system_locales")
+}
+
+func TestAndroidGetLanguageOnCloudphoneIdentifiedByPhoneType(t *testing.T) {
+	stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "\n", nil
+		case cmd == "getprop phone_type":
+			return "cloudphone\n", nil
+		case strings.Contains(cmd, "get system system_locales"):
+			return "null\n", nil
+		case strings.Contains(cmd, "getprop persist.sys.locale"):
+			return "pt-BR\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "192.168.0.80:45589"}
+	tag, err := d.GetLanguage()
+	require.NoError(t, err)
+	assert.Equal(t, "pt-BR", tag)
+}
+
+func TestAndroidSetLanguageOnHuaweiCloudphoneUsesUpdateConfig(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		if cmd == "getprop ro.com.cph.cloud_app_engine" {
+			return "1\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	require.NoError(t, d.SetLanguage("zh-CN"))
+	assert.Contains(t, *cmds, "am update-config --locale 'zh-CN'")
+	joined := strings.Join(*cmds, "\n")
+	assert.NotContains(t, joined, "system_locales")
+}
+
+func TestAndroidSetLanguageOnCloudphoneFallsBackWhenAmCommandMissing(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "1\n", nil
+		case strings.HasPrefix(cmd, "am update-config"):
+			return "Error: Unknown command: update-config\n", errors.New("exit status 255")
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	require.NoError(t, d.SetLanguage("zh-CN"))
+	assert.Contains(t, *cmds, "settings put system system_locales 'zh-CN'")
+}
+
+func TestAndroidSetLanguageOnCloudphoneReportsAmFailure(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "1\n", nil
+		case strings.HasPrefix(cmd, "am update-config"):
+			return "Error: locale not allowed\n", errors.New("exit status 1")
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	// Writing the locale properties has no effect on these images, so a rejected
+	// locale must surface instead of being hidden by a successful settings put.
+	err := d.SetLanguage("zh-CN")
+	require.ErrorContains(t, err, "exit status 1")
+	assert.NotContains(t, strings.Join(*cmds, "\n"), "settings put system system_locales")
+}
+
+func TestAndroidLocaleSettingsProbeFailureIsNotUnsupported(t *testing.T) {
+	stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		return "", errors.New("device offline")
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	_, err := d.GetLanguage()
+	require.ErrorContains(t, err, "device offline")
+	require.NotErrorIs(t, err, core.ErrSettingsUnsupported)
+	require.ErrorContains(t, d.SetLanguage("zh-CN"), "device offline")
 }
 
 func TestAndroidSetLanguageUsesSystemLocales(t *testing.T) {
@@ -155,7 +255,42 @@ func TestAndroidDeviceSettingsUnsupportedOnRealDevice(t *testing.T) {
 	require.ErrorIs(t, d.SetLanguage("zh-CN"), core.ErrSettingsUnsupported)
 	require.ErrorIs(t, d.SetCountry("CN"), core.ErrSettingsUnsupported)
 	require.ErrorIs(t, d.SetTimezone("Asia/Shanghai"), core.ErrSettingsUnsupported)
-	assert.Empty(t, *cmds)
+	// Country and timezone stay emulator-only; language only probes properties.
+	assert.Equal(t, 2, len(*cmds))
+	assert.Contains(t, (*cmds)[0], "getprop ro.com.cph.cloud_app_engine")
+	assert.Contains(t, (*cmds)[1], "getprop phone_type")
+}
+
+func TestAndroidCloudphoneDoesNotSupportCountryOrTimezone(t *testing.T) {
+	stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		if cmd == "getprop ro.com.cph.cloud_app_engine" {
+			return "1\n", nil
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	require.ErrorIs(t, d.SetCountry("CN"), core.ErrSettingsUnsupported)
+	require.ErrorIs(t, d.SetTimezone("Asia/Shanghai"), core.ErrSettingsUnsupported)
+}
+
+func TestSupportsLocaleKinds(t *testing.T) {
+	assert.True(t, supportsLocale(core.DeviceKindEmulator))
+	assert.True(t, supportsLocale(core.DeviceKindCloudphone))
+	for _, kind := range []core.DeviceKind{
+		core.DeviceKindPhysical, core.DeviceKindSimulator, core.DeviceKindVPhone, core.DeviceKindDemo, core.DeviceKindMyT, "",
+	} {
+		assert.False(t, supportsLocale(kind), kind)
+	}
+}
+
+func TestAndroidIsHuaweiCloudphone(t *testing.T) {
+	assert.True(t, isHuaweiCloudphone(map[string]string{"ro.com.cph.cloud_app_engine": "1"}))
+	assert.True(t, isHuaweiCloudphone(map[string]string{"phone_type": " cloudphone "}))
+	assert.False(t, isHuaweiCloudphone(map[string]string{
+		"ro.com.cph.cloud_app_engine": "0",
+		"phone_type":                  "phone",
+	}))
+	assert.False(t, isHuaweiCloudphone(nil))
 }
 
 func TestAndroidSetCountryFallsBackToEnglishLocale(t *testing.T) {

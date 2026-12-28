@@ -523,7 +523,7 @@
         "type": "object"
       },
       "InputTextRequest": {
-        "description": "InputTextRequest is the request body for the input_text action.",
+        "description": "InputTextRequest is the request body for the input-text action.",
         "properties": {
           "text": {
             "example": "hello world",
@@ -1288,7 +1288,7 @@
         "type": "object"
       },
       "PressKeyRequest": {
-        "description": "PressKeyRequest is the request body for the press_key action.",
+        "description": "PressKeyRequest is the request body for the press-key action.",
         "properties": {
           "key": {
             "$ref": "#/components/schemas/KeyName"
@@ -2047,7 +2047,7 @@
         ],
         "type": "object"
       },
-      "nicknamePutRequest": {
+      "nicknamePatchRequest": {
         "properties": {
           "nickname": {
             "example": "Alice",
@@ -2172,138 +2172,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/v1/access/config": {
-      "get": {
-        "operationId": "getApiV1AccessConfig",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "properties": {
-                        "config": {
-                          "$ref": "#/components/schemas/AccessConfig"
-                        },
-                        "config_file": {
-                          "example": "/home/user/.config/uiautodev/config.json",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "config",
-                        "config_file"
-                      ],
-                      "type": "object"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Returns the stored access configuration (authentication and presence).",
-        "tags": [
-          "access"
-        ]
-      },
-      "put": {
-        "operationId": "putApiV1AccessConfig",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AccessConfig"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "properties": {
-                        "config": {
-                          "$ref": "#/components/schemas/AccessConfig"
-                        },
-                        "config_file": {
-                          "example": "/home/user/.config/uiautodev/config.json",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "config",
-                        "config_file"
-                      ],
-                      "type": "object"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          }
-        },
-        "summary": "Saves the access configuration used by the standalone server.",
-        "tags": [
-          "access"
-        ]
-      }
-    },
     "/api/v1/account": {
       "get": {
         "operationId": "getApiV1Account",
@@ -3296,9 +3164,9 @@
         ]
       }
     },
-    "/api/v1/cluster/slaves/{slave_id}/rotate-token": {
-      "post": {
-        "operationId": "postApiV1ClusterSlavesSlaveIdRotateToken",
+    "/api/v1/cluster/slaves/{slave_id}/token": {
+      "put": {
+        "operationId": "putApiV1ClusterSlavesSlaveIdToken",
         "parameters": [
           {
             "in": "path",
@@ -3681,44 +3549,6 @@
         ]
       }
     },
-    "/api/v1/config": {
-      "get": {
-        "operationId": "getApiV1Config",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/ServerConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Returns the server configuration and version metadata.",
-        "tags": [
-          "config"
-        ]
-      }
-    },
     "/api/v1/devices": {
       "get": {
         "operationId": "getApiV1Devices",
@@ -3914,7 +3744,7 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/actions/clear_text": {
+    "/api/v1/devices/{device_id}/actions/clear-text": {
       "post": {
         "operationId": "postApiV1DevicesDeviceIdActionsClearText",
         "parameters": [
@@ -4002,7 +3832,7 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/actions/input_text": {
+    "/api/v1/devices/{device_id}/actions/input-text": {
       "post": {
         "operationId": "postApiV1DevicesDeviceIdActionsInputText",
         "parameters": [
@@ -4100,7 +3930,7 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/actions/open_url": {
+    "/api/v1/devices/{device_id}/actions/open-url": {
       "post": {
         "description": "Supported on Android, MYT cloud phones, iOS simulators and vphone devices; other platforms return 400.",
         "operationId": "postApiV1DevicesDeviceIdActionsOpenUrl",
@@ -4199,7 +4029,7 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/actions/press_key": {
+    "/api/v1/devices/{device_id}/actions/press-key": {
       "post": {
         "operationId": "postApiV1DevicesDeviceIdActionsPressKey",
         "parameters": [
@@ -5193,13 +5023,21 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/directories/*": {
+    "/api/v1/devices/{device_id}/directories/{path}": {
       "put": {
-        "operationId": "putApiV1DevicesDeviceIdDirectories*",
+        "operationId": "putApiV1DevicesDeviceIdDirectoriesPath",
         "parameters": [
           {
             "in": "path",
             "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
             "required": true,
             "schema": {
               "type": "string"
@@ -5462,13 +5300,21 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/files/*": {
+    "/api/v1/devices/{device_id}/files/{path}": {
       "delete": {
-        "operationId": "deleteApiV1DevicesDeviceIdFiles*",
+        "operationId": "deleteApiV1DevicesDeviceIdFilesPath",
         "parameters": [
           {
             "in": "path",
             "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
             "required": true,
             "schema": {
               "type": "string"
@@ -5551,11 +5397,19 @@
       },
       "get": {
         "description": "A directory path returns {path, files}; a file path returns the raw file stream instead of JSON.",
-        "operationId": "getApiV1DevicesDeviceIdFiles*",
+        "operationId": "getApiV1DevicesDeviceIdFilesPath",
         "parameters": [
           {
             "in": "path",
             "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
             "required": true,
             "schema": {
               "type": "string"
@@ -5619,11 +5473,19 @@
         ]
       },
       "put": {
-        "operationId": "putApiV1DevicesDeviceIdFiles*",
+        "operationId": "putApiV1DevicesDeviceIdFilesPath",
         "parameters": [
           {
             "in": "path",
             "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
             "required": true,
             "schema": {
               "type": "string"
@@ -6896,132 +6758,6 @@
         ]
       }
     },
-    "/api/v1/devices/{device_id}/ui/tree": {
-      "get": {
-        "deprecated": true,
-        "description": "a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb. With `format=xml` the response body is Android-style XML generated by device.Node.ToXML, so callers can save it without a second request. It is not the original uiautomator dump: Node.ToXML adds internal `_id`/`_rect`/`_size` attributes, uses `class` values as tag names, and flattens multi-window dumps under one `\u003chierarchy\u003e` root.",
-        "operationId": "getApiV1DevicesDeviceIdUiTree",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "device_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Android UI tree backend.",
-            "in": "query",
-            "name": "backend",
-            "required": false,
-            "schema": {
-              "enum": [
-                "a11y",
-                "yadb",
-                "uiautomator"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "description": "Response encoding; xml returns Node.ToXML output.",
-            "in": "query",
-            "name": "format",
-            "required": false,
-            "schema": {
-              "enum": [
-                "json",
-                "xml"
-              ],
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Node"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              },
-              "application/xml": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Returns the UI hierarchy of the device.",
-        "tags": [
-          "devices"
-        ]
-      }
-    },
     "/api/v1/devices/{device_id}/uitree": {
       "get": {
         "description": "a11y uses a persistent accessibility helper that dumps every window quickly; yadb only dumps the focused window, while uiautomator dumps every window on Android 12+. When omitted, the server tries a11y, then the multi-window uiautomator dump, then yadb. With `format=xml` the response body is Android-style XML generated by device.Node.ToXML, so callers can save it without a second request. It is not the original uiautomator dump: Node.ToXML adds internal `_id`/`_rect`/`_size` attributes, uses `class` values as tag names, and flattens multi-window dumps under one `\u003chierarchy\u003e` root.",
@@ -7239,158 +6975,6 @@
         ]
       }
     },
-    "/api/v1/jev/config": {
-      "get": {
-        "description": "Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.",
-        "operationId": "getApiV1JevConfig",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/JevConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Returns the Jev provider settings with the API key masked.",
-        "tags": [
-          "jev"
-        ]
-      },
-      "put": {
-        "description": "The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.",
-        "operationId": "putApiV1JevConfig",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JevConfig"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/JevConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Saves the Jev provider settings.",
-        "tags": [
-          "jev"
-        ]
-      }
-    },
     "/api/v1/jev/decisions": {
       "post": {
         "description": "The persisted api_key is used, and the configured default model is injected when the request omits model.",
@@ -7487,130 +7071,6 @@
         "summary": "Forwards a Jev/System One decision request to the configured provider.",
         "tags": [
           "jev"
-        ]
-      }
-    },
-    "/api/v1/locale": {
-      "get": {
-        "operationId": "getApiV1Locale",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "properties": {
-                        "locale": {
-                          "example": "zh-CN",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "locale"
-                      ],
-                      "type": "object"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Returns the UI locale configured on the server.",
-        "tags": [
-          "locale"
-        ]
-      },
-      "put": {
-        "operationId": "putApiV1Locale",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/localePayload"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "properties": {
-                        "locale": {
-                          "example": "zh-CN",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "locale"
-                      ],
-                      "type": "object"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          }
-        },
-        "summary": "Changes the UI locale configured on the server.",
-        "tags": [
-          "locale"
         ]
       }
     },
@@ -7771,13 +7231,13 @@
         ]
       }
     },
-    "/api/v1/market/plugins/{id}/install": {
+    "/api/v1/market/plugins/{plugin_id}/install": {
       "post": {
-        "operationId": "postApiV1MarketPluginsIdInstall",
+        "operationId": "postApiV1MarketPluginsPluginIdInstall",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "plugin_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -7874,156 +7334,6 @@
         ]
       }
     },
-    "/api/v1/market/source": {
-      "get": {
-        "operationId": "getApiV1MarketSource",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/MarketSourceInfo"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Returns the configured plugin market source.",
-        "tags": [
-          "market"
-        ]
-      },
-      "put": {
-        "operationId": "putApiV1MarketSource",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/marketSourceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/MarketSourceInfo"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Changes the plugin market source.",
-        "tags": [
-          "market"
-        ]
-      }
-    },
     "/api/v1/me": {
       "get": {
         "operationId": "getApiV1Me",
@@ -8079,6 +7389,118 @@
           }
         },
         "summary": "Returns the authenticated identity of the caller.",
+        "tags": [
+          "me"
+        ]
+      },
+      "patch": {
+        "operationId": "patchApiV1Me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/nicknamePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MeResponse"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Updates the display name of the anonymous caller.",
         "tags": [
           "me"
         ]
@@ -8244,270 +7666,6 @@
         ]
       }
     },
-    "/api/v1/me/nickname": {
-      "put": {
-        "operationId": "putApiV1MeNickname",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/nicknamePutRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/MeResponse"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Sets the display name of the anonymous caller.",
-        "tags": [
-          "me"
-        ]
-      }
-    },
-    "/api/v1/myt/config": {
-      "get": {
-        "operationId": "getApiV1MytConfig",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/MYTConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Returns the MYT host configuration.",
-        "tags": [
-          "myt"
-        ]
-      },
-      "put": {
-        "operationId": "putApiV1MytConfig",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MYTConfig"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/MYTConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Saves the MYT host configuration. Hosts must be IPv4 addresses.",
-        "tags": [
-          "myt"
-        ]
-      }
-    },
     "/api/v1/openai/chat/completions": {
       "post": {
         "description": "The persisted base_url and api_key are used, and the configured default model is injected when the request omits model.",
@@ -8602,158 +7760,6 @@
           }
         },
         "summary": "Forwards an OpenAI-compatible chat completion request to the configured provider.",
-        "tags": [
-          "openai"
-        ]
-      }
-    },
-    "/api/v1/openai/config": {
-      "get": {
-        "description": "Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.",
-        "operationId": "getApiV1OpenaiConfig",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/OpenAIConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Returns the OpenAI provider settings with the API key masked.",
-        "tags": [
-          "openai"
-        ]
-      },
-      "put": {
-        "description": "The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.",
-        "operationId": "putApiV1OpenaiConfig",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OpenAIConfig"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/OpenAIConfig"
-                    },
-                    "message": {
-                      "example": "ok",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {
-                      "type": "integer"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "summary": "Saves the OpenAI provider settings.",
         "tags": [
           "openai"
         ]
@@ -9373,13 +8379,13 @@
         ]
       }
     },
-    "/api/v1/plugins/{id}": {
+    "/api/v1/plugins/{plugin_id}": {
       "delete": {
-        "operationId": "deleteApiV1PluginsId",
+        "operationId": "deleteApiV1PluginsPluginId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "plugin_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -9483,11 +8489,11 @@
         ]
       },
       "put": {
-        "operationId": "putApiV1PluginsId",
+        "operationId": "putApiV1PluginsPluginId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "plugin_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -9875,6 +8881,44 @@
         ]
       }
     },
+    "/api/v1/server/config": {
+      "get": {
+        "operationId": "getApiV1ServerConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServerConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Returns the server configuration and version metadata.",
+        "tags": [
+          "server"
+        ]
+      }
+    },
     "/api/v1/server/quit": {
       "post": {
         "description": "The dashboard cannot update a standalone server in place. Quitting lets the supervisor (for example `supervisor` running `npx uiautodev`) start the process again, which downloads the latest release. The handler answers before quitting so the caller sees the 202 instead of a dropped connection.",
@@ -9942,6 +8986,866 @@
         "summary": "Asks the server process to exit so a supervisor can start it again.",
         "tags": [
           "server"
+        ]
+      }
+    },
+    "/api/v1/settings/access": {
+      "get": {
+        "operationId": "getApiV1SettingsAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "config": {
+                          "$ref": "#/components/schemas/AccessConfig"
+                        },
+                        "config_file": {
+                          "example": "/home/user/.config/uiautodev/config.json",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "config",
+                        "config_file"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Returns the stored access configuration (authentication and presence).",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1SettingsAccess",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "config": {
+                          "$ref": "#/components/schemas/AccessConfig"
+                        },
+                        "config_file": {
+                          "example": "/home/user/.config/uiautodev/config.json",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "config",
+                        "config_file"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "Saves the access configuration used by the standalone server.",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/jev": {
+      "get": {
+        "description": "Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.",
+        "operationId": "getApiV1SettingsJev",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/JevConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the Jev provider settings with the API key masked.",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.",
+        "operationId": "putApiV1SettingsJev",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JevConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/JevConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Saves the Jev provider settings.",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/locale": {
+      "get": {
+        "operationId": "getApiV1SettingsLocale",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "locale": {
+                          "example": "zh-CN",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "locale"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Returns the UI locale configured on the server.",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1SettingsLocale",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/localePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "locale": {
+                          "example": "zh-CN",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "locale"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "summary": "Changes the UI locale configured on the server.",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/market": {
+      "get": {
+        "operationId": "getApiV1SettingsMarket",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketSourceInfo"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the configured plugin market source.",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1SettingsMarket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/marketSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MarketSourceInfo"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Changes the plugin market source.",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/myt": {
+      "get": {
+        "operationId": "getApiV1SettingsMyt",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MYTConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the MYT host configuration.",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1SettingsMyt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MYTConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MYTConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Saves the MYT host configuration. Hosts must be IPv4 addresses.",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/openai": {
+      "get": {
+        "description": "Only the first 3 and last 2 characters of the persisted key are visible so the UI can show which key is configured.",
+        "operationId": "getApiV1SettingsOpenai",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OpenAIConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Returns the OpenAI provider settings with the API key masked.",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "The API key is never returned in clear text, so an empty or masked api_key keeps the previously persisted key; it cannot be cleared through this endpoint.",
+        "operationId": "putApiV1SettingsOpenai",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenAIConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OpenAIConfig"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Saves the OpenAI provider settings.",
+        "tags": [
+          "settings"
         ]
       }
     },
@@ -10208,13 +10112,13 @@
         ]
       }
     },
-    "/api/v1/tokens/{id}": {
+    "/api/v1/tokens/{token_id}": {
       "delete": {
-        "operationId": "deleteApiV1TokensId",
+        "operationId": "deleteApiV1TokensTokenId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -10296,11 +10200,11 @@
         ]
       },
       "patch": {
-        "operationId": "patchApiV1TokensId",
+        "operationId": "patchApiV1TokensTokenId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -10405,13 +10309,13 @@
         ]
       }
     },
-    "/api/v1/tokens/{id}/token": {
+    "/api/v1/tokens/{token_id}/token": {
       "put": {
-        "operationId": "putApiV1TokensIdToken",
+        "operationId": "putApiV1TokensTokenIdToken",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -10591,7 +10495,7 @@
         ]
       }
     },
-    "/api/v1/ui/xpath_query": {
+    "/api/v1/ui/xpath-query": {
       "post": {
         "operationId": "postApiV1UiXpathQuery",
         "requestBody": {
@@ -11094,13 +10998,13 @@
         ]
       }
     },
-    "/api/v1/users/{id}": {
+    "/api/v1/users/{user_id}": {
       "patch": {
-        "operationId": "patchApiV1UsersId",
+        "operationId": "patchApiV1UsersUserId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "user_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -11205,13 +11109,13 @@
         ]
       }
     },
-    "/api/v1/users/{id}/token": {
+    "/api/v1/users/{user_id}/token": {
       "put": {
-        "operationId": "putApiV1UsersIdToken",
+        "operationId": "putApiV1UsersUserIdToken",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "user_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -11700,16 +11604,10 @@
   ],
   "tags": [
     {
-      "name": "access"
-    },
-    {
       "name": "account"
     },
     {
       "name": "cluster"
-    },
-    {
-      "name": "config"
     },
     {
       "name": "devices"
@@ -11721,16 +11619,10 @@
       "name": "jev"
     },
     {
-      "name": "locale"
-    },
-    {
       "name": "market"
     },
     {
       "name": "me"
-    },
-    {
-      "name": "myt"
     },
     {
       "name": "openai"
@@ -11743,6 +11635,9 @@
     },
     {
       "name": "server"
+    },
+    {
+      "name": "settings"
     },
     {
       "name": "stream"

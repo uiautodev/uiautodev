@@ -148,7 +148,7 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 	if !m.slaveOnline(slaveID) {
 		return writeAPI(c, http.StatusBadGateway, 502, "slave is offline", nil)
 	}
-	targetPath := strings.Replace(path, "/"+globalID, "/"+localID, 1)
+	targetPath := legacySlaveActionPath(strings.Replace(path, "/"+globalID, "/"+localID, 1))
 	// Task payloads from a slave carry slave-local device IDs. Rewrite them on
 	// the two proxied task responses so clients can keep using the global ID
 	// they used in the request path (and in /api/v1/tasks).
@@ -224,6 +224,27 @@ func (m *Master) proxy(c echo.Context, slaveID, localID, globalID string) error 
 	}
 	proxy.ServeHTTP(c.Response(), c.Request())
 	return nil
+}
+
+// legacySlaveActionPath rewrites canonical device action paths to the old
+// underscore form before proxying. New slaves keep both registered, while this
+// keeps a new master working with a slave that has not been upgraded yet. The
+// browser request body cannot be replayed, so this rewrite is safer than a
+// canonical-first retry in the reverse proxy.
+//
+// TODO: forward canonical paths once the legacy action aliases are removed.
+func legacySlaveActionPath(path string) string {
+	for canonical, legacy := range map[string]string{
+		"/actions/press-key":  "/actions/press_key",
+		"/actions/input-text": "/actions/input_text",
+		"/actions/clear-text": "/actions/clear_text",
+		"/actions/open-url":   "/actions/open_url",
+	} {
+		if strings.HasSuffix(path, canonical) {
+			return strings.TrimSuffix(path, canonical) + legacy
+		}
+	}
+	return path
 }
 
 // isTaskResponse reports whether a proxied device request returns task

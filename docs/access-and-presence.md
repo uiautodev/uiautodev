@@ -23,7 +23,7 @@
 
 - 同一浏览器的多个标签页视为同一个身份。
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
-- 匿名浏览器首次打开网页时必须先填写昵称（`PUT /api/v1/me/nickname`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
+- 匿名浏览器首次打开网页时必须先填写昵称（`PATCH /api/v1/me`，body `{"nickname":"Alice"}`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
 - 所有身份都可以在右上角头像菜单中上传自定义头像（`PUT /api/v1/me/avatar`，multipart 的 `file` 字段支持 PNG / JPEG / GIF，最大 2 MB、单边不超过 1024 像素；服务端会校验后统一转存为 PNG）。头像文件按身份 ID 的哈希保存在配置目录的 `avatars/` 下，`GET /avatars/:id` 返回图片；`GET /api/v1/me`、设备占用和用户管理列表（`GET /api/v1/users`）中的 `avatar_url` 会优先指向上传的头像并带版本参数，删除（`DELETE /api/v1/me/avatar`）后恢复代理提供的 `X-Forwarded-Avatar` 或前端默认图案。目录最多保留 1024 个头像且总大小不超过 128 MB，超出时淘汰最旧的文件；超过 180 天未更新的头像会在上传时清理。开启 `require_identity=true` 后匿名的头像上传、删除和读取请求都返回 401。
 - 内嵌页面 `/device/<id>/embed` 默认只读（或显式 `?mode=readonly`），不弹昵称窗口；`?mode=control` 能控制设备，仍按匿名身份要求填写昵称。
 - 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认只信任本机回环地址（`127.0.0.1/32`、`::1/128`）。
@@ -207,7 +207,7 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 - `admin` token 在抢占权限为 `admin` 和 `all` 时可以抢占使用中的设备，`none` 下不能。即使先以只读观察者加入，后续控制请求也会在允许时升级并抢占。
 - `user` token、浏览器登录、可信代理和匿名身份只在抢占权限为 `all` 时可以抢占（`user` token 和只读观察者需要显式 `takeover=true`）；`admin` 和 `none` 下都不能抢占，只能等待或只读观察。
 - 具名 token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致；登录用户 token 保存在 `user.json`。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改后下一次请求即生效，无需重启。
-- `GET/POST /api/v1/tokens`、`PATCH /api/v1/tokens/:id`、`PUT /api/v1/tokens/:id/token`、`DELETE /api/v1/tokens/:id` 以及 `GET /api/v1/users`、`PATCH /api/v1/users/:id`、`PUT /api/v1/users/:id/token` 受管理密码保护；创建和重置时服务端生成 token。
+- `GET/POST /api/v1/tokens`、`PATCH /api/v1/tokens/:token_id`、`PUT /api/v1/tokens/:token_id/token`、`DELETE /api/v1/tokens/:token_id` 以及 `GET /api/v1/users`、`PATCH /api/v1/users/:user_id`、`PUT /api/v1/users/:user_id/token` 受管理密码保护；创建和重置时服务端生成 token。
 
 ## MCP
 
@@ -231,13 +231,13 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | PUT/DELETE | `/api/v1/me/avatar` | 上传 / 删除当前身份的自定义头像 |
 | GET | `/avatars/:id` | 读取某个身份上传的头像图片（受 `require_identity` 保护） |
 | GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
-| PATCH | `/api/v1/tokens/:id` | 修改 API token 身份（管理密码保护） |
-| PUT | `/api/v1/tokens/:id/token` | 重置 API token（管理密码保护） |
-| DELETE | `/api/v1/tokens/:id` | 删除 API token（管理密码保护） |
+| PATCH | `/api/v1/tokens/:token_id` | 修改 API token 身份（管理密码保护） |
+| PUT | `/api/v1/tokens/:token_id/token` | 重置 API token（管理密码保护） |
+| DELETE | `/api/v1/tokens/:token_id` | 删除 API token（管理密码保护） |
 | GET | `/api/v1/users` | 列出登录用户 Token，可用 `?q=` 过滤（管理密码保护） |
-| PATCH | `/api/v1/users/:id` | 修改登录用户身份（管理密码保护） |
-| PUT | `/api/v1/users/:id/token` | 重置登录用户 Token（管理密码保护） |
-| GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
+| PATCH | `/api/v1/users/:user_id` | 修改登录用户身份（管理密码保护） |
+| PUT | `/api/v1/users/:user_id/token` | 重置登录用户 Token（管理密码保护） |
+| GET/PUT | `/api/v1/settings/access` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
 | GET | `/api/v1/devices/:id/connect` | 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit，占用期间同一身份不变） |
@@ -253,7 +253,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 - slave 返回的 4xx 会原样透传（例如 423 `device_busy` 带 Occupancy），只有真正的 404 才会变成 `device not found`，避免把占用冲突误报成"设备不存在"。
 - direct 模式使用 slave 已有的 API Token 时不再需要关闭 `presence.enabled`；只配置 Basic Auth 的节点仍会执行 slave 本地占用检查。
 
-`GET /api/v1/access/config` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
+`GET /api/v1/settings/access` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
 
 | HTTP | 场景 |
 |---|---|

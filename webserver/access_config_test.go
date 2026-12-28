@@ -260,7 +260,7 @@ func TestAccessConfigHTTP(t *testing.T) {
 	useTempConfig(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true})
 
-	get := httptest.NewRequest(http.MethodGet, "/api/v1/access/config", nil)
+	get := httptest.NewRequest(http.MethodGet, "/api/v1/settings/access", nil)
 	getRec := httptest.NewRecorder()
 	e.ServeHTTP(getRec, get)
 	if getRec.Code != http.StatusOK {
@@ -284,7 +284,7 @@ func TestAccessConfigHTTP(t *testing.T) {
 
 	invalid := AccessConfig{Auth: AuthAccessConfig{TrustedProxies: []string{"nope"}}}
 	body, _ := json.Marshal(invalid)
-	put := httptest.NewRequest(http.MethodPut, "/api/v1/access/config", bytes.NewReader(body))
+	put := httptest.NewRequest(http.MethodPut, "/api/v1/settings/access", bytes.NewReader(body))
 	put.Header.Set("Content-Type", "application/json")
 	putRec := httptest.NewRecorder()
 	e.ServeHTTP(putRec, put)
@@ -297,7 +297,7 @@ func TestAccessConfigHTTP(t *testing.T) {
 	valid.Presence.Takeover = TakeoverAdmin
 	valid.Presence.IdleTimeout = IdleTimeout30m
 	body, _ = json.Marshal(valid)
-	put = httptest.NewRequest(http.MethodPut, "/api/v1/access/config", bytes.NewReader(body))
+	put = httptest.NewRequest(http.MethodPut, "/api/v1/settings/access", bytes.NewReader(body))
 	put.Header.Set("Content-Type", "application/json")
 	putRec = httptest.NewRecorder()
 	e.ServeHTTP(putRec, put)

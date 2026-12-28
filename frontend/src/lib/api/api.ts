@@ -168,7 +168,7 @@ export async function getScreenshot(deviceId: string): Promise<Blob> {
  * Query UI tree using XPath and return matching nodes.
  */
 export async function queryXPath(tree: UINode, xpath: string): Promise<UINode[]> {
-  const res = await api.post<UINode[]>("/api/v1/ui/xpath_query", { uitree: tree, xpath });
+  const res = await api.post<UINode[]>("/api/v1/ui/xpath-query", { uitree: tree, xpath });
   return res.data;
 }
 
@@ -205,15 +205,15 @@ export async function deleteDeviceMeta(deviceId: string): Promise<void> {
  * (AndroidKeyEventMeta), used for combination key events on HarmonyOS.
  */
 export async function pressKey(deviceId: string, key: string, metaState = 0): Promise<void> {
-  await api.post(`/api/v1/devices/${deviceId}/actions/press_key`, { key, metaState });
+  await api.post(`/api/v1/devices/${deviceId}/actions/press-key`, { key, metaState });
 }
 
 export async function inputText(deviceId: string, text: string): Promise<void> {
-  await api.post(`/api/v1/devices/${deviceId}/actions/input_text`, { text });
+  await api.post(`/api/v1/devices/${deviceId}/actions/input-text`, { text });
 }
 
 export async function clearText(deviceId: string): Promise<void> {
-  await api.post(`/api/v1/devices/${deviceId}/actions/clear_text`);
+  await api.post(`/api/v1/devices/${deviceId}/actions/clear-text`);
 }
 
 /** Read the device clipboard; text or an image according to `kind`. */
@@ -347,7 +347,7 @@ export async function getDeviceTasks(deviceId: string): Promise<Task[]> {
 }
 
 export async function getServerConfig(): Promise<ServerConfig> {
-  const response = await api.get<ServerConfig>("/api/v1/config");
+  const response = await api.get<ServerConfig>("/api/v1/server/config");
   return response.data;
 }
 
@@ -381,7 +381,7 @@ export async function getUpdateProgress(): Promise<UpdateProgress> {
 }
 
 export async function setLocalePreference(locale: string): Promise<void> {
-  await api.put("/api/v1/locale", { locale });
+  await api.put("/api/v1/settings/locale", { locale });
 }
 
 // --- Management auth ---
@@ -475,7 +475,7 @@ export async function installMarketPlugin(token: string, id: string, version?: s
 }
 
 export async function getMarketSource(token: string): Promise<MarketSource> {
-  const res = await api.get<MarketSource>("/api/v1/market/source", {
+  const res = await api.get<MarketSource>("/api/v1/settings/market", {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
@@ -565,8 +565,8 @@ export async function deleteClusterSlave(token: string, id: string): Promise<voi
 }
 
 export async function rotateClusterSlaveToken(token: string, id: string): Promise<ClusterSlaveTokenResult> {
-  const res = await api.post<ClusterSlaveTokenResult>(
-    `/api/v1/cluster/slaves/${id}/rotate-token`,
+  const res = await api.put<ClusterSlaveTokenResult>(
+    `/api/v1/cluster/slaves/${id}/token`,
     {},
     { headers: { Authorization: `Bearer ${token}` } },
   );
@@ -642,14 +642,14 @@ export async function resetUserToken(token: string, id: string): Promise<UserRec
 
 // --- OpenAI provider config ---
 export async function getOpenAIConfig(token: string): Promise<OpenAIConfig> {
-  const res = await api.get<OpenAIConfig>("/api/v1/openai/config", {
+  const res = await api.get<OpenAIConfig>("/api/v1/settings/openai", {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
 }
 
 export async function setOpenAIConfig(token: string, config: OpenAIConfig): Promise<OpenAIConfig> {
-  const res = await api.put<OpenAIConfig>("/api/v1/openai/config", config, {
+  const res = await api.put<OpenAIConfig>("/api/v1/settings/openai", config, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
@@ -687,14 +687,14 @@ export async function postOpenAICompletion(params: Record<string, any>): Promise
 
 // --- Jev provider config ---
 export async function getJevConfig(token: string): Promise<JevConfig> {
-  const res = await api.get<JevConfig>("/api/v1/jev/config", {
+  const res = await api.get<JevConfig>("/api/v1/settings/jev", {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
 }
 
 export async function setJevConfig(token: string, config: JevConfig): Promise<JevConfig> {
-  const res = await api.put<JevConfig>("/api/v1/jev/config", config, {
+  const res = await api.put<JevConfig>("/api/v1/settings/jev", config, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
@@ -724,8 +724,8 @@ export async function getMe(): Promise<Me> {
   return res.data;
 }
 
-export async function putNickname(nickname: string): Promise<Me> {
-  const res = await api.put<Me>("/api/v1/me/nickname", { nickname });
+export async function updateNickname(nickname: string): Promise<Me> {
+  const res = await api.patch<Me>("/api/v1/me", { nickname });
   return res.data;
 }
 
@@ -871,14 +871,14 @@ export async function getOpenAPIDocument(): Promise<OpenAPIDocument> {
 }
 
 export async function getAccessConfig(token: string): Promise<AccessConfigResponse> {
-  const res = await api.get<AccessConfigResponse>("/api/v1/access/config", {
+  const res = await api.get<AccessConfigResponse>("/api/v1/settings/access", {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
 }
 
 export async function setAccessConfig(token: string, config: AccessConfig): Promise<AccessConfigResponse> {
-  const res = await api.put<AccessConfigResponse>("/api/v1/access/config", config, {
+  const res = await api.put<AccessConfigResponse>("/api/v1/settings/access", config, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
@@ -901,14 +901,14 @@ function getWSURL() {
 export const baseWSURL = getWSURL();
 // --- MYT cloud-phone config ---
 export async function getMYTConfig(token: string): Promise<MYTConfig> {
-  const res = await api.get<MYTConfig>("/api/v1/myt/config", {
+  const res = await api.get<MYTConfig>("/api/v1/settings/myt", {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;
 }
 
 export async function setMYTConfig(token: string, config: MYTConfig): Promise<MYTConfig> {
-  const res = await api.put<MYTConfig>("/api/v1/myt/config", config, {
+  const res = await api.put<MYTConfig>("/api/v1/settings/myt", config, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return res.data;

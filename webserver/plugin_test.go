@@ -986,7 +986,7 @@ func TestPluginUpdateHandler(t *testing.T) {
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
-		c.SetParamNames("id")
+		c.SetParamNames("plugin_id")
 		c.SetParamValues("demo")
 		require.NoError(t, pluginUpdateHandler(c))
 		if target != nil {
@@ -1053,7 +1053,7 @@ func TestPluginUpdateHandlerNotFound(t *testing.T) {
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
-	c.SetParamNames("id")
+	c.SetParamNames("plugin_id")
 	c.SetParamValues("missing")
 	require.NoError(t, pluginUpdateHandler(c))
 	assert.Equal(t, http.StatusNotFound, rec.Code)

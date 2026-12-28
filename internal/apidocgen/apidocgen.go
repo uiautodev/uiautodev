@@ -552,8 +552,23 @@ func inScope(path string) bool {
 
 // routeAliases stay registered for compatibility but are deliberately left out
 // of the generated reference so old locations do not reappear as endpoints.
+// Keep these patterns in sync with webserver/route_paths.go.
 var routeAliases = map[string]bool{
 	"GET /api/v1/openapi.json": true,
+
+	"POST /api/v1/devices/:device_id/actions/press_key":  true,
+	"POST /api/v1/devices/:device_id/actions/input_text": true,
+	"POST /api/v1/devices/:device_id/actions/clear_text": true,
+	"POST /api/v1/devices/:device_id/actions/open_url":   true,
+	"POST /api/v1/ui/xpath_query":                        true,
+	"PUT /api/v1/me/nickname":                            true,
+	"POST /api/v1/cluster/slaves/:slave_id/rotate-token": true,
+}
+
+// IsRouteAlias reports whether a registered route is a compatibility alias
+// that is deliberately hidden from the generated API reference.
+func IsRouteAlias(method, path string) bool {
+	return routeAliases[method+" "+path]
 }
 
 // collectGroupAssignment records `name := receiver.Group("prefix")`.

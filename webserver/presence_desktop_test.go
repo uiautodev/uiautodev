@@ -246,7 +246,7 @@ func TestConfigEndpointReportsAudience(t *testing.T) {
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/config", nil))
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/server/config", nil))
 	var body struct {
 		Data ServerConfig `json:"data"`
 	}

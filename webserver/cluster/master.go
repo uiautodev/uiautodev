@@ -47,7 +47,7 @@ type slaveState struct {
 	lastSeen    time.Time
 
 	// directOnline is maintained by the direct-mode poller. version is fetched
-	// from the slave's /api/v1/config endpoint in direct mode.
+	// from the slave's /api/v1/server/config endpoint in direct mode.
 	directOnline bool
 	version      string
 	nodeID       string
@@ -810,12 +810,13 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 			return snapshot, "", "", err
 		}
 		// Older slaves do not expose /api/v1/cluster/info (some serve the SPA
-		// fallback page instead); fall back to the config endpoint for the
-		// version and treat the node as legacy.
+		// fallback page instead); read the version from the canonical server
+		// config endpoint when available. Legacy slaves predating that route
+		// leave the version empty.
 		var cfg struct {
 			Version string `json:"version"`
 		}
-		if err := m.getJSON(ctx, slaveID, "/api/v1/config", &cfg); err == nil {
+		if err := m.getJSON(ctx, slaveID, "/api/v1/server/config", &cfg); err == nil {
 			info.Version = cfg.Version
 		}
 	}
@@ -1169,7 +1170,9 @@ func (m *Master) RegisterRoutes(e *echo.Echo, managementAuth echo.MiddlewareFunc
 	e.POST("/api/v1/cluster/slaves", m.createSlaveHandler(), managementAuth)
 	e.PATCH("/api/v1/cluster/slaves/:slave_id", m.updateSlaveHandler(), managementAuth)
 	e.DELETE("/api/v1/cluster/slaves/:slave_id", m.deleteSlaveHandler(), managementAuth)
-	e.POST("/api/v1/cluster/slaves/:slave_id/rotate-token", m.rotateTokenHandler(), managementAuth)
+	e.PUT(slaveTokenPath, m.rotateTokenHandler(), managementAuth)
+	// Deprecated: use PUT .../token. Kept for backward compatibility.
+	e.POST(legacySlaveRotateTokenPath, m.rotateTokenHandler(), managementAuth)
 	e.POST("/api/v1/cluster/slaves/:slave_id/upgrade", m.upgradeSlaveHandler(), managementAuth)
 }
 

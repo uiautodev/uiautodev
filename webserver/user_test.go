@@ -121,8 +121,8 @@ func TestUserManagementHandlersAndStore(t *testing.T) {
 	// Handler routes.
 	e := echo.New()
 	e.GET("/api/v1/users", usersListHandler)
-	e.PATCH("/api/v1/users/:id", usersPatchHandler)
-	e.PUT("/api/v1/users/:id/token", usersResetTokenHandler)
+	e.PATCH("/api/v1/users/:user_id", usersPatchHandler)
+	e.PUT("/api/v1/users/:user_id/token", usersResetTokenHandler)
 
 	list := httptest.NewRecorder()
 	e.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/v1/users?q=alice", nil))
@@ -208,7 +208,7 @@ func TestObserverDeniedControlEvenWhenPresenceDisabled(t *testing.T) {
 	control := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", strings.NewReader(`{"mode":"control"}`))
 	control.Header.Set("Content-Type", "application/json")
 	control.Header.Set("Authorization", "Bearer "+observer.Token)
-	control.URL.Path = "/api/v1/devices/"+body.Data.SessionID+"/presence"
+	control.URL.Path = "/api/v1/devices/" + body.Data.SessionID + "/presence"
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, control)
 	assert.Equal(t, http.StatusForbidden, rec.Code)

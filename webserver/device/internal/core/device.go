@@ -83,13 +83,13 @@ type SwipeRequest struct {
 	ScreenHeight *float64 `json:"screenHeight,omitempty"`
 }
 
-// PressKeyRequest is the request body for the press_key action.
+// PressKeyRequest is the request body for the press-key action.
 type PressKeyRequest struct {
 	Key       KeyName   `json:"key"`
 	MetaState MetaState `json:"metaState,omitempty"`
 }
 
-// InputTextRequest is the request body for the input_text action.
+// InputTextRequest is the request body for the input-text action.
 type InputTextRequest struct {
 	Text string `json:"text" example:"hello world"`
 }

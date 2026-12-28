@@ -116,7 +116,7 @@ type Identity struct {
 
 `auth_source` 枚举：`proxy | login | anonymous`。
 
-匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
+匿名浏览器首次打开网页时，前端会先要求填写昵称（`PATCH /api/v1/me`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
 
 **匿名（未填昵称）的调用者不能占用设备**：`canOccupyDevice` 要求匿名身份带昵称。`Acquire` 在 `control` 模式下对未填昵称的匿名身份返回 403 `nickname_required`，`AcquireAuto` 会把它们降级为只读观察会话，`canTakeover` 恒为 false；MCP `acquire_device` 返回同名工具错误，隐式工具调用同样只能观察。显式 `PUT .../presence`（单个/批量）在处理前校验并返回 403。已填昵称的匿名浏览器（网页端流程）不受影响。
 
@@ -245,8 +245,8 @@ const (
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/access/config` | 读取配置（管理会话保护） |
-| PUT | `/api/v1/access/config` | 覆盖保存（`managementAuthMiddleware`） |
+| GET | `/api/v1/settings/access` | 读取配置（管理会话保护） |
+| PUT | `/api/v1/settings/access` | 覆盖保存（`managementAuthMiddleware`） |
 
 校验规则：
 
@@ -429,7 +429,7 @@ CI 不新增端点，复用显式占用接口：
 | `GET /devices/:id`、`GET/PUT/DELETE /meta` | ✅ | ✅ |
 | `screenshot`、`screens`、`uitree`、`window/size`、`encoders` | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被丢弃 | ✅ |
-| `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `readonly` | ✅ |
+| `actions/tap`、`swipe`、`press-key`、`input-text`、`clear-text`、`open-url` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
 | `apps/:id/start`、`apps/:id/stop`、`DELETE /apps/:id`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
@@ -558,7 +558,7 @@ type Notice struct {
 
 - `lib/stores/identity.svelte.ts`：`/api/v1/me`、匿名昵称。
 - `lib/components/NicknameDialog.svelte`：匿名昵称弹窗。
-- `lib/api/api.ts`：`getMe`、`putNickname`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
+- `lib/api/api.ts`：`getMe`、`updateNickname`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
 - `lib/api/schemas.ts`：枚举数组、`Occupancy`、`Occupant`、`AccessConfig`、`Me`。
 - i18n：`en.json` 与 `zh-CN.json` 同步新增 `presence.*`、`access.*`、`me.*`。
 

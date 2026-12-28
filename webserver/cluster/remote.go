@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -68,7 +69,7 @@ func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any
 	var envelope apiEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		if resp.StatusCode/100 != 2 {
-			return fmt.Errorf("slave returned HTTP %d", resp.StatusCode)
+			return &slaveResponseError{Status: resp.StatusCode, Message: fmt.Sprintf("slave returned HTTP %d", resp.StatusCode)}
 		}
 		return err
 	}
@@ -77,12 +78,28 @@ func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any
 		if message == "" {
 			message = fmt.Sprintf("slave returned HTTP %d", resp.StatusCode)
 		}
-		return fmt.Errorf("%s", message)
+		return &slaveResponseError{Status: resp.StatusCode, Message: message}
 	}
 	if out != nil && len(envelope.Data) > 0 {
 		return json.Unmarshal(envelope.Data, out)
 	}
 	return nil
+}
+
+// doJSONCompat retries the deprecated path when an old slave does not know a
+// canonical route yet. New slaves keep the legacy aliases registered, so this
+// only adds one extra request during a rolling upgrade.
+func (d *remoteDevice) doJSONCompat(ctx context.Context, method, path, legacyPath string, body, out any) error {
+	err := d.doJSON(ctx, method, path, body, out)
+	if err == nil {
+		return nil
+	}
+	var responseErr *slaveResponseError
+	if errors.As(err, &responseErr) &&
+		(responseErr.Status == http.StatusNotFound || responseErr.Status == http.StatusMethodNotAllowed) {
+		return d.doJSON(ctx, method, legacyPath, body, out)
+	}
+	return err
 }
 
 func (d *remoteDevice) Info() device.DeviceInfo {
@@ -190,7 +207,10 @@ func (d *remoteDevice) InputText(text string) error {
 }
 
 func (d *remoteDevice) InputTextContext(ctx context.Context, text string) error {
-	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/input_text", device.InputTextRequest{Text: text}, nil)
+	return d.doJSONCompat(ctx, http.MethodPost,
+		"/api/v1/devices/"+d.localID+"/actions/input-text",
+		"/api/v1/devices/"+d.localID+"/actions/input_text",
+		device.InputTextRequest{Text: text}, nil)
 }
 
 func (d *remoteDevice) ClearText() error {
@@ -198,7 +218,10 @@ func (d *remoteDevice) ClearText() error {
 }
 
 func (d *remoteDevice) ClearTextContext(ctx context.Context) error {
-	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/clear_text", nil, nil)
+	return d.doJSONCompat(ctx, http.MethodPost,
+		"/api/v1/devices/"+d.localID+"/actions/clear-text",
+		"/api/v1/devices/"+d.localID+"/actions/clear_text",
+		nil, nil)
 }
 
 func (d *remoteDevice) PressKey(keyName device.KeyName, metaState device.MetaState) error {
@@ -206,10 +229,13 @@ func (d *remoteDevice) PressKey(keyName device.KeyName, metaState device.MetaSta
 }
 
 func (d *remoteDevice) PressKeyContext(ctx context.Context, keyName device.KeyName, metaState device.MetaState) error {
-	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/press_key", device.PressKeyRequest{
-		Key:       keyName,
-		MetaState: metaState,
-	}, nil)
+	return d.doJSONCompat(ctx, http.MethodPost,
+		"/api/v1/devices/"+d.localID+"/actions/press-key",
+		"/api/v1/devices/"+d.localID+"/actions/press_key",
+		device.PressKeyRequest{
+			Key:       keyName,
+			MetaState: metaState,
+		}, nil)
 }
 
 func (d *remoteDevice) Screenshot() (image.Image, error) {
@@ -371,7 +397,10 @@ func (d *remoteDevice) OpenURL(rawURL string) error {
 // OpenURLContext forwards opening a URL bounded by ctx.
 func (d *remoteDevice) OpenURLContext(ctx context.Context, rawURL string) error {
 	body := map[string]string{"url": rawURL}
-	if err := d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/open_url", body, nil); err != nil {
+	if err := d.doJSONCompat(ctx, http.MethodPost,
+		"/api/v1/devices/"+d.localID+"/actions/open-url",
+		"/api/v1/devices/"+d.localID+"/actions/open_url",
+		body, nil); err != nil {
 		return forwardOpenURLError(err)
 	}
 	return nil

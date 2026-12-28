@@ -90,7 +90,8 @@ func newNicknameProbe(t *testing.T) *echo.Echo {
 	e := echo.New()
 	e.Use(identityMiddleware())
 	e.GET("/api/v1/me", meHandler)
-	e.PUT("/api/v1/me/nickname", nicknamePutHandler)
+	e.PATCH("/api/v1/me", nicknamePatchHandler)
+	e.PUT("/api/v1/me/nickname", nicknamePatchHandler)
 	return e
 }
 
@@ -114,7 +115,7 @@ func nicknameMe(t *testing.T, e *echo.Echo, cookies ...*http.Cookie) (*httptest.
 	return rec, payload.Data
 }
 
-func TestNicknamePutHandlerStoresName(t *testing.T) {
+func TestNicknamePatchHandlerStoresName(t *testing.T) {
 	useTempConfig(t)
 	e := newNicknameProbe(t)
 
@@ -127,14 +128,14 @@ func TestNicknamePutHandlerStoresName(t *testing.T) {
 		t.Fatalf("expected a %s cookie", sessionCookieName)
 	}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/me/nickname", strings.NewReader(`{"nickname":"  Alice  "}`))
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"nickname":"  Alice  "}`))
 	req.RemoteAddr = "203.0.113.5:1234"
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	req.AddCookie(session)
 	putRec := httptest.NewRecorder()
 	e.ServeHTTP(putRec, req)
 	if putRec.Code != http.StatusOK {
-		t.Fatalf("nickname PUT failed: %d %s", putRec.Code, putRec.Body.String())
+		t.Fatalf("nickname PATCH failed: %d %s", putRec.Code, putRec.Body.String())
 	}
 	var payload struct {
 		Data MeResponse `json:"data"`
@@ -163,7 +164,61 @@ func TestNicknamePutHandlerStoresName(t *testing.T) {
 	}
 }
 
-func TestNicknamePutHandlerValidation(t *testing.T) {
+func TestNicknamePatchThroughFullRouter(t *testing.T) {
+	useTempConfig(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisableDeviceListing: true})
+	defer CloseCluster()
+
+	meReq := httptest.NewRequest(http.MethodGet, mePath, nil)
+	meReq.RemoteAddr = "203.0.113.5:1234"
+	meRec := httptest.NewRecorder()
+	e.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("GET %s failed: %d %s", mePath, meRec.Code, meRec.Body.String())
+	}
+	session := findCookie(meRec.Result().Cookies(), sessionCookieName)
+	if session == nil {
+		t.Fatalf("expected a %s cookie", sessionCookieName)
+	}
+
+	req := httptest.NewRequest(http.MethodPatch, mePath, strings.NewReader(`{"nickname":"Router"}`))
+	req.RemoteAddr = "203.0.113.5:1234"
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH %s failed: %d %s", mePath, rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Data MeResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Data.Nickname != "Router" {
+		t.Fatalf("nickname not applied: %+v", payload.Data)
+	}
+}
+
+func TestLegacyNicknamePutAlias(t *testing.T) {
+	useTempConfig(t)
+	e := newNicknameProbe(t)
+	session := &http.Cookie{Name: sessionCookieName, Value: "0123456789abcdef0123456789abcdef"}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/me/nickname", strings.NewReader(`{"nickname":"Legacy"}`))
+	req.RemoteAddr = "203.0.113.5:1234"
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("legacy nickname alias failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNicknamePatchHandlerValidation(t *testing.T) {
 	useTempConfig(t)
 	e := newNicknameProbe(t)
 	session := &http.Cookie{Name: sessionCookieName, Value: "0123456789abcdef0123456789abcdef"}
@@ -179,7 +234,7 @@ func TestNicknamePutHandlerValidation(t *testing.T) {
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPut, "/api/v1/me/nickname", strings.NewReader(body))
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(body))
 			req.RemoteAddr = "203.0.113.5:1234"
 			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 			req.AddCookie(session)
@@ -192,7 +247,7 @@ func TestNicknamePutHandlerValidation(t *testing.T) {
 	}
 }
 
-func TestNicknamePutHandlerRejectsAuthenticatedCallers(t *testing.T) {
+func TestNicknamePatchHandlerRejectsAuthenticatedCallers(t *testing.T) {
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -204,9 +259,9 @@ func TestNicknamePutHandlerRejectsAuthenticatedCallers(t *testing.T) {
 			return next(c)
 		}
 	})
-	e.PUT("/api/v1/me/nickname", nicknamePutHandler)
+	e.PATCH("/api/v1/me", nicknamePatchHandler)
 
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/me/nickname", strings.NewReader(`{"nickname":"Alice"}`))
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"nickname":"Alice"}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)

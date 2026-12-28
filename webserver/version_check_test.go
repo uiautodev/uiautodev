@@ -58,6 +58,27 @@ func TestVersionLatestHandlerUpdateAvailable(t *testing.T) {
 	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
 }
 
+func TestIsNewAppVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		latest  string
+		current string
+		want    bool
+	}{
+		{name: "newer release", latest: "1.28.0", current: "1.27.0", want: true},
+		{name: "same release", latest: "1.27.0", current: "1.27.0", want: false},
+		{name: "build after the tag is not behind it", latest: "1.27.0", current: "1.27.0-5-gfe513bb", want: false},
+		{name: "newer release beats a post-tag build", latest: "1.28.0", current: "1.27.0-5-gfe513bb", want: true},
+		{name: "dirty build is not behind its tag", latest: "1.27.0", current: "1.27.0-dirty", want: false},
+		{name: "unknown current never reports an update", latest: "1.28.0", current: "npm-0.7.0", want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isNewAppVersion(tc.latest, tc.current))
+		})
+	}
+}
+
 func TestVersionLatestHandlerUpToDate(t *testing.T) {
 	setupVersionCheckConfig(t)
 

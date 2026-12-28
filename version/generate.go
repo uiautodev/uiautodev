@@ -64,8 +64,11 @@ func getGitCommit() string {
 }
 
 func getVersionFromGit() string {
-	// Try to get the latest tag
-	cmd := exec.Command("git", "describe", "--tags", "--always", "--dirty")
+	// Only application release tags describe the app version. Tags from other
+	// namespaces, such as the npm-1.2.3 created by the npm release job, must
+	// not hijack git describe and leak into the version.
+	cmd := exec.Command("git", "describe", "--tags", "--always", "--dirty",
+		"--match", "[0-9]*", "--match", "v[0-9]*")
 	output, err := cmd.Output()
 	if err != nil {
 		return "0.0.0-dev"

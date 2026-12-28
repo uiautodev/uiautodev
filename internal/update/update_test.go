@@ -41,7 +41,12 @@ func TestIsNewer(t *testing.T) {
 		{"v1.0.3", "1.0.3", false},
 		{"1.0.3", "1.0.3-2-gabc", false},
 		{"1.0.4", "1.0.4-2-gabc", false},
+		{"1.0.4", "1.0.4-dirty", false},
 		{"1.0.4", "dev", false},
+		// Registry tags and other unknown values stay unknown instead of being
+		// compared as app versions.
+		{"0.7.1", "npm-0.7.0-3-gabc123", false},
+		{"npm-0.7.1", "1.0.3", false},
 	}
 	for _, tc := range tests {
 		assert.Equal(t, tc.want, isNewer(tc.latest, tc.current), "%s > %s", tc.latest, tc.current)

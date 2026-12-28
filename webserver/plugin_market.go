@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/uiautodev/uiautodev/internal/pluginsign"
+	"github.com/uiautodev/uiautodev/internal/update"
 	"github.com/uiautodev/uiautodev/version"
 
 	"github.com/Masterminds/semver"
@@ -577,7 +578,8 @@ func mergeMarketItems(summaries []PluginSummary) []MarketItem {
 	return items
 }
 
-// isNewerVersion reports whether latest is a strictly newer semver than current.
+// isNewerVersion compares plugin manifest versions. App versions must go
+// through isNewAppVersion instead.
 func isNewerVersion(latest, current string) bool {
 	if latest == "" || current == "" {
 		return false
@@ -634,7 +636,7 @@ func marketInstallHandler() echo.HandlerFunc {
 				slog.Warn("failed to cache market points", "error", err)
 			}
 		}
-		if err := checkMinAppVersion(pv.MinAppVersion); err != nil {
+		if err := checkMinAppVersion(pv.MinAppVersion, version.Version); err != nil {
 			return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: err.Error()}, "  ")
 		}
 
@@ -782,8 +784,10 @@ func marketInstallData(pm *PluginManager, id, version string) map[string]any {
 	}
 }
 
-// checkMinAppVersion rejects plugins that require a newer app version.
-func checkMinAppVersion(minAppVersion string) error {
+// checkMinAppVersion rejects plugins that require a newer app version. A
+// current version that cannot be recognized as a release version, such as an
+// unknown registry tag, skips the check rather than guessing.
+func checkMinAppVersion(minAppVersion, currentVersion string) error {
 	if minAppVersion == "" {
 		return nil
 	}
@@ -791,7 +795,7 @@ func checkMinAppVersion(minAppVersion string) error {
 	if err != nil {
 		return nil
 	}
-	cur, err := semver.NewVersion(version.Version)
+	cur, err := semver.NewVersion(update.NormalizeVersion(currentVersion))
 	if err != nil {
 		return nil
 	}

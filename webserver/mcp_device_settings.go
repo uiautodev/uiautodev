@@ -36,7 +36,7 @@ func mcpSetLanguageHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return nil, err
 	}
-	if err := settings.SetLanguage(language); err != nil {
+	if err := device.SetLanguageContext(ctx, settings, language); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"language": language, "note": deviceSettingsRestartNote})
@@ -55,7 +55,7 @@ func mcpSetCountryHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	if err != nil {
 		return nil, err
 	}
-	if err := settings.SetCountry(country); err != nil {
+	if err := device.SetCountryContext(ctx, settings, country); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"country": country, "note": deviceSettingsRestartNote})
@@ -74,7 +74,7 @@ func mcpSetTimezoneHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return nil, err
 	}
-	if err := settings.SetTimezone(timezone); err != nil {
+	if err := device.SetTimezoneContext(ctx, settings, timezone); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"timezone": timezone, "note": deviceSettingsRestartNote})

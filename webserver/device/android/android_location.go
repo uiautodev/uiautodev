@@ -52,10 +52,16 @@ var runAdbEmuCommand = func(ctx context.Context, serial string, args ...string) 
 
 // SetLocation sets the emulator GPS location with `adb emu geo fix`.
 func (d *AndroidDevice) SetLocation(location core.DeviceLocation) error {
+	return d.SetLocationContext(context.Background(), location)
+}
+
+// SetLocationContext sets the emulator GPS location with `adb emu geo fix`,
+// bounded by ctx.
+func (d *AndroidDevice) SetLocationContext(ctx context.Context, location core.DeviceLocation) error {
 	if !isAndroidEmulatorSerial(d.serial) {
 		return core.ErrLocationUnsupported
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), locationCommandTimeout)
+	ctx, cancel := context.WithTimeout(ctx, locationCommandTimeout)
 	defer cancel()
 	_, err := runAdbEmuCommand(ctx, d.serial, androidGeoFixArgs(location)...)
 	return err
@@ -64,6 +70,12 @@ func (d *AndroidDevice) SetLocation(location core.DeviceLocation) error {
 // ClearLocation reports that the emulator console has no command to clear a
 // simulated location.
 func (d *AndroidDevice) ClearLocation() error {
+	return d.ClearLocationContext(context.Background())
+}
+
+// ClearLocationContext reports that the emulator console has no command to
+// clear a simulated location.
+func (d *AndroidDevice) ClearLocationContext(ctx context.Context) error {
 	if !isAndroidEmulatorSerial(d.serial) {
 		return core.ErrLocationUnsupported
 	}

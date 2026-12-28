@@ -29,6 +29,10 @@
 | `-verbose` | | Enable debug logging |
 | `-version` | | Print the version and exit |
 
+> **Migration note**: network Android devices are now listed by default (previous versions
+> hid them). The old `-allow-remote` flag is still accepted but deprecated and has no effect;
+> use `-hide-remote` to keep hiding these devices.
+
 ```sh
 # Start the server and open the browser
 uiautodev-server -open

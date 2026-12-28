@@ -39,7 +39,8 @@ Linux 服务端暂不托管 adb，需要自行安装。
 仍只支持 Android 模拟器，接口返回 unsupported。其余能力（截图、点击、应用管理、打开链接）
 与其它网络 Android 设备一致。
 
-网络 Android 设备默认列出，需要隐藏时传 `-hide-remote`（服务端配置项 `HideRemote`）。
+网络 Android 设备默认列出，需要隐藏时传 `-hide-remote`（服务端配置项 `HideRemote`）；旧版
+`-allow-remote` 已废弃，仅作为无副作用的兼容别名保留。
 
 ## iOS 模拟器
 

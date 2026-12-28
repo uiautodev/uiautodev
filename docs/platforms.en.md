@@ -46,7 +46,8 @@ remain emulator-only and return unsupported. Everything else (screen, input, app
 management, opening links) works like any other network Android device.
 
 Network Android devices are listed by default; pass `-hide-remote` (server config
-`HideRemote`) to hide them.
+`HideRemote`) to hide them. The old `-allow-remote` flag is deprecated and kept only
+as a no-op compatibility alias.
 
 ## iOS simulators
 

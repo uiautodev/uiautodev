@@ -126,8 +126,9 @@ var newDeviceForInfo = device.NewDevice
 const localDeviceInfoCacheTTL = 60 * time.Second
 
 type localDeviceInfoCacheEntry struct {
-	info device.DeviceInfo
-	at   time.Time
+	info    device.DeviceInfo
+	at      time.Time
+	probing bool
 }
 
 // localDeviceInfoCache stores probe results by device ID. A failed probe is
@@ -135,36 +136,54 @@ type localDeviceInfoCacheEntry struct {
 var localDeviceInfoCache = struct {
 	mu      sync.Mutex
 	entries map[string]localDeviceInfoCacheEntry
+	wg      sync.WaitGroup
 }{entries: map[string]localDeviceInfoCacheEntry{}}
 
-// probeLocalDevice returns the full info of a device whose list entry only
-// carries a serial, reusing a recent probe when possible. It reports whether
-// the probe produced properties.
+// probeLocalDevice returns the most recent info of a device whose list entry
+// only carries a serial, and triggers a background refresh when the cached
+// entry is missing or stale. List requests never wait on adb: probing a
+// network device can take seconds to connect and read properties. Concurrent
+// requests share one probe.
 func probeLocalDevice(id string) (device.DeviceInfo, bool) {
 	localDeviceInfoCache.mu.Lock()
 	entry, ok := localDeviceInfoCache.entries[id]
-	localDeviceInfoCache.mu.Unlock()
 	if ok && time.Since(entry.at) < localDeviceInfoCacheTTL {
+		localDeviceInfoCache.mu.Unlock()
 		return entry.info, entry.info.Props != nil
 	}
-	dev, err := newDeviceForInfo(id)
-	if err != nil {
-		info := device.DeviceInfo{}
-		localDeviceInfoCache.mu.Lock()
-		localDeviceInfoCache.entries[id] = localDeviceInfoCacheEntry{info: info, at: time.Now()}
-		localDeviceInfoCache.mu.Unlock()
-		return info, false
+	if !entry.probing {
+		entry.probing = true
+		localDeviceInfoCache.entries[id] = entry
+		localDeviceInfoCache.wg.Add(1)
+		go refreshLocalDeviceInfo(id)
 	}
-	info := dev.Info()
+	localDeviceInfoCache.mu.Unlock()
+	return entry.info, entry.info.Props != nil
+}
+
+func refreshLocalDeviceInfo(id string) {
+	defer localDeviceInfoCache.wg.Done()
+	info := device.DeviceInfo{}
+	if dev, err := newDeviceForInfo(id); err != nil {
+		slog.Debug("local device probe failed", "id", id, "error", err)
+	} else {
+		info = dev.Info()
+	}
 	localDeviceInfoCache.mu.Lock()
 	localDeviceInfoCache.entries[id] = localDeviceInfoCacheEntry{info: info, at: time.Now()}
 	localDeviceInfoCache.mu.Unlock()
-	return info, info.Props != nil
+}
+
+// waitForLocalDeviceProbes waits for in-flight background probes. Tests use it
+// to make the stale-while-revalidate cache deterministic.
+func waitForLocalDeviceProbes() {
+	localDeviceInfoCache.wg.Wait()
 }
 
 // resetLocalDeviceInfoCache drops cached probes. Tests use it to keep probe
 // expectations independent of earlier cases.
 func resetLocalDeviceInfoCache() {
+	waitForLocalDeviceProbes()
 	localDeviceInfoCache.mu.Lock()
 	localDeviceInfoCache.entries = map[string]localDeviceInfoCacheEntry{}
 	localDeviceInfoCache.mu.Unlock()
@@ -236,7 +255,7 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 					if deviceType == device.Android {
 						kind = ""
 					}
-					slog.Debug("buildDeviceList: device probe failed", "id", id)
+					slog.Debug("buildDeviceList: device kind unknown until probe finishes", "id", id)
 				}
 			}
 			dev := APIDevice{Platform: deviceType.Platform(), DeviceType: kind, ID: id, Props: props, Disabled: disabled}

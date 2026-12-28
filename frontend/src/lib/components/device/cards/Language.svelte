@@ -235,6 +235,7 @@
                   class="h-9 pr-8 pl-8 font-normal"
                   autocomplete="off"
                   spellcheck={false}
+                  onfocus={(event) => event.currentTarget.select()}
                   oninput={(event) => {
                     query = event.currentTarget.value;
                     highlighted = 0;

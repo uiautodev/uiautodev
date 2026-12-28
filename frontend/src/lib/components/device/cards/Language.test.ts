@@ -17,6 +17,11 @@ test("the search box sits at the trigger and filters the option list", async () 
   expect(source).not.toContain("Command.");
 });
 
+test("focusing the closed input selects the label so typing starts a search", async () => {
+  const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
+  expect(source).toContain("onfocus={(event) => event.currentTarget.select()}");
+});
+
 test("apply stays disabled until a language is selected", async () => {
   const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
   const start = source.indexOf("onclick={applyLanguage}");

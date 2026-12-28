@@ -153,6 +153,41 @@ func TestAndroidSetLanguageOnCloudphoneReportsAmFailure(t *testing.T) {
 	assert.NotContains(t, strings.Join(*cmds, "\n"), "settings put system system_locales")
 }
 
+func TestAndroidSetLanguageOnCloudphoneFallsBackOnExitStatus127(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "1\n", nil
+		case strings.HasPrefix(cmd, "am update-config"):
+			return androidSettingsShellResult(&adb.ShellV2Result{ExitCode: 127}, nil)
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	require.NoError(t, d.SetLanguage("zh-CN"))
+	assert.Contains(t, *cmds, "settings put system system_locales 'zh-CN'")
+}
+
+func TestAndroidSetLanguageOnCloudphoneDoesNotFallbackOnLocaleNotFound(t *testing.T) {
+	cmds := stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
+		switch {
+		case cmd == "getprop ro.com.cph.cloud_app_engine":
+			return "1\n", nil
+		case strings.HasPrefix(cmd, "am update-config"):
+			return androidSettingsShellResult(&adb.ShellV2Result{
+				Stderr:   []byte("Error: locale zh-CN not found\n"),
+				ExitCode: 1,
+			}, nil)
+		}
+		return "", nil
+	})
+	d := &AndroidDevice{serial: "hk.pongletter.com:45589"}
+	err := d.SetLanguage("zh-CN")
+	require.ErrorContains(t, err, "status 1")
+	require.ErrorContains(t, err, "not found")
+	assert.NotContains(t, strings.Join(*cmds, "\n"), "settings put system system_locales")
+}
+
 func TestAndroidLocaleSettingsProbeFailureIsNotUnsupported(t *testing.T) {
 	stubAndroidSettingsShell(t, func(_ *AndroidDevice, cmd string) (string, error) {
 		return "", errors.New("device offline")

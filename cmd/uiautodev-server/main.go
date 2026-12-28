@@ -220,6 +220,7 @@ func main() {
 	blacklistFile := flag.String("blacklist-file", "", "path to a device blacklist file, one device ID per line (# comments); a blacklisted device is hidden even when whitelisted")
 	cors := flag.Bool("cors", false, "enable CORS for cross-origin requests")
 	hideRemote := flag.Bool("hide-remote", false, "hide local Android devices connected over the network (adb connect ip:port); they are listed by default. Cluster remote devices are unaffected")
+	allowRemote := flag.Bool("allow-remote", false, "deprecated: network Android devices are listed by default and this flag has no effect; use -hide-remote to hide them")
 	proxyLogPath := flag.String("proxy-log", "", "path to proxy log file (empty to disable logging)")
 	configDir := flag.String("config-dir", "", "directory holding config.json and the default plugin dir (default ~/.config/uiautodev); use it to isolate state between multiple servers")
 	pluginDir := flag.String("plugin-dir", "", "directory where user plugins are installed and loaded from (default <config-dir>/plugins)")
@@ -242,6 +243,9 @@ func main() {
 	}
 	if *verbose {
 		setupLogger(slog.LevelDebug)
+	}
+	if *allowRemote {
+		slog.Warn("-allow-remote is deprecated and no longer needed: network Android devices are listed by default; use -hide-remote to hide them")
 	}
 
 	cfg := webserver.ServerConfig{

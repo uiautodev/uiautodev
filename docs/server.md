@@ -29,6 +29,9 @@
 | `-verbose` | | 开启 debug 日志 |
 | `-version` | | 打印版本号并退出 |
 
+> **迁移说明**：网络 Android 设备从本版本起默认列出（旧版本默认隐藏）。旧的 `-allow-remote`
+> 参数仍可传入，但已废弃且不再生效；如果希望继续隐藏这些设备，请改用 `-hide-remote`。
+
 ```sh
 # 启动服务并自动打开浏览器
 uiautodev-server -open

@@ -2,7 +2,9 @@ package android
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,17 @@ func (d *AndroidDevice) settingsRunnerContext(ctx context.Context) settingsShell
 	}
 }
 
+// shellExitError records the remote exit status of a shell v2 command so
+// callers can tell a missing command (127) from a rejected argument.
+type shellExitError struct {
+	code    int
+	message string
+}
+
+func (e *shellExitError) Error() string {
+	return e.message
+}
+
 // androidSettingsShellResult turns a shell v2 result into stdout/error. Legacy
 // shell commands do not report a remote exit status, so a rejected `settings put`
 // or unknown `cmd` would otherwise look like success.
@@ -57,9 +70,11 @@ func androidSettingsShellResult(result *adb.ShellV2Result, err error) (string, e
 			message = strings.TrimSpace(string(result.Stdout))
 		}
 		if message == "" {
-			return "", fmt.Errorf("shell command exited with status %d", result.ExitCode)
+			message = fmt.Sprintf("shell command exited with status %d", result.ExitCode)
+		} else {
+			message = fmt.Sprintf("shell command exited with status %d: %s", result.ExitCode, message)
 		}
-		return "", fmt.Errorf("shell command exited with status %d: %s", result.ExitCode, message)
+		return "", &shellExitError{code: result.ExitCode, message: message}
 	}
 	return string(result.Stdout), nil
 }
@@ -139,14 +154,23 @@ func (d *AndroidDevice) applyCloudphoneLocaleWith(tag string, run settingsShellR
 
 // isAmUpdateConfigUnavailable reports whether the failure means the image has
 // no `am update-config` command, as opposed to the command rejecting the
-// locale.
+// locale. A missing command ends with shell exit status 127 (or an explicit
+// "unknown command" from `am`), while locale errors can mention "not found".
 func isAmUpdateConfigUnavailable(output string, err error) bool {
+	var exitErr *shellExitError
+	if errors.As(err, &exitErr) && exitErr.code == 127 {
+		return true
+	}
 	text := strings.ToLower(output)
 	if err != nil {
 		text += " " + strings.ToLower(err.Error())
 	}
-	for _, marker := range []string{"unknown command", "not found", "exit status 127"} {
-		if strings.Contains(text, marker) {
+	if strings.Contains(text, "unknown command") {
+		return true
+	}
+	marker := "status " + strconv.Itoa(127)
+	for _, tail := range strings.Split(text, marker)[1:] {
+		if len(tail) == 0 || tail[0] < '0' || tail[0] > '9' {
 			return true
 		}
 	}

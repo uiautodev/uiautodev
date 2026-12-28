@@ -223,6 +223,9 @@ func TestIOSScreenshot(t *testing.T) {
 
 	img, err := device.Screenshot()
 	if err != nil {
+		if strings.Contains(err.Error(), "native control is unavailable") || strings.Contains(err.Error(), "did not expose device") {
+			t.Skipf("iOS device is not ready for screenshots: %v", err)
+		}
 		t.Errorf("Screenshot failed: %v", err)
 		return
 	}

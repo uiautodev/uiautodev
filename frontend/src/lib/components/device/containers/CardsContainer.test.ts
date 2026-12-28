@@ -31,18 +31,23 @@ test("the active tab is revealed after restoring a plugin tab", async () => {
   expect(source).not.toContain("active.offsetLeft");
 });
 
-test("the location card is only offered on supported devices", async () => {
+test("the location and language cards follow their support flags", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
-  expect(source).toContain('import Location from "../cards/Location.svelte";');
+  expect(source).toContain('import { cardsFor, type DeviceCardKey } from "../cards/cards-for";');
   expect(source).toContain("supportsDeviceLocation(platform, deviceId, props, deviceType)");
-  expect(source).toContain("if (locationSupported) cards.push(Location);");
+  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props, deviceType)");
+  expect(source).toContain("cardsFor(platform, locationSupported, languageSupported)");
 });
 
-test("the language card is only offered on supported devices", async () => {
+test("the device connect card only loads while the common tab is active", async () => {
   const source = await Bun.file(new URL("./CardsContainer.svelte", import.meta.url)).text();
-  expect(source).toContain('import Language from "../cards/Language.svelte";');
-  expect(source).toContain("supportsDeviceLanguage(platform, deviceId, props, deviceType)");
-  expect(source).toContain("if (languageSupported) cards.push(Language);");
+  expect(source).toContain('import DeviceConnect from "../cards/DeviceConnect.svelte";');
+  expect(source).toContain('key === "deviceConnect"');
+  expect(source).toContain('active={tabValue.current === "common"}');
+  // iOS vphone and native-control devices have no endpoint, so the card is
+  // filtered out even though the base iOS card list includes it.
+  expect(source).toContain("supportsDeviceConnect(platform, deviceType, props)");
+  expect(source).toContain('key !== "deviceConnect" || connectSupported');
 });
 
 test("the common tab lays cards out in a responsive two-column grid", async () => {

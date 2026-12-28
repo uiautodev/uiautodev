@@ -17,6 +17,7 @@ import type {
   MarketAccount,
   MarketLoginStatus,
   DeviceMeta,
+  DeviceConnectInfo,
   DeviceEncoderList,
   DeviceAppList,
   Task,
@@ -181,6 +182,12 @@ export async function treeToXML(tree: UINode): Promise<string> {
 
 export async function getDeviceInfo(deviceId: string, signal?: AbortSignal): Promise<APIDevice> {
   const res = await api.get<APIDevice>(`/api/v1/devices/${deviceId}`, { signal });
+  return res.data;
+}
+
+/** Forwarding endpoint of a device; Android returns an adb endpoint. */
+export async function getDeviceConnect(deviceId: string): Promise<DeviceConnectInfo> {
+  const res = await api.get<DeviceConnectInfo>(`/api/v1/devices/${encodeURIComponent(deviceId)}/connect`);
   return res.data;
 }
 

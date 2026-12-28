@@ -1,0 +1,81 @@
+package webserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+)
+
+const (
+	// defaultMCPToolTimeout bounds ordinary MCP tool calls so a stuck device
+	// operation returns an error instead of hanging the request forever.
+	defaultMCPToolTimeout = 30 * time.Second
+	// screenshotMCPToolTimeout leaves room for screencap's 10s timeout, the
+	// yadb fallback (15s) plus file push/read and PNG encoding.
+	screenshotMCPToolTimeout = 60 * time.Second
+	// uiTreeMCPToolTimeout leaves room for the full UI tree fallback chain:
+	// a11y, uiautomator (two 15s dumps), yadb (15s) and uiautomator2 (10s).
+	uiTreeMCPToolTimeout = 90 * time.Second
+)
+
+// mcpToolTimeout returns the outer timeout for an MCP tool. Zero means the
+// tool manages its own timeout.
+func mcpToolTimeout(name string) time.Duration {
+	switch name {
+	case "shell":
+		return 0
+	case "screenshot":
+		return screenshotMCPToolTimeout
+	case "dump_xml", "list_elements_on_screen", "find_elements_by_xpath":
+		return uiTreeMCPToolTimeout
+	default:
+		return defaultMCPToolTimeout
+	}
+}
+
+// withMCPToolTimeout wraps a tool handler with a deadline. A zero timeout
+// leaves the handler untouched.
+func withMCPToolTimeout(name string, timeout time.Duration, handler server.ToolHandlerFunc) server.ToolHandlerFunc {
+	if timeout <= 0 {
+		return handler
+	}
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+
+		type outcome struct {
+			result *mcp.CallToolResult
+			err    error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("MCP tool handler panicked", "tool", name, "panic", r, "stack", string(debug.Stack()))
+					done <- outcome{err: fmt.Errorf("%s panicked: %v", name, r)}
+				}
+			}()
+			result, err := handler(timeoutCtx, req)
+			done <- outcome{result: result, err: err}
+		}()
+
+		select {
+		case out := <-done:
+			return out.result, out.err
+		case <-timeoutCtx.Done():
+			if ctx.Err() != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return nil, context.DeadlineExceeded
+				}
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("%s timed out after %s", name, timeout)
+		}
+	}
+}

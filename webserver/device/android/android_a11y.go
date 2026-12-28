@@ -66,7 +66,11 @@ const (
 // ensureA11yHelperPushed pushes the embedded helper when it is missing or its
 // size differs from the embedded version.
 func (d *AndroidDevice) ensureA11yHelperPushed() error {
-	if err := d.ensureFilePushed(a11yHelperRemotePath, a11yHelperJar, 0644); err != nil {
+	return d.ensureA11yHelperPushedContext(context.Background())
+}
+
+func (d *AndroidDevice) ensureA11yHelperPushedContext(ctx context.Context) error {
+	if err := d.ensureFilePushedContext(ctx, a11yHelperRemotePath, a11yHelperJar, 0644); err != nil {
 		return errors.Wrap(err, "failed to push a11y helper")
 	}
 	return nil
@@ -76,7 +80,11 @@ func (d *AndroidDevice) ensureA11yHelperPushed() error {
 // immediately if another instance already owns the abstract socket, so a
 // duplicate start is harmless.
 func (d *AndroidDevice) startA11yHelper() error {
-	if err := d.ensureA11yHelperPushed(); err != nil {
+	return d.startA11yHelperContext(context.Background())
+}
+
+func (d *AndroidDevice) startA11yHelperContext(ctx context.Context) error {
+	if err := d.ensureA11yHelperPushedContext(ctx); err != nil {
 		return err
 	}
 	shellArgs := []string{
@@ -89,13 +97,17 @@ func (d *AndroidDevice) startA11yHelper() error {
 	// nohup plus redirected stdio keeps the process alive after the adb shell
 	// used to start it exits. The log makes a failed JVM start diagnosable.
 	command := "nohup " + utils.ShellJoin(shellArgs) + " </dev/null >" + a11yHelperLogPath + " 2>&1 &"
-	_, err := d.RunShell(command, 5000)
+	_, err := d.runShellContext(ctx, command, 5000)
 	return errors.Wrap(err, "failed to start a11y helper")
 }
 
 // requestA11yDump connects to the running helper and reads one XML document.
 func (d *AndroidDevice) requestA11yDump() ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), a11yDumpTimeout)
+	return d.requestA11yDumpContext(context.Background())
+}
+
+func (d *AndroidDevice) requestA11yDumpContext(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, a11yDumpTimeout)
 	defer cancel()
 	conn, err := d.getAdbkitDevice().OpenSocketContext(ctx, "localabstract:"+a11ySocketName)
 	if err != nil {
@@ -207,16 +219,23 @@ func clearA11yStarting(serial string) {
 // fast instead of paying the JVM startup. A failed start is remembered for
 // a11yRetryInterval.
 func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
+	return d.getPageXMLByA11yContext(context.Background())
+}
+
+func (d *AndroidDevice) getPageXMLByA11yContext(ctx context.Context) ([]byte, error) {
 	now := time.Now()
 	if until, blocked := a11yBackoffRemaining(d.serial, now); blocked {
 		return nil, fmt.Errorf("a11y helper is backing off until %s", until.Format(time.RFC3339))
 	}
 
-	data, err := d.requestA11yDump()
+	data, err := d.requestA11yDumpContext(ctx)
 	if err == nil {
 		clearA11yBackoff(d.serial)
 		clearA11yStarting(d.serial)
 		return data, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 
 	if age, started := a11yStartAge(d.serial, now); started {
@@ -229,7 +248,7 @@ func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
 	}
 
 	slog.Debug("a11y helper not reachable, starting it in the background", "serial", d.serial, "error", err)
-	if startErr := d.startA11yHelper(); startErr != nil {
+	if startErr := d.startA11yHelperContext(ctx); startErr != nil {
 		setA11yBackoff(d.serial, now.Add(a11yRetryInterval))
 		return nil, fmt.Errorf("a11y dump failed: %v; %w", err, startErr)
 	}
@@ -240,7 +259,7 @@ func (d *AndroidDevice) getPageXMLByA11y() ([]byte, error) {
 // uiTreeDumper is one step of a UI tree backend chain.
 type uiTreeDumper struct {
 	name string
-	dump func() ([]byte, error)
+	dump func(context.Context) ([]byte, error)
 }
 
 // dumpPageXMLByBackend tries the requested backend and falls back through the
@@ -250,6 +269,24 @@ type uiTreeDumper struct {
 func dumpPageXMLByBackend(
 	backend core.UITreeBackend,
 	a11y, yadb, uiautomator, u2 func() ([]byte, error),
+) ([]byte, error) {
+	withoutContext := func(fn func() ([]byte, error)) func(context.Context) ([]byte, error) {
+		return func(context.Context) ([]byte, error) { return fn() }
+	}
+	return dumpPageXMLByBackendContext(
+		context.Background(),
+		backend,
+		withoutContext(a11y),
+		withoutContext(yadb),
+		withoutContext(uiautomator),
+		withoutContext(u2),
+	)
+}
+
+func dumpPageXMLByBackendContext(
+	ctx context.Context,
+	backend core.UITreeBackend,
+	a11y, yadb, uiautomator, u2 func(context.Context) ([]byte, error),
 ) ([]byte, error) {
 	var chain []uiTreeDumper
 	switch backend {
@@ -282,7 +319,13 @@ func dumpPageXMLByBackend(
 
 	var lastErr error
 	for _, step := range chain {
-		data, err := step.dump()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastErr == nil {
+				lastErr = ctxErr
+			}
+			break
+		}
+		data, err := step.dump(ctx)
 		if err == nil && len(data) > 0 {
 			return data, nil
 		}

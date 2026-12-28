@@ -1,6 +1,10 @@
 package device
 
-import "github.com/uiautodev/uiautodev/webserver/device/internal/core"
+import (
+	"context"
+
+	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
+)
 
 type DeviceLocation = core.DeviceLocation
 
@@ -16,4 +20,35 @@ var (
 type LocationDevice interface {
 	SetLocation(location DeviceLocation) error
 	ClearLocation() error
+}
+
+// ContextLocationDevice is implemented by location devices that honor a caller
+// context.
+type ContextLocationDevice interface {
+	SetLocationContext(ctx context.Context, location DeviceLocation) error
+	ClearLocationContext(ctx context.Context) error
+}
+
+// SetLocationContext sets the simulated location, passing ctx to devices that
+// support it.
+func SetLocationContext(ctx context.Context, locator LocationDevice, location DeviceLocation) error {
+	if d, ok := locator.(ContextLocationDevice); ok {
+		return d.SetLocationContext(ctx, location)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	return locator.SetLocation(location)
+}
+
+// ClearLocationContext clears the simulated location, passing ctx to devices
+// that support it.
+func ClearLocationContext(ctx context.Context, locator LocationDevice) error {
+	if d, ok := locator.(ContextLocationDevice); ok {
+		return d.ClearLocationContext(ctx)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	return locator.ClearLocation()
 }

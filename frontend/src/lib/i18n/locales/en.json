@@ -457,6 +457,16 @@
     "remarkEdit": "Edit remark",
     "remarkEmpty": "Add remark",
     "remarkPlaceholder": "Enter remark",
+    "connect": {
+      "title": "Debug connection",
+      "description": "Run this command on your computer to connect the device",
+      "iosDescription": "Use this address in your debug tool to connect the device (WDA / devicekit)",
+      "loading": "Getting the connect address…",
+      "failed": "Failed to get the connect address: {error}",
+      "retry": "Retry",
+      "refresh": "Refresh the connect address",
+      "readonly": "A read-only session cannot get a debug connection address"
+    },
     "iosSettings": {
       "title": "iOS Connection",
       "wdaPort": "WDA port",

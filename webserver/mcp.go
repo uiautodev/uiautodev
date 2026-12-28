@@ -556,7 +556,7 @@ func buildSSEServer(disableDeviceListing bool) *http.ServeMux {
 	toolsOrder := []string{}
 	addTool := func(tool mcp.Tool, handler server.ToolHandlerFunc) {
 		gate.register(tool)
-		mcpServer.AddTool(tool, handler)
+		mcpServer.AddTool(tool, withMCPToolTimeout(tool.Name, mcpToolTimeout(tool.Name), handler))
 		toolsOrder = append(toolsOrder, tool.Name)
 	}
 

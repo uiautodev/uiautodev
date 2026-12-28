@@ -2,10 +2,12 @@ package android
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -262,10 +264,10 @@ func (d *AndroidDevice) Tap(x, y int) error {
 	return err
 }
 
+const androidScreencapTimeout = 10 * time.Second
+
 func (d *AndroidDevice) Screenshot() (image.Image, error) {
-	client := getAdbClient()
-	device := client.Device(adb.DeviceWithSerial(d.serial))
-	img, err := device.Screencap()
+	img, err := d.screencapWithTimeout(androidScreencapTimeout)
 	if err == nil {
 		return img, nil
 	}
@@ -275,6 +277,44 @@ func (d *AndroidDevice) Screenshot() (image.Image, error) {
 		return nil, fmt.Errorf("screencap failed: %v; yadb fallback failed: %w", err, yadbErr)
 	}
 	return img, nil
+}
+
+func (d *AndroidDevice) screencapWithTimeout(timeout time.Duration) (image.Image, error) {
+	client := getAdbClient()
+	device := client.Device(adb.DeviceWithSerial(d.serial))
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	conn, err := device.ShellContext(ctx, "screencap -p")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		data, err := io.ReadAll(conn)
+		done <- readResult{data: data, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		conn.Close()
+		return nil, fmt.Errorf("screencap timed out after %s", timeout)
+	case res := <-done:
+		if res.err != nil {
+			return nil, fmt.Errorf("failed to read screencap data: %w", res.err)
+		}
+		img, _, err := image.Decode(bytes.NewReader(res.data))
+		if err != nil {
+			return nil, fmt.Errorf("failed to decode screencap image: %w", err)
+		}
+		return img, nil
+	}
 }
 
 // GetScreens retrieves all display/screen information from the device

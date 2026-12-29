@@ -47,6 +47,39 @@ type HarmonyWirelessTargetState struct {
 	Connected bool   `json:"connected" example:"true"`
 }
 
+// allowHarmonyWirelessWrite rejects read-only observer callers from changing
+// the shared HarmonyOS wireless configuration or reconnecting devices.
+// Anonymous callers stay governed by the global require_identity setting.
+func allowHarmonyWirelessWrite(c echo.Context) bool {
+	cfg := getAccessConfig()
+	identity, ok := identityFrom(c)
+	if !ok {
+		if cfg.Auth.RequireIdentity {
+			_ = c.JSONPretty(http.StatusUnauthorized, APIResponse{
+				Code:    401,
+				Message: "identity required",
+			}, "  ")
+			return false
+		}
+		return true
+	}
+	if identity.Anonymous && cfg.Auth.RequireIdentity {
+		_ = c.JSONPretty(http.StatusUnauthorized, APIResponse{
+			Code:    401,
+			Message: "identity required",
+		}, "  ")
+		return false
+	}
+	if isObserverIdentity(&identity.Identity) {
+		_ = c.JSONPretty(http.StatusForbidden, APIResponse{
+			Code:    http.StatusForbidden,
+			Message: "observer role is read-only",
+		}, "  ")
+		return false
+	}
+	return true
+}
+
 func getHarmonyWirelessTargets() ([]HarmonyWirelessTarget, error) {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -142,6 +175,9 @@ func harmonyWirelessListHandler(c echo.Context) error {
 // Request: JSON HarmonyWirelessConnectRequest
 // Response: APIResponse<HarmonyWirelessTargetState>
 func harmonyWirelessConnectHandler(c echo.Context) error {
+	if !allowHarmonyWirelessWrite(c) {
+		return nil
+	}
 	var req HarmonyWirelessConnectRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{
@@ -189,6 +225,9 @@ func harmonyWirelessConnectHandler(c echo.Context) error {
 // Request: none
 // Response: APIResponse{code, message}
 func harmonyWirelessDisconnectHandler(c echo.Context) error {
+	if !allowHarmonyWirelessWrite(c) {
+		return nil
+	}
 	raw, err := url.PathUnescape(c.Param("address"))
 	if err != nil {
 		return c.JSONPretty(http.StatusBadRequest, APIResponse{

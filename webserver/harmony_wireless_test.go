@@ -39,6 +39,17 @@ func stubHarmonyWireless(t *testing.T, targets []string, listErr, connectErr, di
 
 func harmonyWirelessTestServer() *echo.Echo {
 	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if role := c.Request().Header.Get("X-Test-Token-Role"); role != "" {
+				c.Set(identityContextKey, &requestIdentity{
+					Identity: Identity{ID: "token:test", Name: "Test", TokenRole: TokenRole(role)},
+					Source:   AuthSourceToken,
+				})
+			}
+			return next(c)
+		}
+	})
 	e.GET(harmonyWirelessPath, harmonyWirelessListHandler)
 	e.POST(harmonyWirelessPath, harmonyWirelessConnectHandler)
 	e.DELETE(harmonyWirelessTargetPath, harmonyWirelessDisconnectHandler)
@@ -165,4 +176,72 @@ func TestHarmonyWirelessListIgnoresListError(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
 	require.Len(t, list.Data.Targets, 1)
 	assert.False(t, list.Data.Targets[0].Connected)
+}
+
+func TestHarmonyWirelessWritesRejectObserverToken(t *testing.T) {
+	useTempConfig(t)
+	calls := stubHarmonyWireless(t, nil, nil, nil, nil)
+	require.NoError(t, addHarmonyWirelessTarget("192.168.1.100:5555"))
+	e := harmonyWirelessTestServer()
+
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, harmonyWirelessPath, strings.NewReader(`{"address":"192.168.1.200:5555"}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		req.Header.Set("X-Test-Token-Role", string(TokenRoleObserver))
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := post()
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "observer")
+	assert.Empty(t, *calls, "observer must not trigger hdc tconn")
+
+	deleteRec := httptest.NewRecorder()
+	deleteReq := httptest.NewRequest(http.MethodDelete, harmonyWirelessPath+"/192.168.1.100%3A5555", nil)
+	deleteReq.Header.Set("X-Test-Token-Role", string(TokenRoleObserver))
+	e.ServeHTTP(deleteRec, deleteReq)
+	assert.Equal(t, http.StatusForbidden, deleteRec.Code, deleteRec.Body.String())
+	assert.Empty(t, *calls, "observer must not disconnect shared hdc targets")
+
+	saved, err := getHarmonyWirelessTargets()
+	require.NoError(t, err)
+	require.Len(t, saved, 1, "rejected writes must not change the saved config")
+	assert.Equal(t, "192.168.1.100:5555", saved[0].Address)
+}
+
+func TestHarmonyWirelessWritesAllowNonObserverToken(t *testing.T) {
+	useTempConfig(t)
+	calls := stubHarmonyWireless(t, nil, nil, nil, nil)
+	e := harmonyWirelessTestServer()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, harmonyWirelessPath, strings.NewReader(`{"address":"192.168.1.200:5555"}`))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req.Header.Set("X-Test-Token-Role", string(TokenRoleUser))
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"connect:192.168.1.200:5555"}, *calls)
+}
+
+func TestHarmonyWirelessWritesRequireIdentityWhenConfigured(t *testing.T) {
+	useTempConfig(t)
+	cfg := defaultAccessConfig()
+	cfg.Auth.RequireIdentity = true
+	_, err := setAccessConfig(cfg)
+	require.NoError(t, err)
+	calls := stubHarmonyWireless(t, nil, nil, nil, nil)
+	require.NoError(t, addHarmonyWirelessTarget("192.168.1.100:5555"))
+	e := harmonyWirelessTestServer()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, harmonyWirelessPath, strings.NewReader(`{"address":"192.168.1.200:5555"}`))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	e.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+
+	deleteRec := httptest.NewRecorder()
+	e.ServeHTTP(deleteRec, httptest.NewRequest(http.MethodDelete, harmonyWirelessPath+"/192.168.1.100%3A5555", nil))
+	assert.Equal(t, http.StatusUnauthorized, deleteRec.Code, deleteRec.Body.String())
+	assert.Empty(t, *calls)
 }

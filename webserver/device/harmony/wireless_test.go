@@ -129,7 +129,7 @@ func TestConnectWirelessFailureIncludesOutput(t *testing.T) {
 	assert.Contains(t, err.Error(), "Connect failed")
 }
 
-func TestConnectWirelessSelfHealsStaleHdcServer(t *testing.T) {
+func TestConnectWirelessSelfHealsUnreachableHdcServer(t *testing.T) {
 	stubWirelessWait(t)
 	oldList, oldRun, oldKill := listHdcTargetsForWireless, runHdcCLI, killHdcServerProcess
 	t.Cleanup(func() {
@@ -159,7 +159,7 @@ func TestConnectWirelessSelfHealsStaleHdcServer(t *testing.T) {
 			connected = true
 			return "Connect OK", nil
 		case "checkserver":
-			return "Client version:Ver: 3.1.0b, server version:Ver: 3.2.0d", nil
+			return "", errors.New("connect server failed")
 		default:
 			return "", nil
 		}
@@ -174,6 +174,38 @@ func TestConnectWirelessSelfHealsStaleHdcServer(t *testing.T) {
 	assert.Equal(t, "192.168.1.100:5555", address)
 	assert.Equal(t, []string{"tconn", "checkserver", "kill", "start", "tconn"}, commands)
 	assert.Equal(t, 0, pidKilled)
+}
+
+func TestConnectWirelessKeepsSharedServerOnVersionMismatch(t *testing.T) {
+	stubWirelessWait(t)
+	oldList, oldRun, oldKill := listHdcTargetsForWireless, runHdcCLI, killHdcServerProcess
+	t.Cleanup(func() {
+		listHdcTargetsForWireless = oldList
+		runHdcCLI = oldRun
+		killHdcServerProcess = oldKill
+	})
+	listHdcTargetsForWireless = func(ctx context.Context) ([]string, error) { return nil, nil }
+	var commands []string
+	runHdcCLI = func(ctx context.Context, args ...string) (string, error) {
+		commands = append(commands, args[0])
+		switch args[0] {
+		case "tconn":
+			return "[Fail]Connect failed", nil
+		case "checkserver":
+			return "Client version:Ver: 3.1.0b, server version:Ver: 3.2.0d", nil
+		default:
+			return "", nil
+		}
+	}
+	killHdcServerProcess = func() error {
+		t.Fatal("version mismatch must not kill the shared hdc server")
+		return nil
+	}
+
+	_, err := ConnectWireless(context.Background(), "192.168.1.100:5555")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Connect failed")
+	assert.Equal(t, []string{"tconn", "checkserver"}, commands)
 }
 
 func TestRestartHdcServerFallsBackToPIDKill(t *testing.T) {
@@ -246,7 +278,7 @@ func TestConnectWirelessRateLimitsHdcRestart(t *testing.T) {
 		case "tconn":
 			return "[Fail]Connect failed", nil
 		case "checkserver":
-			return "Client version:Ver: 3.1.0b, server version:Ver: 3.2.0d", nil
+			return "", errors.New("connect server failed")
 		case "start":
 			restarts++
 			return "", nil

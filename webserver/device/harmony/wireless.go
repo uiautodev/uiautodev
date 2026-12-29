@@ -185,8 +185,11 @@ func formatHdcCommandError(action, address, output string, runErr error) error {
 	return fmt.Errorf("%s %s failed: %s", action, address, detail)
 }
 
-// hdcServerUnhealthy reports whether the running hdc server is unreachable or
-// uses a different version from the bundled hdc binary.
+// hdcServerUnhealthy reports whether the running hdc server is unreachable.
+// A client/server version mismatch is not treated as unhealthy: the shared hdc
+// server may have been started by DevEco Studio or another tool, so killing it
+// would drop every connected HarmonyOS device. Only a failed checkserver call
+// justifies a restart.
 func hdcServerUnhealthy(ctx context.Context) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	output, err := runHdcCLI(checkCtx, "checkserver")
@@ -198,8 +201,9 @@ func hdcServerUnhealthy(ctx context.Context) bool {
 	if strings.Contains(lower, "fail") || strings.Contains(lower, "cannot") {
 		return true
 	}
-	if client, server, ok := parseHdcVersions(output); ok {
-		return client != server
+	if client, server, ok := parseHdcVersions(output); ok && client != server {
+		slog.Warn("hdc client and server versions differ; keeping the shared server",
+			"client", client, "server", server)
 	}
 	return false
 }

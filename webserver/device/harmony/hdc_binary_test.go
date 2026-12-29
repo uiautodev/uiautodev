@@ -1,7 +1,9 @@
 package harmony
 
 import (
+	"context"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,12 +12,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHDCPathPrefersSystemHDC(t *testing.T) {
+func TestHDCPathPrefersResolvedHelperOverSystemHDC(t *testing.T) {
 	dir := t.TempDir()
-	fake := filepath.Join(dir, "hdc")
-	require.NoError(t, os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755))
+	system := filepath.Join(dir, "hdc")
+	require.NoError(t, os.WriteFile(system, []byte("#!/bin/sh\n"), 0o755))
 	t.Setenv("PATH", dir)
-	require.Equal(t, fake, HDCPath())
+
+	helperDir := t.TempDir()
+	helper := filepath.Join(helperDir, "hdc")
+	require.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\n"), 0o755))
+
+	oldResolve := resolveHdcBinary
+	resolveHdcBinary = func(context.Context) (string, error) { return helper, nil }
+	t.Cleanup(func() { resolveHdcBinary = oldResolve })
+
+	require.Equal(t, helper, HDCPath())
+}
+
+func TestHDCPathFallsBackToPathWhenHelperUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	system := filepath.Join(dir, "hdc")
+	require.NoError(t, os.WriteFile(system, []byte("#!/bin/sh\n"), 0o755))
+	t.Setenv("PATH", dir)
+
+	oldResolve := resolveHdcBinary
+	resolveHdcBinary = func(context.Context) (string, error) { return "", errors.New("download failed") }
+	t.Cleanup(func() { resolveHdcBinary = oldResolve })
+
+	require.Equal(t, system, HDCPath())
 }
 
 func TestHDCArchiveName(t *testing.T) {

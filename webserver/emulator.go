@@ -86,7 +86,8 @@ func emulatorConfigGetHandler(c echo.Context) error {
 
 // Saves the emulator tool paths. Empty fields fall back to auto-detection.
 // max_emulators holds per-platform overrides (null, omitted or negative means
-// automatic capacity, 0 disallows creating that platform).
+// automatic capacity, 0 disallows creating that platform). Requires a
+// management session; admin API tokens cannot change executable paths.
 //
 // Request: JSON emulator.Config
 // Response: APIResponse<emulator.ConfigView>
@@ -150,13 +151,14 @@ func emulatorsListHandler(c echo.Context) error {
 				result.Emulators = append(result.Emulators, emu)
 			}
 			result.Nodes = append(result.Nodes, emulator.Node{
-				SlaveID:      slaveID,
-				Name:         slaveName,
-				AndroidReady: remote.AndroidReady,
-				IOSReady:     remote.IOSReady,
-				Options:      remote.Options,
-				Android:      remote.Android,
-				IOS:          remote.IOS,
+				SlaveID:            slaveID,
+				Name:               slaveName,
+				AndroidReady:       remote.AndroidReady,
+				AndroidCreateReady: remote.AndroidCreateReady,
+				IOSReady:           remote.IOSReady,
+				Options:            remote.Options,
+				Android:            remote.Android,
+				IOS:                remote.IOS,
 			})
 		}
 		sort.SliceStable(result.Emulators, func(i, j int) bool {
@@ -388,8 +390,10 @@ func emulatorSlaveError(c echo.Context, err error) error {
 	}, "  ")
 }
 
-// emulatorAuthMiddleware guards emulator management with the management
-// session, an admin API token, or traffic authenticated by the cluster tunnel.
+// emulatorAuthMiddleware guards emulator listing and lifecycle operations with
+// the management session, an admin API token, or traffic authenticated by the
+// cluster tunnel. Tool path configuration writes use managementAuthMiddleware
+// instead so an API token cannot change executable paths.
 func emulatorAuthMiddleware(config ServerConfig) echo.MiddlewareFunc {
 	if config.DisablePluginAuth {
 		return func(next echo.HandlerFunc) echo.HandlerFunc { return next }

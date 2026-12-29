@@ -485,7 +485,7 @@
       "systemImageLabel": "System image",
       "deviceTypeLabel": "Device type",
       "runtimeLabel": "Runtime",
-      "androidNotReady": "Android emulator or avdmanager not found; configure the paths in Settings > Emulators first.",
+      "androidNotReady": "avdmanager not found; configure the path in Settings > Emulators first.",
       "iosNotReady": "xcrun simctl not found; iOS simulators are only supported on macOS.",
       "vphoneHint": "The machine will be created through vphone-launchpad and may take a while.",
       "submit": "Create"

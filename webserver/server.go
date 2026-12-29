@@ -813,10 +813,11 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// MYT cloud-phone host config (guarded by the same management auth)
 	e.GET("/api/v1/myt/config", mytConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT("/api/v1/myt/config", mytConfigPutHandler, managementAuthMiddleware(config))
-	// Emulator management (guarded by the same management auth)
+	// Emulator management (guarded by the same management auth). Updating
+	// executable paths requires a management session rather than an API token.
 	emulatorAuth := emulatorAuthMiddleware(config)
 	e.GET("/api/v1/emulator/config", emulatorConfigGetHandler, emulatorAuth)
-	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, emulatorAuth)
+	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/emulators", emulatorsListHandler, emulatorAuth)
 	e.POST("/api/v1/emulators", emulatorCreateHandler, emulatorAuth)
 	e.POST("/api/v1/emulators/:id/start", emulatorStartHandler, emulatorAuth)

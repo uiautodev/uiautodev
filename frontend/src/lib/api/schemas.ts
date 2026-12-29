@@ -186,6 +186,7 @@ export interface EmulatorNode {
     slave_id?: string;
     name: string;
     android_ready: boolean;
+    android_create_ready: boolean;
     ios_ready: boolean;
     options: EmulatorOptions;
     android: EmulatorAndroidBudgets;
@@ -195,6 +196,7 @@ export interface EmulatorNode {
 export interface EmulatorList {
     emulators: Emulator[];
     android_ready: boolean;
+    android_create_ready: boolean;
     ios_ready: boolean;
     options: EmulatorOptions;
     android: EmulatorAndroidBudgets;

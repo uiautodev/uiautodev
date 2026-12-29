@@ -157,11 +157,22 @@
   );
   const createReady = $derived(
     createPlatform === "android"
-      ? (createNodeInfo?.android_ready ?? list?.android_ready ?? false)
+      ? (createNodeInfo?.android_create_ready ?? list?.android_create_ready ?? false)
       : createPlatform === "ios"
         ? (createNodeInfo?.ios_ready ?? list?.ios_ready ?? false)
         : true,
   );
+
+  function emulatorReady(emu: Emulator): boolean {
+    if (emu.platform === "vphone") return true;
+    const node = (list?.nodes ?? []).find(
+      (node) => (node.slave_id ?? "") === (emu.slave_id ?? ""),
+    );
+    if (emu.platform === "android") {
+      return node?.android_ready ?? list?.android_ready ?? false;
+    }
+    return node?.ios_ready ?? list?.ios_ready ?? false;
+  }
 
   function selectCreateNode(value: string) {
     createNode = value === "local" ? "" : value;
@@ -419,9 +430,7 @@
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy === `start:${emu.id}` ||
-                  (emu.platform === "android" && !list.android_ready) ||
-                  (emu.platform === "ios" && !list.ios_ready)}
+                disabled={busy === `start:${emu.id}` || !emulatorReady(emu)}
                 onclick={() => startDevice(emu)}
                 title={$t("emulators.actions.start")}>
                 {#if busy === `start:${emu.id}`}<Spinner />{:else}<Play />{/if}

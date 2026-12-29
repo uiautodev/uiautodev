@@ -43,15 +43,19 @@ type Options struct {
 
 // ListResult is the response of GET /api/v1/emulators.
 type ListResult struct {
-	Emulators    []Emulator     `json:"emulators"`
-	AndroidReady bool           `json:"android_ready"`
-	IOSReady     bool           `json:"ios_ready"`
-	Options      Options        `json:"options"`
-	Android      AndroidBudgets `json:"android"`
-	IOS          IOSBudgets     `json:"ios"`
-	AndroidError string         `json:"android_error,omitempty"`
-	IOSError     string         `json:"ios_error,omitempty"`
-	VPhoneError  string         `json:"vphone_error,omitempty"`
+	Emulators []Emulator `json:"emulators"`
+	// AndroidReady reports whether the emulator binary is available to start
+	// existing AVDs. AndroidCreateReady reports whether avdmanager is available
+	// to create new AVDs.
+	AndroidReady       bool           `json:"android_ready"`
+	AndroidCreateReady bool           `json:"android_create_ready"`
+	IOSReady           bool           `json:"ios_ready"`
+	Options            Options        `json:"options"`
+	Android            AndroidBudgets `json:"android"`
+	IOS                IOSBudgets     `json:"ios"`
+	AndroidError       string         `json:"android_error,omitempty"`
+	IOSError           string         `json:"ios_error,omitempty"`
+	VPhoneError        string         `json:"vphone_error,omitempty"`
 	// Nodes lists every node whose create options are available. The local
 	// node has an empty SlaveID; remote entries are added by a cluster master.
 	Nodes []Node `json:"nodes"`
@@ -59,13 +63,14 @@ type ListResult struct {
 
 // Node describes the emulator tooling of one node for the create dialog.
 type Node struct {
-	SlaveID      string         `json:"slave_id,omitempty" example:"office-mac"`
-	Name         string         `json:"name" example:"Office Mac mini"`
-	AndroidReady bool           `json:"android_ready"`
-	IOSReady     bool           `json:"ios_ready"`
-	Options      Options        `json:"options"`
-	Android      AndroidBudgets `json:"android"`
-	IOS          IOSBudgets     `json:"ios"`
+	SlaveID            string         `json:"slave_id,omitempty" example:"office-mac"`
+	Name               string         `json:"name" example:"Office Mac mini"`
+	AndroidReady       bool           `json:"android_ready"`
+	AndroidCreateReady bool           `json:"android_create_ready"`
+	IOSReady           bool           `json:"ios_ready"`
+	Options            Options        `json:"options"`
+	Android            AndroidBudgets `json:"android"`
+	IOS                IOSBudgets     `json:"ios"`
 }
 
 // CreateRequest asks the server to create one emulator.

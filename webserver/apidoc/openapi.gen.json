@@ -864,10 +864,14 @@
           "android": {
             "$ref": "#/components/schemas/AndroidBudgets"
           },
+          "android_create_ready": {
+            "type": "boolean"
+          },
           "android_error": {
             "type": "string"
           },
           "android_ready": {
+            "description": "AndroidReady reports whether the emulator binary is available to start existing AVDs. AndroidCreateReady reports whether avdmanager is available to create new AVDs.",
             "type": "boolean"
           },
           "emulators": {
@@ -902,6 +906,7 @@
         "required": [
           "emulators",
           "android_ready",
+          "android_create_ready",
           "ios_ready",
           "options",
           "android",
@@ -2380,6 +2385,9 @@
           "android": {
             "$ref": "#/components/schemas/AndroidBudgets"
           },
+          "android_create_ready": {
+            "type": "boolean"
+          },
           "android_ready": {
             "type": "boolean"
           },
@@ -2404,6 +2412,7 @@
         "required": [
           "name",
           "android_ready",
+          "android_create_ready",
           "ios_ready",
           "options",
           "android",
@@ -7540,7 +7549,7 @@
             "description": "OK"
           }
         },
-        "summary": "Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform).",
+        "summary": "Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform). Requires a management session; admin API tokens cannot change executable paths.",
         "tags": [
           "emulator"
         ]

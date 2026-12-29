@@ -13,9 +13,10 @@ import (
 func List(cfg Config) (ListResult, error) {
 	effective, status, _ := Resolve(cfg)
 	result := ListResult{
-		Emulators:    []Emulator{},
-		AndroidReady: status.AndroidEmulator && status.AndroidAvdManager,
-		IOSReady:     status.IOSSupported && status.IOSSimctl,
+		Emulators:          []Emulator{},
+		AndroidReady:       status.AndroidEmulator,
+		AndroidCreateReady: status.AndroidAvdManager,
+		IOSReady:           status.IOSSupported && status.IOSSimctl,
 		Options: Options{
 			AndroidSystemImages: listSystemImages(effective.AndroidSDK),
 			IOSDeviceTypes:      []Option{},
@@ -26,8 +27,8 @@ func List(cfg Config) (ListResult, error) {
 	vphones, vphoneErr := listVPhones()
 	result.Emulators = append(result.Emulators, vphones...)
 	result.VPhoneError = vphoneErr
-	if !status.AndroidEmulator || !status.AndroidAvdManager {
-		result.AndroidError = "Android emulator or avdmanager not found; configure the paths in Settings > Emulators"
+	if !status.AndroidEmulator {
+		result.AndroidError = "Android emulator not found; configure the path in Settings > Emulators"
 	}
 
 	if status.IOSSupported {
@@ -68,12 +69,13 @@ func List(cfg Config) (ListResult, error) {
 	result.Android = budgets.Android
 	result.IOS = budgets.IOS
 	result.Nodes = []Node{{
-		Name:         localNodeName(),
-		AndroidReady: result.AndroidReady,
-		IOSReady:     result.IOSReady,
-		Options:      result.Options,
-		Android:      budgets.Android,
-		IOS:          budgets.IOS,
+		Name:               localNodeName(),
+		AndroidReady:       result.AndroidReady,
+		AndroidCreateReady: result.AndroidCreateReady,
+		IOSReady:           result.IOSReady,
+		Options:            result.Options,
+		Android:            budgets.Android,
+		IOS:                budgets.IOS,
 	}}
 	return result, nil
 }

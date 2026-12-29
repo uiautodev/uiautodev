@@ -82,9 +82,9 @@ i-00008101-000A1B2C # iPhone
 
 ## 模拟器管理
 
-`/emulators` 页按 Android、iOS、vphone 三个标签管理本机模拟器：Android 模拟器（AVD）、iOS 模拟器与 vphone 虚拟机均支持列表、创建、启动、停止、重置、删除，启动后都可直接打开设备控制页。所有接口（`/api/v1/emulators`、`/api/v1/emulator/config`）都需要管理会话、管理员 API Token 或集群隧道身份，桌面端无需密码。
+`/emulators` 页按 Android、iOS、vphone 三个标签管理本机模拟器：Android 模拟器（AVD）、iOS 模拟器与 vphone 虚拟机均支持列表、创建、启动、停止、重置、删除，启动后都可直接打开设备控制页。`/api/v1/emulators` 及其生命周期接口需要管理会话、管理员 API Token 或集群隧道身份；`GET /api/v1/emulator/config` 同样支持这些身份，而 `PUT /api/v1/emulator/config` 会修改可执行文件路径，只接受管理会话（不接受 API Token）；桌面端无需密码。
 
-- Android：通过 `emulator -avd <名称> -snapshot clean -read-only -no-window -no-audio -gpu host` 无窗口启动，不污染 AVD 状态；创建 AVD 走 `avdmanager`，Homebrew 安装的 avdmanager 会自动补 `-Dcom.android.sdkmanager.toolsdir=...`。
+- Android：通过 `emulator -avd <名称> -snapshot clean -read-only -no-window -no-audio -gpu host` 无窗口启动，不污染 AVD 状态；创建 AVD 走 `avdmanager`，Homebrew 安装的 avdmanager 会自动补 `-Dcom.android.sdkmanager.toolsdir=...`。`GET /api/v1/emulators` 返回的 `android_ready` 只表示 emulator 可执行文件存在（用于启动已有 AVD），`android_create_ready` 单独表示 avdmanager 是否可用（只影响创建）；创建时 `system_image` 必须是本机已安装镜像、`device` 必须是 `avdmanager list device` 中的机型，否则返回 400，不会把未校验参数交给命令行。
 - 重置（`POST /api/v1/emulators/:id/reset`）：Android 模拟器会停止后重新从 clean 快照启动（未运行时直接从 clean 快照启动）；iOS 模拟器没有快照，改为 `xcrun simctl erase` 清除模拟器数据后重新启动（保留原 UDID，注意会清空模拟器内应用与数据）；vphone 会先销毁现有虚拟机（运行中的先停止），再用相同名称通过 `vphone-launchpad-cli` 重新创建，耗时可能较长。如果本机没有可复用的模板，vphone-cli 要求库所在卷至少有 50 GiB 可用空间；不足时会返回 400，且不会先删除现有虚拟机。
 - iOS：仅 macOS，通过 `xcrun simctl` 列出、创建、启动、停止、删除模拟器。
 - 工具路径在设置页「模拟器」标签中配置，留空时自动检测（`ANDROID_HOME`、常见安装目录与 PATH），检测到即显示勾号。

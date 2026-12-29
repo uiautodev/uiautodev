@@ -157,6 +157,9 @@ func listIOS(cfg Config) (iosList, error) {
 		var types simctlDeviceTypeList
 		if json.Unmarshal(typeOutput, &types) == nil {
 			for _, dt := range types.DeviceTypes {
+				if !isIOSDeviceType(dt) {
+					continue
+				}
 				out.DeviceTypes = append(out.DeviceTypes, Option{Identifier: dt.Identifier, Name: dt.Name})
 			}
 			sort.SliceStable(out.DeviceTypes, func(i, j int) bool {
@@ -226,6 +229,19 @@ func listIOS(cfg Config) (iosList, error) {
 	return out, nil
 }
 
+func isIOSDeviceType(dt simctlDeviceType) bool {
+	family := strings.ToLower(strings.TrimSpace(dt.ProductFamily))
+	switch family {
+	case "iphone", "ipad", "ipod touch":
+		return true
+	case "":
+		name := strings.TrimSpace(dt.Name)
+		return strings.HasPrefix(name, "iPhone") || strings.HasPrefix(name, "iPad") || strings.HasPrefix(name, "iPod")
+	default:
+		return false
+	}
+}
+
 func createIOS(cfg Config, req CreateRequest) (Emulator, error) {
 	if err := iosSupportedFor(cfg); err != nil {
 		return Emulator{}, err
@@ -252,11 +268,16 @@ func createIOS(cfg Config, req CreateRequest) (Emulator, error) {
 			deviceType, deviceTypeName = list.DeviceTypes[0].Identifier, list.DeviceTypes[0].Name
 		}
 	} else {
+		matched := false
 		for _, dt := range list.DeviceTypes {
 			if dt.Identifier == deviceType || dt.Name == deviceType {
 				deviceType, deviceTypeName = dt.Identifier, dt.Name
+				matched = true
 				break
 			}
+		}
+		if !matched {
+			return Emulator{}, &ValidationError{Message: "unknown iOS simulator device type: " + deviceType}
 		}
 	}
 	if deviceType == "" {
@@ -270,11 +291,16 @@ func createIOS(cfg Config, req CreateRequest) (Emulator, error) {
 			runtimeDisplay = list.Runtimes[0].Name
 		}
 	} else {
+		matched := false
 		for _, rt := range list.Runtimes {
 			if rt.Identifier == runtime || rt.Name == runtime {
 				runtime, runtimeDisplay = rt.Identifier, rt.Name
+				matched = true
 				break
 			}
+		}
+		if !matched {
+			return Emulator{}, &ValidationError{Message: "unknown iOS simulator runtime: " + runtime}
 		}
 	}
 	if runtime == "" {

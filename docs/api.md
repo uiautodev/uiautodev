@@ -78,7 +78,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/:device_id/uitree` | Returns the UI hierarchy of the device. |
 | GET | `/api/v1/devices/:device_id/window/size` | Returns the device screen size. |
 | GET | `/api/v1/emulator/config` | Returns the emulator tool path configuration. Empty fields are prefilled with auto-detected paths and their availability is reported in status. |
-| PUT | `/api/v1/emulator/config` | Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform). |
+| PUT | `/api/v1/emulator/config` | Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform). Requires a management session; admin API tokens cannot change executable paths. |
 | GET | `/api/v1/emulators` | Lists Android AVDs and iOS simulators with running state and create options. On a cluster master the list and create options also include online slaves; pass scope=local to return only this node. |
 | POST | `/api/v1/emulators` | Creates an Android AVD or an iOS simulator. Names allow letters, numbers, '.', '_' and '-', must start with a letter or number, and must be unique. With slave_id the emulator is created on that cluster slave; otherwise it is created locally and refused once the node capacity is reached. Creation is serialized per node with about a 5-second cooldown between attempts to limit disk I/O. |
 | DELETE | `/api/v1/emulators/:id` | Deletes an emulator. Android AVDs must be stopped before deletion; iOS simulators are shut down first. Remote emulators are forwarded to their cluster slave. |
@@ -715,7 +715,7 @@ Returns the emulator tool path configuration. Empty fields are prefilled with au
 
 #### `PUT /api/v1/emulator/config`
 
-Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform).
+Saves the emulator tool paths. Empty fields fall back to auto-detection. max_emulators holds per-platform overrides (null, omitted or negative means automatic capacity, 0 disallows creating that platform). Requires a management session; admin API tokens cannot change executable paths.
 
 - Request: JSON emulator.Config
 - Response: APIResponse<emulator.ConfigView>
@@ -1736,8 +1736,9 @@ ListResult is the response of GET /api/v1/emulators.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `android` | [AndroidBudgets](#androidbudgets) | yes |  |
+| `android_create_ready` | boolean | yes |  |
 | `android_error` | string | no |  |
-| `android_ready` | boolean | yes |  |
+| `android_ready` | boolean | yes | AndroidReady reports whether the emulator binary is available to start existing AVDs. AndroidCreateReady reports whether avdmanager is available to create new AVDs. |
 | `emulators` | [][Emulator](#emulator) | yes |  |
 | `ios` | [IOSBudgets](#iosbudgets) | yes |  |
 | `ios_error` | string | no |  |
@@ -2468,6 +2469,7 @@ Node describes the emulator tooling of one node for the create dialog.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `android` | [AndroidBudgets](#androidbudgets) | yes |  |
+| `android_create_ready` | boolean | yes |  |
 | `android_ready` | boolean | yes |  |
 | `ios` | [IOSBudgets](#iosbudgets) | yes |  |
 | `ios_ready` | boolean | yes |  |

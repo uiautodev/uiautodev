@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,8 +86,11 @@ func defaultStartProcess(cmd *exec.Cmd) (func() error, error) {
 }
 
 type trackedProcess struct {
-	cmd  *exec.Cmd
-	done chan struct{}
+	cmd     *exec.Cmd
+	done    chan struct{}
+	exitErr error
+	logPath string
+	logTail string
 }
 
 var (
@@ -93,16 +98,24 @@ var (
 	tracked   = map[string]*trackedProcess{} // AVD name -> process started by this server
 )
 
-func trackProcess(avd string, cmd *exec.Cmd, wait func() error, logPath string) {
-	entry := &trackedProcess{cmd: cmd, done: make(chan struct{})}
+func trackProcess(avd string, cmd *exec.Cmd, wait func() error, logPath string) *trackedProcess {
+	entry := &trackedProcess{cmd: cmd, done: make(chan struct{}), logPath: logPath}
 	trackedMu.Lock()
 	tracked[avd] = entry
 	trackedMu.Unlock()
 	go func() {
-		_ = wait()
+		err := wait()
+		tail := ""
 		if logPath != "" {
-			_ = os.Remove(logPath)
+			tail = readLogTail(logPath, 4096)
+			if err != nil {
+				slog.Error("emulator process exited with error", "avd", avd, "error", err, "log", logPath)
+			} else {
+				_ = os.Remove(logPath)
+			}
 		}
+		entry.exitErr = err
+		entry.logTail = tail
 		close(entry.done)
 		trackedMu.Lock()
 		if tracked[avd] == entry {
@@ -110,6 +123,25 @@ func trackProcess(avd string, cmd *exec.Cmd, wait func() error, logPath string) 
 		}
 		trackedMu.Unlock()
 	}()
+	return entry
+}
+
+func readLogTail(path string, maxBytes int64) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Size() > maxBytes {
+		if _, err := file.Seek(-maxBytes, io.SeekEnd); err != nil {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // avdOpLocks serializes start/stop/delete for one AVD so concurrent API calls

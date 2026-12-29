@@ -222,6 +222,14 @@ socket（如 `uiautodev_a11y_2`）上提供服务。helper 连接后会把
 
 `--windows` 的 `displays/display/window/hierarchy` 结构由 `ParseUIXML` 解析：按 display 0 过滤，并把各窗口节点按文档顺序合并到同一个 `<hierarchy>` 根，已有 XPath 不用改。`a11y` helper 直接输出合并后的 `<hierarchy>`，窗口节点额外带 `window-id`、`window-type`、`window-layer`、`visible-to-user` 等属性。
 
+## 模拟器管理
+
+- 代码位置：`webserver/emulator/`（`android.go` / `android_tools.go` 管理 AVD，`ios.go` 通过 `simctl` 管理 iOS 模拟器，`vphone.go` 管理 vphone 虚拟机，`manager.go` 负责列表、创建排队与容量，`process.go` 跟踪本进程启动的模拟器进程，`disk_*.go` / `host_*.go` 按平台隔离系统调用），HTTP 路由与鉴权在 `webserver/emulator.go` 与 `webserver/server.go`，前端在 `frontend/src/routes/emulators/`、`frontend/src/lib/components/emulators/` 和设置页 `EmulatorSettings.svelte`。
+- 配置：`config.json` 的 `emulator` 段保存工具路径（`android_sdk`、`android_emulator`、`android_avdmanager`、`android_system_image`、`ios_simctl`、`vphone_cli`、`vphone_library_root`、`vphone_launchpad_cli`，留空自动检测）和容量覆盖 `max_emulators`（`android` / `ios` / `vphone`，留空或负数动态计算，`0` 禁止创建）。
+- 接口与鉴权：`GET /api/v1/emulators`、`POST /api/v1/emulators`、启动/停止/重置/删除使用 `emulatorAuthMiddleware`（管理会话、管理员 API Token 或集群隧道）；`GET /api/v1/emulator/config` 同上，`PUT /api/v1/emulator/config` 只使用 `managementAuthMiddleware`，避免 API Token 改写可执行文件路径。`android_ready` 表示 emulator 可执行文件可用（启动已有 AVD），`android_create_ready` 表示 avdmanager 可用（只影响创建）。
+- 安全约束：创建 AVD 不加 `--force`，同名检查与创建持有同一把 AVD 操作锁，已有 AVD 错误映射为 409；`system_image` 必须是已安装镜像、`device` 必须来自 `avdmanager list device`；启动失败时保留日志并返回日志尾部。iOS 只列出 iOS 产品线机型，未知 device/runtime 返回 400。磁盘余量查询按平台拆分（`disk_unix.go` / `disk_windows.go` / `disk_other.go`），Windows 可交叉编译。
+- 测试：`webserver/emulator/*_test.go` 覆盖路径解析、AVD 工具环境、创建/启停删/重置生命周期、创建参数白名单、进程退出日志、iOS 列表过滤与创建默认值、容量计算、vphone；`webserver/emulator_test.go` 覆盖路由鉴权、CRUD/错误码、配置保存和集群转发。改路由或结构体注释后运行 `go generate ./webserver` 重新生成 `docs/api.md` 与 `webserver/apidoc/openapi.gen.json`。前端改动后运行 `bun run --cwd frontend check` 和 `bun run --cwd frontend test`。
+
 ## LINKS
 
 - https://tangoadb.dev/scrcpy/

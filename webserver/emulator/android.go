@@ -6,9 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+)
+
+var (
+	androidSystemImagePattern   = regexp.MustCompile(`^system-images;android-[A-Za-z0-9._-]+;[A-Za-z0-9._-]+;[A-Za-z0-9._-]+$`)
+	androidDeviceProfilePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 // listAndroidAVDs reads AVD definitions from the AVD home without invoking
@@ -117,29 +123,31 @@ func createAndroid(cfg Config, req CreateRequest) (Emulator, error) {
 	if !isExecutable(cfg.AndroidAvdManager) {
 		return Emulator{}, &ValidationError{Message: "avdmanager not found: " + cfg.AndroidAvdManager}
 	}
+	unlock := lockAVDOperation(req.Name)
+	defer unlock()
 	for _, emu := range listAndroidAVDs(cfg, androidRunningMap(cfg)) {
 		if strings.EqualFold(emu.Name, req.Name) {
 			return Emulator{}, &ConflictError{Message: "emulator name already exists"}
 		}
 	}
-	image := strings.TrimSpace(req.SystemImage)
-	if image == "" {
-		image = strings.TrimSpace(cfg.AndroidSystemImage)
+	image, err := resolveAndroidSystemImage(cfg, req.SystemImage)
+	if err != nil {
+		return Emulator{}, err
 	}
-	if image == "" {
-		return Emulator{}, &ValidationError{Message: "no Android system image available; install one with sdkmanager or set android_system_image"}
-	}
-	if strings.HasPrefix(image, "-") || strings.HasPrefix(req.Device, "-") {
-		return Emulator{}, &ValidationError{Message: "invalid create option"}
+	device, err := resolveAndroidDevice(cfg, req.Device)
+	if err != nil {
+		return Emulator{}, err
 	}
 	args := []string{"create", "avd", "-n", req.Name, "-k", image}
-	if strings.TrimSpace(req.Device) != "" {
-		args = append(args, "-d", strings.TrimSpace(req.Device))
+	if device != "" {
+		args = append(args, "-d", device)
 	}
-	args = append(args, "--force")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if _, err := runCommandHook(ctx, cfg.AndroidAvdManager, args, androidEnv(cfg, cfg.AndroidAvdManager), "no\n"); err != nil {
+		if isAVDAlreadyExistsError(err) {
+			return Emulator{}, &ConflictError{Message: "emulator name already exists"}
+		}
 		return Emulator{}, err
 	}
 	if emu, ok := findAndroidAVD(cfg, req.Name); ok {
@@ -151,8 +159,79 @@ func createAndroid(cfg Config, req CreateRequest) (Emulator, error) {
 		Platform:    PlatformAndroid,
 		State:       StateStopped,
 		SystemImage: image,
-		Device:      req.Device,
+		Device:      device,
 	}, nil
+}
+
+func resolveAndroidSystemImage(cfg Config, requested string) (string, error) {
+	image := strings.TrimSpace(requested)
+	if image == "" {
+		image = strings.TrimSpace(cfg.AndroidSystemImage)
+	}
+	if image == "" {
+		return "", &ValidationError{Message: "no Android system image available; install one with sdkmanager or set android_system_image"}
+	}
+	if !androidSystemImagePattern.MatchString(image) {
+		return "", &ValidationError{Message: "invalid Android system image: " + image}
+	}
+	sdk := strings.TrimSpace(cfg.AndroidSDK)
+	if sdk == "" {
+		sdk = sdkRootFor(cfg, toolsDirFromAvdManager(cfg.AndroidAvdManager))
+	}
+	for _, installed := range listSystemImages(sdk) {
+		if installed == image {
+			return image, nil
+		}
+	}
+	return "", &ValidationError{Message: "Android system image is not installed: " + image}
+}
+
+func resolveAndroidDevice(cfg Config, requested string) (string, error) {
+	device := strings.TrimSpace(requested)
+	if device == "" {
+		return "", nil
+	}
+	if !androidDeviceProfilePattern.MatchString(device) {
+		return "", &ValidationError{Message: "invalid Android device profile: " + device}
+	}
+	profiles, err := listAndroidDeviceProfiles(cfg)
+	if err != nil {
+		return "", &ValidationError{Message: "failed to list Android device profiles: " + err.Error()}
+	}
+	if !profiles[device] {
+		return "", &ValidationError{Message: "unknown Android device profile: " + device}
+	}
+	return device, nil
+}
+
+func listAndroidDeviceProfiles(cfg Config) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	output, err := runCommandHook(ctx, cfg.AndroidAvdManager, []string{"list", "device", "-c"}, androidEnv(cfg, cfg.AndroidAvdManager), "")
+	if err != nil {
+		return nil, err
+	}
+	profiles := map[string]bool{}
+	for _, raw := range strings.Split(strings.ReplaceAll(string(output), "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if end := strings.LastIndex(line, `"`); end > 0 {
+			if start := strings.LastIndex(line[:end], `"`); start >= 0 {
+				line = line[start+1 : end]
+			}
+		}
+		if line != "" {
+			profiles[line] = true
+		}
+	}
+	return profiles, nil
+}
+
+func isAVDAlreadyExistsError(err error) bool {
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "already exists") || strings.Contains(message, "already exist")
 }
 
 func startAndroid(cfg Config, name string) (Emulator, error) {
@@ -199,11 +278,23 @@ func startAndroidLocked(cfg Config, name string) (Emulator, error) {
 		}
 		return Emulator{}, fmt.Errorf("start emulator %s: %w", name, err)
 	}
-	trackProcess(name, cmd, wait, logPath)
+	entry := trackProcess(name, cmd, wait, logPath)
+	if waitTrackedExit(entry, androidStartProbeTimeout) {
+		message := fmt.Sprintf("emulator %s exited immediately after start", name)
+		if entry.exitErr != nil {
+			message += ": " + entry.exitErr.Error()
+		}
+		if entry.logTail != "" {
+			message += ": " + entry.logTail
+		}
+		return Emulator{}, fmt.Errorf("%s", message)
+	}
 	emu.Running = true
 	emu.State = StateRunning
 	return emu, nil
 }
+
+const androidStartProbeTimeout = 500 * time.Millisecond
 
 func sanitizeFileName(name string) string {
 	var b strings.Builder

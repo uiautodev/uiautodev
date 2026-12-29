@@ -40,7 +40,10 @@ const simctlDeviceTypesJSON = `{
   "devicetypes": [
     {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro", "name": "iPad Pro", "productFamily": "iPad"},
     {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15", "name": "iPhone 15", "productFamily": "iPhone"},
-    {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro", "name": "iPhone 16 Pro", "productFamily": "iPhone"}
+    {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro", "name": "iPhone 16 Pro", "productFamily": "iPhone"},
+    {"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11", "name": "Apple Watch Series 11", "productFamily": "Apple Watch"},
+    {"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K", "name": "Apple TV 4K", "productFamily": "Apple TV"},
+    {"identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Vision-Pro", "name": "Apple Vision Pro", "productFamily": "Apple Vision"}
   ]
 }`
 
@@ -121,10 +124,12 @@ func TestListIOS(t *testing.T) {
 	assert.Equal(t, "com.apple.CoreSimulator.SimRuntime.iOS-18-3", list.Runtimes[0].Identifier)
 	assert.Equal(t, "com.apple.CoreSimulator.SimRuntime.iOS-17-5", list.Runtimes[1].Identifier)
 
-	// iPhone device types come first, sorted by name.
+	// iPhone device types come first, sorted by name; non-iOS product families
+	// (Watch, TV, Vision) are filtered out because only iOS runtimes are offered.
 	require.Len(t, list.DeviceTypes, 3)
 	assert.Equal(t, "com.apple.CoreSimulator.SimDeviceType.iPhone-15", list.DeviceTypes[0].Identifier)
 	assert.Equal(t, "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro", list.DeviceTypes[1].Identifier)
+	assert.Equal(t, "com.apple.CoreSimulator.SimDeviceType.iPad-Pro", list.DeviceTypes[2].Identifier)
 }
 
 func TestCreateIOSUsesDefaults(t *testing.T) {
@@ -154,6 +159,27 @@ func TestCreateIOSUsesDefaults(t *testing.T) {
 
 	var validationErr *ValidationError
 	_, err = Create(cfg, CreateRequest{Platform: string(PlatformIOS), Name: "with/slash"})
+	assert.ErrorAs(t, err, &validationErr)
+
+	// Unknown device types and runtimes, including non-iOS device families, are
+	// rejected as 400 instead of being passed to simctl create.
+	_, err = Create(cfg, CreateRequest{
+		Platform: string(PlatformIOS),
+		Name:     "Unknown_Device",
+		Device:   "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11",
+	})
+	assert.ErrorAs(t, err, &validationErr)
+	_, err = Create(cfg, CreateRequest{
+		Platform: string(PlatformIOS),
+		Name:     "Unknown_Device_Name",
+		Device:   "No Such iPhone",
+	})
+	assert.ErrorAs(t, err, &validationErr)
+	_, err = Create(cfg, CreateRequest{
+		Platform: string(PlatformIOS),
+		Name:     "Unknown_Runtime",
+		Runtime:  "com.apple.CoreSimulator.SimRuntime.watchOS-11-0",
+	})
 	assert.ErrorAs(t, err, &validationErr)
 }
 

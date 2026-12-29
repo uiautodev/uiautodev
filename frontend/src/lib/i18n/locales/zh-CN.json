@@ -485,7 +485,7 @@
       "systemImageLabel": "系统镜像",
       "deviceTypeLabel": "机型",
       "runtimeLabel": "运行时",
-      "androidNotReady": "未检测到 Android 模拟器或 avdmanager，请先在设置中配置路径。",
+      "androidNotReady": "未检测到 avdmanager，请先在设置中配置路径。",
       "iosNotReady": "未检测到 xcrun simctl，仅 macOS 支持 iOS 模拟器。",
       "vphoneHint": "将通过 vphone-launchpad 创建虚拟机，可能需要较长时间。",
       "submit": "创建"

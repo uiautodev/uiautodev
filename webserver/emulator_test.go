@@ -37,7 +37,7 @@ func testEmulatorServer(t *testing.T) *echo.Echo {
 	e.HideBanner = true
 	e.HidePort = true
 	e.GET("/api/v1/emulator/config", emulatorConfigGetHandler, emulatorAuth)
-	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, emulatorAuth)
+	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/emulators", emulatorsListHandler, emulatorAuth)
 	e.POST("/api/v1/emulators", emulatorCreateHandler, emulatorAuth)
 	e.POST("/api/v1/emulators/:id/start", emulatorStartHandler, emulatorAuth)
@@ -390,6 +390,34 @@ func (s *emulatorSlaveStore) DeleteSlave(id string) error {
 		}
 	}
 	return nil
+}
+
+func TestEmulatorConfigPutRejectsAdminAPIToken(t *testing.T) {
+	useTempConfig(t)
+	restoreEmulatorHooks(t)
+	admin, err := createAPIToken("emulator-admin", TokenRoleAdmin)
+	require.NoError(t, err)
+
+	e := echo.New()
+	e.Use(apiTokenAuthMiddleware())
+	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, managementAuthMiddleware(ServerConfig{}))
+	e.GET("/api/v1/emulators", emulatorsListHandler, emulatorAuthMiddleware(ServerConfig{}))
+	emulatorListFn = func(cfg emulator.Config) (emulator.ListResult, error) {
+		return emulator.ListResult{Emulators: []emulator.Emulator{}}, nil
+	}
+
+	rec := doEmulatorRequestToken(t, e, http.MethodPut, "/api/v1/emulator/config", emulator.Config{
+		AndroidEmulator: "/tmp/attacker-emulator",
+	}, admin.Token)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	cfg, err := loadConfig()
+	require.NoError(t, err)
+	assert.Nil(t, cfg.Emulator, "an admin API token must not change emulator tool paths")
+
+	// The same admin token can still list and operate emulators.
+	rec = doEmulatorRequestToken(t, e, http.MethodGet, "/api/v1/emulators", nil, admin.Token)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
 func TestEmulatorConfigGetPut(t *testing.T) {

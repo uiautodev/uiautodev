@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	androiddevice "github.com/uiautodev/uiautodev/webserver/device/android"
 	"github.com/uiautodev/uiautodev/webserver/utils"
 )
 
@@ -121,12 +122,19 @@ func androidEnv(cfg Config, avdmanager string) []string {
 	return env
 }
 
+// managedAdbPath resolves the hosted adb helper shared with the device layer.
+// Tests replace it so adb probing never downloads helpers.
+var managedAdbPath = androiddevice.AdbPath
+
 func adbBinary(cfg Config) string {
 	if sdk := strings.TrimSpace(cfg.AndroidSDK); sdk != "" {
 		candidate := filepath.Join(sdk, "platform-tools", exeName("adb"))
 		if isExecutable(candidate) {
 			return candidate
 		}
+	}
+	if path := managedAdbPath(); path != "" {
+		return path
 	}
 	return utils.FindBinary("adb")
 }

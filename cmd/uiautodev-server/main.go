@@ -259,6 +259,7 @@ func main() {
 		TLSCertFile:          *tlsCertFile,
 		TLSKeyFile:           *tlsKeyFile,
 		StartIOSWDAWatcher:   true,
+		StartHarmonyWireless: true,
 		WhitelistFile:        *whitelistFile,
 		BlacklistFile:        *blacklistFile,
 	}

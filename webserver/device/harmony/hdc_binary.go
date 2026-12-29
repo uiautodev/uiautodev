@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os/exec"
 
 	helper "github.com/uiautodev/uiautodev/webserver/device/internal/helper"
 	"github.com/uiautodev/uiautodev/webserver/utils"
@@ -29,11 +30,14 @@ var hdcHelper = helper.NewResolver(helper.Spec{
 	SHA256:      hdcArchiveSHA256,
 })
 
-// HDCPath returns the path to the hdc executable. The helper is downloaded on
-// first use and cached; when no archive exists for the platform or the download
-// fails, the hdc found on PATH is used and the download is retried after
-// helperRetryInterval.
+// HDCPath returns the path to the hdc executable. An hdc already installed on
+// the machine (on PATH) is preferred so it matches the user's SDK and any
+// running hdc server. Otherwise the bundled helper is downloaded on first use
+// and cached.
 func HDCPath() string {
+	if p, err := exec.LookPath("hdc"); err == nil {
+		return p
+	}
 	p, err := hdcHelper.Resolve(context.Background())
 	if err != nil {
 		// The resolver already logs the failed attempt; keep the per-call

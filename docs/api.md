@@ -75,6 +75,9 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/{device_id}/tasks` | Lists asynchronous tasks for one device. |
 | GET | `/api/v1/devices/{device_id}/uitree` | Returns the UI hierarchy of the device. |
 | GET | `/api/v1/devices/{device_id}/window/size` | Returns the device screen size. |
+| GET | `/api/v1/harmony/wireless` | Lists saved HarmonyOS wireless debugging targets and whether each is currently connected in hdc. |
+| POST | `/api/v1/harmony/wireless` | Connects a HarmonyOS device over the network with hdc tconn and remembers the address for automatic reconnect after server restarts. |
+| DELETE | `/api/v1/harmony/wireless/{address}` | Disconnects a saved HarmonyOS wireless target and removes it from automatic reconnect. The saved address is removed even if hdc is currently unavailable. |
 | POST | `/api/v1/jev/decisions` | Forwards a Jev/System One decision request to the configured provider. |
 | GET | `/api/v1/market/plugins` | Lists plugins from the configured market. |
 | POST | `/api/v1/market/plugins/{plugin_id}/install` | Installs a plugin from the configured market. |
@@ -676,6 +679,32 @@ Parameters:
 
 - Request: none
 - Response: APIResponse<device.ScreenSize>
+
+### `harmony`
+
+#### `GET /api/v1/harmony/wireless`
+
+Lists saved HarmonyOS wireless debugging targets and whether each is currently connected in hdc.
+
+- Request: none
+- Response: APIResponse{data: {targets: []HarmonyWirelessTargetState}}
+
+#### `POST /api/v1/harmony/wireless`
+
+Connects a HarmonyOS device over the network with hdc tconn and remembers the address for automatic reconnect after server restarts.
+
+- Request: JSON HarmonyWirelessConnectRequest
+- Response: APIResponse<HarmonyWirelessTargetState>
+
+#### `DELETE /api/v1/harmony/wireless/{address}`
+
+Disconnects a saved HarmonyOS wireless target and removes it from automatic reconnect. The saved address is removed even if hdc is currently unavailable.
+
+Parameters:
+- `address` (path): string
+
+- Request: none
+- Response: APIResponse{code, message}
 
 ### `jev`
 
@@ -1456,6 +1485,23 @@ FileType distinguishes entries returned by the device file API.
   "type": "string"
 }
 ```
+
+### `HarmonyWirelessConnectRequest`
+
+HarmonyWirelessConnectRequest is the body of POST /api/v1/harmony/wireless.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `address` | string | yes |  |
+
+### `HarmonyWirelessTargetState`
+
+HarmonyWirelessTargetState is a saved target with its current hdc status.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `address` | string | yes |  |
+| `connected` | boolean | yes |  |
 
 ### `IdleTimeout`
 

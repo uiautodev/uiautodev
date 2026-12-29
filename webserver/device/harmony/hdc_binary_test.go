@@ -2,11 +2,21 @@ package harmony
 
 import (
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestHDCPathPrefersSystemHDC(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "hdc")
+	require.NoError(t, os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755))
+	t.Setenv("PATH", dir)
+	require.Equal(t, fake, HDCPath())
+}
 
 func TestHDCArchiveName(t *testing.T) {
 	names := map[string]string{

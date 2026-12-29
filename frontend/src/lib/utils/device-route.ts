@@ -5,6 +5,15 @@ export function isSessionId(value: string): boolean {
   return value.startsWith(SESSION_PREFIX);
 }
 
+/**
+ * Whether the current route is a device session link (/device/s-<id>, or its
+ * embed variant). These links are bearer capabilities shared between users.
+ */
+export function isSessionRoute(routeId: string | null | undefined, id: string | undefined): boolean {
+  if (!id || !isSessionId(id)) return false;
+  return routeId === "/device/[id]" || routeId === "/device/[id]/embed";
+}
+
 /** Canonical page path for a session ID. */
 export function sessionPath(sessionId: string): string {
   return `/device/${encodeURIComponent(sessionId)}`;

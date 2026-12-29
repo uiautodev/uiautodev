@@ -17,6 +17,7 @@
   import { identityStore } from "$lib/stores/identity.svelte";
   import { isEmbedPath, parseEmbedParams, type EmbedMode } from "$lib/utils/embed";
   import { nicknameRequired as nicknameGateRequired, waitForIdentity } from "$lib/utils/nickname-gate";
+  import { isSessionRoute } from "$lib/utils/device-route";
   import NicknameDialog from "$lib/components/NicknameDialog.svelte";
 
   let { children } = $props();
@@ -33,6 +34,9 @@
   // the site footer out so the frame only contains the device screen.
   const isEmbed = $derived(isEmbedPath(page.url.pathname, base));
   const embedMode = $derived<EmbedMode | null>(isEmbed ? parseEmbedParams(page.url.searchParams).mode : null);
+  // /device/s-<session_id> is a bearer link: whoever holds it joins the
+  // applicant's session, so anonymous viewers are not asked for a nickname.
+  const sharedSession = $derived(isSessionRoute(page.route.id, page.params.id));
 
   // The desktop app is single-user: it never asks /me and never needs a name.
   const desktop = isWailsEnv();
@@ -46,6 +50,7 @@
       desktop,
       embedMode,
       identityChecked,
+      sharedSession,
     }),
   );
 

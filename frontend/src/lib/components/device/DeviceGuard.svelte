@@ -64,12 +64,16 @@
   let endedLocally = false;
 
   const mineId = $derived(identityStore.me?.id ?? "");
+  // The occupancy is evaluated as the applicant for a shared link, so a viewer
+  // must not offer owner-only actions.
+  const sharedViewer = $derived(occupancy?.shared === true);
   const busyDescriptionKey = $derived(blocked?.can_takeover ? "presence.busyDesc" : "presence.busyDescNoTakeover");
   const observersDisabled = $derived(
     blocked !== null && !blocked.can_observe && (!blocked.in_use || blocked.mine),
   );
   const canRequestControl = $derived(
     ready &&
+      !sharedViewer &&
       mode === "readonly" &&
       allowTakeover &&
       !embedded &&
@@ -287,6 +291,10 @@
       mode = "readonly";
       if (info.occupancy) emit(info.occupancy);
       alertStore.warning($t("presence.readonly"));
+      return;
+    }
+    if (info.status === 403 && info.code === "session_not_owner") {
+      alertStore.warning($t("presence.ownerOnly"));
       return;
     }
     alertStore.error(info.message || $t("presence.acquireError"));

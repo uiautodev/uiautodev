@@ -411,13 +411,18 @@ func deviceConnectHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Releases every presence session holding the device.
+// Releases the caller's forwarding connection for a device, for example the
+// adb connect host:port handed out by GET /connect. Other users' connections
+// and the presence sessions stay untouched; use DELETE /presence to leave the
+// device.
 //
 // Request: none
 // Response: APIResponse{code, message}
 func deviceDeleteHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	presenceManagerInstance.ReleaseDevice(deviceId)
+	// The cached endpoint is keyed like GET /connect caches it: per identity
+	// when presence is enabled, device-only otherwise (desktop app).
+	deviceManagerInstance.ReleaseOwner(deviceId, deviceCacheOwner(c))
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "ok",

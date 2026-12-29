@@ -52,7 +52,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/{device_id}/apps/current` | Returns the app currently in the foreground. |
 | GET | `/api/v1/devices/{device_id}/clipboard` | Returns the device clipboard. |
 | PUT | `/api/v1/devices/{device_id}/clipboard` | Replaces the device clipboard. |
-| DELETE | `/api/v1/devices/{device_id}/connect` | Releases every presence session holding the device. |
+| DELETE | `/api/v1/devices/{device_id}/connect` | Releases the caller's forwarding connection for a device, for example the adb connect host:port handed out by GET /connect. Other users' connections and the presence sessions stay untouched; use DELETE /presence to leave the device. |
 | GET | `/api/v1/devices/{device_id}/connect` | Returns the forwarding endpoint for a device: an adb endpoint for Android or a WDA/devicekit endpoint for iOS. |
 | PUT | `/api/v1/devices/{device_id}/directories/{path}` | Creates a device directory. |
 | GET | `/api/v1/devices/{device_id}/encoders` | Lists the video and audio encoders an Android device supports. |
@@ -435,7 +435,7 @@ Parameters:
 
 #### `DELETE /api/v1/devices/{device_id}/connect`
 
-Releases every presence session holding the device.
+Releases the caller's forwarding connection for a device, for example the adb connect host:port handed out by GET /connect. Other users' connections and the presence sessions stay untouched; use DELETE /presence to leave the device.
 
 Parameters:
 - `device_id` (path): string
@@ -1777,6 +1777,8 @@ Occupancy is the occupancy snapshot of one device for one caller.
 | `occupants` | [][Occupant](#occupant) | no |  |
 | `policy` | [TakeoverPolicy](#takeoverpolicy) | yes | Policy is the deprecated alias of Takeover kept for clients that still read the pre-rename occupancy field. It mirrors Takeover and will be removed after one release. |
 | `session_id` | string | no | SessionID is the caller's device session on this device, when one exists. Clients address the device with this ID on every later request and stream. |
+| `shared` | boolean | no | Shared marks an occupancy served through somebody else's shared session link. Occupants and Mine then describe the applicant, so the viewer must not offer owner-only actions such as requesting control. |
+| `shared_viewers` | [][Occupant](#occupant) | no | SharedViewers lists the identities currently watching this session through a shared link. The applicant's own tabs are not included; a viewer sees the list as empty because the applicants' view is the owner's. |
 | `since` | string | no |  |
 | `state` | [OccupancyState](#occupancystate) | yes |  |
 | `takeover` | [TakeoverPolicy](#takeoverpolicy) | yes |  |

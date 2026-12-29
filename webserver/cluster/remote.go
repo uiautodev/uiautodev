@@ -301,8 +301,8 @@ func (d *remoteDevice) ReleaseDeviceConnect() (bool, error) {
 	return true, nil
 }
 
-// IsRemoteDevice marks the proxy so per-identity cleanup does not call the
-// slave's whole-device DELETE /connect endpoint.
+// IsRemoteDevice marks the proxy so per-identity cleanup does not close the
+// slave endpoint this master shares between its users.
 func (d *remoteDevice) IsRemoteDevice() bool { return true }
 
 func (d *remoteDevice) Connect(socketAddr string) (net.Conn, error) {

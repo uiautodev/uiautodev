@@ -315,7 +315,7 @@ func (m *PresenceManager) restoreSessions(path string) {
 			UA:          persisted.UA,
 			LeaseUntil:  persisted.LeaseUntil,
 			kicks:       make(map[int]func(string)),
-			subscribers: make(map[int]func(SessionEvent)),
+			subscribers: make(map[int]sessionSubscriber),
 		}
 	}
 }

@@ -199,20 +199,42 @@ stop_stale_watcher
 stop_port_occupant "${FRONTEND_PORT}"
 stop_port_occupant "${BACKEND_PORT}"
 
-# go:embed needs a populated frontend_build even in dev mode.
-if [[ ! -e "${ROOT}/cmd/uiautodev-server/frontend_build" ]]; then
-	echo "Preparing embedded frontend assets..."
-	mkdir -p "${ROOT}/cmd/uiautodev-server/frontend_build"
-	echo hello >"${ROOT}/cmd/uiautodev-server/frontend_build/hello.txt"
-fi
-
 cd "${ROOT}/frontend"
 if [[ ! -d node_modules ]]; then
 	echo "Installing frontend dependencies..."
 	bun install
 fi
 
+# The backend embeds a snapshot of the SPA (go:embed), so http://<backend>/…
+# works without vite and session links can be shared. Rebuild that snapshot only
+# when it is missing or the frontend sources changed since the last build; vite
+# still serves the hot-reload copy on FRONTEND_PORT.
+sync_embedded_frontend() {
+	local build_dir="${ROOT}/frontend/build"
+	local embed_dir="${ROOT}/cmd/uiautodev-server/frontend_build"
+	local stale=""
+	if [[ -f "${build_dir}/index.html" ]]; then
+		stale="$(find "${ROOT}/frontend/src" "${ROOT}/frontend/static" "${ROOT}/frontend/package.json" \
+			-newer "${build_dir}/index.html" -print -quit 2>/dev/null || true)"
+	fi
+	if [[ ! -f "${build_dir}/index.html" || -n "${stale}" ]]; then
+		echo "Building frontend for the embedded server..."
+		if ! ( cd "${ROOT}/frontend" && bun run build ); then
+			echo "Frontend build failed; http://<backend> keeps its previous snapshot (vite still works)." >&2
+			return 0
+		fi
+	fi
+	rm -rf "${embed_dir}"
+	if [[ -d "${build_dir}" ]]; then
+		cp -r "${build_dir}" "${embed_dir}"
+	else
+		mkdir -p "${embed_dir}"
+		echo hello >"${embed_dir}/hello.txt"
+	fi
+}
+
 cd "${ROOT}"
+sync_embedded_frontend
 mkdir -p dist
 # A SIGKILL during a build can leave a private temporary binary behind. Only
 # purge old ones: a concurrent run may still be writing its own fresh file.

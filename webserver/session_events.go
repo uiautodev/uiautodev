@@ -13,24 +13,52 @@ var sessionEventsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(*http.Request) bool { return true },
 }
 
-// SubscribeSession attaches an event subscriber to the caller's live session.
-// It returns the initial occupancy message and a detach function. The last
+// SessionEndReason explains why a device session ended.
+type SessionEndReason string
+
+const (
+	SessionEndStopped       SessionEndReason = "stopped"
+	SessionEndReleased      SessionEndReason = "released"
+	SessionEndPreempted     SessionEndReason = "preempted"
+	SessionEndExpired       SessionEndReason = "expired"
+	SessionEndDeviceOffline SessionEndReason = "device_offline"
+	SessionEndTokenRevoked  SessionEndReason = "token_revoked"
+	SessionEndDeviceReset   SessionEndReason = "device_reset"
+)
+
+// SessionEvent is one JSON message on /stream/sessions/:session_id.
+type SessionEvent struct {
+	Type      string           `json:"type"`
+	SessionID string           `json:"session_id,omitempty"`
+	DeviceID  string           `json:"device_id,omitempty"`
+	Mode      DeviceAccessMode `json:"mode,omitempty"`
+	Occupancy *Occupancy       `json:"occupancy,omitempty"`
+	Code      string           `json:"code,omitempty"`
+	Reason    SessionEndReason `json:"reason,omitempty"`
+	By        *Occupant        `json:"by,omitempty"`
+	Notice    *Notice          `json:"notice,omitempty"`
+}
+
+// SubscribeSession attaches an event subscriber to a live session. The session
+// ID is a bearer capability, so every viewer of a shared link subscribes here;
+// the occupancy is evaluated as the applicant and marked shared for viewers.
+// It returns the initial message, a detach function and whether the subscriber
+// is a shared-link viewer (whose arrival the applicant can see). The last
 // detach schedules the grace-period release handled by the sweeper.
-func (m *PresenceManager) SubscribeSession(sessionID string, identity requestIdentity, notify func(SessionEvent)) (SessionEvent, func(), *PresenceError) {
+func (m *PresenceManager) SubscribeSession(sessionID string, identity Identity, notify func(SessionEvent)) (SessionEvent, func(), bool) {
 	cfg := getAccessConfig().Presence
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if deviceID, session := m.locateSessionLocked(sessionID); session != nil {
-		if session.Identity.ID != identity.Identity.ID {
-			return SessionEvent{}, nil, &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(deviceID)}
-		}
 		occ := m.occupancyLocked(deviceID, &session.Identity, sessionID, cfg)
+		viewer := identity.ID != "" && identity.ID != session.Identity.ID
+		occ.Shared = viewer
 		if session.subscribers == nil {
-			session.subscribers = make(map[int]func(SessionEvent))
+			session.subscribers = make(map[int]sessionSubscriber)
 		}
 		m.nextKickID++
 		subID := m.nextKickID
-		session.subscribers[subID] = notify
+		session.subscribers[subID] = sessionSubscriber{notify: notify, identity: identity}
 		delete(m.subscriberGrace, sessionID)
 		ev := SessionEvent{
 			Type:      "session",
@@ -43,21 +71,26 @@ func (m *PresenceManager) SubscribeSession(sessionID string, identity requestIde
 		detach := func() {
 			once.Do(func() {
 				m.mu.Lock()
-				defer m.mu.Unlock()
-				if current := m.sessionLocked(deviceID, sessionID); current != nil {
+				current := m.sessionLocked(deviceID, sessionID)
+				viewerLeft := false
+				if current != nil {
+					if sub, ok := current.subscribers[subID]; ok {
+						viewerLeft = sub.identity.ID != "" && sub.identity.ID != current.Identity.ID
+					}
 					delete(current.subscribers, subID)
 					if len(current.subscribers) == 0 {
 						m.subscriberGrace[sessionID] = m.now()
 					}
 				}
+				m.mu.Unlock()
+				if viewerLeft {
+					m.announceSessionViewers(sessionID)
+				}
 			})
 		}
-		return ev, detach, nil
+		return ev, detach, viewer
 	}
 	if record, ok := m.evicted[sessionID]; ok {
-		if record.OwnerID != "" && record.OwnerID != identity.Identity.ID {
-			return SessionEvent{}, nil, &PresenceError{Status: http.StatusForbidden, Code: "session_forbidden", Message: "session belongs to another user", Occupancy: freeOccupancy(record.DeviceID)}
-		}
 		occ := m.sessionEndedOccupancy(record)
 		ev := SessionEvent{
 			Type:      "error",
@@ -71,13 +104,13 @@ func (m *PresenceManager) SubscribeSession(sessionID string, identity requestIde
 			by := record.By
 			ev.By = &by
 		}
-		return ev, func() {}, nil
+		return ev, func() {}, false
 	}
 	return SessionEvent{
 		Type:      "error",
 		Code:      "session_not_found",
 		SessionID: sessionID,
-	}, nil, nil
+	}, nil, false
 }
 
 // sessionEventsHandler streams session lifecycle events over a WebSocket.
@@ -86,6 +119,9 @@ func (m *PresenceManager) SubscribeSession(sessionID string, identity requestIde
 // Response: WebSocket<SessionEvent>
 func sessionEventsHandler(c echo.Context) error {
 	sessionID := c.Param("session_id")
+	// A shared-link viewer may hold no nickname; the session ID itself is the
+	// capability, so any valid identity can subscribe. The identity only marks
+	// the occupancy as shared so the viewer hides owner-only actions.
 	identity, ok := identityFrom(c)
 	if !ok {
 		return c.JSON(http.StatusInternalServerError, APIResponse{Code: 500, Message: "identity unavailable"})
@@ -117,33 +153,12 @@ func sessionEventsHandler(c echo.Context) error {
 	}
 
 	filter := deviceAccessFrom(c)
-	initial, detach, perr := presenceManagerInstance.SubscribeSession(sessionID, *identity, func(ev SessionEvent) {
+	initial, detach, viewer := presenceManagerInstance.SubscribeSession(sessionID, identity.Identity, func(ev SessionEvent) {
 		writeEvent(ev)
 		if ev.Type == "session_ended" {
 			closeWS()
 		}
 	})
-	if perr != nil {
-		ev := SessionEvent{Type: "error", Code: perr.Code, SessionID: sessionID, Occupancy: &perr.Occupancy, DeviceID: perr.Occupancy.DeviceID}
-		if perr.Occupancy.Notice != nil {
-			ev.Reason = SessionEndReason(perr.Occupancy.Notice.Reason)
-			if perr.Occupancy.Notice.By.ID != "" {
-				by := perr.Occupancy.Notice.By
-				ev.By = &by
-			}
-		}
-		if ev.DeviceID != "" && (filter != nil && !filter.Allowed(ev.DeviceID)) {
-			ev.DeviceID = ""
-			if ev.Occupancy != nil {
-				occ := *ev.Occupancy
-				occ.DeviceID = ""
-				ev.Occupancy = &occ
-			}
-		}
-		writeEvent(ev)
-		closeWS()
-		return nil
-	}
 	if initial.Type == "error" {
 		if initial.DeviceID != "" && (filter != nil && !filter.Allowed(initial.DeviceID)) {
 			initial.DeviceID = ""
@@ -167,6 +182,10 @@ func sessionEventsHandler(c echo.Context) error {
 	}
 	if !writeEvent(initial) {
 		return nil
+	}
+	if viewer {
+		// Let the applicant's open device page see the new shared-link viewer.
+		presenceManagerInstance.announceSessionViewers(sessionID)
 	}
 
 	done := make(chan struct{})

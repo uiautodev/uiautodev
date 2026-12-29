@@ -484,6 +484,7 @@ export interface Me {
 export interface Occupant {
     id: string;
     name: string;
+    nickname?: string;
     email?: string;
     avatar_url?: string;
     anonymous: boolean;
@@ -515,6 +516,10 @@ export interface Occupancy {
     mode?: DeviceAccessMode;
     /** Deadline of the caller's own session: max(ttl lease, last_seen + idle_timeout). */
     expires_at?: string;
+    /** Set when the caller views the device through somebody else's shared session link. */
+    shared?: boolean;
+    /** Identities currently watching this session through a shared link (owner view). */
+    shared_viewers?: Occupant[];
 }
 
 export interface AccessAuthConfig {

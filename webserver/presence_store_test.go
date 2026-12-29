@@ -62,7 +62,7 @@ func TestPresencePersistsSessionsAcrossRestart(t *testing.T) {
 	assert.Equal(t, AccessModeControl, restored.Mode)
 
 	// The restored session is still resolvable by its explicit id.
-	mode, rerr := second.ResolveSession(sessionID, "a-1", owner.Identity.ID)
+	mode, rerr := second.ResolveSession(sessionID, "a-1")
 	require.Nil(t, rerr)
 	assert.Equal(t, AccessModeControl, mode)
 
@@ -94,7 +94,7 @@ func TestPresenceRestoresLeaseExpiry(t *testing.T) {
 	manager := newPersistedManager(t, path)
 	// Idle far past the timeout, but the explicit lease keeps the session.
 	manager.sweep(time.Now())
-	mode, perr := manager.ResolveSession("s-leased", "a-1", "anon:owner")
+	mode, perr := manager.ResolveSession("s-leased", "a-1")
 	require.Nil(t, perr)
 	assert.Equal(t, AccessModeControl, mode)
 }
@@ -135,12 +135,12 @@ func TestPresenceDropsExpiredAndDuplicatedRestoredSessions(t *testing.T) {
 	manager := newPersistedManager(t, path)
 	manager.sweep(time.Now())
 
-	mode, perr := manager.ResolveSession("s-newer", "a-2", "anon:dup")
+	mode, perr := manager.ResolveSession("s-newer", "a-2")
 	require.Nil(t, perr, "the newest session of a duplicated identity wins")
 	assert.Equal(t, AccessModeReadOnly, mode)
-	_, perr = manager.ResolveSession("s-older", "a-2", "anon:dup")
+	_, perr = manager.ResolveSession("s-older", "a-2")
 	require.NotNil(t, perr)
-	_, perr = manager.ResolveSession("s-expired", "a-1", "anon:gone")
+	_, perr = manager.ResolveSession("s-expired", "a-1")
 	require.NotNil(t, perr, "an idle session without a lease expires right after the restart")
 
 	manager.Flush()
@@ -200,7 +200,7 @@ func TestPresenceIgnoresBrokenOrUnknownStore(t *testing.T) {
 	occ, err := manager.Acquire("a-1", testIdentity("anon:owner", "sess-owner"), AccessModeControl, false, "127.0.0.1", "ua")
 	require.Nil(t, err)
 	assert.Equal(t, OccupancyMine, occ.State, "a broken store must not keep the server from starting")
-	resolveMode, perr := manager.ResolveSession(occ.SessionID, "a-1", "anon:owner")
+	resolveMode, perr := manager.ResolveSession(occ.SessionID, "a-1")
 	require.Nil(t, perr)
 	assert.Equal(t, AccessModeControl, resolveMode)
 
@@ -218,7 +218,7 @@ func TestPresenceIgnoresBrokenOrUnknownStore(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 
 	fresh := newPersistedManager(t, path)
-	_, perr = fresh.ResolveSession("s-anything", "a-1", "anon:owner")
+	_, perr = fresh.ResolveSession("s-anything", "a-1")
 	require.NotNil(t, perr)
 	fresh.Flush()
 	kept, readErr := readPresenceState(path)
@@ -348,16 +348,16 @@ func TestPresenceDropsMalformedRestoredSessions(t *testing.T) {
 	require.NoError(t, writePresenceState(path, saved))
 
 	manager := newPersistedManager(t, path)
-	_, perr := manager.ResolveSession("s-no-identity", "a-1", "")
+	_, perr := manager.ResolveSession("s-no-identity", "a-1")
 	require.NotNil(t, perr)
-	_, perr = manager.ResolveSession("s-bad-source", "a-1", "anon:bad")
+	_, perr = manager.ResolveSession("s-bad-source", "a-1")
 	require.NotNil(t, perr)
 
 	// One session ID belongs to one device: the newest copy wins.
-	mode, perr := manager.ResolveSession("s-shared", "a-3", "anon:two")
+	mode, perr := manager.ResolveSession("s-shared", "a-3")
 	require.Nil(t, perr)
 	assert.Equal(t, AccessModeControl, mode)
-	_, perr = manager.ResolveSession("s-shared", "a-2", "anon:one")
+	_, perr = manager.ResolveSession("s-shared", "a-2")
 	require.NotNil(t, perr)
 }
 
@@ -382,7 +382,7 @@ func TestPresenceDropsRestoredSessionOfDeletedToken(t *testing.T) {
 	require.NoError(t, deleteAPIToken(token.ID))
 
 	second := newPersistedManager(t, path)
-	_, perr = second.ResolveSession(occ.SessionID, "a-1", "token:"+token.ID)
+	_, perr = second.ResolveSession(occ.SessionID, "a-1")
 	require.NotNil(t, perr, "a session of a revoked token must not come back")
 }
 
@@ -419,11 +419,11 @@ func TestPresenceRestoreDowngradesSessionsOfIdentitiesNowObserver(t *testing.T) 
 	require.NoError(t, err)
 
 	second := newPersistedManager(t, path)
-	mode, perr := second.ResolveSession(tokenOcc.SessionID, "a-1", tokenIdentity.Identity.ID)
+	mode, perr := second.ResolveSession(tokenOcc.SessionID, "a-1")
 	require.Nil(t, perr)
 	assert.Equal(t, AccessModeReadOnly, mode, "a token downgraded while down must restore read-only")
 
-	mode, perr = second.ResolveSession(loginOcc.SessionID, "a-2", loginIdentity.Identity.ID)
+	mode, perr = second.ResolveSession(loginOcc.SessionID, "a-2")
 	require.Nil(t, perr)
 	assert.Equal(t, AccessModeReadOnly, mode, "a user downgraded while down must restore read-only")
 

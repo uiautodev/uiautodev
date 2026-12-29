@@ -99,6 +99,7 @@ var (
 		"webserver/cluster",
 		"webserver/device",
 		"webserver/device/internal/core",
+		"webserver/emulator",
 		"webserver/device/internal/uitree",
 		"webserver/apidoc",
 		"internal/update",

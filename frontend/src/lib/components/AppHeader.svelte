@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { Layers, Maximize2, Minimize2, Settings, Smartphone, Braces } from "lucide-svelte";
+  import { Layers, Maximize2, Minimize2, MonitorSmartphone, Settings, Smartphone, Braces } from "lucide-svelte";
   import { t } from "svelte-i18n";
   import GithubButton from "$lib/components/ui/github-button/github-button.svelte";
   import McpIcon from "$lib/components/icons/mcp.svelte";
@@ -33,6 +33,11 @@
         onclick={() => goto("/multi-device")}>
         <Layers class="size-4 md:mr-1" />
         <span class="hidden md:inline">{$t("home.groupControl")}</span>
+      </Button>
+
+      <Button variant={active === "emulators" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/emulators")}>
+        <MonitorSmartphone class="size-4 md:mr-1" />
+        <span class="hidden md:inline">{$t("home.emulators")}</span>
       </Button>
 
       <Button variant={active === "mcp" ? "secondary" : "ghost"} size="sm" onclick={() => goto("/mcp")}>

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,9 +28,9 @@ import (
 // screenshots and accessibility trees, so a vphone machine is a fully
 // automatable iOS device without WebDriverAgent.
 
-// VPhoneLibraryRoot returns the directory that holds the VM bundles. Launchpad
-// defaults it to ~/.vphone/machines and allows $VPHONE_LIBRARY_ROOT.
-func VPhoneLibraryRoot() string {
+// DetectVPhoneLibraryRoot returns the library root from VPHONE_LIBRARY_ROOT or
+// the Launchpad default, ignoring settings overrides.
+func DetectVPhoneLibraryRoot() string {
 	if root := os.Getenv("VPHONE_LIBRARY_ROOT"); root != "" {
 		return root
 	}
@@ -38,6 +39,72 @@ func VPhoneLibraryRoot() string {
 		return ""
 	}
 	return filepath.Join(home, ".vphone", "machines")
+}
+
+var (
+	vphonePathMu               sync.RWMutex
+	vphoneCLIOverride          string
+	vphoneLibraryRootOverride  string
+	vphoneLaunchpadCLIOverride string
+)
+
+// SetVPhonePaths overrides the auto-detected vphone CLI, machine library and
+// Launchpad CLI paths (empty values restore auto-detection / env defaults).
+func SetVPhonePaths(cli, libraryRoot, launchpadCLI string) {
+	vphonePathMu.Lock()
+	vphoneCLIOverride = strings.TrimSpace(cli)
+	vphoneLibraryRootOverride = strings.TrimSpace(libraryRoot)
+	vphoneLaunchpadCLIOverride = strings.TrimSpace(launchpadCLI)
+	vphonePathMu.Unlock()
+}
+
+// DetectVPhoneLaunchpadCLIPath finds the Launchpad CLI shipped inside the app.
+func DetectVPhoneLaunchpadCLIPath() string {
+	candidates := []string{
+		"/Applications/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli",
+		"/Applications/VPhone Launchpad.app/Contents/MacOS/vphone-launchpad-cli",
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates,
+			filepath.Join(home, "Applications", "vphone-launchpad.app", "Contents", "MacOS", "vphone-launchpad-cli"),
+			filepath.Join(home, "Downloads", "vphone-launchpad.app", "Contents", "MacOS", "vphone-launchpad-cli"),
+		)
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	if path, err := exec.LookPath("vphone-launchpad-cli"); err == nil {
+		return path
+	}
+	return ""
+}
+
+// VPhoneLaunchpadCLIPath returns the configured override or auto-detected path.
+func VPhoneLaunchpadCLIPath() string {
+	vphonePathMu.RLock()
+	override := vphoneLaunchpadCLIOverride
+	vphonePathMu.RUnlock()
+	if override != "" {
+		if info, err := os.Stat(override); err == nil && !info.IsDir() {
+			return override
+		}
+		return ""
+	}
+	return DetectVPhoneLaunchpadCLIPath()
+}
+
+// VPhoneLibraryRoot returns the configured override, $VPHONE_LIBRARY_ROOT, or
+// the Launchpad default (~/.vphone/machines).
+func VPhoneLibraryRoot() string {
+	vphonePathMu.RLock()
+	override := vphoneLibraryRootOverride
+	vphonePathMu.RUnlock()
+	if override != "" {
+		return override
+	}
+	return DetectVPhoneLibraryRoot()
 }
 
 // vphoneSocketPath returns the control socket of one VM bundle.
@@ -102,10 +169,10 @@ func vphoneCLIBundleDir() string {
 	return "/Library/Application Support/vphone-launchpad/Bundles"
 }
 
-// VPhoneCLIPath returns the newest vphone-cli inside the installed bundles,
-// or "" when Launchpad has not installed one. Bundle directories are dotted
-// version numbers, compared numerically so 2.19.0 beats 2.9.0.
-func VPhoneCLIPath() string {
+// DetectVPhoneCLIPath returns the newest vphone-cli inside the installed
+// bundles, or "" when Launchpad has not installed one. Bundle directories are
+// dotted version numbers, compared numerically so 2.19.0 beats 2.9.0.
+func DetectVPhoneCLIPath() string {
 	base := vphoneCLIBundleDir()
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -127,6 +194,21 @@ func VPhoneCLIPath() string {
 		}
 	}
 	return best
+}
+
+// VPhoneCLIPath returns the configured override when it points at a file, or
+// the newest auto-detected vphone-cli from the installed Launchpad bundles.
+func VPhoneCLIPath() string {
+	vphonePathMu.RLock()
+	override := vphoneCLIOverride
+	vphonePathMu.RUnlock()
+	if override != "" {
+		if info, err := os.Stat(override); err == nil && !info.IsDir() {
+			return override
+		}
+		return ""
+	}
+	return DetectVPhoneCLIPath()
 }
 
 // compareVersionStrings orders dotted version directory names numerically.
@@ -180,7 +262,8 @@ var (
 
 // listVPhoneMachines runs `vphone-cli vm list --json` when the CLI is available.
 func listVPhoneMachines(ctx context.Context) ([]VPhoneMachine, error) {
-	output, err := execVPhoneCLI(ctx, "vm", "list", "--json")
+	args := vphoneRootArgs([]string{"vm", "list", "--json"})
+	output, err := execVPhoneCLI(ctx, args...)
 	if err != nil {
 		return nil, err
 	}

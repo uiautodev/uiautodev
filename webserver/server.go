@@ -742,6 +742,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		slog.Error("failed to migrate legacy MCP token", "error", err)
 	}
 	applyMYTConfigFromDisk()
+	applyEmulatorConfigFromDisk()
 
 	e := echo.New()
 	e.HideBanner = true
@@ -910,6 +911,17 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// MYT cloud-phone host config (guarded by the same management auth)
 	e.GET(settingsMytPath, mytConfigGetHandler, managementAuthMiddleware(config))
 	e.PUT(settingsMytPath, mytConfigPutHandler, managementAuthMiddleware(config))
+	// Emulator management (guarded by the same management auth). Updating
+	// executable paths requires a management session rather than an API token.
+	emulatorAuth := emulatorAuthMiddleware(config)
+	e.GET("/api/v1/emulator/config", emulatorConfigGetHandler, emulatorAuth)
+	e.PUT("/api/v1/emulator/config", emulatorConfigPutHandler, managementAuthMiddleware(config))
+	e.GET("/api/v1/emulators", emulatorsListHandler, emulatorAuth)
+	e.POST("/api/v1/emulators", emulatorCreateHandler, emulatorAuth)
+	e.POST("/api/v1/emulators/:id/start", emulatorStartHandler, emulatorAuth)
+	e.POST("/api/v1/emulators/:id/stop", emulatorStopHandler, emulatorAuth)
+	e.POST("/api/v1/emulators/:id/reset", emulatorResetHandler, emulatorAuth)
+	e.DELETE("/api/v1/emulators/:id", emulatorDeleteHandler, emulatorAuth)
 	// Jev decision proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/jev/decisions", jevDecisionsHandler)
 

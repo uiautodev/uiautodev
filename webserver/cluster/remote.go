@@ -69,7 +69,7 @@ func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any
 	var envelope apiEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		if resp.StatusCode/100 != 2 {
-			return &slaveResponseError{Status: resp.StatusCode, Message: fmt.Sprintf("slave returned HTTP %d", resp.StatusCode)}
+			return &SlaveAPIError{Status: resp.StatusCode, Message: fmt.Sprintf("slave returned HTTP %d", resp.StatusCode)}
 		}
 		return err
 	}
@@ -78,7 +78,7 @@ func (d *remoteDevice) doJSON(ctx context.Context, method, path string, body any
 		if message == "" {
 			message = fmt.Sprintf("slave returned HTTP %d", resp.StatusCode)
 		}
-		return &slaveResponseError{Status: resp.StatusCode, Message: message}
+		return &SlaveAPIError{Status: resp.StatusCode, Message: message}
 	}
 	if out != nil && len(envelope.Data) > 0 {
 		return json.Unmarshal(envelope.Data, out)
@@ -94,7 +94,7 @@ func (d *remoteDevice) doJSONCompat(ctx context.Context, method, path, legacyPat
 	if err == nil {
 		return nil
 	}
-	var responseErr *slaveResponseError
+	var responseErr *SlaveAPIError
 	if errors.As(err, &responseErr) &&
 		(responseErr.Status == http.StatusNotFound || responseErr.Status == http.StatusMethodNotAllowed) {
 		return d.doJSON(ctx, method, legacyPath, body, out)

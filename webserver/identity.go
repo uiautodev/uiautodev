@@ -30,6 +30,21 @@ const (
 	AuthSourceAnonymous AuthSource = "anonymous"
 )
 
+// AuthSourceList lists every supported authentication source.
+var AuthSourceList = []AuthSource{
+	AuthSourceProxy, AuthSourceLogin, AuthSourceMCP, AuthSourceToken, AuthSourceAnonymous,
+}
+
+// Valid reports whether the source is one of the supported values.
+func (s AuthSource) Valid() bool {
+	for _, source := range AuthSourceList {
+		if s == source {
+			return true
+		}
+	}
+	return false
+}
+
 // Identity is the authenticated (or anonymous) caller behind a request.
 type Identity struct {
 	ID   string `json:"id"`

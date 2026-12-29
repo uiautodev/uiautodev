@@ -129,8 +129,10 @@
     "usageHint": "在请求头中携带 Authorization: Bearer <token>，或在 MCP 客户端地址后追加 ?token=<token>。"
   },
   "mcp": {
-    "cardNoTokenHint": "还没有 API Token，MCP 接口当前完全开放。请到设置页的 Token 页创建，或继续使用登录鉴权。",
+    "cardNoTokenHint": "还没有 API Token；MCP 的 HTTP/SSE 接口需要登录身份或 API Token，未登录时请使用 stdio（npx）方式。",
     "piHint": "写入 .pi/mcp.json（项目）或 ~/.pi/agent/mcp.json（全局）；配置内容如下。",
+    "stdioHint": "通过 npm 包在本机启动 stdio MCP（需要 Node.js），直接操作本机设备，不需要配置 API Token。",
+    "anonymousHint": "当前是匿名访问：HTTP/SSE MCP 需要登录或 API Token；不需要鉴权的 stdio（npx -y uiautodev mcp）仍可使用。",
     "tokenLockedHint": "API Token 需要管理密码。请先在设置页解锁，再回到本页查看。",
     "openSettings": "去设置页",
     "availableTools": "可用工具",

@@ -5,7 +5,7 @@
   import * as InputGroup from "$lib/components/ui/input-group/index.js";
   import CopyButton from "$lib/components/ui/copy-button/copy-button.svelte";
   import { Switch } from "$lib/components/ui/switch/index.js";
-  import { Braces, BugPlay, ChevronDown, ExternalLink, Lock } from "lucide-svelte";
+  import { Braces, BugPlay, ChevronDown, ExternalLink, Lock, Terminal } from "lucide-svelte";
   import * as Collapsible from "$lib/components/ui/collapsible/index.js";
   import { managementAuth } from "$lib/stores/management-auth.svelte";
   import { identityStore } from "$lib/stores/identity.svelte";
@@ -49,6 +49,8 @@
   // Collapsed by default: a full tool list pushes the configuration that users
   // actually come here for off screen.
   let toolsOpen = $state(false);
+
+  const anonymousViewer = $derived(identityStore.me?.anonymous === true);
 
   onMount(async () => {
     // Logged-in users already have their own persistent token: use it by
@@ -129,6 +131,16 @@
     return `npx @modelcontextprotocol/inspector --server-url "${mcpAddress}${tokenParam}" --transport sse`;
   });
 
+  // Local stdio transport: the npm package downloads the server binary and
+  // runs it in -mcp-stdio mode, so it talks to this machine's devices directly
+  // and needs no API token.
+  const stdioNpmCommand = "npx -y uiautodev mcp";
+  const stdioNpmJson = $derived.by(() => ({
+    mcpServers: {
+      [mcpName]: { command: "npx", args: ["-y", "uiautodev", "mcp"] },
+    },
+  }));
+
   const piCommand = $derived.by(() => {
     const localFlag = piLocal ? "-l " : "";
     const headerFlag = authHeader ? ` --header "Authorization=${authHeader}"` : "";
@@ -186,14 +198,20 @@
         <span class="min-w-0 flex-1">{$t("mcp.tokenLockedHint")}</span>
         <Button href="/config#token" variant="outline" size="sm">{$t("mcp.openSettings")}</Button>
       </div>
-    {:else if !mcpToken}
+    {:else if !mcpToken && !anonymousViewer}
       <p class="text-xs text-amber-600 dark:text-amber-400 mb-4">{$t("mcp.cardNoTokenHint")}</p>
+    {/if}
+    {#if anonymousViewer}
+      <p class="text-xs text-muted-foreground mb-4">{$t("mcp.anonymousHint")}</p>
     {/if}
 
     <Tabs.Root value="config" class="gap-4">
       <Tabs.List>
         <Tabs.Trigger value="config">
           <Braces size={20} class="text-muted-foreground" /> .mcp.json
+        </Tabs.Trigger>
+        <Tabs.Trigger value="stdio">
+          <Terminal size={20} class="text-muted-foreground" /> stdio
         </Tabs.Trigger>
         <Tabs.Trigger value="opencode">
           <OpenCodeIcon size={20} class="text-muted-foreground" /> opencode
@@ -217,6 +235,22 @@
           class="font-mono"
           onfocus={(e) => e.currentTarget.select()}
           value={JSON.stringify(mcpJson, null, 2)} />
+      </Tabs.Content>
+      <Tabs.Content value="stdio">
+        <p class="text-xs text-muted-foreground mb-3">{$t("mcp.stdioHint")}</p>
+        <div class="space-y-3">
+          <div>
+            <p class="text-muted-foreground text-xs mb-1">CLI</p>
+            {@render commandField(stdioNpmCommand)}
+          </div>
+          <div>
+            <p class="text-muted-foreground text-xs mb-1">mcpServers</p>
+            <Textarea
+              class="font-mono"
+              onfocus={(e) => e.currentTarget.select()}
+              value={JSON.stringify(stdioNpmJson, null, 2)} />
+          </div>
+        </div>
       </Tabs.Content>
       <Tabs.Content value="opencode">
         <div>{@render homeLink(projectLinks.opencode)}</div>

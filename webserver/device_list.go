@@ -56,8 +56,8 @@ func listDevicesByPlatform(ctx context.Context, types []device.DeviceType) map[s
 	return out
 }
 
-// allDeviceTypes returns every supported platform type, used as the default
-// when the list_devices tool is called without a platforms argument.
+// allDeviceTypes returns every supported platform type. The stdio MCP
+// inventory view of list_available_devices uses it.
 func allDeviceTypes() []device.DeviceType {
 	return []device.DeviceType{device.Android, device.IOS, device.HarmonyOS, device.Demo, device.MyT}
 }

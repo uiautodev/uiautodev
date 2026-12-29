@@ -12,10 +12,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/uiautodev/uiautodev/webserver/cluster"
 )
 
 const argDeviceID = "device_id"
@@ -503,47 +507,85 @@ func mcpAppCurrentHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	return mcp.NewToolResultJSON(current)
 }
 
-func mcpListDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	types := allDeviceTypes()
-	if raw, ok := req.GetArguments()["platforms"]; ok && raw != nil {
-		arr, ok := raw.([]any)
-		if !ok {
-			return nil, fmt.Errorf("invalid platforms argument: expected an array of strings")
-		}
-		types = types[:0]
-		seen := make(map[device.DeviceType]bool, len(arr))
-		for _, item := range arr {
-			name, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("invalid platforms argument: expected an array of strings")
-			}
-			platformTypes, err := parsePlatformName(name)
-			if err != nil {
-				return nil, err
-			}
-			for _, deviceType := range platformTypes {
-				if seen[deviceType] {
-					continue
-				}
-				seen[deviceType] = true
-				types = append(types, deviceType)
-			}
-		}
-	}
-	return mcp.NewToolResultJSON(listDevicesByPlatform(ctx, types))
+// mcpAvailableDevice is one entry of list_available_devices: the device and,
+// when the caller holds a session on it, that session.
+type mcpAvailableDevice struct {
+	DeviceID  string           `json:"device_id"`
+	Platform  string           `json:"platform,omitempty"`
+	SessionID string           `json:"session_id,omitempty"`
+	Mode      DeviceAccessMode `json:"mode,omitempty"`
+	ExpiresAt *time.Time       `json:"expires_at,omitempty"`
 }
 
-// parsePlatformName maps a platform name to the device types it covers.
-func parsePlatformName(name string) ([]device.DeviceType, error) {
-	filter := name
-	if name == "huawei" {
-		filter = device.HarmonyOS.String()
+// mcpListAvailableDevicesHandler lists the devices a caller can use. A stdio
+// MCP server reports every visible device; every other caller reports only the
+// devices it has already acquired, because listing the rest is done by the
+// acquire flow and must not leak the inventory.
+func mcpListAvailableDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	identity := mcpIdentityFromContext(ctx)
+	if identity == nil {
+		return nil, errors.New("identity required")
 	}
-	types, ok := deviceTypesForPlatform(filter)
-	if !ok {
-		return nil, fmt.Errorf("unknown platform %q, valid platforms: android, ios, harmony, huawei, demo, myt", name)
+	filter := deviceFilterFromContext(ctx)
+
+	devices := make(map[string]mcpAvailableDevice)
+	stdioInventory := identity.Source == AuthSourceMCP
+	if stdioInventory {
+		for platform, ids := range listDevicesByPlatform(ctx, allDeviceTypes()) {
+			for _, id := range ids {
+				devices[id] = mcpAvailableDevice{DeviceID: id, Platform: platform}
+			}
+		}
 	}
-	return types, nil
+	for _, session := range presenceManagerInstance.SessionsByIdentity(identity.Identity.ID) {
+		if filter != nil && !filter.Allowed(session.DeviceID) {
+			continue
+		}
+		deviceType, ok := deviceTypeForID(session.DeviceID)
+		if !ok {
+			continue
+		}
+		entry, known := devices[session.DeviceID]
+		// The stdio view is the visible inventory, so a session on a device
+		// that is no longer visible must not add it back.
+		if stdioInventory && !known {
+			continue
+		}
+		entry.DeviceID = session.DeviceID
+		if entry.Platform == "" {
+			entry.Platform = deviceType.Platform()
+		}
+		entry.SessionID = session.SessionID
+		entry.Mode = session.Mode
+		entry.ExpiresAt = session.ExpiresAt
+		devices[session.DeviceID] = entry
+	}
+
+	list := make([]mcpAvailableDevice, 0, len(devices))
+	for _, entry := range devices {
+		list = append(list, entry)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Platform != list[j].Platform {
+			return list[i].Platform < list[j].Platform
+		}
+		return list[i].DeviceID < list[j].DeviceID
+	})
+	return mcp.NewToolResultJSON(map[string]any{"devices": list})
+}
+
+// deviceTypeForID derives the device type backing a device ID, including the
+// slave-local ID of a cluster remote device.
+func deviceTypeForID(deviceID string) (device.DeviceType, bool) {
+	local := deviceID
+	if _, localID, ok := cluster.ParseGlobalDeviceID(deviceID); ok {
+		local = localID
+	}
+	info, err := device.ParseDeviceID(local)
+	if err != nil {
+		return 0, false
+	}
+	return info.Type, true
 }
 
 // mcpSSEHandler multiplexes a single URL between the legacy SSE transport and
@@ -575,7 +617,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 
 	deviceIDDesc := `The device ID to operate on, e.g. "a-SERIAL" for a local device or "r-SLAVEID-a-SERIAL" for a remote device.`
 	if !disableDeviceListing {
-		deviceIDDesc += ` Use list_devices to get available IDs.`
+		deviceIDDesc += ` Use acquire_device to get a session_id for it; list_available_devices shows the sessions you already hold.`
 	}
 	deviceIDOption := func() mcp.ToolOption {
 		return mcp.WithString(argDeviceID,
@@ -592,14 +634,10 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	}
 
 	if !disableDeviceListing {
-		addTool(mcp.NewTool("list_devices",
+		addTool(mcp.NewTool("list_available_devices",
 			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDescription("Lists the IDs of all connected devices grouped by platform. Returns an object mapping each platform to its device IDs, e.g. {\"android\": [\"a-xxx\"], \"ios\": [], \"harmony\": []}"),
-			mcp.WithArray("platforms",
-				mcp.WithStringItems(),
-				mcp.Description("Optional list of platforms to include, e.g. [\"android\", \"ios\"]. Defaults to all platforms. Valid values: android, ios, harmony, huawei (alias for harmony), demo, myt (deprecated alias for android returning only MYT cloud phones). The android filter also includes MYT cloud phones, whose device IDs start with m-."),
-			),
-		), mcpListDevicesHandler)
+			mcp.WithDescription("Lists the devices available to this caller. Non-stdio callers (HTTP/SSE, any identity) see only the devices they have already acquired with acquire_device, including their session_id, mode and expires_at. The stdio MCP server instead lists every visible device, annotating the ones it holds a session on."),
+		), mcpListAvailableDevicesHandler)
 	}
 
 	registerMCPPresenceTools(addTool, deviceIDOption, sessionIDOption)
@@ -737,7 +775,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 
 	addTool(mcp.NewTool("open_url",
 		mcp.WithDescription("Opens an http or https URL on the device. Supported on Android, MYT cloud phones, iOS simulators and vphone devices; other platforms return unsupported"),
-		deviceIDOption(),
+		sessionIDOption(),
 		mcp.WithString("url",
 			mcp.Required(),
 			mcp.Description("The http or https URL to open"),

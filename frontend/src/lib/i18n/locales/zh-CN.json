@@ -5,6 +5,7 @@
     "confirmed": "已刷新",
     "failed": "刷新失败",
     "cancel": "取消",
+    "close": "关闭",
     "save": "保存",
     "saving": "保存中",
     "saved": "已保存",
@@ -450,7 +451,24 @@
       "demo": "演示",
       "myt": "魔云腾"
     },
-    "nested": "级联"
+    "nested": "级联",
+    "harmonyWireless": {
+      "button": "无线连接",
+      "title": "鸿蒙无线连接",
+      "description": "在鸿蒙设备上开启“无线调试”，输入设备上显示的 IP 和端口（如 192.168.1.100:5555），无需数据线即可调试。",
+      "addressPlaceholder": "192.168.1.100:5555",
+      "connect": "连接",
+      "connecting": "连接中...",
+      "connectFailed": "连接失败：{error}",
+      "saved": "已保存的连接",
+      "empty": "还没有保存的无线连接",
+      "connected": "已连接",
+      "disconnected": "未连接",
+      "disconnect": "移除",
+      "disconnecting": "移除中...",
+      "disconnectFailed": "移除失败：{error}",
+      "loadFailed": "加载失败：{error}"
+    }
   },
   "device": {
     "back": "返回",

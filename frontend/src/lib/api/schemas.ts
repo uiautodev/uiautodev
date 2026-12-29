@@ -37,6 +37,11 @@ export interface DeviceConnectInfo {
     endpoint: string;
 }
 
+export interface HarmonyWirelessTarget {
+    address: string;
+    connected: boolean;
+}
+
 export interface Rect {
     x: number;
     y: number;

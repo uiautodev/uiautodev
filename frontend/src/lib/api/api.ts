@@ -18,6 +18,7 @@ import type {
   MarketLoginStatus,
   DeviceMeta,
   DeviceConnectInfo,
+  HarmonyWirelessTarget,
   DeviceEncoderList,
   DeviceAppList,
   Task,
@@ -189,6 +190,23 @@ export async function getDeviceInfo(deviceId: string, signal?: AbortSignal): Pro
 export async function getDeviceConnect(deviceId: string): Promise<DeviceConnectInfo> {
   const res = await api.get<DeviceConnectInfo>(`/api/v1/devices/${encodeURIComponent(deviceId)}/connect`);
   return res.data;
+}
+
+/** Saved HarmonyOS wireless debugging targets and their connection state. */
+export async function listHarmonyWirelessTargets(): Promise<HarmonyWirelessTarget[]> {
+  const res = await api.get<{ targets: HarmonyWirelessTarget[] }>("/api/v1/harmony/wireless");
+  return res.data?.targets ?? [];
+}
+
+/** Connect a HarmonyOS device over the network with hdc tconn. */
+export async function connectHarmonyWireless(address: string): Promise<HarmonyWirelessTarget> {
+  const res = await api.post<HarmonyWirelessTarget>("/api/v1/harmony/wireless", { address });
+  return res.data;
+}
+
+/** Disconnect and forget a saved HarmonyOS wireless target. */
+export async function disconnectHarmonyWireless(address: string): Promise<void> {
+  await api.delete(`/api/v1/harmony/wireless/${encodeURIComponent(address)}`);
 }
 
 export async function setDeviceMeta(deviceId: string, meta: DeviceMeta): Promise<DeviceMeta> {

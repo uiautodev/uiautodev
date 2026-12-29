@@ -216,6 +216,8 @@ type appConfig struct {
 	Access *AccessConfig `json:"access,omitempty"`
 	// MyT holds the MYT cloud-phone host configuration.
 	MyT *MYTConfig `json:"myt,omitempty"`
+	// HarmonyWireless holds saved HarmonyOS wireless debugging targets.
+	HarmonyWireless *HarmonyWirelessConfig `json:"harmony_wireless,omitempty"`
 }
 
 // ClusterConfig is the persisted master-side cluster configuration.

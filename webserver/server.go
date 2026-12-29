@@ -580,6 +580,7 @@ type ServerConfig struct {
 	Quit                 func()              `json:"-"`        // Exits the desktop app after installing an update
 	OnLocaleChange       func(string)        `json:"-"`        // Rebuilds native menus after the UI language changes
 	StartIOSWDAWatcher   bool                `json:"-"`        // Starts WebDriverAgent for connected iOS devices in the background
+	StartHarmonyWireless bool                `json:"-"`        // Reconnects saved HarmonyOS wireless targets in the background
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
@@ -702,6 +703,9 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if config.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(context.Background(), 0)
 	}
+	if config.StartHarmonyWireless {
+		StartHarmonyWirelessReconnect()
+	}
 
 	configJSON, _ := json.Marshal(config)
 	slog.Info("server config", "config", string(configJSON))
@@ -799,6 +803,9 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		e.GET("/api/v1/devices", devicesHandler)
 		e.GET("/stream/devices", deviceListStreamHandler)
 	}
+	e.GET(harmonyWirelessPath, harmonyWirelessListHandler)
+	e.POST(harmonyWirelessPath, harmonyWirelessConnectHandler)
+	e.DELETE(harmonyWirelessTargetPath, harmonyWirelessDisconnectHandler)
 	e.GET("/api/v1/devices/:device_id", deviceInfoHandler)
 	e.GET("/api/v1/devices/:device_id/meta", deviceMetaGetHandler)
 	e.PUT("/api/v1/devices/:device_id/meta", deviceMetaPutHandler)

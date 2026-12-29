@@ -5,6 +5,7 @@
     "confirmed": "Refreshed",
     "failed": "Refresh failed",
     "cancel": "Cancel",
+    "close": "Close",
     "save": "Save",
     "saving": "Saving",
     "saved": "Saved",
@@ -450,7 +451,24 @@
       "demo": "Demo",
       "myt": "MYT"
     },
-    "nested": "Nested"
+    "nested": "Nested",
+    "harmonyWireless": {
+      "button": "Wireless",
+      "title": "HarmonyOS Wireless Connection",
+      "description": "Enable Wireless debugging on the HarmonyOS device and enter the IP and port shown on the device (e.g. 192.168.1.100:5555) to debug without a cable.",
+      "addressPlaceholder": "192.168.1.100:5555",
+      "connect": "Connect",
+      "connecting": "Connecting...",
+      "connectFailed": "Connection failed: {error}",
+      "saved": "Saved connections",
+      "empty": "No saved wireless connections yet",
+      "connected": "Connected",
+      "disconnected": "Disconnected",
+      "disconnect": "Remove",
+      "disconnecting": "Removing...",
+      "disconnectFailed": "Remove failed: {error}",
+      "loadFailed": "Failed to load: {error}"
+    }
   },
   "device": {
     "back": "Back",

@@ -79,6 +79,7 @@ func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) er
 	config.DisablePluginAuth = true
 	config.APIToken = a.apiToken
 	config.StartIOSWDAWatcher = true
+	config.StartHarmonyWireless = true
 	config.Quit = func() {
 		if a.app != nil {
 			a.app.Quit()

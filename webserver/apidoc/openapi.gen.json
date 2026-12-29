@@ -459,6 +459,37 @@
         ],
         "type": "string"
       },
+      "HarmonyWirelessConnectRequest": {
+        "description": "HarmonyWirelessConnectRequest is the body of POST /api/v1/harmony/wireless.",
+        "properties": {
+          "address": {
+            "example": "192.168.1.100:5555",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "HarmonyWirelessTargetState": {
+        "description": "HarmonyWirelessTargetState is a saved target with its current hdc status.",
+        "properties": {
+          "address": {
+            "example": "192.168.1.100:5555",
+            "type": "string"
+          },
+          "connected": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "address",
+          "connected"
+        ],
+        "type": "object"
+      },
       "IdleTimeout": {
         "description": "IdleTimeout is the configurable period after which an idle device session is released.",
         "enum": [
@@ -6976,6 +7007,255 @@
         ]
       }
     },
+    "/api/v1/harmony/wireless": {
+      "get": {
+        "operationId": "getApiV1HarmonyWireless",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "properties": {
+                        "targets": {
+                          "items": {
+                            "$ref": "#/components/schemas/HarmonyWirelessTargetState"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "targets"
+                      ],
+                      "type": "object"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Lists saved HarmonyOS wireless debugging targets and whether each is currently connected in hdc.",
+        "tags": [
+          "harmony"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1HarmonyWireless",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarmonyWirelessConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HarmonyWirelessTargetState"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Connects a HarmonyOS device over the network with hdc tconn and remembers the address for automatic reconnect after server restarts.",
+        "tags": [
+          "harmony"
+        ]
+      }
+    },
+    "/api/v1/harmony/wireless/{address}": {
+      "delete": {
+        "operationId": "deleteApiV1HarmonyWirelessAddress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Disconnects a saved HarmonyOS wireless target and removes it from automatic reconnect. The saved address is removed even if hdc is currently unavailable.",
+        "tags": [
+          "harmony"
+        ]
+      }
+    },
     "/api/v1/jev/decisions": {
       "post": {
         "description": "The persisted api_key is used, and the configured default model is injected when the request omits model.",
@@ -11615,6 +11895,9 @@
     },
     {
       "name": "docs"
+    },
+    {
+      "name": "harmony"
     },
     {
       "name": "jev"

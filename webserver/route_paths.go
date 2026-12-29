@@ -9,6 +9,9 @@ const (
 
 	deviceUITreePath = "/api/v1/devices/:device_id/uitree"
 
+	harmonyWirelessPath       = "/api/v1/harmony/wireless"
+	harmonyWirelessTargetPath = "/api/v1/harmony/wireless/:address"
+
 	deviceActionPressKeyPath        = "/api/v1/devices/:device_id/actions/press-key"
 	deviceActionPressKeyLegacyPath  = "/api/v1/devices/:device_id/actions/press_key"
 	deviceActionInputTextPath       = "/api/v1/devices/:device_id/actions/input-text"

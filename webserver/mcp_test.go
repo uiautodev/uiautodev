@@ -233,6 +233,60 @@ func TestMcpListAvailableDevicesTokenSeesOnlyAcquired(t *testing.T) {
 	assert.Equal(t, "demo", body.Devices[0].Platform)
 }
 
+// TestMcpListAvailableDevicesNestedClusterDevice ensures a session on a
+// nested cluster remote device is still listed with its platform.
+func TestMcpListAvailableDevicesNestedClusterDevice(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	const nestedID = "r-s1-r-nested-d-2"
+	presenceManagerInstance.ReleaseDevice(nestedID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(nestedID) })
+
+	owner := requestIdentity{
+		Identity: Identity{ID: "token:list-nested", Name: "nested-owner"},
+		Source:   AuthSourceToken,
+	}
+	occ, perr := presenceManagerInstance.Acquire(nestedID, owner, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_available_devices"}}
+	ctx := context.WithValue(context.Background(), mcpIdentityContextKey{}, &owner)
+	result, err := mcpListAvailableDevicesHandler(ctx, req)
+	require.NoError(t, err)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	var body struct {
+		Devices []mcpAvailableDevice `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+	require.Len(t, body.Devices, 1, "nested remote device must be listed: %s", text.Text)
+	assert.Equal(t, nestedID, body.Devices[0].DeviceID)
+	assert.Equal(t, "demo", body.Devices[0].Platform)
+	assert.Equal(t, occ.SessionID, body.Devices[0].SessionID)
+	assert.Equal(t, AccessModeControl, body.Devices[0].Mode)
+}
+
+func TestDeviceTypeForID(t *testing.T) {
+	tests := []struct {
+		id   string
+		want device.DeviceType
+		ok   bool
+	}{
+		{id: "d-demo", want: device.Demo, ok: true},
+		{id: "r-s1-a-serial", want: device.Android, ok: true},
+		{id: "r-s1-r-nested-i-udid", want: device.IOS, ok: true},
+		{id: "r-s1-r-s2-r-nested-d-2", want: device.Demo, ok: true},
+		{id: "r-s1-unknown", ok: false},
+	}
+	for _, tt := range tests {
+		got, ok := deviceTypeForID(tt.id)
+		assert.Equal(t, tt.ok, ok, tt.id)
+		if tt.ok {
+			assert.Equal(t, tt.want, got, tt.id)
+		}
+	}
+}
+
 func TestMcpListElementsOnScreenHandler(t *testing.T) {
 	newRequest := func(args map[string]any) mcp.CallToolRequest {
 		return mcp.CallToolRequest{

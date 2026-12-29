@@ -575,10 +575,15 @@ func mcpListAvailableDevicesHandler(ctx context.Context, req mcp.CallToolRequest
 }
 
 // deviceTypeForID derives the device type backing a device ID, including the
-// slave-local ID of a cluster remote device.
+// slave-local ID of a cluster remote device. Nested clusters add one
+// r-<slave>- prefix per level, so every global prefix is stripped.
 func deviceTypeForID(deviceID string) (device.DeviceType, bool) {
 	local := deviceID
-	if _, localID, ok := cluster.ParseGlobalDeviceID(deviceID); ok {
+	for {
+		_, localID, ok := cluster.ParseGlobalDeviceID(local)
+		if !ok {
+			break
+		}
 		local = localID
 	}
 	info, err := device.ParseDeviceID(local)

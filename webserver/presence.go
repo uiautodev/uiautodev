@@ -230,7 +230,6 @@ type PresenceManager struct {
 	persistDirty   atomic.Bool
 	persistStarted bool
 	persistBlocked atomic.Bool
-	persistWake    chan struct{}
 	persistEvery   time.Duration
 	persistWG      sync.WaitGroup
 	// persistWriteMu serializes file writes so an explicit Flush and the
@@ -251,7 +250,6 @@ func NewPresenceManager(onIdle func(deviceID string)) *PresenceManager {
 		onIdle:          onIdle,
 		now:             time.Now,
 		stop:            make(chan struct{}),
-		persistWake:     make(chan struct{}, 1),
 	}
 }
 
@@ -541,6 +539,7 @@ func (m *PresenceManager) acquireWithDefault(
 	var kicks []func(string)
 	var subEvents []func()
 	var ownerReleases []ownerRef
+	structural := false
 
 	m.mu.Lock()
 
@@ -588,6 +587,7 @@ func (m *PresenceManager) acquireWithDefault(
 					m.mu.Unlock()
 					return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
 				}
+				structural = true
 				by := occupantFromSessions(identity.Identity, 1, now)
 				evictedIdentities := make(map[string]struct{})
 				for _, session := range others {
@@ -629,6 +629,7 @@ func (m *PresenceManager) acquireWithDefault(
 	existing = m.sessionByIdentityLocked(deviceID, identity.Identity.ID)
 	modeChanged := false
 	if existing == nil {
+		structural = true
 		session := &presenceSession{
 			SessionID:   newDeviceSessionID(),
 			Identity:    identity.Identity,
@@ -657,6 +658,7 @@ func (m *PresenceManager) acquireWithDefault(
 		if !(existing.Mode == AccessModeControl && mode == AccessModeReadOnly) {
 			if existing.Mode != mode {
 				modeChanged = true
+				structural = true
 			}
 			existing.Mode = mode
 		}
@@ -721,7 +723,11 @@ func (m *PresenceManager) acquireWithDefault(
 			m.onOwnerIdle(ref.DeviceID, ref.IdentityID)
 		}
 	}
-	m.markPersistNow()
+	if structural {
+		m.markPersistNow()
+	} else {
+		m.markPersist()
+	}
 	return occ, nil
 }
 

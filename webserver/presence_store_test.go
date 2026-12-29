@@ -186,10 +186,9 @@ func TestPresencePersistenceRemovesStoreWhenDisabled(t *testing.T) {
 		}},
 	}))
 
-	manager := newPersistedManager(t, path)
-	manager.Flush()
+	newPersistedManager(t, path)
 	_, statErr := os.Stat(path)
-	assert.ErrorIs(t, statErr, os.ErrNotExist, "an old store must not survive disabled presence")
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "a disabled startup must drop an old store")
 }
 
 func TestPresenceIgnoresBrokenOrUnknownStore(t *testing.T) {
@@ -283,21 +282,39 @@ func TestPresenceReleaseIsPersistedImmediately(t *testing.T) {
 	useTempConfig(t)
 	path := tempPresenceStore(t)
 	manager := NewPresenceManager(nil)
-	// A long interval proves the structural wake wrote the release.
+	// A long interval proves the structural change itself wrote the release.
 	manager.persistEvery = time.Hour
 	manager.EnablePersistence(path)
 	t.Cleanup(manager.Close)
 
 	occ, err := manager.Acquire("a-1", testIdentity("anon:owner", "sess-owner"), AccessModeControl, false, "127.0.0.1", "ua")
 	require.Nil(t, err)
-	manager.Flush()
 	require.Len(t, readStore(t, path).Sessions, 1)
 
 	manager.Release("a-1", occ.SessionID)
-	require.Eventually(t, func() bool {
-		state, readErr := readPresenceState(path)
-		return readErr == nil && len(state.Sessions) == 0
-	}, 3*time.Second, 10*time.Millisecond)
+	assert.Len(t, readStore(t, path).Sessions, 0, "the release must be on disk before Release returns")
+}
+
+func TestPresencePreemptionIsPersistedImmediately(t *testing.T) {
+	useTempConfig(t)
+	path := tempPresenceStore(t)
+	manager := NewPresenceManager(nil)
+	// A long interval proves the structural change itself wrote the takeover.
+	manager.persistEvery = time.Hour
+	manager.EnablePersistence(path)
+	t.Cleanup(manager.Close)
+
+	first, err := manager.Acquire("a-1", testIdentity("anon:owner", "sess-owner"), AccessModeControl, false, "127.0.0.1", "ua")
+	require.Nil(t, err)
+	require.Len(t, readStore(t, path).Sessions, 1)
+
+	second, perr := manager.Acquire("a-1", testIdentity("anon:other", "sess-other"), AccessModeControl, true, "10.0.0.2", "ua")
+	require.Nil(t, perr)
+	assert.NotEqual(t, first.SessionID, second.SessionID)
+
+	state := readStore(t, path)
+	require.Len(t, state.Sessions, 1, "a preempted session must not stay in the store")
+	assert.Equal(t, second.SessionID, state.Sessions[0].SessionID)
 }
 
 func TestPresenceDropsMalformedRestoredSessions(t *testing.T) {
@@ -367,4 +384,75 @@ func TestPresenceDropsRestoredSessionOfDeletedToken(t *testing.T) {
 	second := newPersistedManager(t, path)
 	_, perr = second.ResolveSession(occ.SessionID, "a-1", "token:"+token.ID)
 	require.NotNil(t, perr, "a session of a revoked token must not come back")
+}
+
+func TestPresenceRestoreDowngradesSessionsOfIdentitiesNowObserver(t *testing.T) {
+	useTempConfig(t)
+	path := tempPresenceStore(t)
+
+	token, err := createAPIToken("ci", TokenRoleAdmin)
+	require.NoError(t, err)
+	user, err := ensureUserToken(Identity{ID: "login:alice", Name: "Alice"})
+	require.NoError(t, err)
+
+	tokenIdentity := requestIdentity{
+		Identity:  Identity{ID: "token:" + token.ID, Name: token.Name, TokenRole: token.Role},
+		SessionID: "token-session",
+		Source:    AuthSourceToken,
+	}
+	loginIdentity := requestIdentity{
+		Identity:  Identity{ID: user.ID, Name: user.Name, TokenRole: user.Role},
+		SessionID: "login-session",
+		Source:    AuthSourceLogin,
+	}
+
+	first := newPersistedManager(t, path)
+	tokenOcc, perr := first.Acquire("a-1", tokenIdentity, AccessModeControl, false, "127.0.0.1", "ua")
+	require.Nil(t, perr)
+	loginOcc, perr := first.Acquire("a-2", loginIdentity, AccessModeControl, false, "127.0.0.1", "ua")
+	require.Nil(t, perr)
+	first.Close()
+
+	_, err = updateAPITokenRole(token.ID, TokenRoleObserver)
+	require.NoError(t, err)
+	_, err = updateUserRole(user.ID, TokenRoleObserver)
+	require.NoError(t, err)
+
+	second := newPersistedManager(t, path)
+	mode, perr := second.ResolveSession(tokenOcc.SessionID, "a-1", tokenIdentity.Identity.ID)
+	require.Nil(t, perr)
+	assert.Equal(t, AccessModeReadOnly, mode, "a token downgraded while down must restore read-only")
+
+	mode, perr = second.ResolveSession(loginOcc.SessionID, "a-2", loginIdentity.Identity.ID)
+	require.Nil(t, perr)
+	assert.Equal(t, AccessModeReadOnly, mode, "a user downgraded while down must restore read-only")
+
+	other := second.Occupancy("a-1", &Identity{ID: "anon:other"}, "")
+	assert.Equal(t, OccupancyFree, other.State, "a downgraded observer must not keep the device controlled")
+}
+
+func TestPresenceDisablingConfigRemovesStore(t *testing.T) {
+	useTempConfig(t)
+	path := tempPresenceStore(t)
+	manager := NewPresenceManager(nil)
+	manager.persistEvery = 10 * time.Millisecond
+	manager.EnablePersistence(path)
+	t.Cleanup(manager.Close)
+
+	occ, err := manager.Acquire("a-1", testIdentity("anon:owner", "sess-owner"), AccessModeControl, false, "127.0.0.1", "ua")
+	require.Nil(t, err)
+	require.NotEmpty(t, occ.SessionID)
+	require.Len(t, readStore(t, path).Sessions, 1)
+
+	previous := presenceManagerInstance
+	presenceManagerInstance = manager
+	t.Cleanup(func() { presenceManagerInstance = previous })
+
+	cfg := getAccessConfig()
+	cfg.Presence.Enabled = false
+	_, configErr := setAccessConfig(cfg)
+	require.NoError(t, configErr)
+
+	_, statErr := os.Stat(path)
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "disabling presence must drop the persisted sessions")
 }

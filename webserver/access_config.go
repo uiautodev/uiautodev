@@ -450,6 +450,11 @@ func setAccessConfig(cfg AccessConfig) (AccessConfig, error) {
 		return AccessConfig{}, err
 	}
 	accessConfigCache.Store(&normalized)
+	if !normalized.Presence.Enabled {
+		// Dropping the persisted sessions when occupancy is turned off keeps a
+		// later re-enable from restoring sessions held before the switch.
+		presenceManagerInstance.Flush()
+	}
 	runAccessConfigUpdatedHook(normalized)
 	return normalized, nil
 }

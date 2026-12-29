@@ -157,20 +157,16 @@ func (m *PresenceManager) markPersist() {
 	}
 }
 
-// markPersistNow records a structural change (a session started, ended or
-// changed mode) and wakes the writer so the file is current almost at once.
-// Losing an acquire in the last second before a crash would strand the device
-// for the next process.
+// markPersistNow persists a structural change (a session started, ended,
+// changed mode or was preempted) before returning, so a crash right after the
+// response cannot bring the session back. Heartbeats use markPersist and trail
+// by at most one interval.
 func (m *PresenceManager) markPersistNow() {
 	path, blocked := m.storeState()
 	if path == "" || blocked {
 		return
 	}
-	m.persistDirty.Store(true)
-	select {
-	case m.persistWake <- struct{}{}:
-	default:
-	}
+	m.Flush()
 }
 
 func (m *PresenceManager) persistLoop() {
@@ -186,10 +182,6 @@ func (m *PresenceManager) persistLoop() {
 		case <-m.stop:
 			m.Flush()
 			return
-		case <-m.persistWake:
-			if m.persistDirty.Swap(false) {
-				m.Flush()
-			}
 		case <-ticker.C:
 			if m.persistDirty.Swap(false) {
 				m.Flush()
@@ -251,6 +243,12 @@ func (m *PresenceManager) restoreSessions(path string) {
 		return
 	}
 	if !getAccessConfig().Presence.Enabled {
+		// Occupancy is off (desktop app or disabled setting): drop any store
+		// left by an earlier run so re-enabling presence does not restore
+		// sessions from the disabled period.
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("presence: failed to remove sessions store", "path", path, "error", err)
+		}
 		return
 	}
 	now := m.now()
@@ -258,8 +256,15 @@ func (m *PresenceManager) restoreSessions(path string) {
 	// actually in use when the old process stopped.
 	sessions := make([]persistedSession, 0, len(state.Sessions))
 	for _, persisted := range state.Sessions {
-		if !restoreIdentityValid(persisted) {
+		role, valid := restoreIdentityRole(persisted)
+		if !valid {
 			continue
+		}
+		persisted.Identity.TokenRole = role
+		// A role changed while the process was down must not be restored: an
+		// observer keeps only a read-only session.
+		if role == TokenRoleObserver && persisted.Mode == AccessModeControl {
+			persisted.Mode = AccessModeReadOnly
 		}
 		// A clock that moved backwards must not create a session that never
 		// goes idle.
@@ -315,53 +320,58 @@ func (m *PresenceManager) restoreSessions(path string) {
 	}
 }
 
-// restoreIdentityValid reports whether the identity of a persisted session is
-// well formed and still exists. API tokens and login users can be revoked or
-// removed while the server is down.
-func restoreIdentityValid(persisted persistedSession) bool {
+// restoreIdentityRole reports whether the identity of a persisted session is
+// well formed and still exists, and returns its current role. API tokens and
+// login users can be revoked, removed or changed to observer while the server
+// is down. A config read error keeps the session with an empty role: a
+// transient failure must not drop live occupancy.
+func restoreIdentityRole(persisted persistedSession) (TokenRole, bool) {
 	if persisted.Identity.ID == "" || !persisted.Source.Valid() {
-		return false
+		return "", false
 	}
 	switch persisted.Source {
 	case AuthSourceToken:
 		if tokenID, ok := strings.CutPrefix(persisted.Identity.ID, "token:"); ok {
-			return apiTokenIDExists(tokenID)
+			return apiTokenRole(tokenID)
 		}
 		// A user token acts as the user's own identity.
-		return userIDExists(persisted.Identity.ID)
+		return userRole(persisted.Identity.ID)
 	case AuthSourceLogin:
-		return userIDExists(persisted.Identity.ID)
+		return userRole(persisted.Identity.ID)
 	default:
-		return true
+		return "", true
 	}
 }
 
-// apiTokenIDExists reports whether the API token still exists. A config read
-// error keeps the session: a transient failure must not drop live occupancy.
-func apiTokenIDExists(id string) bool {
+// apiTokenRole returns the current role of an API token. A config read error
+// keeps the session with an empty role.
+func apiTokenRole(id string) (TokenRole, bool) {
 	tokens, err := getAPITokens()
 	if err != nil {
-		return true
+		return "", true
 	}
 	for _, token := range tokens {
 		if token.ID == id {
-			return true
+			return token.Role, true
 		}
 	}
-	return false
+	return "", false
 }
 
-// userIDExists reports whether the login user still exists. A user store read
-// error keeps the session for the same reason as apiTokenIDExists.
-func userIDExists(id string) bool {
+// userRole returns the current role of a login user or user token owner. A
+// user store read error keeps the session with an empty role.
+func userRole(id string) (TokenRole, bool) {
 	userMu.Lock()
 	file, err := loadUserFileLocked()
 	userMu.Unlock()
 	if err != nil {
-		return true
+		return "", true
 	}
-	_, ok := file.Users[id]
-	return ok
+	record, ok := file.Users[id]
+	if !ok {
+		return "", false
+	}
+	return record.Role, true
 }
 
 func readPresenceState(path string) (persistedPresence, error) {

@@ -151,6 +151,7 @@ func newEchoServerWithQuit(cfg *webserver.ServerConfig, logMessage string, onQui
 	var server *echo.Echo
 	cfg.Quit = func() {
 		slog.Info(logMessage)
+		webserver.FlushPresenceSessions()
 		webserver.CloseCluster()
 		webserver.CloseProxyLogger()
 		if server != nil {
@@ -327,6 +328,8 @@ func main() {
 			slog.Error("invalid slave listen address", "error", err)
 			os.Exit(1)
 		}
+		webserver.EnablePresencePersistence()
+		defer webserver.FlushPresenceSessions()
 		if err := runSlave(slaveAddr, cfg, assets, *masterURL, token, *slaveName, *masterInsecure); err != nil {
 			slog.Error("slave failed", "error", err)
 			os.Exit(1)
@@ -337,6 +340,12 @@ func main() {
 		slog.Error("master mode requires a non-empty -addr")
 		os.Exit(1)
 	}
+
+	// Occupancy survives a restart: sessions.json next to config.json is read
+	// back here, once -config-dir is final. Stdio MCP runs above skip it
+	// because their sessions end with the process.
+	webserver.EnablePresencePersistence()
+	defer webserver.FlushPresenceSessions()
 
 	// Quitting from the dashboard lets a supervisor (for example supervisor
 	// running `npx uiautodev`) start the process again and pick up the latest

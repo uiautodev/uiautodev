@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -189,8 +190,8 @@ type evictionRecord struct {
 	At       time.Time
 }
 
-// PresenceManager tracks device sessions in memory. Occupancy is not
-// persisted: restarting the process clears it.
+// PresenceManager tracks device sessions in memory and mirrors the live ones
+// to sessions.json, so a restart keeps the occupancy a user still holds.
 type PresenceManager struct {
 	mu         sync.Mutex
 	devices    map[string]*devicePresence
@@ -221,6 +222,19 @@ type PresenceManager struct {
 
 	stop chan struct{}
 	once sync.Once
+
+	// persistPath, persistDirty and persistWG drive the sessions.json mirror;
+	// persistEvery is a test seam for the writer interval.
+	persistMu      sync.Mutex
+	persistPath    string
+	persistDirty   atomic.Bool
+	persistStarted bool
+	persistBlocked atomic.Bool
+	persistEvery   time.Duration
+	persistWG      sync.WaitGroup
+	// persistWriteMu serializes file writes so an explicit Flush and the
+	// writer loop never race on the same file.
+	persistWriteMu sync.Mutex
 }
 
 // NewPresenceManager creates an empty manager. onIdle is invoked (outside the
@@ -257,13 +271,14 @@ func (m *PresenceManager) Start() {
 	})
 }
 
-// Close stops the background sweeper.
+// Close stops the background sweeper and writes a final sessions.json.
 func (m *PresenceManager) Close() {
 	select {
 	case <-m.stop:
 	default:
 		close(m.stop)
 	}
+	m.persistWG.Wait()
 }
 
 func (m *PresenceManager) sessionLocked(deviceID, sessionID string) *presenceSession {
@@ -382,6 +397,7 @@ func (m *PresenceManager) ResolveSessionDevice(sessionID, ownerID string) (strin
 		}
 		session.LastSeen = m.now()
 		delete(m.subscriberGrace, sessionID)
+		m.markPersist()
 		return device, session.Mode, nil
 	}
 	if record, ok := m.evicted[sessionID]; ok {
@@ -412,6 +428,7 @@ func (m *PresenceManager) ResolveSession(sessionID, deviceID, ownerID string) (D
 		}
 		session.LastSeen = m.now()
 		delete(m.subscriberGrace, sessionID)
+		m.markPersist()
 		return session.Mode, nil
 	}
 	if record, ok := m.evicted[sessionID]; ok {
@@ -522,6 +539,7 @@ func (m *PresenceManager) acquireWithDefault(
 	var kicks []func(string)
 	var subEvents []func()
 	var ownerReleases []ownerRef
+	structural := false
 
 	m.mu.Lock()
 
@@ -569,6 +587,7 @@ func (m *PresenceManager) acquireWithDefault(
 					m.mu.Unlock()
 					return occ, &PresenceError{Status: http.StatusLocked, Code: "device_busy", Message: "device is controlled by another user", Occupancy: occ}
 				}
+				structural = true
 				by := occupantFromSessions(identity.Identity, 1, now)
 				evictedIdentities := make(map[string]struct{})
 				for _, session := range others {
@@ -610,6 +629,7 @@ func (m *PresenceManager) acquireWithDefault(
 	existing = m.sessionByIdentityLocked(deviceID, identity.Identity.ID)
 	modeChanged := false
 	if existing == nil {
+		structural = true
 		session := &presenceSession{
 			SessionID:   newDeviceSessionID(),
 			Identity:    identity.Identity,
@@ -638,6 +658,7 @@ func (m *PresenceManager) acquireWithDefault(
 		if !(existing.Mode == AccessModeControl && mode == AccessModeReadOnly) {
 			if existing.Mode != mode {
 				modeChanged = true
+				structural = true
 			}
 			existing.Mode = mode
 		}
@@ -702,6 +723,11 @@ func (m *PresenceManager) acquireWithDefault(
 			m.onOwnerIdle(ref.DeviceID, ref.IdentityID)
 		}
 	}
+	if structural {
+		m.markPersistNow()
+	} else {
+		m.markPersist()
+	}
 	return occ, nil
 }
 
@@ -760,6 +786,7 @@ func (m *PresenceManager) Touch(deviceID, sessionID string) {
 	if session := m.sessionLocked(deviceID, sessionID); session != nil {
 		session.LastSeen = m.now()
 		delete(m.subscriberGrace, sessionID)
+		m.markPersist()
 	}
 }
 
@@ -870,6 +897,7 @@ func (m *PresenceManager) releaseWithReason(deviceID, sessionID string, reason S
 		m.emptyOwners[ownerRef{DeviceID: deviceID, IdentityID: session.Identity.ID}] = now
 	}
 	m.mu.Unlock()
+	m.markPersistNow()
 
 	for _, kick := range kicks {
 		kick("device session released")
@@ -919,6 +947,7 @@ func (m *PresenceManager) ApplyUserRoleChange(identityID string, role TokenRole)
 		}
 	}
 	m.mu.Unlock()
+	m.markPersistNow()
 
 	for _, kick := range kicks {
 		kick("role changed to observer")
@@ -998,6 +1027,7 @@ func (m *PresenceManager) ReleaseOfflineDevice(deviceID string) {
 		}
 	}
 	m.mu.Unlock()
+	m.markPersistNow()
 
 	for _, kick := range kicks {
 		kick("device offline")
@@ -1043,6 +1073,7 @@ func (m *PresenceManager) ReleaseDevice(deviceID string) {
 		}
 	}
 	m.mu.Unlock()
+	m.markPersistNow()
 
 	for _, kick := range kicks {
 		kick("device released")
@@ -1207,6 +1238,9 @@ func (m *PresenceManager) sweep(now time.Time) {
 	var events []func()
 
 	m.mu.Lock()
+	// changed records whether the sweep removed anything, so an idle server
+	// does not rewrite sessions.json every tick.
+	changed := false
 	// Release sessions whose last event subscriber left after the grace
 	// period. This runs even when presence is disabled (desktop app): closing
 	// the last device tab ends the session there too.
@@ -1227,6 +1261,7 @@ func (m *PresenceManager) sweep(now time.Time) {
 			Type: "session_ended", SessionID: sessionID, DeviceID: deviceID, Reason: SessionEndReleased,
 		})...)
 		delete(m.devices[deviceID].sessions, sessionID)
+		changed = true
 		if len(m.devices[deviceID].sessions) == 0 {
 			delete(m.devices, deviceID)
 			m.emptySince[deviceID] = now
@@ -1251,6 +1286,7 @@ func (m *PresenceManager) sweep(now time.Time) {
 				if now.After(session.LeaseUntil) && now.Sub(session.LastSeen) > idle {
 					m.storeTombstoneLocked(session, evictionRecord{DeviceID: deviceID, OwnerID: session.Identity.ID, Reason: SessionEndExpired, At: now})
 					delete(device.sessions, sessionID)
+					changed = true
 					idleReaped = true
 					idleIdentities[session.Identity.ID] = struct{}{}
 					for _, kick := range session.kicks {
@@ -1284,6 +1320,7 @@ func (m *PresenceManager) sweep(now time.Time) {
 				continue
 			}
 			delete(m.emptySince, deviceID)
+			changed = true
 			if _, active := m.devices[deviceID]; !active {
 				releases = append(releases, deviceID)
 			}
@@ -1293,6 +1330,7 @@ func (m *PresenceManager) sweep(now time.Time) {
 				continue
 			}
 			delete(m.emptyOwners, ref)
+			changed = true
 			if m.hasIdentitySessionsLocked(ref.DeviceID, ref.IdentityID) {
 				continue
 			}
@@ -1305,6 +1343,9 @@ func (m *PresenceManager) sweep(now time.Time) {
 		}
 	}
 	m.mu.Unlock()
+	if changed {
+		m.markPersistNow()
+	}
 
 	for _, kick := range kicks {
 		kick("device released after idle timeout")
@@ -1453,6 +1494,7 @@ func (m *PresenceManager) attachStream(ref *presenceSessionRef, kick func(string
 	session.streams++
 	session.LastSeen = m.now()
 	m.mu.Unlock()
+	m.markPersist()
 
 	var once sync.Once
 	return func() {
@@ -1465,6 +1507,7 @@ func (m *PresenceManager) attachStream(ref *presenceSessionRef, kick func(string
 					session.streams--
 				}
 				session.LastSeen = m.now()
+				m.markPersist()
 			}
 		})
 	}

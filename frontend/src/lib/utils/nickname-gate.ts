@@ -11,6 +11,12 @@ export interface NicknameGateInput {
   desktop: boolean;
   embedMode: EmbedMode | null;
   identityChecked: boolean;
+  /**
+   * The address is a shared session link (/device/s-...). It carries the
+   * applicant's permission, so an anonymous viewer joins with a nameless
+   * identity instead of being asked for a nickname.
+   */
+  sharedSession?: boolean;
 }
 
 /**
@@ -19,8 +25,9 @@ export interface NicknameGateInput {
  * client or a read-only embed. A control embed is a normal anonymous session,
  * so it still needs a name.
  */
-export function nicknameRequired({ me, desktop, embedMode, identityChecked }: NicknameGateInput): boolean {
+export function nicknameRequired({ me, desktop, embedMode, identityChecked, sharedSession }: NicknameGateInput): boolean {
   if (!identityChecked || desktop) return false;
+  if (sharedSession) return false;
   if (embedMode === "readonly") return false;
   if (!me || me.auth_required) return false;
   return me.anonymous && !me.nickname;

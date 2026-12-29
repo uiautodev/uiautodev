@@ -52,8 +52,9 @@ func (m *Master) DeviceRouteMiddleware() echo.MiddlewareFunc {
 					}
 					return m.handleRemoteConnect(c, slaveID, localID)
 				case http.MethodDelete:
-					// Release the slave's endpoint, then run the master's
-					// handler so the master-side presence sessions go away too.
+					// Release the slave endpoint this master opened, then let the
+					// master handler drop the caller's cached endpoint. Presence
+					// sessions are left alone.
 					m.releaseRemoteConnect(slaveID, localID)
 					return next(c)
 				default:

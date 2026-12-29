@@ -1071,6 +1071,17 @@
             "example": "s-0123456789abcdef0123456789abcdef",
             "type": "string"
           },
+          "shared": {
+            "description": "Shared marks an occupancy served through somebody else's shared session link. Occupants and Mine then describe the applicant, so the viewer must not offer owner-only actions such as requesting control.",
+            "type": "boolean"
+          },
+          "shared_viewers": {
+            "description": "SharedViewers lists the identities currently watching this session through a shared link. The applicant's own tabs are not included; a viewer sees the list as empty because the applicants' view is the owner's.",
+            "items": {
+              "$ref": "#/components/schemas/Occupant"
+            },
+            "type": "array"
+          },
           "since": {
             "format": "date-time",
             "type": "string"
@@ -4959,7 +4970,7 @@
             "description": "OK"
           }
         },
-        "summary": "Releases every presence session holding the device.",
+        "summary": "Releases the caller's forwarding connection for a device, for example the adb connect host:port handed out by GET /connect. Other users' connections and the presence sessions stay untouched; use DELETE /presence to leave the device.",
         "tags": [
           "devices"
         ]

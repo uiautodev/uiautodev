@@ -808,6 +808,8 @@
     "useFailedBusy": "The device is in use by {name}.",
     "nicknameRequired": "Please set a nickname first",
     "readonly": "A read-only session cannot control the device",
+    "ownerOnly": "Only the session owner can change or end a shared session",
+    "sharedViewers": "Shared viewers",
     "unavailableTitle": "Device unavailable",
     "unavailableBusy": "This device is in use by someone else and cannot be observed right now.",
     "unavailableDeviceNotFound": "The device does not exist or is offline.",

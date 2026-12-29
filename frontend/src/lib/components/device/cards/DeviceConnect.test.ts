@@ -14,8 +14,8 @@ test("device connect card builds the command from the connect API", async () => 
 
 test("device connect card never releases the device", async () => {
   const source = await Bun.file(new URL("./DeviceConnect.svelte", import.meta.url)).text();
-  // DELETE /connect releases the whole presence session, so the card must
-  // only read the endpoint and let the device page own the lifecycle.
+  // The card only reads the endpoint; the device page owns the lifecycle and
+  // releases the forwarding port itself.
   expect(source).not.toContain("api.delete");
   expect(source).not.toContain("releaseConnect");
 });

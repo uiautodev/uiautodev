@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "svelte-i18n";
-  import { Eye } from "lucide-svelte";
+  import { Eye, Users } from "lucide-svelte";
   import AvatarStack from "$lib/components/AvatarStack.svelte";
   import type { Occupancy } from "$lib/api/schemas";
   import { presenceLabelKey } from "./presence-label";
@@ -49,6 +49,19 @@
   const observers = $derived(occupancy?.observers ?? []);
   const otherOccupants = $derived((occupancy?.occupants ?? []).filter((occupant) => occupant.id !== mineId));
   const showStack = $derived(showAvatars && otherOccupants.length > 0);
+  // Shared-link viewers are not device sessions, so they are reported
+  // separately. A viewer's own view marks the occupancy as shared and hides
+  // the list: the applicant is the one who watches the viewers.
+  const sharedViewers = $derived(occupancy?.shared === true ? [] : (occupancy?.shared_viewers ?? []));
+  const sharedViewerNames = $derived(
+    sharedViewers
+      .map((viewer) => viewer.nickname || viewer.name)
+      .filter(Boolean)
+      .join("、"),
+  );
+  const sharedViewersTitle = $derived(
+    sharedViewerNames ? `${$t("presence.sharedViewers")}: ${sharedViewerNames}` : $t("presence.sharedViewers"),
+  );
 </script>
 
 <!-- isolate keeps the avatars' z-10 badge below the sticky actions column. -->
@@ -68,6 +81,15 @@
         <Eye class="size-3.5" />
         {observers.length}
       </span>
+    {/if}
+    {#if sharedViewers.length > 0}
+      <span class="inline-flex items-center gap-0.5 whitespace-nowrap text-xs text-muted-foreground" title={sharedViewersTitle}>
+        <Users class="size-3.5" />
+        {sharedViewers.length}
+      </span>
+      {#if showAvatars}
+        <AvatarStack occupants={sharedViewers} size={20} max={3} />
+      {/if}
     {/if}
   {/if}
 </div>

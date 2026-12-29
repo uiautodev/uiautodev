@@ -94,6 +94,15 @@
 
 占用响应里的抢占策略字段已从 `policy` 改名为 `takeover`；为兼容旧客户端，响应同时保留一个已弃用的 `policy` 别名（值与 `takeover` 相同），将在后续版本移除。HTTP 错误响应、MCP 工具错误和快照使用同一份 `Occupancy` 结构。
 
+分享会话：
+
+- 申请占用后地址栏就是 `/device/s-<session_id>` 这样的会话链接，它就是一张**凭证**：拿到链接的人（包括匿名、没有昵称的访客）打开后直接进入同一个会话，按申请人的模式使用设备（control 分享等于把设备操作、终端、文件读写和 `/proxy` 都交给对方），不会弹出填写昵称的对话框，也不会在占用列表里多出一个占用者。访客的占用响应带 `shared: true`，前端据此隐藏只有申请者能用的操作。
+- 只有申请者本人能通过会话接口修改会话（切换 `control`/`readonly`、`takeover` 或更新 `ttl`）或结束会话；非申请者的“离开”只退出查看、不会停用设备，最后一个查看者离开后仍按 10 秒宽限期回收。`DELETE .../connect` 只释放调用者自己的转发端口（例如 adb connect 地址），不结束会话、也不影响其他人。MCP 的 `session_id` 仍只对申请者有效，不随链接共享。
+- 会话所有权绑定在当前身份（浏览器 cookie 或 token）上：换浏览器、清 cookie 或换 token 后，原来的申请人也会变成普通访客。访客的请求、心跳和订阅都会刷新会话活跃时间，因此分享出去后可以由查看者维持会话；申请者可以随时从设备列表“停用”结束它。
+- 抢占策略仍独立于分享：`presence.takeover` 允许的身份可以按原有规则抢占设备，抢占会结束当前会话（链接随之失效）。
+- 申请者能在设备页看到谁正在通过分享查看：占用响应新增 `shared_viewers`（当前通过会话事件流订阅该链接的访客，按身份聚合，含昵称/头像），界面在占用徽标旁显示“通过分享查看”的人数与头像，访客加入或离开都会实时更新（不需要刷新）；访客自己的页面不会显示这份列表。访客不是设备占用者，因此不会出现在 `occupants`/`observers` 里，也不影响抢占和空闲回收规则。
+- 把链接发给不信任的人等于把设备交给对方，转发前请确认；会话被抢占、释放或空闲回收后链接立即失效（打开只显示“会话已结束”）。
+
 续期与释放：
 
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
@@ -106,7 +115,7 @@
 - 设备列表操作列在持有控制会话（`mine` / `shared`）时显示「停用」按钮：直接调用 `DELETE .../presence` 释放当前会话，仅在状态为 `mine` 时就地清空该行占用，`shared` 保留原状态等待服务端推送。只读、被他人占用或桌面端无占用时不显示。释放失败时保留当前页面并提示错误。设备页头部不再显示「停用」按钮，返回设备列表或关闭页面时由页面卸载释放会话。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
 - 设备仍被该身份的会话占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变；另一个身份（例如观察者）的会话不会延长已释放身份的端口，也不会阻止该身份的端口在宽限期后被关闭。
-- `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
+- `DELETE /api/v1/devices/:id/connect` 只释放调用者自己缓存的转发端口（Android 的 adbkit 或 iOS 的 WDA/devicekit 端口），会话和其他人的端口都不受影响；再次 `GET .../connect` 会得到新地址。集群内部用它释放 Slave 上该 Master 打开的端点：Master 上的 adb relay 按设备共享，所以对集群远端设备调用它会关闭这台设备共享的 relay（占用会话仍然保留）。
 - `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只续期已有会话，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 
 抢占权限：
@@ -179,7 +188,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 - `ttl` 本身有 24 小时上限（超过返回 400），但租约仍然可以远长于 `idle_timeout`。API token / MCP 控制占用省略 `ttl` 时默认建立 12 小时租约；运维估算设备何时自动释放时，要按 `max(租约截止, lastSeen + idle_timeout)` 计算，而不是只看 `idle_timeout`。
 - 需要自定义占用时长时用 `ttl` 声明显式租约（API token / MCP 控制占用省略即默认 12h）：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
-- CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
+- CI 结束时请用 `DELETE .../presence` 退出自己的会话；`DELETE .../connect` 只关闭自己的调试端口，可以随时用来重置 adb 连接地址，不会影响其他人的会话。
 - 进程崩溃或没发 `DELETE` 时，有租约的占用要等到 `max(租约截止, lastSeen + idle_timeout)` 才回收（API token / MCP 控制占用默认带 12 小时租约，显式 `ttl` 按该值）；页面占用、隐式自动占用、只读观察者以及从未有过租约的会话仍只等 `idle_timeout`。也可由其他用户按抢占权限抢占。
 - 默认 12h 租约只作用于显式占用接口（`PUT .../presence`、`PUT /api/v1/presence`、MCP `acquire_device`）的 API token / MCP 控制请求；其他 MCP 工具隐式自动占用和 HTTP 被动自动占用不套用默认租约，仍按 `idle_timeout` 回收。
 
@@ -242,7 +251,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
 | GET | `/api/v1/devices/:id/connect` | 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit，占用期间同一身份不变） |
-| DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
+| DELETE | `/api/v1/devices/:id/connect` | 释放调用者自己的转发端口，不影响会话和其他人 |
 
 ### 集群中的远端设备
 

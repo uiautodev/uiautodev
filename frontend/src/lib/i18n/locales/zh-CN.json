@@ -808,6 +808,8 @@
     "useFailedBusy": "设备正被 {name} 占用，申请失败。",
     "nicknameRequired": "请先填写昵称",
     "readonly": "只读会话无法控制设备",
+    "ownerOnly": "只有会话创建者可以修改或结束分享的会话",
+    "sharedViewers": "通过分享查看",
     "unavailableTitle": "设备不可用",
     "unavailableBusy": "这台设备正被他人使用，当前无法只读查看。",
     "unavailableDeviceNotFound": "设备不存在或已离线。",

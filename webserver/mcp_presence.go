@@ -125,18 +125,6 @@ func (g *mcpToolGate) middleware() server.ToolHandlerMiddleware {
 	}
 }
 
-// freeOccupancy is the no-op occupancy reported when the caller has no session.
-func freeOccupancy(deviceID string) Occupancy {
-	cfg := getAccessConfig().Presence
-	return Occupancy{
-		DeviceID:   deviceID,
-		State:      OccupancyFree,
-		Takeover:   cfg.Takeover,
-		Policy:     cfg.Takeover,
-		CanObserve: cfg.AllowObservers,
-	}
-}
-
 // mcpPresenceErrorResult converts a presence error into a structured tool error
 // so agents can react to device_busy / readonly / preempted / session errors.
 func mcpPresenceErrorResult(err *PresenceError) *mcp.CallToolResult {

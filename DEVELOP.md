@@ -35,7 +35,9 @@ make dev
 bindings 生成优先用已安装的 `wails3`，没有时用 `go run` 按 `go.mod` 里锁定的版本临时执行；
 想常驻一份 CLI 可以 `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0`。
 
-浏览器访问 http://localhost:5173 （后端 33299，改动 Go 代码后自动重启；可用 `DEV_BACKEND_PORT` / `DEV_FRONTEND_PORT` 覆盖端口）
+浏览器访问 http://localhost:5173 （后端 33299，改动 Go 代码后自动重启；可用 `DEV_BACKEND_PORT` / `DEV_FRONTEND_PORT` 覆盖端口）。
+`make dev` 启动时会把前端构建一份快照嵌入后端，因此直接访问 http://localhost:33299 也能打开界面，
+方便把 `/device/s-<session_id>` 这类会话链接发给别人；改完前端代码后重启 `make dev` 更新快照（日常热更新仍用 5173）。
 
 ### 桌面端
 

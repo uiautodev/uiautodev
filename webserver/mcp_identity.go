@@ -37,11 +37,12 @@ func mcpIdentityMiddleware() echo.MiddlewareFunc {
 	}
 }
 
-// mcpTokenGateMiddleware keeps the old MCP token protection after the shared
-// mcp_token was replaced by named API tokens. Once any token is configured,
-// /mcp/* requires a token or a login/proxy identity; otherwise an unauthenticated
-// client could initialize MCP and call tools on an upgraded deployment. Tool
-// metadata stays public so the settings page can list tools before unlocking.
+// mcpTokenGateMiddleware keeps anonymous callers out of the HTTP/SSE MCP
+// transports: those callers have no stable name, so occupancy, audit trails and
+// token rules cannot be applied to them. A token, a login session or a trusted
+// proxy identity keeps working; the standalone stdio server bypasses HTTP
+// entirely and stays available to anonymous local users. Tool metadata stays
+// public so the MCP page can list tools before the visitor logs in.
 func mcpTokenGateMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -51,16 +52,6 @@ func mcpTokenGateMiddleware() echo.MiddlewareFunc {
 			}
 			identity, ok := identityFrom(c)
 			if ok && !identity.Anonymous {
-				return next(c)
-			}
-			tokens, err := getAPITokens()
-			if err != nil {
-				return c.JSONPretty(http.StatusInternalServerError, APIResponse{
-					Code:    500,
-					Message: "failed to load API tokens",
-				}, "  ")
-			}
-			if len(tokens) == 0 {
 				return next(c)
 			}
 			return c.JSONPretty(http.StatusUnauthorized, APIResponse{

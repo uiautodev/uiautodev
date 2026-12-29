@@ -57,7 +57,7 @@ func (g *mcpToolGate) register(tool mcp.Tool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.readOnly[tool.Name] = readOnly
-	g.skip[tool.Name] = tool.Name == toolAcquireDevice || tool.Name == toolReleaseDevice || tool.Name == "list_devices"
+	g.skip[tool.Name] = tool.Name == toolAcquireDevice || tool.Name == toolReleaseDevice || tool.Name == "list_available_devices"
 }
 
 func (g *mcpToolGate) isReadOnly(name string) bool {

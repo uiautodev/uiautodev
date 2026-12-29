@@ -12,6 +12,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/uiautodev/uiautodev/webserver/device"
 )
@@ -139,62 +141,149 @@ func TestNormalizeSwipeCoords(t *testing.T) {
 	})
 }
 
-func TestMcpListDevicesHandler(t *testing.T) {
+func TestMcpListAvailableDevicesHandler(t *testing.T) {
+	stdioIdentity := testMCPIdentity("mcp:list", "mcp-list")
+	// The stdio server lists every visible device.
+	stdioCtx := context.WithValue(context.Background(), mcpIdentityContextKey{}, stdioIdentity)
+
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{
+		Name:      "list_available_devices",
+		Arguments: map[string]any{},
+	}}
+	result, err := mcpListAvailableDevicesHandler(stdioCtx, req)
+	require.NoError(t, err)
+	var body struct {
+		Devices []mcpAvailableDevice `json:"devices"`
+	}
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	require.NotEmpty(t, text.Text)
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+	for _, entry := range body.Devices {
+		assert.NotEmpty(t, entry.DeviceID)
+		assert.NotEmpty(t, entry.Platform)
+	}
+
+	// The tool takes no arguments, so a requirement for identity is the only
+	// failure mode.
+	_, err = mcpListAvailableDevicesHandler(context.Background(), req)
+	require.Error(t, err)
+}
+
+// TestMcpToolSignatures locks the tool schemas that changed: the availability
+// list takes no arguments and open_url is addressed by session_id.
+func TestMcpToolSignatures(t *testing.T) {
+	mcpServer, _ := buildMCPServer(false)
+	tools := mcpServer.ListTools()
+
+	list, ok := tools["list_available_devices"]
+	require.True(t, ok)
+	assert.Empty(t, list.Tool.InputSchema.Properties)
+
+	openURL, ok := tools["open_url"]
+	require.True(t, ok)
+	_, hasSession := openURL.Tool.InputSchema.Properties[argSessionID]
+	_, hasDevice := openURL.Tool.InputSchema.Properties[argDeviceID]
+	assert.True(t, hasSession, "open_url must take a session_id")
+	assert.False(t, hasDevice, "open_url must not take a device_id")
+	assert.Contains(t, openURL.Tool.InputSchema.Required, argSessionID)
+}
+
+// TestMcpListAvailableDevicesTokenSeesOnlyAcquired locks the token semantics:
+// unlike the stdio inventory view, an API token only sees sessions it holds.
+func TestMcpListAvailableDevicesTokenSeesOnlyAcquired(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	const ownedDevice = "d-list-owned"
+	const otherDevice = "d-list-other"
+	presenceManagerInstance.ReleaseDevice(ownedDevice)
+	presenceManagerInstance.ReleaseDevice(otherDevice)
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(ownedDevice)
+		presenceManagerInstance.ReleaseDevice(otherDevice)
+	})
+
+	owner := requestIdentity{
+		Identity: Identity{ID: "token:list-owner", Name: "owner"},
+		Source:   AuthSourceToken,
+	}
+	other := requestIdentity{
+		Identity: Identity{ID: "token:list-other", Name: "other"},
+		Source:   AuthSourceToken,
+	}
+	occ, perr := presenceManagerInstance.Acquire(ownedDevice, owner, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+	_, perr = presenceManagerInstance.Acquire(otherDevice, other, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_available_devices"}}
+	ctx := context.WithValue(context.Background(), mcpIdentityContextKey{}, &owner)
+	result, err := mcpListAvailableDevicesHandler(ctx, req)
+	require.NoError(t, err)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	var body struct {
+		Devices []mcpAvailableDevice `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+	require.Len(t, body.Devices, 1, "a token only sees the device it acquired: %s", text.Text)
+	assert.Equal(t, ownedDevice, body.Devices[0].DeviceID)
+	assert.Equal(t, occ.SessionID, body.Devices[0].SessionID)
+	assert.Equal(t, AccessModeControl, body.Devices[0].Mode)
+	assert.Equal(t, "demo", body.Devices[0].Platform)
+}
+
+// TestMcpListAvailableDevicesNestedClusterDevice ensures a session on a
+// nested cluster remote device is still listed with its platform.
+func TestMcpListAvailableDevicesNestedClusterDevice(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	const nestedID = "r-s1-r-nested-d-2"
+	presenceManagerInstance.ReleaseDevice(nestedID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(nestedID) })
+
+	owner := requestIdentity{
+		Identity: Identity{ID: "token:list-nested", Name: "nested-owner"},
+		Source:   AuthSourceToken,
+	}
+	occ, perr := presenceManagerInstance.Acquire(nestedID, owner, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_available_devices"}}
+	ctx := context.WithValue(context.Background(), mcpIdentityContextKey{}, &owner)
+	result, err := mcpListAvailableDevicesHandler(ctx, req)
+	require.NoError(t, err)
+	text, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	var body struct {
+		Devices []mcpAvailableDevice `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+	require.Len(t, body.Devices, 1, "nested remote device must be listed: %s", text.Text)
+	assert.Equal(t, nestedID, body.Devices[0].DeviceID)
+	assert.Equal(t, "demo", body.Devices[0].Platform)
+	assert.Equal(t, occ.SessionID, body.Devices[0].SessionID)
+	assert.Equal(t, AccessModeControl, body.Devices[0].Mode)
+}
+
+func TestDeviceTypeForID(t *testing.T) {
 	tests := []struct {
-		name      string
-		platforms []any
-		wantKeys  []string
-		wantErr   bool
+		id   string
+		want device.DeviceType
+		ok   bool
 	}{
-		{name: "no platforms arg", wantKeys: []string{"android", "ios", "harmony", "demo"}},
-		{name: "subset of platforms", platforms: []any{"ios", "harmony"}, wantKeys: []string{"ios", "harmony"}},
-		{name: "android includes myt", platforms: []any{"android"}, wantKeys: []string{"android"}},
-		{name: "myt deprecated alias", platforms: []any{"myt"}, wantKeys: []string{"android"}},
-		{name: "duplicate platforms", platforms: []any{"android", "android"}, wantKeys: []string{"android"}},
-		{name: "huawei alias maps to harmony", platforms: []any{"huawei"}, wantKeys: []string{"harmony"}},
-		{name: "unknown platform", platforms: []any{"windows"}, wantErr: true},
-		{name: "non-string platform string 123", platforms: []any{"android", "123"}, wantErr: true},
-		{name: "non-string platform numeric", platforms: []any{"android", 123}, wantErr: true},
+		{id: "d-demo", want: device.Demo, ok: true},
+		{id: "r-s1-a-serial", want: device.Android, ok: true},
+		{id: "r-s1-r-nested-i-udid", want: device.IOS, ok: true},
+		{id: "r-s1-r-s2-r-nested-d-2", want: device.Demo, ok: true},
+		{id: "r-s1-unknown", ok: false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			args := map[string]any{}
-			if tt.platforms != nil {
-				args["platforms"] = tt.platforms
-			}
-			req := mcp.CallToolRequest{
-				Params: mcp.CallToolParams{
-					Name:      "list_devices",
-					Arguments: args,
-				},
-			}
-			result, err := mcpListDevicesHandler(context.Background(), req)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got nil")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			got := map[string][]string{}
-			text, ok := result.Content[0].(mcp.TextContent)
-			if !ok || text.Text == "" {
-				t.Fatalf("result has no text content: %v", result.Content)
-			}
-			if err := json.Unmarshal([]byte(text.Text), &got); err != nil {
-				t.Fatalf("result is not valid grouped JSON: %v", err)
-			}
-			for _, key := range tt.wantKeys {
-				if _, ok := got[key]; !ok {
-					t.Errorf("expected platform key %q in result, got %v", key, got)
-				}
-			}
-			if len(got) != len(tt.wantKeys) {
-				t.Errorf("expected %d platforms in result, got %d: %v", len(tt.wantKeys), len(got), got)
-			}
-		})
+		got, ok := deviceTypeForID(tt.id)
+		assert.Equal(t, tt.ok, ok, tt.id)
+		if tt.ok {
+			assert.Equal(t, tt.want, got, tt.id)
+		}
 	}
 }
 
@@ -355,8 +444,8 @@ func TestBuildSSEServerTools(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatalf("expected at least one tool, got none")
 	}
-	if names[0] != "list_devices" {
-		t.Errorf("expected list_devices as first tool, got %q", names[0])
+	if names[0] != "list_available_devices" {
+		t.Errorf("expected list_available_devices as first tool, got %q", names[0])
 	}
 	expected := []string{"get_window_size", "get_device_info", "screenshot", "dump_xml",
 		"list_elements_on_screen", "tap", "swipe", "input_text", "clear_text", "press_key", "set_location", "clear_location", "open_url", "set_language", "set_country", "set_timezone", "shell", "find_elements_by_xpath"}
@@ -397,8 +486,8 @@ func TestBuildSSEServerToolsDisabled(t *testing.T) {
 		t.Fatalf("unexpected code: %d", body.Code)
 	}
 	for _, tool := range body.Data {
-		if tool.Name == "list_devices" {
-			t.Fatalf("list_devices should be disabled, got %v", tool.Name)
+		if tool.Name == "list_available_devices" {
+			t.Fatalf("list_available_devices should be disabled, got %v", tool.Name)
 		}
 	}
 	if len(body.Data) == 0 {
@@ -478,9 +567,72 @@ func assertStreamableClient(t *testing.T, endpoint string) {
 		t.Fatalf("list tools failed: %v", err)
 	}
 	for _, tool := range res.Tools {
-		if tool.Name == "list_devices" {
+		if tool.Name == "list_available_devices" {
 			return
 		}
 	}
-	t.Fatalf("expected list_devices tool over streamable HTTP, got %v", res.Tools)
+	t.Fatalf("expected list_available_devices tool over streamable HTTP, got %v", res.Tools)
+}
+
+// TestMcpHTTPListAvailableDevicesAfterAcquire is the end-to-end contract of the
+// token view: after acquire_device the tool lists the device with its session;
+// before that it lists nothing even though the inventory is visible to the web
+// UI.
+func TestMcpHTTPListAvailableDevicesAfterAcquire(t *testing.T) {
+	useTempConfig(t)
+	useSyntheticDevices(t)
+	const deviceID = "d-demo"
+	presenceManagerInstance.ReleaseDevice(deviceID)
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	token, err := createAPIToken("mcp-list", TokenRoleAdmin)
+	require.NoError(t, err)
+
+	e := CreateEchoServerWithConfig(ServerConfig{})
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	c, err := client.NewStreamableHttpClient(server.URL + "/mcp/http?token=" + token.Token)
+	require.NoError(t, err)
+	defer c.Close()
+	ctx := context.Background()
+	require.NoError(t, c.Start(ctx))
+	_, err = c.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{
+		ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
+		ClientInfo:      mcp.Implementation{Name: "list-test", Version: "1.0.0"},
+	}})
+	require.NoError(t, err)
+
+	call := func() []mcpAvailableDevice {
+		t.Helper()
+		res, callErr := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
+			Name: "list_available_devices",
+		}})
+		require.NoError(t, callErr)
+		text, ok := res.Content[0].(mcp.TextContent)
+		require.True(t, ok)
+		var body struct {
+			Devices []mcpAvailableDevice `json:"devices"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+		return body.Devices
+	}
+
+	assert.Empty(t, call(), "an unacquired device must not be listed for a token")
+
+	acquire := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence",
+		strings.NewReader(`{"mode":"control"}`))
+	acquire.Header.Set("Content-Type", "application/json")
+	acquire.Header.Set("Authorization", "Bearer "+token.Token)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, acquire)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	sessionID := decodeOccupancy(t, rec).SessionID
+
+	devices := call()
+	require.Len(t, devices, 1)
+	assert.Equal(t, deviceID, devices[0].DeviceID)
+	assert.Equal(t, sessionID, devices[0].SessionID)
+	assert.Equal(t, AccessModeControl, devices[0].Mode)
+	assert.NotNil(t, devices[0].ExpiresAt)
 }

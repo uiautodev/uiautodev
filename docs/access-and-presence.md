@@ -130,12 +130,12 @@
 | 已被控制，`all`，已填昵称的身份 | 423，`can_takeover=true`；带 `takeover=true` 可抢占（管理员 token 的控制请求会直接抢占） |
 | 观察者 | 不参与冲突，`allow_observers=true` 时随时加入 |
 
-匿名（未填昵称）的调用者不能占用设备：
+匿名（未填昵称）的调用者不能通过 HTTP 占用设备：
 
 - 显式 `PUT .../presence`（单个或批量）请求 `control` 返回 403 `nickname_required`，`takeover=true` 也一样被拒。
 - 隐式的设备请求（打开设备页、拉流）不会建立控制会话，只按观察者处理（`allow_observers=true` 时），占用列表里仍显示 `Anonymous`。
-- MCP `acquire_device` 请求 `control` 返回 `nickname_required` 工具错误；隐式工具调用同样只能观察。
-- 网页端在填完昵称后即可正常占用；API/MCP 调用方应改用 Bearer token 身份。
+- 网页端在填完昵称后即可正常占用；API 调用方应改用 Bearer token 身份。
+- MCP 的 HTTP/SSE transport 直接禁止匿名身份（需要 API token、登录或可信代理，见下文 MCP 一节）；独立的 stdio MCP Server（`npx -y uiautodev mcp`）不走 HTTP，匿名本机用户仍可使用。
 
 抢占后，被驱逐的会话下一次请求返回 409 `preempted`（保留 2 分钟），其 WebSocket 会以 4001 关闭码断开；其转发端口会立即关闭，被驱逐方不能再通过 adb 继续操作设备。10 秒宽限只用于显式 `DELETE .../presence`，避免浏览器刷新导致端口变化。
 
@@ -223,15 +223,16 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 
 MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
+- `list_available_devices()`：无参数，列出当前调用方可用的设备。非 stdio 的 HTTP/SSE MCP（token、登录、匿名身份都一样）只返回自己已经 `acquire_device` 的设备（含 `session_id`、`mode`、`expires_at`），不会暴露其余设备列表；stdio MCP Server 返回本节点当前可见的全部设备（其中已申请的设备同时带上会话信息）。
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
 - 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（抢占权限为 `admin`/`all` 时管理员 token 会直接抢占并升级只读会话；其他身份只有在 `all` 时通过显式 `acquire_device(takeover=true)` 抢占）。
 - `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 时，仅控制模式且调用方为 API token / MCP 身份、会话从未有过租约时默认建立 12h 租约，已有租约沿用当前租约（过期后回到空闲规则）；只读模式和匿名/登录/代理身份不应用默认租约，其他工具隐式自动占用仍按 `idle_timeout` 回收，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 设备环境控制工具：`set_location` / `clear_location`，以及 `set_language` / `set_country` / `set_timezone`。它们都是控制类工具，会复用占用检查。定位支持 Android 模拟器、iOS 模拟器/真机/vphone 和 MYT 云手机（Android 模拟器与 MYT 不支持清除定位；iOS 真机定位不依赖 WDA，iOS 27+ 走原生控制定位、iOS 17–26 走 RSD 隧道 instruments、iOS 16 及以下走 lockdown simlocation，仅支持经纬度，传入 altitude 返回不支持错误（HTTP 接口为 400），清除失败会返回错误且下一次请求会重新建连重试）；语言支持 Android 模拟器、iOS 模拟器和华为 CPH 云手机（走 `am update-config --locale`），国家和时区目前仅支持 Android 模拟器，其他平台返回不支持。模拟器上的语言、国家和时区改动可能需要重启应用或重启设备后生效。
-- 设备动作工具：`open_url(device_id, url)` 在设备上打开 http/https 链接，支持 Android、MYT 云手机、iOS 模拟器和 vphone（通过 vphoned 的 `apps.open_url`），物理 iOS 真机及其他平台返回不支持。它也是控制类工具，只读会话调用会返回 `readonly`。
+- 设备动作工具：`open_url(session_id, url)` 在设备上打开 http/https 链接，支持 Android、MYT 云手机、iOS 模拟器和 vphone（通过 vphoned 的 `apps.open_url`），物理 iOS 真机及其他平台返回不支持。它也是控制类工具，只读会话调用会返回 `readonly`。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
-MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。配置了任意 API token 后，没有 token 的 MCP 请求必须带登录身份（`-auth` 或可信代理），否则返回 401；没有配置任何 token 时沿用登录鉴权（`-auth`）或开放访问。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
+MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。**匿名身份不能使用 HTTP/SSE MCP**：即使没有配置任何 API token，没有 token 的 MCP 请求也必须带登录身份（`-auth` 或可信代理），否则返回 401；只有独立的 stdio MCP Server（`npx -y uiautodev mcp`）不经过 HTTP，仍可匿名在本机使用。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。
 
 ## 接口与错误码
 

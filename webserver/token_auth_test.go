@@ -271,7 +271,7 @@ func TestMCPIdentityMiddlewareCarriesEveryIdentitySource(t *testing.T) {
 	assert.Equal(t, "proxy:bob", request(proxy)["identity"])
 }
 
-func TestMCPTokenGateRequiresAuthWhenTokensConfigured(t *testing.T) {
+func TestMCPTokenGateRequiresIdentity(t *testing.T) {
 	useTempConfig(t)
 	e := echo.New()
 	e.Use(apiTokenAuthMiddleware())
@@ -296,16 +296,13 @@ func TestMCPTokenGateRequiresAuthWhenTokensConfigured(t *testing.T) {
 		return rec.Code
 	}
 
-	// No tokens configured: an open deployment stays open.
-	assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodPost, "/mcp/http", nil)))
+	// Anonymous callers never reach the HTTP/SSE transports, even on an open
+	// deployment without tokens; tool metadata stays public for the MCP page.
+	assert.Equal(t, http.StatusUnauthorized, do(httptest.NewRequest(http.MethodPost, "/mcp/http", nil)))
+	assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodGet, "/mcp/tools", nil)))
 
 	token, err := createAPIToken("gate", TokenRoleAdmin)
 	require.NoError(t, err)
-
-	// Once tokens exist, anonymous MCP is rejected even without -auth, while
-	// tool metadata stays public.
-	assert.Equal(t, http.StatusUnauthorized, do(httptest.NewRequest(http.MethodPost, "/mcp/http", nil)))
-	assert.Equal(t, http.StatusOK, do(httptest.NewRequest(http.MethodGet, "/mcp/tools", nil)))
 
 	withToken := httptest.NewRequest(http.MethodPost, "/mcp/http", nil)
 	withToken.Header.Set("Authorization", "Bearer "+token.Token)

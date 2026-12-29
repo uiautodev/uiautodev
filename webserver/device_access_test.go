@@ -332,13 +332,36 @@ func TestMCPDeviceAccessFilter(t *testing.T) {
 	assert.True(t, result.IsError)
 }
 
-func TestMCPListDevicesRespectsAccessFilter(t *testing.T) {
+func TestMCPListAvailableDevicesRespectsAccessFilter(t *testing.T) {
 	useTempConfig(t)
-	e := newDeviceAccessTestServer(t, newDeviceAccessFilter(nil, []string{"d-demo"}))
+	useSyntheticDevices(t)
+	token, err := createAPIToken("mcp-access", TokenRoleAdmin)
+	require.NoError(t, err)
+
+	const visible = "d-demo"
+	const hidden = "d-demo-hidden"
+	identity := requestIdentity{
+		Identity: Identity{ID: "token:" + token.ID, Name: token.Name},
+		Source:   AuthSourceToken,
+	}
+	presenceManagerInstance.ReleaseDevice(visible)
+	presenceManagerInstance.ReleaseDevice(hidden)
+	t.Cleanup(func() {
+		presenceManagerInstance.ReleaseDevice(visible)
+		presenceManagerInstance.ReleaseDevice(hidden)
+	})
+	// Seed sessions for both devices directly; the listing must still hide the
+	// blacklisted one instead of trusting that acquire was the only entry path.
+	_, perr := presenceManagerInstance.Acquire(visible, identity, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+	_, perr = presenceManagerInstance.Acquire(hidden, identity, AccessModeControl, false, "ip", "ua")
+	require.Nil(t, perr)
+
+	e := newDeviceAccessTestServer(t, newDeviceAccessFilter(nil, []string{hidden}))
 	server := httptest.NewServer(e)
 	defer server.Close()
 
-	c, err := client.NewStreamableHttpClient(server.URL + "/mcp/http")
+	c, err := client.NewStreamableHttpClient(server.URL + "/mcp/http?token=" + token.Token)
 	require.NoError(t, err)
 	defer c.Close()
 
@@ -351,19 +374,25 @@ func TestMCPListDevicesRespectsAccessFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	list, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "list_devices",
-		Arguments: map[string]any{"platforms": []any{"demo"}},
+		Name: "list_available_devices",
 	}})
 	require.NoError(t, err)
 	text, ok := list.Content[0].(mcp.TextContent)
 	require.True(t, ok)
-	var devices map[string][]string
-	require.NoError(t, json.Unmarshal([]byte(text.Text), &devices))
-	assert.NotContains(t, devices["demo"], "d-demo", "MCP must not expose a denied device")
+	var body struct {
+		Devices []mcpAvailableDevice `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
+	var ids []string
+	for _, entry := range body.Devices {
+		ids = append(ids, entry.DeviceID)
+	}
+	assert.Contains(t, ids, visible, "an acquired, allowed device is listed")
+	assert.NotContains(t, ids, hidden, "MCP must not expose a denied device")
 
 	info, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
 		Name:      "get_device_info",
-		Arguments: map[string]any{argDeviceID: "d-demo"},
+		Arguments: map[string]any{argDeviceID: hidden},
 	}})
 	require.NoError(t, err)
 	assert.True(t, info.IsError, "MCP must refuse to operate on a denied device")

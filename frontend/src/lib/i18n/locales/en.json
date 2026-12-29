@@ -130,8 +130,10 @@
     "usageHint": "Send Authorization: Bearer <token>, or append ?token=<token> to the MCP client URL."
   },
   "mcp": {
-    "cardNoTokenHint": "No API tokens yet, so the MCP endpoint is open. Create one on the Tokens settings tab, or keep using login auth.",
+    "cardNoTokenHint": "No API token yet. The HTTP/SSE MCP transports require a login identity or an API token; use the stdio (npx) option without one.",
     "piHint": "Written to .pi/mcp.json (project) or ~/.pi/agent/mcp.json (global); configuration below.",
+    "stdioHint": "Starts a local stdio MCP server from the npm package (requires Node.js); it operates this machine's devices directly and needs no API token.",
+    "anonymousHint": "You are browsing anonymously: HTTP/SSE MCP requires a login or an API token. The unauthenticated stdio option (npx -y uiautodev mcp) still works.",
     "tokenLockedHint": "API tokens require the admin password. Unlock the settings page, then come back to this page.",
     "openSettings": "Open settings",
     "availableTools": "Available Tools",

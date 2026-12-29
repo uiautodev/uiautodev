@@ -683,6 +683,50 @@ func (m *PresenceManager) HasDeviceSessions(deviceID string) bool {
 	return device != nil && len(device.sessions) > 0
 }
 
+// SessionSummary is one live device session held by an identity. It is the
+// MCP view of "devices I have already acquired".
+type SessionSummary struct {
+	DeviceID  string
+	SessionID string
+	Mode      DeviceAccessMode
+	// ExpiresAt is the sweeper deadline, omitted while a stream or event
+	// subscription keeps the session alive.
+	ExpiresAt *time.Time
+}
+
+// SessionsByIdentity returns the live sessions held by identityID, sorted by
+// device ID so MCP callers get a stable listing.
+func (m *PresenceManager) SessionsByIdentity(identityID string) []SessionSummary {
+	cfg := getAccessConfig().Presence
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sessions := make([]SessionSummary, 0)
+	for deviceID, device := range m.devices {
+		for _, session := range device.sessions {
+			if session.Identity.ID != identityID {
+				continue
+			}
+			summary := SessionSummary{
+				DeviceID:  deviceID,
+				SessionID: session.SessionID,
+				Mode:      session.Mode,
+			}
+			if session.streams == 0 && len(session.subscribers) == 0 {
+				expires := session.LastSeen.Add(cfg.IdleTimeout.Duration())
+				if session.LeaseUntil.After(expires) {
+					expires = session.LeaseUntil
+				}
+				summary.ExpiresAt = &expires
+			}
+			sessions = append(sessions, summary)
+		}
+	}
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].DeviceID < sessions[j].DeviceID
+	})
+	return sessions
+}
+
 // HasSessions reports whether an identity still has a presence session on the
 // device. The device cache uses it to keep that identity's forwarding port
 // alive while it is occupied, even past the fallback cache timeout; another

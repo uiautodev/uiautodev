@@ -77,3 +77,26 @@ test("logged-in users use their own token on the MCP page", async () => {
   expect(source).toContain("if (me && !me.anonymous && me.token) {");
   expect(source).toContain("mcpToken = me.token;");
 });
+
+test("the stdio tab exposes the npx command and config snippet", async () => {
+  const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
+  expect(source).toContain('const stdioNpmCommand = "npx -y uiautodev mcp";');
+  expect(source).toContain('command: "npx", args: ["-y", "uiautodev", "mcp"]');
+  expect(source).toContain('<Tabs.Content value="stdio">');
+  expect(source).toContain('{$t("mcp.stdioHint")}');
+  for (const locale of ["zh-CN", "en"]) {
+    const messages = await Bun.file(new URL(`../../i18n/locales/${locale}.json`, import.meta.url)).json();
+    expect(messages.mcp.stdioHint.length).toBeGreaterThan(0);
+  }
+});
+
+test("anonymous visitors are told the HTTP transports need a login or token", async () => {
+  const source = await Bun.file(new URL("./MCP.svelte", import.meta.url)).text();
+  expect(source).toContain("const anonymousViewer = $derived(identityStore.me?.anonymous === true);");
+  expect(source).toContain('{$t("mcp.anonymousHint")}');
+  for (const locale of ["zh-CN", "en"]) {
+    const messages = await Bun.file(new URL(`../../i18n/locales/${locale}.json`, import.meta.url)).json();
+    expect(messages.mcp.anonymousHint).toContain("HTTP/SSE");
+    expect(messages.mcp.cardNoTokenHint).toContain("stdio");
+  }
+});

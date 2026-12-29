@@ -2,10 +2,12 @@ package android
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -32,18 +34,18 @@ func getAdbClient() *adb.Client {
 	})
 }
 
-// allowRemoteAndroid controls whether Android devices connected over the
-// network (adb connect ip:port) are listed. They are hidden by default.
-var allowRemoteAndroid atomic.Bool
+// hideRemoteAndroid hides Android devices connected over the network
+// (adb connect ip:port). They are listed by default.
+var hideRemoteAndroid atomic.Bool
 
-// SetAllowRemoteAndroid configures whether network Android devices are listed.
-func SetAllowRemoteAndroid(allow bool) {
-	allowRemoteAndroid.Store(allow)
+// SetHideRemoteAndroid configures whether network Android devices are hidden.
+func SetHideRemoteAndroid(hide bool) {
+	hideRemoteAndroid.Store(hide)
 }
 
-// AllowRemoteAndroid reports whether network Android devices are listed.
-func AllowRemoteAndroid() bool {
-	return allowRemoteAndroid.Load()
+// RemoteAndroidHidden reports whether network Android devices are hidden.
+func RemoteAndroidHidden() bool {
+	return hideRemoteAndroid.Load()
 }
 
 // IsNetworkAndroidSerial reports whether an adb serial is a host:port endpoint
@@ -61,9 +63,9 @@ func IsNetworkAndroidSerial(serial string) bool {
 	return err == nil && p > 0 && p <= 65535
 }
 
-// filterAndroidSerials removes network serials unless allowRemote is set.
-func filterAndroidSerials(serials []string, allowRemote bool) []string {
-	if allowRemote {
+// filterAndroidSerials removes network serials when hideRemote is set.
+func filterAndroidSerials(serials []string, hideRemote bool) []string {
+	if !hideRemote {
 		return serials
 	}
 	filtered := make([]string, 0, len(serials))
@@ -80,7 +82,7 @@ func filterAndroidSerials(serials []string, allowRemote bool) []string {
 type AndroidDeviceManager struct{}
 
 // ListSerials returns a list of Android device serial numbers. Network devices
-// (ip:port) are skipped unless SetAllowRemoteAndroid(true) was called.
+// (ip:port) are skipped when SetHideRemoteAndroid(true) was called.
 func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 	client := getAdbClient()
 	infos, err := client.ListDevices()
@@ -94,7 +96,7 @@ func (e *AndroidDeviceManager) ListSerials() ([]string, error) {
 		}
 		serials = append(serials, info.Serial)
 	}
-	return filterAndroidSerials(serials, AllowRemoteAndroid()), nil
+	return filterAndroidSerials(serials, RemoteAndroidHidden()), nil
 }
 
 // AndroidDevice implements Android-specific device operations.
@@ -106,6 +108,14 @@ type AndroidDevice struct {
 	adbkitMu     sync.Mutex
 	adbkitServer *tcpusb.Server
 	adbkitPort   int // Track the port used for adbkit
+
+	// shellRunner and file helpers are test seams; nil uses adbkit directly.
+	shellRunner   func(command string, timeoutMs int64) (string, error)
+	shellStreamFn func(ctx context.Context, command string) (net.Conn, error)
+	syncConnFn    func(ctx context.Context) (net.Conn, error)
+	fileSizeFn    func(path string) (uint32, error)
+	pushFileFn    func(path string, data []byte, mode uint32) error
+	readFileFn    func(path string) ([]byte, error)
 }
 
 func NewAndroidDevice(serial string) *AndroidDevice {
@@ -132,29 +142,29 @@ func (d *AndroidDevice) Info() core.DeviceInfo {
 		return core.DeviceInfo{}
 	}
 
-	model := props["ro.product.model"]
-	product := props["ro.product.name"]
 	state, _ := device.State()
-
-	propsMap := map[string]interface{}{
-		"serial":     d.serial,
-		"product":    product,
-		"model":      model,
-		"state":      state,
-		"emulator":   isAndroidEmulatorSerial(d.serial),
-		"os_version": androidOSVersion(props),
-	}
+	propsMap := androidInfoProps(d.serial, props, state)
 	disabled := state != "device" && state != "online"
-	kind := core.DeviceKindPhysical
-	if isAndroidEmulatorSerial(d.serial) {
-		kind = core.DeviceKindEmulator
-	}
+	kind := androidDeviceKind(d.serial, props)
 	return core.DeviceInfo{
 		Platform:   "android",
 		DeviceType: kind,
 		ID:         "a-" + d.serial,
 		Props:      propsMap,
 		Disabled:   disabled,
+	}
+}
+
+// androidInfoProps is the API-facing subset of the device properties. It is
+// separate from Info so the mapping can be tested without a live device.
+func androidInfoProps(serial string, props map[string]string, state string) map[string]interface{} {
+	return map[string]interface{}{
+		"serial":     serial,
+		"product":    props["ro.product.name"],
+		"model":      props["ro.product.model"],
+		"state":      state,
+		"emulator":   isAndroidEmulatorSerial(serial),
+		"os_version": androidOSVersion(props),
 	}
 }
 
@@ -170,21 +180,27 @@ func androidOSVersion(props map[string]string) string {
 // RunShell runs adb shell <cmd> with optional timeout in milliseconds.
 // Returns combined stdout/stderr and error.
 func (d *AndroidDevice) RunShell(cmdStr string, timeoutMs int64) (string, error) {
+	return d.RunShellContext(context.Background(), cmdStr, timeoutMs)
+}
+
+// RunShellContext runs adb shell <cmd> bounded by both ctx and timeoutMs.
+// Returns combined stdout/stderr and error.
+func (d *AndroidDevice) RunShellContext(ctx context.Context, cmdStr string, timeoutMs int64) (string, error) {
 	slog.Debug("running adb shell command", "serial", d.serial, "cmd", cmdStr, "timeoutMs", timeoutMs)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	device := d.getAdbkitDevice()
 
-	var ctx context.Context
-	var cancel context.CancelFunc
 	if timeoutMs > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
-	} else {
-		ctx, cancel = context.WithCancel(context.Background())
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+		defer cancel()
 	}
-	defer cancel()
 
 	output, err := device.RunCommandContext(ctx, cmdStr)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		return "", err
@@ -196,7 +212,12 @@ func (d *AndroidDevice) RunShell(cmdStr string, timeoutMs int64) (string, error)
 // GetOrientation returns the device orientation using `dumpsys input`.
 // Returns 0 for portrait, 1 for landscape.
 func (d *AndroidDevice) GetOrientation() (int, error) {
-	out, err := d.RunShell("dumpsys input", 5000)
+	return d.GetOrientationContext(context.Background())
+}
+
+// GetOrientationContext is GetOrientation bounded by ctx.
+func (d *AndroidDevice) GetOrientationContext(ctx context.Context) (int, error) {
+	out, err := d.runShellContext(ctx, "dumpsys input", 5000)
 	if err != nil {
 		return 0, err
 	}
@@ -218,7 +239,12 @@ func (d *AndroidDevice) GetOrientation() (int, error) {
 // GetScreenSize returns device physical width and height using `wm size`.
 // Automatically adjusts width and height based on device orientation.
 func (d *AndroidDevice) GetScreenSize() (int, int, error) {
-	out, err := d.RunShell("wm size", 5000)
+	return d.GetScreenSizeContext(context.Background())
+}
+
+// GetScreenSizeContext is GetScreenSize bounded by ctx.
+func (d *AndroidDevice) GetScreenSizeContext(ctx context.Context) (int, int, error) {
+	out, err := d.runShellContext(ctx, "wm size", 5000)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -241,7 +267,7 @@ func (d *AndroidDevice) GetScreenSize() (int, int, error) {
 	}
 
 	// Check orientation and swap if landscape (rotation 90 or 270 degrees)
-	orientation, err := d.GetOrientation()
+	orientation, err := d.GetOrientationContext(ctx)
 	if err == nil && (orientation == 1 || orientation == 3) {
 		// Landscape: swap width and height
 		return h, w, nil
@@ -251,24 +277,97 @@ func (d *AndroidDevice) GetScreenSize() (int, int, error) {
 
 // Tap executes input tap x y on device.
 func (d *AndroidDevice) Tap(x, y int) error {
+	return d.TapContext(context.Background(), x, y)
+}
+
+// TapContext executes input tap x y bounded by ctx.
+func (d *AndroidDevice) TapContext(ctx context.Context, x, y int) error {
 	cmdStr := fmt.Sprintf("input tap %d %d", x, y)
-	_, err := d.RunShell(cmdStr, 3000)
+	_, err := d.runShellContext(ctx, cmdStr, 3000)
 	return err
 }
 
+const androidScreencapTimeout = 10 * time.Second
+
 func (d *AndroidDevice) Screenshot() (image.Image, error) {
-	client := getAdbClient()
-	device := client.Device(adb.DeviceWithSerial(d.serial))
-	img, err := device.Screencap()
+	return d.ScreenshotContext(context.Background())
+}
+
+// ScreenshotContext captures the screen bounded by ctx, falling back to yadb.
+func (d *AndroidDevice) ScreenshotContext(ctx context.Context) (image.Image, error) {
+	img, err := d.screencapWithTimeoutContext(ctx, androidScreencapTimeout)
 	if err == nil {
 		return img, nil
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	slog.Warn("screencap failed, falling back to yadb", "serial", d.serial, "error", err)
-	img, yadbErr := d.screenshotByYadb()
+	img, yadbErr := d.screenshotByYadbContext(ctx)
 	if yadbErr != nil {
 		return nil, fmt.Errorf("screencap failed: %v; yadb fallback failed: %w", err, yadbErr)
 	}
 	return img, nil
+}
+
+// openShellContext opens a streaming shell connection bounded by ctx.
+func (d *AndroidDevice) openShellContext(ctx context.Context, command string) (net.Conn, error) {
+	if d.shellStreamFn != nil {
+		return d.shellStreamFn(ctx, command)
+	}
+	return d.getAdbkitDevice().ShellContext(ctx, command)
+}
+
+func (d *AndroidDevice) screencapWithTimeout(timeout time.Duration) (image.Image, error) {
+	return d.screencapWithTimeoutContext(context.Background(), timeout)
+}
+
+func (d *AndroidDevice) screencapWithTimeoutContext(ctx context.Context, timeout time.Duration) (image.Image, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	conn, err := d.openShellContext(ctx, "screencap -p")
+	if err != nil {
+		if timeoutErr := screencapTimeoutError(ctx, err, timeout); timeoutErr != nil {
+			return nil, timeoutErr
+		}
+		return nil, err
+	}
+	defer conn.Close()
+
+	// adbkit binds ctx to the shell connection: the deadline is applied to the
+	// connection and cancellation closes it, so ReadAll returns on timeout.
+	data, err := io.ReadAll(conn)
+	if err != nil {
+		if timeoutErr := screencapTimeoutError(ctx, err, timeout); timeoutErr != nil {
+			return nil, timeoutErr
+		}
+		return nil, fmt.Errorf("failed to read screencap data: %w", err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode screencap image: %w", err)
+	}
+	return img, nil
+}
+
+// screencapTimeoutError maps a context timeout or canceled context to a
+// screencap error. It returns nil when err is unrelated to ctx.
+func screencapTimeoutError(ctx context.Context, err error, timeout time.Duration) error {
+	var netErr net.Error
+	if err != nil && errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("screencap timed out after %s", timeout)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return fmt.Errorf("screencap timed out after %s", timeout)
+		}
+		return ctxErr
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return fmt.Errorf("screencap timed out after %s", timeout)
+	}
+	return nil
 }
 
 // GetScreens retrieves all display/screen information from the device
@@ -338,7 +437,12 @@ func (d *AndroidDevice) GetScreens() ([]core.Screen, error) {
 }
 
 func (d *AndroidDevice) GetUITree() (*core.Node, error) {
-	return d.GetUITreeWithBackend("")
+	return d.GetUITreeContext(context.Background())
+}
+
+// GetUITreeContext dumps the UI hierarchy bounded by ctx.
+func (d *AndroidDevice) GetUITreeContext(ctx context.Context) (*core.Node, error) {
+	return d.GetUITreeWithBackendContext(ctx, "")
 }
 
 // GetUITreeWithBackend dumps the UI hierarchy using the requested backend.
@@ -349,34 +453,48 @@ func (d *AndroidDevice) GetUITree() (*core.Node, error) {
 // backend keeps the fast path only. Every path falls back to uiautomator2 as a
 // last resort.
 func (d *AndroidDevice) GetUITreeWithBackend(backend core.UITreeBackend) (*core.Node, error) {
-	xmlContent, err := d.dumpPageXMLByBackend(backend)
+	return d.GetUITreeWithBackendContext(context.Background(), backend)
+}
+
+// GetUITreeWithBackendContext is GetUITreeWithBackend bounded by ctx.
+func (d *AndroidDevice) GetUITreeWithBackendContext(ctx context.Context, backend core.UITreeBackend) (*core.Node, error) {
+	xmlContent, err := d.dumpPageXMLByBackendContext(ctx, backend)
 	if err != nil {
 		return nil, err
 	}
-	return d.buildUITree(xmlContent)
+	return d.buildUITreeContext(ctx, xmlContent)
 }
 
 // dumpPageXMLByBackend binds the Android backend chain to this device.
 func (d *AndroidDevice) dumpPageXMLByBackend(backend core.UITreeBackend) ([]byte, error) {
-	return dumpPageXMLByBackend(
+	return d.dumpPageXMLByBackendContext(context.Background(), backend)
+}
+
+func (d *AndroidDevice) dumpPageXMLByBackendContext(ctx context.Context, backend core.UITreeBackend) ([]byte, error) {
+	return dumpPageXMLByBackendContext(
+		ctx,
 		backend,
-		d.getPageXMLByA11y,
-		d.getPageXMLByYadb,
-		d.getPageXMLByCmd,
-		d.getPageXMLByU2,
+		d.getPageXMLByA11yContext,
+		d.getPageXMLByYadbContext,
+		d.getPageXMLByCmdContext,
+		d.getPageXMLByU2Context,
 	)
 }
 
 // buildUITree parses raw uiautomator XML and fills in the screen size when the
 // XML does not carry it.
 func (d *AndroidDevice) buildUITree(xmlContent []byte) (*core.Node, error) {
+	return d.buildUITreeContext(context.Background(), xmlContent)
+}
+
+func (d *AndroidDevice) buildUITreeContext(ctx context.Context, xmlContent []byte) (*core.Node, error) {
 	root, err := core.ParseUIXML(string(xmlContent))
 	if err != nil {
 		return nil, err
 	}
 	// If width/height not present in XML, populate from wm size
 	if root.Rect.Width == 0 || root.Rect.Height == 0 {
-		w, h, err := d.GetScreenSize()
+		w, h, err := d.GetScreenSizeContext(ctx)
 		slog.Debug("fetched screen size for ui tree", "width", w, "height", h)
 		if err == nil {
 			root.Rect.Width = w
@@ -387,9 +505,13 @@ func (d *AndroidDevice) buildUITree(xmlContent []byte) (*core.Node, error) {
 }
 
 func (d *AndroidDevice) getPageXMLByU2() ([]byte, error) {
+	return d.getPageXMLByU2Context(context.Background())
+}
+
+func (d *AndroidDevice) getPageXMLByU2Context(ctx context.Context) ([]byte, error) {
 	// Use uiautomator2 to get the UI hierarchy XML
 	device := d.getAdbkitDevice()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	conn, err := device.OpenSocketContext(ctx, "tcp:9008")
@@ -442,15 +564,18 @@ func (d *AndroidDevice) getPageXMLByU2() ([]byte, error) {
 
 // dumpUITreeXML runs a uiautomator dump command and reads the resulting file.
 func (d *AndroidDevice) dumpUITreeXML(cmd string) ([]byte, error) {
-	output, err := d.RunShell(cmd, 15000)
+	return d.dumpUITreeXMLContext(context.Background(), cmd)
+}
+
+func (d *AndroidDevice) dumpUITreeXMLContext(ctx context.Context, cmd string) ([]byte, error) {
+	output, err := d.runShellContext(ctx, cmd, 15000)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to run uiautomator dump")
 	}
 	if !strings.Contains(output, "UI hierchary dumped to:") {
 		return nil, fmt.Errorf("uiautomator dump failed: %s", output)
 	}
-	device := d.getAdbkitDevice()
-	dumpContent, err := device.ReadFile("/sdcard/window_dump.xml")
+	dumpContent, err := d.readFileContext(ctx, "/sdcard/window_dump.xml")
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to open UI dump file")
 	}
@@ -461,44 +586,72 @@ func (d *AndroidDevice) dumpUITreeXML(cmd string) ([]byte, error) {
 // `uiautomator dump --windows` (Android 12+). The output root is <displays>
 // and is understood by ParseUIXML.
 func (d *AndroidDevice) getPageXMLByWindows() ([]byte, error) {
-	return d.dumpUITreeXML("uiautomator dump --windows /sdcard/window_dump.xml")
+	return d.getPageXMLByWindowsContext(context.Background())
+}
+
+func (d *AndroidDevice) getPageXMLByWindowsContext(ctx context.Context) ([]byte, error) {
+	return d.dumpUITreeXMLContext(ctx, "uiautomator dump --windows /sdcard/window_dump.xml")
 }
 
 // getPageXMLByPlainCmd dumps only the focused window. It is used on Android 11
 // and older, where --windows is not supported.
 func (d *AndroidDevice) getPageXMLByPlainCmd() ([]byte, error) {
-	return d.dumpUITreeXML("uiautomator dump /sdcard/window_dump.xml")
+	return d.getPageXMLByPlainCmdContext(context.Background())
+}
+
+func (d *AndroidDevice) getPageXMLByPlainCmdContext(ctx context.Context) ([]byte, error) {
+	return d.dumpUITreeXMLContext(ctx, "uiautomator dump /sdcard/window_dump.xml")
 }
 
 // getPageXMLByCmd retrieves the UI hierarchy for the main screen using
 // uiautomator dump, preferring the multi-window form and falling back to the
 // plain single-window dump on older Android versions.
 func (d *AndroidDevice) getPageXMLByCmd() ([]byte, error) {
-	xmlContent, err := d.getPageXMLByWindows()
+	return d.getPageXMLByCmdContext(context.Background())
+}
+
+func (d *AndroidDevice) getPageXMLByCmdContext(ctx context.Context) ([]byte, error) {
+	xmlContent, err := d.getPageXMLByWindowsContext(ctx)
 	if err == nil {
 		return xmlContent, nil
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	slog.Warn("uiautomator --windows dump failed, falling back to single-window dump", "error", err)
-	return d.getPageXMLByPlainCmd()
+	return d.getPageXMLByPlainCmdContext(ctx)
 }
 
 func (d *AndroidDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
+	return d.SwipeContext(context.Background(), x1, y1, x2, y2, durationMs)
+}
+
+// SwipeContext simulates a swipe bounded by ctx.
+func (d *AndroidDevice) SwipeContext(ctx context.Context, x1, y1, x2, y2, durationMs int) error {
 	cmdStr := fmt.Sprintf("input swipe %d %d %d %d %d", x1, y1, x2, y2, durationMs)
-	_, err := d.RunShell(cmdStr, 5000)
+	_, err := d.runShellContext(ctx, cmdStr, 5000)
 	return err
 }
 
 func (d *AndroidDevice) InputText(text string) error {
+	return d.InputTextContext(context.Background(), text)
+}
+
+// InputTextContext sends text to the device bounded by ctx.
+func (d *AndroidDevice) InputTextContext(ctx context.Context, text string) error {
 	// yadb pastes via clipboard, supporting non-ASCII text such as Chinese.
-	if err := d.inputTextByYadb(text); err == nil {
+	if err := d.inputTextByYadbContext(ctx, text); err == nil {
 		return nil
 	} else {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		slog.Warn("yadb input text failed, falling back to input text", "serial", d.serial, "error", err)
 	}
 	// Fallback to native input text, escape spaces.
 	escapedText := strings.ReplaceAll(text, " ", "%s")
 	cmdStr := fmt.Sprintf("input text %s", escapedText)
-	_, err := d.RunShell(cmdStr, 5000)
+	_, err := d.runShellContext(ctx, cmdStr, 5000)
 	return err
 }
 
@@ -506,12 +659,21 @@ func (d *AndroidDevice) InputText(text string) error {
 // Uses yadb first, and falls back to the native method which requires
 // Android 12+ (SDK 31) for the Shift+Move_Home combination.
 func (d *AndroidDevice) ClearText() error {
-	if err := d.clearTextByYadb(); err == nil {
+	return d.ClearTextContext(context.Background())
+}
+
+// ClearTextContext selects all text in the currently focused field and deletes
+// it, bounded by ctx.
+func (d *AndroidDevice) ClearTextContext(ctx context.Context) error {
+	if err := d.clearTextByYadbContext(ctx); err == nil {
 		return nil
 	} else {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		slog.Warn("yadb clear text failed, falling back to native method", "serial", d.serial, "error", err)
 	}
-	sdk, err := d.sdkVersion()
+	sdk, err := d.sdkVersionContext(ctx)
 	if err != nil {
 		return errors.Wrap(err, "ClearText: failed to read sdk version")
 	}
@@ -524,7 +686,7 @@ func (d *AndroidDevice) ClearText() error {
 		"input keyevent KEYCODE_DEL",
 	}
 	for _, cmd := range commands {
-		if _, err := d.RunShell(cmd, 5000); err != nil {
+		if _, err := d.runShellContext(ctx, cmd, 5000); err != nil {
 			return errors.Wrap(err, "ClearText failed")
 		}
 	}
@@ -534,7 +696,11 @@ func (d *AndroidDevice) ClearText() error {
 // sdkVersion returns the Android SDK level (e.g. 31 for Android 12) via
 // `getprop ro.build.version.sdk`.
 func (d *AndroidDevice) sdkVersion() (int, error) {
-	out, err := d.RunShell("getprop ro.build.version.sdk", 5000)
+	return d.sdkVersionContext(context.Background())
+}
+
+func (d *AndroidDevice) sdkVersionContext(ctx context.Context) (int, error) {
+	out, err := d.runShellContext(ctx, "getprop ro.build.version.sdk", 5000)
 	if err != nil {
 		return 0, err
 	}
@@ -548,13 +714,18 @@ func (d *AndroidDevice) sdkVersion() (int, error) {
 // PressKey simulates a key event on the device. metaState is currently
 // ignored and only the single key is pressed.
 func (d *AndroidDevice) PressKey(keyName core.KeyName, metaState core.MetaState) error {
+	return d.PressKeyContext(context.Background(), keyName, metaState)
+}
+
+// PressKeyContext simulates a key event bounded by ctx.
+func (d *AndroidDevice) PressKeyContext(ctx context.Context, keyName core.KeyName, metaState core.MetaState) error {
 	androidKeyCode, ok := androidKeyName(keyName)
 	if !ok {
 		return fmt.Errorf("unsupported key name: %s", keyName)
 	}
 
 	cmdStr := fmt.Sprintf("input keyevent %s", androidKeyCode)
-	_, err := d.RunShell(cmdStr, 3000)
+	_, err := d.runShellContext(ctx, cmdStr, 3000)
 	return err
 }
 

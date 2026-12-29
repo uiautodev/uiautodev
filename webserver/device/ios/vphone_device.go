@@ -16,10 +16,10 @@ import (
 	"github.com/uiautodev/uiautodev/webserver/device/internal/core"
 )
 
-// A vphone virtual iPhone reaches uiautodev through usbmuxd like a physical
-// device, but it has no WebDriverAgent. Every automation call is served by the
-// machine's control socket instead, so IOSDevice routes vphone UDIDs to
-// VPhoneClient and skips WDA entirely.
+// A vphone virtual iPhone is discovered from its machine library and driven
+// over the machine's control socket; it has no WebDriverAgent. Every automation
+// call is served by the machine's control socket instead, so IOSDevice routes
+// vphone UDIDs to VPhoneClient and skips WDA entirely.
 
 // vphoneClient creates the machine-socket client for a vphone UDID.
 func vphoneClient(udid string) (*VPhoneClient, error) {
@@ -56,7 +56,7 @@ func vphoneCheckAlive(udid string) bool {
 }
 
 // vphoneInfoProps builds the device info props for a vphone machine, pulling
-// the model and iOS version from the machine list when it can.
+// the product type, model and iOS version from the machine list when it can.
 func vphoneInfoProps(udid string) map[string]interface{} {
 	props := map[string]interface{}{
 		"udid":         udid,
@@ -74,8 +74,13 @@ func vphoneInfoProps(udid string) map[string]interface{} {
 				continue
 			}
 			props["name"] = machine.Name
-			if machine.RestoreInfo.Device != "" {
-				props["model"] = machine.RestoreInfo.Device
+			productType := machine.RestoreInfo.Device
+			if productType == "" {
+				productType = machine.Device
+			}
+			if productType != "" {
+				props["product_type"] = productType
+				props["model"] = iosModelName(productType)
 			}
 			if machine.RestoreInfo.IOS.Version != "" {
 				props["os_version"] = machine.RestoreInfo.IOS.Version

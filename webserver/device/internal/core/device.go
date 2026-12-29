@@ -14,18 +14,19 @@ type Screen struct {
 type DeviceKind string
 
 const (
-	DeviceKindPhysical  DeviceKind = "physical"
-	DeviceKindEmulator  DeviceKind = "emulator"
-	DeviceKindSimulator DeviceKind = "simulator"
-	DeviceKindVPhone    DeviceKind = "vphone"
-	DeviceKindDemo      DeviceKind = "demo"
-	DeviceKindMyT       DeviceKind = "myt"
+	DeviceKindPhysical   DeviceKind = "physical"
+	DeviceKindEmulator   DeviceKind = "emulator"
+	DeviceKindSimulator  DeviceKind = "simulator"
+	DeviceKindVPhone     DeviceKind = "vphone"
+	DeviceKindCloudphone DeviceKind = "cloudphone"
+	DeviceKindDemo       DeviceKind = "demo"
+	DeviceKindMyT        DeviceKind = "myt"
 )
 
 // Valid reports whether the kind is one of the known concrete device kinds.
 func (k DeviceKind) Valid() bool {
 	switch k {
-	case DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindDemo, DeviceKindMyT:
+	case DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindCloudphone, DeviceKindDemo, DeviceKindMyT:
 		return true
 	default:
 		return false
@@ -83,13 +84,13 @@ type SwipeRequest struct {
 	ScreenHeight *float64 `json:"screenHeight,omitempty"`
 }
 
-// PressKeyRequest is the request body for the press_key action.
+// PressKeyRequest is the request body for the press-key action.
 type PressKeyRequest struct {
 	Key       KeyName   `json:"key"`
 	MetaState MetaState `json:"metaState,omitempty"`
 }
 
-// InputTextRequest is the request body for the input_text action.
+// InputTextRequest is the request body for the input-text action.
 type InputTextRequest struct {
 	Text string `json:"text" example:"hello world"`
 }

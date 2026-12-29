@@ -2,15 +2,24 @@
 // @ts-nocheck
 import { expect, test } from "bun:test";
 
-test("language card shows current language and applies the selected one", async () => {
+test("the search box sits at the trigger and filters the option list", async () => {
   const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
-  expect(source).toContain("getDeviceLanguage(deviceId)");
-  expect(source).toContain("const target = selected");
-  expect(source).toContain("setDeviceLanguage(deviceId, target)");
-  expect(source).toContain("current = target");
-  expect(source).toContain('$t("device.language.current"');
-  expect(source).toContain("filteredLanguages");
-  expect(source).toContain("Command.Root shouldFilter={false}");
+  // The input is the popover trigger, so the search box never moves into the
+  // floating content where it would cover the card above.
+  expect(source).toContain("<Popover.Trigger>");
+  expect(source).toContain("bind:ref={inputEl}");
+  expect(source).toContain('role="combobox"');
+  expect(source).toContain('placeholder={open ? $t("device.language.search")');
+  // Selection must wait for a click: a touch drag that starts on an option has
+  // to scroll the list instead of picking it.
+  expect(source).toContain("onclick={() => choose(option.code)}");
+  expect(source).not.toContain("onpointerdown={() => choose(");
+  expect(source).not.toContain("Command.");
+});
+
+test("focusing the closed input selects the label so typing starts a search", async () => {
+  const source = await Bun.file(new URL("./Language.svelte", import.meta.url)).text();
+  expect(source).toContain("onfocus={(event) => event.currentTarget.select()}");
 });
 
 test("apply stays disabled until a language is selected", async () => {
@@ -31,7 +40,7 @@ test("a stale initial language read cannot overwrite an applied language", async
 test("language card labels exist in both locales", async () => {
   const zh = await Bun.file(new URL("../../../i18n/locales/zh-CN.json", import.meta.url)).json();
   const en = await Bun.file(new URL("../../../i18n/locales/en.json", import.meta.url)).json();
-  for (const key of ["title", "description", "current", "label", "placeholder", "search", "empty", "apply", "failed"]) {
+  for (const key of ["title", "current", "label", "placeholder", "search", "empty", "apply", "failed"]) {
     expect(zh.device.language[key]).toBeTruthy();
     expect(en.device.language[key]).toBeTruthy();
   }

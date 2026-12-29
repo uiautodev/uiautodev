@@ -35,16 +35,22 @@ make dev
 bindings 生成优先用已安装的 `wails3`，没有时用 `go run` 按 `go.mod` 里锁定的版本临时执行；
 想常驻一份 CLI 可以 `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0`。
 
-浏览器访问 http://localhost:5173 （后端 33299，改动 Go 代码后自动重启；可用 `DEV_BACKEND_PORT` / `DEV_FRONTEND_PORT` 覆盖端口）
+浏览器访问 http://localhost:5173 （后端 33299，改动 Go 代码后自动重启；可用 `DEV_BACKEND_PORT` / `DEV_FRONTEND_PORT` 覆盖端口）。
+`make dev` 启动时会把前端构建一份快照嵌入后端，因此直接访问 http://localhost:33299 也能打开界面，
+方便把 `/device/s-<session_id>` 这类会话链接发给别人；改完前端代码后重启 `make dev` 更新快照（日常热更新仍用 5173）。
 
 ### 桌面端
+
+调试桌面端直接运行 `make desktop`（Wails dev 模式：前端热更新、改动 Go 代码自动重启，
+自带 `devtools,private_mac_apis` 标签，可打开开发者工具；与 `make dev` 的独立服务端互不影响）。
 
 桌面端（Wails）与单独部署的 server 共用同一套后端，但有几点差异：
 
 - 桌面端是单用户客户端，**不使用设备占用（presence）**：`Audience=desktop` 时后端强制关闭占用，
   设置页也不显示占用相关选项，避免 webview 页面、插件 iframe 和 websocket 因 cookie 会话不同而互相判成只读。
-- 桌面端默认列出本机通过网络连接的 Android 设备（`adb connect ip:port`）：`Audience=desktop`
-  时后端强制打开 `AllowRemote`，standalone server 仍默认隐藏，需显式传 `-allow-remote`。
+- 本机通过网络连接的 Android 设备（`adb connect ip:port`）默认列出，桌面端与 standalone server
+  一致；需要隐藏时传 `-hide-remote`（服务端配置项为 `HideRemote`）。旧的 `-allow-remote` 仅保留为
+  已废弃的无副作用别名，兼容已有启动脚本。
 - 进程 audience 只在入口调用 `SetAudience`（`desktop/app.go`、`cmd/uiautodev-server/main.go`）；
   `CreateEchoServerWithConfig` 不再改写它，测试用 `useAudience` 设置并在结束后恢复，避免用例互相污染。
 - 菜单「视图 → 开发者工具」（macOS `⌥⌘I`）只在带 `devtools` 标签的构建里出现；

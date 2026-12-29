@@ -44,6 +44,16 @@ test("desktop and require_identity never show the nickname gate", () => {
   );
 });
 
+test("shared session links skip the gate for anonymous viewers", () => {
+  expect(nicknameRequired({ me: me(), desktop: false, embedMode: null, identityChecked: true, sharedSession: true })).toBe(
+    false,
+  );
+  // Without the shared link the same identity is still gated.
+  expect(nicknameRequired({ me: me(), desktop: false, embedMode: null, identityChecked: true, sharedSession: false })).toBe(
+    true,
+  );
+});
+
 test("read-only embeds skip the gate while control embeds still need a name", () => {
   expect(nicknameRequired({ me: me(), desktop: false, embedMode: "readonly", identityChecked: true })).toBe(false);
   expect(nicknameRequired({ me: me(), desktop: false, embedMode: "control", identityChecked: true })).toBe(true);

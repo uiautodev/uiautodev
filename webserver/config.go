@@ -219,6 +219,8 @@ type appConfig struct {
 	MyT *MYTConfig `json:"myt,omitempty"`
 	// Emulator holds the Android/iOS emulator tool paths.
 	Emulator *emulator.Config `json:"emulator,omitempty"`
+	// HarmonyWireless holds saved HarmonyOS wireless debugging targets.
+	HarmonyWireless *HarmonyWirelessConfig `json:"harmony_wireless,omitempty"`
 }
 
 // ClusterConfig is the persisted master-side cluster configuration.

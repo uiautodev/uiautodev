@@ -49,7 +49,7 @@ func TestDesktopAudienceDisablesPresence(t *testing.T) {
 func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	const deviceID = "a-desktop-presence-noop"
@@ -118,7 +118,7 @@ func TestDesktopPresenceEndpointsAreNoOps(t *testing.T) {
 func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	body := `{"devices":{"a-desktop-batch-1":{"mode":"control"},"a-desktop-batch-2":{"mode":"readonly"}}}`
@@ -174,11 +174,11 @@ func TestDesktopBatchPresenceIsNoOp(t *testing.T) {
 func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 
 	const deviceID = "a-desktop-presence-delete"
-	const cookieSession = "desktop-delete-session"
-	identity := testIdentity("anon:"+cookieSession[:8], cookieSession)
+	desktop := desktopIdentity()
+	identity := testIdentity(desktop.ID, desktop.SessionID)
 	SetAudience(AudienceServer)
 	occ, perr := presenceManagerInstance.Acquire(deviceID, identity, AccessModeControl, false, "127.0.0.1", "ua")
 	if perr != nil {
@@ -187,7 +187,6 @@ func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 	SetAudience(AudienceDesktop)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/devices/"+deviceID+"/presence", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieSession})
 	req.URL.Path = strings.Replace(req.URL.Path, deviceID, occ.SessionID, 1)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -199,16 +198,55 @@ func TestDesktopPresenceDeleteIsNoOp(t *testing.T) {
 	}
 }
 
+// Desktop HTTP requests and WebSocket handshakes (which carry different cookie
+// state) still share the same identity, so device sessions are not rejected.
+func TestDesktopIdentityIsStableAcrossRequests(t *testing.T) {
+	useTempConfig(t)
+	useAudience(t, AudienceDesktop)
+	preserveHideRemoteAndroid(t)
+	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
+
+	const deviceID = "a-desktop-stable-identity"
+	acquire := httptest.NewRequest(http.MethodPut, "/api/v1/devices/"+deviceID+"/presence", nil)
+	acquire.Header.Set("User-Agent", "wails.io")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, acquire)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("acquire failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data Occupancy `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode occupancy: %v", err)
+	}
+	if body.Data.SessionID == "" {
+		t.Fatal("expected a session id")
+	}
+	t.Cleanup(func() { presenceManagerInstance.ReleaseDevice(deviceID) })
+
+	// A request with a different User-Agent and a stale anonymous cookie must
+	// still be recognized as the owner of the session.
+	check := httptest.NewRequest(http.MethodGet, "/api/v1/devices/"+body.Data.SessionID+"/meta", nil)
+	check.Header.Set("User-Agent", "other-agent")
+	check.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale-cookie-session-id"})
+	checkRec := httptest.NewRecorder()
+	e.ServeHTTP(checkRec, check)
+	if checkRec.Code != http.StatusOK {
+		t.Fatalf("session request rejected: %d %s", checkRec.Code, checkRec.Body.String())
+	}
+}
+
 // The config endpoint reports the deployed audience so the UI can hide settings
 // that only apply to the standalone server.
 func TestConfigEndpointReportsAudience(t *testing.T) {
 	useTempConfig(t)
 	useAudience(t, AudienceDesktop)
-	preserveAllowRemoteAndroid(t)
+	preserveHideRemoteAndroid(t)
 	e := CreateEchoServerWithConfig(ServerConfig{DisablePluginAuth: true, Audience: AudienceDesktop})
 
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/config", nil))
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/server/config", nil))
 	var body struct {
 		Data ServerConfig `json:"data"`
 	}

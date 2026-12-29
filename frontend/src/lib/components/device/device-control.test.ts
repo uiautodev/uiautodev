@@ -69,3 +69,12 @@ test("the takeover action links to the legacy device address with 307 flow", asy
   expect(list).toContain('aria-label={$t("presence.controlUnavailable")}');
   expect(list).not.toContain('aria-label={$t("presence.state.busy")}');
 });
+
+// Wails webviews ignore window.open, so the desktop app must navigate the
+// current window while browsers keep opening a new tab.
+test("the device action navigates in place inside the desktop webview", async () => {
+  const list = await Bun.file(new URL("../../../routes/+page.svelte", import.meta.url)).text();
+  expect(list).toContain('import { isWailsEnv } from "$lib/wails-env";');
+  expect(list).toContain("if (isWailsEnv())");
+  expect(list).toContain("window.location.href = url;");
+});

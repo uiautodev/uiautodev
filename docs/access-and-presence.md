@@ -23,7 +23,7 @@
 
 - 同一浏览器的多个标签页视为同一个身份。
 - 不同浏览器、无痕窗口、清除 cookie 后都会变成新的匿名身份。
-- 匿名浏览器首次打开网页时必须先填写昵称（`PUT /api/v1/me/nickname`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
+- 匿名浏览器首次打开网页时必须先填写昵称（`PATCH /api/v1/me`，body `{"nickname":"Alice"}`），昵称保存在 `ua_nickname` cookie 中（与 `ua_sid` 同寿命），并作为设备占用里显示的名字。昵称去掉首尾空白后为 1–32 个字符，不接受控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符）。
 - 所有身份都可以在右上角头像菜单中上传自定义头像（`PUT /api/v1/me/avatar`，multipart 的 `file` 字段支持 PNG / JPEG / GIF，最大 2 MB、单边不超过 1024 像素；服务端会校验后统一转存为 PNG）。头像文件按身份 ID 的哈希保存在配置目录的 `avatars/` 下，`GET /avatars/:id` 返回图片；`GET /api/v1/me`、设备占用和用户管理列表（`GET /api/v1/users`）中的 `avatar_url` 会优先指向上传的头像并带版本参数，删除（`DELETE /api/v1/me/avatar`）后恢复代理提供的 `X-Forwarded-Avatar` 或前端默认图案。目录最多保留 1024 个头像且总大小不超过 128 MB，超出时淘汰最旧的文件；超过 180 天未更新的头像会在上传时清理。开启 `require_identity=true` 后匿名的头像上传、删除和读取请求都返回 401。
 - 内嵌页面 `/device/<id>/embed` 默认只读（或显式 `?mode=readonly`），不弹昵称窗口；`?mode=control` 能控制设备，仍按匿名身份要求填写昵称。
 - 只有直连对端 IP 在可信代理列表内时才会解析 `X-Forwarded-*` / `X-Auth-Request-*` 头，默认只信任本机回环地址（`127.0.0.1/32`、`::1/128`）。
@@ -94,6 +94,15 @@
 
 占用响应里的抢占策略字段已从 `policy` 改名为 `takeover`；为兼容旧客户端，响应同时保留一个已弃用的 `policy` 别名（值与 `takeover` 相同），将在后续版本移除。HTTP 错误响应、MCP 工具错误和快照使用同一份 `Occupancy` 结构。
 
+分享会话：
+
+- 申请占用后地址栏就是 `/device/s-<session_id>` 这样的会话链接，它就是一张**凭证**：拿到链接的人（包括匿名、没有昵称的访客）打开后直接进入同一个会话，按申请人的模式使用设备（control 分享等于把设备操作、终端、文件读写和 `/proxy` 都交给对方），不会弹出填写昵称的对话框，也不会在占用列表里多出一个占用者。访客的占用响应带 `shared: true`，前端据此隐藏只有申请者能用的操作。
+- 只有申请者本人能通过会话接口修改会话（切换 `control`/`readonly`、`takeover` 或更新 `ttl`）或结束会话；非申请者的“离开”只退出查看、不会停用设备，最后一个查看者离开后仍按 10 秒宽限期回收。`DELETE .../connect` 只释放调用者自己的转发端口（例如 adb connect 地址），不结束会话、也不影响其他人。MCP 的 `session_id` 仍只对申请者有效，不随链接共享。
+- 会话所有权绑定在当前身份（浏览器 cookie 或 token）上：换浏览器、清 cookie 或换 token 后，原来的申请人也会变成普通访客。访客的请求、心跳和订阅都会刷新会话活跃时间，因此分享出去后可以由查看者维持会话；申请者可以随时从设备列表“停用”结束它。
+- 抢占策略仍独立于分享：`presence.takeover` 允许的身份可以按原有规则抢占设备，抢占会结束当前会话（链接随之失效）。
+- 申请者能在设备页看到谁正在通过分享查看：占用响应新增 `shared_viewers`（当前通过会话事件流订阅该链接的访客，按身份聚合，含昵称/头像），界面在占用徽标旁显示“通过分享查看”的人数与头像，访客加入或离开都会实时更新（不需要刷新）；访客自己的页面不会显示这份列表。访客不是设备占用者，因此不会出现在 `occupants`/`observers` 里，也不影响抢占和空闲回收规则。
+- 把链接发给不信任的人等于把设备交给对方，转发前请确认；会话被抢占、释放或空闲回收后链接立即失效（打开只显示“会话已结束”）。
+
 续期与释放：
 
 - HTTP 请求、心跳 `PUT /api/v1/devices/:id/presence` 都会刷新 `LastSeen`。
@@ -101,11 +110,12 @@
 - 正在传输的 WebSocket 流（`scrcpy` / `frames`）注册期间不参与空闲回收：持续出画面但没有 HTTP 请求也算活跃；流断开时刷新 `LastSeen`。
 - 空闲超过 `idle_timeout` 后自动释放，并关闭 uiautodev 自己开启的本地转发端口（Android 的 adbkit 或 iOS 的 WDA/devicekit 转发端口；不执行 `adb disconnect`）。集群设备的 Slave 掉线时立即释放，不等待空闲或租约到期。
 - 显式租约 `ttl`：`PUT .../presence`（或 MCP `acquire_device`）带 `"ttl":"2h"` 这类 Go duration 字符串，即为本次会话建立/续租一个租约。租约期内**不会因空闲被回收**——即使一个请求都不发；租约到期后恢复按 `lastSeen + idle_timeout` 的空闲规则回收。会话的有效期限等价于 `expires_at = max(租约截止时间, lastSeen + idle_timeout)`，并把 `expires_at` 返回给调用方（无会话时省略；会话有活跃 WebSocket 流时也省略，因为流打开期间本就不会被回收）。省略 `ttl`（或传空字符串）时，只有 **API token / MCP 身份的控制占用**在会话从未有过租约（新建会话或此前未设置过 `ttl`）时默认建立 12 小时租约；已有租约的会话沿用当前租约（即使租约已过期也不会被心跳重置为 12h）：心跳既不会续租也不会清除租约；只有再次显式带 `ttl` 才能改变。浏览器 cookie、可信代理、登录和匿名身份，以及只读观察者（`mode=observe`/`readonly`）不应用默认租约，仍按 `idle_timeout` 回收；页面每 30 秒的心跳不会把会话钉住 12 小时。`ttl` 上限为 24 小时，非法、非正数或超过上限都返回 400。
+- 占用会话会持久化到 `config.json` 同目录下的 `sessions.json`（权限 0600；建立、释放、切换模式等结构性变更立即落盘，只有 `last_seen` 心跳最多落后 1 秒，从面板退出或进程正常结束时还会再写一次；被 SIGTERM/SIGKILL 直接终止时最多少个 1 秒内的 `last_seen`，结构性变更已立即落盘）：重启服务端后，仍在租约或 `idle_timeout` 内的会话、会话 ID、模式、身份和 `expires_at` 都会恢复，不用重新点「使用」。恢复的会话保留原有的空闲/租约规则，超过期限的会话在启动后的第一次巡检就回收；停机期间被吊销的 token、被删除的登录用户不会带回会话，被降级为 `observer` 的身份只保留只读会话，被抢占或释放的会话也不会回来。关闭占用（`Presence.Enabled=false`，包括桌面端）时会删除这个文件，之后重新打开占用不会恢复关闭前的旧会话。同一台机器上跑多个服务端时请用 `-config-dir` 隔离，否则它们会共用并互相覆盖这份占用记录。
 - 页面卸载时 `DELETE .../presence` 释放会话，最后一个会话离开后有 10 秒宽限期；如果同设备上还有别的身份在观察，宽限到期只关闭离开身份的转发端口，不会断开仍在使用的观察者。释放会同时关闭该会话的 WebSocket 流。
 - 设备列表操作列在持有控制会话（`mine` / `shared`）时显示「停用」按钮：直接调用 `DELETE .../presence` 释放当前会话，仅在状态为 `mine` 时就地清空该行占用，`shared` 保留原状态等待服务端推送。只读、被他人占用或桌面端无占用时不显示。释放失败时保留当前页面并提示错误。设备页头部不再显示「停用」按钮，返回设备列表或关闭页面时由页面卸载释放会话。
 - `GET /api/v1/devices/:id/connect` 的转发端口按「身份 + 设备」缓存：同一身份重入复用同一端口，换一个身份取设备会先关闭上一个人的端口并分配新端口。
 - 设备仍被该身份的会话占用时，即使超过设备缓存的 8 小时兜底时间也不会关闭转发端口，地址在会话期间保持不变；另一个身份（例如观察者）的会话不会延长已释放身份的端口，也不会阻止该身份的端口在宽限期后被关闭。
-- `DELETE /api/v1/devices/:id/connect` 会强制释放整台设备的所有会话，只用于集群内部和单人强制清理，不要写进 CI 流程。
+- `DELETE /api/v1/devices/:id/connect` 只释放调用者自己缓存的转发端口（Android 的 adbkit 或 iOS 的 WDA/devicekit 端口），会话和其他人的端口都不受影响；再次 `GET .../connect` 会得到新地址。集群内部用它释放 Slave 上该 Master 打开的端点：Master 上的 adb relay 按设备共享，所以对集群远端设备调用它会关闭这台设备共享的 relay（占用会话仍然保留）。
 - `/api/v1/devices/:id/meta` 和普通 `GET /api/v1/devices/:id` 属于被动请求：只续期已有会话，不会因为修改备注或设备列表后台读取设备信息而占用设备；设备页仍通过显式 `PUT .../presence` 申请占用。
 
 抢占权限：
@@ -178,7 +188,7 @@ trap 'kill "$RENEW_PID" 2>/dev/null || true
 - `ttl` 本身有 24 小时上限（超过返回 400），但租约仍然可以远长于 `idle_timeout`。API token / MCP 控制占用省略 `ttl` 时默认建立 12 小时租约；运维估算设备何时自动释放时，要按 `max(租约截止, lastSeen + idle_timeout)` 计算，而不是只看 `idle_timeout`。
 - 需要自定义占用时长时用 `ttl` 声明显式租约（API token / MCP 控制占用省略即默认 12h）：租约期内不因空闲回收，租约到期后回到空闲规则。会话的 `expires_at = max(租约截止, lastSeen + idle_timeout)`，占用响应会返回它（会话有活跃 WebSocket 流时省略），客户端可以在到期前再次带 `ttl` 续租。租约到期后客户端仍在心跳时，会话按 `lastSeen + idle_timeout` 继续存活，这是预期语义。
 - `GET /connect` 的端口绑定到调用者身份。同一身份在 10 秒宽限期内重入仍拿到原端口；换一个身份取同一台设备会关闭上一个人的端口并分配新端口，避免两人互相干扰。
-- CI 结束时请用 `DELETE .../presence` 只退出自己的会话；不要用 `DELETE .../connect`，它会驱逐整台设备的所有会话，影响正在使用设备的其他人。
+- CI 结束时请用 `DELETE .../presence` 退出自己的会话；`DELETE .../connect` 只关闭自己的调试端口，可以随时用来重置 adb 连接地址，不会影响其他人的会话。
 - 进程崩溃或没发 `DELETE` 时，有租约的占用要等到 `max(租约截止, lastSeen + idle_timeout)` 才回收（API token / MCP 控制占用默认带 12 小时租约，显式 `ttl` 按该值）；页面占用、隐式自动占用、只读观察者以及从未有过租约的会话仍只等 `idle_timeout`。也可由其他用户按抢占权限抢占。
 - 默认 12h 租约只作用于显式占用接口（`PUT .../presence`、`PUT /api/v1/presence`、MCP `acquire_device`）的 API token / MCP 控制请求；其他 MCP 工具隐式自动占用和 HTTP 被动自动占用不套用默认租约，仍按 `idle_timeout` 回收。
 
@@ -207,7 +217,7 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 - `admin` token 在抢占权限为 `admin` 和 `all` 时可以抢占使用中的设备，`none` 下不能。即使先以只读观察者加入，后续控制请求也会在允许时升级并抢占。
 - `user` token、浏览器登录、可信代理和匿名身份只在抢占权限为 `all` 时可以抢占（`user` token 和只读观察者需要显式 `takeover=true`）；`admin` 和 `none` 下都不能抢占，只能等待或只读观察。
 - 具名 token 以明文保存在 `config.json` 的 `api_tokens` 中，与旧的 `mcp_token` 一致；登录用户 token 保存在 `user.json`。启动时旧的 `mcp_token` 会迁移为名为 `MCP` 的管理员 token 并清空旧字段；手工修改后下一次请求即生效，无需重启。
-- `GET/POST /api/v1/tokens`、`PATCH /api/v1/tokens/:id`、`PUT /api/v1/tokens/:id/token`、`DELETE /api/v1/tokens/:id` 以及 `GET /api/v1/users`、`PATCH /api/v1/users/:id`、`PUT /api/v1/users/:id/token` 受管理密码保护；创建和重置时服务端生成 token。
+- `GET/POST /api/v1/tokens`、`PATCH /api/v1/tokens/:token_id`、`PUT /api/v1/tokens/:token_id/token`、`DELETE /api/v1/tokens/:token_id` 以及 `GET /api/v1/users`、`PATCH /api/v1/users/:user_id`、`PUT /api/v1/users/:user_id/token` 受管理密码保护；创建和重置时服务端生成 token。
 
 ## MCP
 
@@ -217,7 +227,7 @@ MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 - 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（抢占权限为 `admin`/`all` 时管理员 token 会直接抢占并升级只读会话；其他身份只有在 `all` 时通过显式 `acquire_device(takeover=true)` 抢占）。
 - `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 时，仅控制模式且调用方为 API token / MCP 身份、会话从未有过租约时默认建立 12h 租约，已有租约沿用当前租约（过期后回到空闲规则）；只读模式和匿名/登录/代理身份不应用默认租约，其他工具隐式自动占用仍按 `idle_timeout` 回收，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
-- 设备环境控制工具：`set_location` / `clear_location`，以及 `set_language` / `set_country` / `set_timezone`。它们都是控制类工具，会复用占用检查。定位支持 Android 模拟器、iOS 模拟器/真机/vphone 和 MYT 云手机（Android 模拟器与 MYT 不支持清除定位；iOS 真机定位不依赖 WDA，iOS 27+ 走原生控制定位、iOS 17–26 走 RSD 隧道 instruments、iOS 16 及以下走 lockdown simlocation，仅支持经纬度，传入 altitude 返回不支持错误（HTTP 接口为 400），清除失败会返回错误且下一次请求会重新建连重试）；语言、国家和时区目前支持 Android 与 iOS 模拟器，其他平台返回不支持。模拟器上的语言、国家和时区改动可能需要重启应用或重启设备后生效。
+- 设备环境控制工具：`set_location` / `clear_location`，以及 `set_language` / `set_country` / `set_timezone`。它们都是控制类工具，会复用占用检查。定位支持 Android 模拟器、iOS 模拟器/真机/vphone 和 MYT 云手机（Android 模拟器与 MYT 不支持清除定位；iOS 真机定位不依赖 WDA，iOS 27+ 走原生控制定位、iOS 17–26 走 RSD 隧道 instruments、iOS 16 及以下走 lockdown simlocation，仅支持经纬度，传入 altitude 返回不支持错误（HTTP 接口为 400），清除失败会返回错误且下一次请求会重新建连重试）；语言支持 Android 模拟器、iOS 模拟器和华为 CPH 云手机（走 `am update-config --locale`），国家和时区目前仅支持 Android 模拟器，其他平台返回不支持。模拟器上的语言、国家和时区改动可能需要重启应用或重启设备后生效。
 - 设备动作工具：`open_url(device_id, url)` 在设备上打开 http/https 链接，支持 Android、MYT 云手机、iOS 模拟器和 vphone（通过 vphoned 的 `apps.open_url`），物理 iOS 真机及其他平台返回不支持。它也是控制类工具，只读会话调用会返回 `readonly`。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
@@ -231,17 +241,17 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 | PUT/DELETE | `/api/v1/me/avatar` | 上传 / 删除当前身份的自定义头像 |
 | GET | `/avatars/:id` | 读取某个身份上传的头像图片（受 `require_identity` 保护） |
 | GET/POST | `/api/v1/tokens` | 列出 / 创建 API token（管理密码保护） |
-| PATCH | `/api/v1/tokens/:id` | 修改 API token 身份（管理密码保护） |
-| PUT | `/api/v1/tokens/:id/token` | 重置 API token（管理密码保护） |
-| DELETE | `/api/v1/tokens/:id` | 删除 API token（管理密码保护） |
+| PATCH | `/api/v1/tokens/:token_id` | 修改 API token 身份（管理密码保护） |
+| PUT | `/api/v1/tokens/:token_id/token` | 重置 API token（管理密码保护） |
+| DELETE | `/api/v1/tokens/:token_id` | 删除 API token（管理密码保护） |
 | GET | `/api/v1/users` | 列出登录用户 Token，可用 `?q=` 过滤（管理密码保护） |
-| PATCH | `/api/v1/users/:id` | 修改登录用户身份（管理密码保护） |
-| PUT | `/api/v1/users/:id/token` | 重置登录用户 Token（管理密码保护） |
-| GET/PUT | `/api/v1/access/config` | 读取/保存配置（管理密码保护） |
+| PATCH | `/api/v1/users/:user_id` | 修改登录用户身份（管理密码保护） |
+| PUT | `/api/v1/users/:user_id/token` | 重置登录用户 Token（管理密码保护） |
+| GET/PUT | `/api/v1/settings/access` | 读取/保存配置（管理密码保护） |
 | GET/PUT | `/api/v1/presence` | 全量占用快照 / 批量续期（每台设备可带 `ttl`） |
 | PUT/DELETE | `/api/v1/devices/:id/presence` | 单设备续期（可带 `ttl` 租约）/ 释放 |
 | GET | `/api/v1/devices/:id/connect` | 取设备转发地址（Android 为 adb，iOS 为 WDA/devicekit，占用期间同一身份不变） |
-| DELETE | `/api/v1/devices/:id/connect` | 强制释放整台设备的所有会话（不用于 CI） |
+| DELETE | `/api/v1/devices/:id/connect` | 释放调用者自己的转发端口，不影响会话和其他人 |
 
 ### 集群中的远端设备
 
@@ -253,7 +263,7 @@ MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: 
 - slave 返回的 4xx 会原样透传（例如 423 `device_busy` 带 Occupancy），只有真正的 404 才会变成 `device not found`，避免把占用冲突误报成"设备不存在"。
 - direct 模式使用 slave 已有的 API Token 时不再需要关闭 `presence.enabled`；只配置 Basic Auth 的节点仍会执行 slave 本地占用检查。
 
-`GET /api/v1/access/config` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
+`GET /api/v1/settings/access` 返回的是存储值（包括 `presence.enabled`），不代表当前进程实际生效的配置；桌面端会忽略它，并以 `GET /api/v1/me` 的 `presence_enabled=false` 为准。桌面端的 presence 写入接口都是 no-op：单设备和批量续期返回 `free`，快照为空，`DELETE` 不会释放会话。
 
 | HTTP | 场景 |
 |---|---|

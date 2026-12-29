@@ -1733,6 +1733,8 @@ func TestIsControlRequest(t *testing.T) {
 		{http.MethodGet, "/api/v1/devices/a-1/connect", true},
 		{http.MethodDelete, "/api/v1/devices/a-1/connect", true},
 		{http.MethodPost, "/api/v1/devices/a-1/actions/tap", true},
+		{http.MethodPost, "/api/v1/devices/a-1/actions/press-key", true},
+		{http.MethodPost, "/api/v1/devices/a-1/actions/press_key", true},
 		{http.MethodPost, "/api/v1/devices/a-1/shell", true},
 		{http.MethodPut, "/api/v1/devices/a-1/clipboard", true},
 		{http.MethodPut, "/api/v1/devices/a-1/location", true},

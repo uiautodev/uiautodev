@@ -47,11 +47,14 @@ type slaveState struct {
 	lastSeen    time.Time
 
 	// directOnline is maintained by the direct-mode poller. version is fetched
-	// from the slave's /api/v1/config endpoint in direct mode.
+	// from the slave's /api/v1/server/config endpoint in direct mode.
 	directOnline bool
 	version      string
 	nodeID       string
 	directClient *http.Client
+	// remoteIP is the peer address observed on the slave's tunnel connection
+	// (or a direct slave URL host when it is an IP literal).
+	remoteIP string
 
 	snapshot   Snapshot
 	snapshotAt time.Time
@@ -66,10 +69,10 @@ func (s *slaveState) online() bool {
 }
 
 func (s *slaveState) displayName() string {
-	if s.hello.Name != "" {
-		return s.hello.Name
+	if s.record.Name != "" {
+		return s.record.Name
 	}
-	return s.record.Name
+	return s.hello.Name
 }
 
 func (s *slaveState) session(kind string) *yamux.Session {
@@ -335,7 +338,7 @@ func (m *Master) ConnectHandler() echo.HandlerFunc {
 			return nil
 		}
 
-		m.attach(record, hello, kind, session)
+		m.attach(record, hello, kind, session, requestIPString(c))
 		go func() {
 			<-session.CloseChan()
 			m.detach(record.ID, kind, session)
@@ -348,20 +351,28 @@ func (m *Master) ConnectHandler() echo.HandlerFunc {
 	}
 }
 
-func (m *Master) attach(record SlaveRecord, hello Hello, kind string, session *yamux.Session) {
+func (m *Master) attach(record SlaveRecord, hello Hello, kind string, session *yamux.Session, remoteIP string) {
+	// Read the store outside m.mu: the config-backed store may do disk I/O and
+	// must not stall master read paths. A concurrently updated record is kept
+	// current in memory by reconcileRecord, so only initialize a new state here.
+	if latest, ok, err := m.store.GetSlave(record.ID); err == nil && ok {
+		record = latest
+	}
 	m.mu.Lock()
 	state := m.slaves[record.ID]
 	if state == nil {
-		state = &slaveState{sessions: make(map[string]*yamux.Session)}
+		state = &slaveState{sessions: make(map[string]*yamux.Session), record: record}
 		m.slaves[record.ID] = state
 	}
 	old := state.sessions[kind]
-	state.record = record
 	state.hello = hello
 	if hello.NodeID != "" {
 		state.nodeID = hello.NodeID
 	}
 	state.sessions[kind] = session
+	if remoteIP != "" {
+		state.remoteIP = remoteIP
+	}
 	now := time.Now()
 	state.lastSeen = now
 	if state.connectedAt.IsZero() {
@@ -671,7 +682,11 @@ func (e *SlaveAPIError) Error() string {
 }
 
 func (m *Master) getJSON(ctx context.Context, slaveID, path string, out any) error {
-	req, err := m.newSlaveRequest(ctx, http.MethodGet, slaveID, path, nil)
+	return m.doSlaveJSON(ctx, http.MethodGet, slaveID, path, nil, out)
+}
+
+func (m *Master) doSlaveJSON(ctx context.Context, method, slaveID, path string, body io.Reader, out any) error {
+	req, err := m.newSlaveRequest(ctx, method, slaveID, path, body)
 	if err != nil {
 		return err
 	}
@@ -795,12 +810,13 @@ func (m *Master) fetchDirectSnapshot(ctx context.Context, slaveID string, includ
 			return snapshot, "", "", err
 		}
 		// Older slaves do not expose /api/v1/cluster/info (some serve the SPA
-		// fallback page instead); fall back to the config endpoint for the
-		// version and treat the node as legacy.
+		// fallback page instead); read the version from the canonical server
+		// config endpoint when available. Legacy slaves predating that route
+		// leave the version empty.
 		var cfg struct {
 			Version string `json:"version"`
 		}
-		if err := m.getJSON(ctx, slaveID, "/api/v1/config", &cfg); err == nil {
+		if err := m.getJSON(ctx, slaveID, "/api/v1/server/config", &cfg); err == nil {
 			info.Version = cfg.Version
 		}
 	}
@@ -1154,7 +1170,10 @@ func (m *Master) RegisterRoutes(e *echo.Echo, managementAuth echo.MiddlewareFunc
 	e.POST("/api/v1/cluster/slaves", m.createSlaveHandler(), managementAuth)
 	e.PATCH("/api/v1/cluster/slaves/:slave_id", m.updateSlaveHandler(), managementAuth)
 	e.DELETE("/api/v1/cluster/slaves/:slave_id", m.deleteSlaveHandler(), managementAuth)
-	e.POST("/api/v1/cluster/slaves/:slave_id/rotate-token", m.rotateTokenHandler(), managementAuth)
+	e.PUT(slaveTokenPath, m.rotateTokenHandler(), managementAuth)
+	// Deprecated: use PUT .../token. Kept for backward compatibility.
+	e.POST(legacySlaveRotateTokenPath, m.rotateTokenHandler(), managementAuth)
+	e.POST("/api/v1/cluster/slaves/:slave_id/upgrade", m.upgradeSlaveHandler(), managementAuth)
 }
 
 // Lists registered cluster slaves with their online state.
@@ -1451,6 +1470,70 @@ func (m *Master) rotateTokenHandler() echo.HandlerFunc {
 	}
 }
 
+// Asks a running slave to quit so its supervisor can restart it with the
+// latest release.
+//
+// Request: none
+// Response: APIResponse<{status: string = "upgrading"}>
+func (m *Master) upgradeSlaveHandler() echo.HandlerFunc {
+	return func(c echo.Context) error {
+		id := c.Param("slave_id")
+		record, ok, err := m.store.GetSlave(id)
+		if err != nil {
+			return writeAPI(c, http.StatusInternalServerError, 500, err.Error(), nil)
+		}
+		if !ok {
+			return writeAPI(c, http.StatusNotFound, 404, "slave not found", nil)
+		}
+		if record.Disabled {
+			return writeAPI(c, http.StatusConflict, 409, ErrSlaveDisabled.Error(), nil)
+		}
+		if !m.slaveOnline(id) {
+			return writeAPI(c, http.StatusConflict, 409, ErrSlaveOffline.Error(), nil)
+		}
+		ctx, cancel := context.WithTimeout(c.Request().Context(), 15*time.Second)
+		defer cancel()
+		if err := m.doSlaveJSON(ctx, http.MethodPost, id, "/api/v1/cluster/upgrade", nil, nil); err != nil {
+			status := http.StatusBadGateway
+			message := err.Error()
+			var respErr *SlaveAPIError
+			if errors.As(err, &respErr) {
+				switch {
+				case respErr.Status == http.StatusUnauthorized:
+					// A slave credential problem must not look like the
+					// management session on the master expired.
+					status = http.StatusBadGateway
+				case respErr.Status == http.StatusNotFound || respErr.Status == http.StatusMethodNotAllowed || respErr.Status == http.StatusNotImplemented:
+					// Old nodes without this route answer 404, or 405 from the
+					// GET /* SPA fallback, or 501 from a bare mux.
+					status = http.StatusConflict
+					message = "slave does not support upgrade; upgrade it manually first"
+				case respErr.Status >= 400 && respErr.Status <= 599:
+					status = respErr.Status
+				}
+			} else if errors.Is(err, ErrSlaveOffline) {
+				status = http.StatusConflict
+			}
+			return writeAPI(c, status, status, message, nil)
+		}
+		return writeAPI(c, http.StatusAccepted, 0, "upgrade requested", map[string]any{"status": "upgrading"})
+	}
+}
+
+// directHostIP returns the IP literal host of a direct slave URL, or "" when
+// the URL uses a hostname.
+func directHostIP(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
 func (m *Master) view(record SlaveRecord) SlaveView {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -1464,6 +1547,7 @@ func (m *Master) view(record SlaveRecord) SlaveView {
 	}
 	if record.Direct != nil {
 		view.URL = record.Direct.URL
+		view.IP = directHostIP(record.Direct.URL)
 		view.Username = record.Direct.Username
 		view.HasToken = strings.TrimSpace(record.Direct.Token) != ""
 		view.InsecureTLS = record.Direct.InsecureTLS
@@ -1474,6 +1558,9 @@ func (m *Master) view(record SlaveRecord) SlaveView {
 		view.Online = state.online()
 		view.NodeID = state.nodeID
 		view.LastSeen = state.lastSeen
+		if state.remoteIP != "" {
+			view.IP = state.remoteIP
+		}
 		for _, dev := range state.snapshot.Devices {
 			// Cached nested devices must not be counted once the setting is off.
 			if !record.IncludeNested && len(dev.Chain) > 1 {

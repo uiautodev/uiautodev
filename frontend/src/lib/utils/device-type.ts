@@ -1,4 +1,4 @@
-export const DEVICE_TYPE_LIST = ["vphone", "simulator", "emulator", "physical", "demo", "myt"] as const;
+export const DEVICE_TYPE_LIST = ["vphone", "simulator", "emulator", "cloudphone", "physical", "demo", "myt"] as const;
 export type DeviceType = (typeof DEVICE_TYPE_LIST)[number];
 
 export function isDeviceType(value: string | undefined): value is DeviceType {

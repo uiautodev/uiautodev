@@ -116,7 +116,7 @@ type Identity struct {
 
 `auth_source` 枚举：`proxy | login | anonymous`。
 
-匿名浏览器首次打开网页时，前端会先要求填写昵称（`PUT /api/v1/me/nickname`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
+匿名浏览器首次打开网页时，前端会先要求填写昵称（`PATCH /api/v1/me`，body `{"nickname":"Alice"}`）。昵称去掉首尾空白后必须为 1–32 个字符且不含控制字符和不可见字符（Cf/Zl/Zp，如 bidi 覆盖符、零宽字符），保存在 `ua_nickname` cookie 中（base64 编码，与 `ua_sid` 同寿命），并写入 `Identity.Name`，因此设备占用列表显示的是昵称而不是 `Anonymous`。`nickname` 字段只对匿名身份有意义，前端用它判断是否需要弹窗；内嵌页面默认只读，不弹窗，`?mode=control` 的内嵌页面仍需要昵称。非匿名身份调用该接口返回 409。
 
 **匿名（未填昵称）的调用者不能占用设备**：`canOccupyDevice` 要求匿名身份带昵称。`Acquire` 在 `control` 模式下对未填昵称的匿名身份返回 403 `nickname_required`，`AcquireAuto` 会把它们降级为只读观察会话，`canTakeover` 恒为 false；MCP `acquire_device` 返回同名工具错误，隐式工具调用同样只能观察。显式 `PUT .../presence`（单个/批量）在处理前校验并返回 403。已填昵称的匿名浏览器（网页端流程）不受影响。
 
@@ -245,8 +245,8 @@ const (
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/access/config` | 读取配置（管理会话保护） |
-| PUT | `/api/v1/access/config` | 覆盖保存（`managementAuthMiddleware`） |
+| GET | `/api/v1/settings/access` | 读取配置（管理会话保护） |
+| PUT | `/api/v1/settings/access` | 覆盖保存（`managementAuthMiddleware`） |
 
 校验规则：
 
@@ -357,7 +357,7 @@ API token / MCP 控制占用省略 `ttl` 时默认 12 小时（`defaultLeaseTTL`
 |---|---|
 | 页面卸载 / `pagehide` | `DELETE .../presence`，最后一个会话离开后进入 10 秒宽限，期间有人进入则取消；若设备上仍有其他身份的观察者，到期只释放离开身份的端口 |
 | 空闲超时（10 分钟） | 清扫会话，设备空了立即释放；设备仍被其他身份使用时只关闭超时身份的端口 |
-| `DELETE /api/v1/devices/:id/connect` | 强制释放整台设备（所有会话），只用于集群和单人强制清理 |
+| `DELETE /api/v1/devices/:id/connect` | 释放调用者自己的转发端口，不结束任何会话 |
 | 被抢占 | 移除被抢占的控制会话，资源直接移交新控制者；被抢占身份的转发端口立即关闭，不走 10 秒宽限 |
 | Slave 掉线 | 释放该 Slave 上次快照中设备的所有会话并关闭 WebSocket；设备条目仍保留用于展示离线状态，心跳或新请求到达时继续按不可用拒绝 |
 
@@ -389,7 +389,7 @@ CI 不新增端点，复用显式占用接口：
 2. `GET /api/v1/devices/:id/connect` 取 adb 地址；占用期间同一身份重复调用返回同一端口（缓存 key 为身份 + deviceID）。
 3. 自动化运行期间按小于 `idle_timeout` 的间隔重复 `PUT .../presence` 续期（省略 `ttl` 沿用租约），并放在后台进程里；文档示例用 30s 间隔（对最小 1m 配置也安全）和 `trap ... EXIT` 在成功、失败或取消时停止续期并 `DELETE .../presence`。
 4. 完成后 `DELETE .../presence`：最后一个会话离开 10 秒后关闭端口；同一身份在宽限内重入仍复用原端口，换一个身份则关闭旧端口并分配新端口。
-5. `DELETE .../connect` 只用于集群和单人强制清理，它会驱逐整台设备的所有会话，不写进 CI 流程。
+5. `DELETE .../connect` 只释放调用者自己的转发端口（例如重置 adb 地址），不结束会话、不影响其他人；集群内部用它释放该 Master 在 Slave 上打开的端点。
 
 ## 7. 抢占权限
 
@@ -429,7 +429,7 @@ CI 不新增端点，复用显式占用接口：
 | `GET /devices/:id`、`GET/PUT/DELETE /meta` | ✅ | ✅ |
 | `screenshot`、`screens`、`uitree`、`window/size`、`encoders` | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被丢弃 | ✅ |
-| `actions/tap`、`swipe`、`press_key`、`input_text`、`clear_text` | ❌ 403 `readonly` | ✅ |
+| `actions/tap`、`swipe`、`press-key`、`input-text`、`clear-text`、`open-url` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
 | `apps/:id/start`、`apps/:id/stop`、`DELETE /apps/:id`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |
@@ -558,7 +558,7 @@ type Notice struct {
 
 - `lib/stores/identity.svelte.ts`：`/api/v1/me`、匿名昵称。
 - `lib/components/NicknameDialog.svelte`：匿名昵称弹窗。
-- `lib/api/api.ts`：`getMe`、`putNickname`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
+- `lib/api/api.ts`：`getMe`、`updateNickname`、`putDevicePresence`、`deleteDevicePresence`、`putPresenceBatch`、`getPresence`、`getAccessConfig`、`setAccessConfig`。
 - `lib/api/schemas.ts`：枚举数组、`Occupancy`、`Occupant`、`AccessConfig`、`Me`。
 - i18n：`en.json` 与 `zh-CN.json` 同步新增 `presence.*`、`access.*`、`me.*`。
 

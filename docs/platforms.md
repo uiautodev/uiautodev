@@ -1,6 +1,6 @@
 # 平台与设备接入
 
-本文介绍各平台的设备辅助程序、iOS 模拟器和 vphone 虚拟 iPhone 的接入方式。
+本文介绍各平台的设备辅助程序、华为 CPH 云手机、iOS 模拟器和 vphone 虚拟 iPhone 的接入方式。
 
 ## 设备辅助程序
 
@@ -27,6 +27,21 @@ Linux 服务端暂不托管 adb，需要自行安装。
 恶意或损坏的归档写满磁盘。下载超时为 2 分钟，失败后回退到 PATH 并在 5 分钟后自动重试，
 不需要重启服务。
 
+## 华为 CPH 云手机
+
+通过 `adb connect <host>:<port>` 接入的华为 CPH 云手机会以 `a-<host:port>` 出现在设备列表，
+`device_type` 为 `cloudphone`。服务端按设备属性识别它们：
+`ro.com.cph.cloud_app_engine` 为 `1`，或 `phone_type` 为 `cloudphone`；属性读不到时设备
+显示为「Android」而不是「真机」，避免误判。
+
+这些镜像上的系统语言只能通过 `am update-config --locale <tag>` 切换，写 `system_locales`
+等 locale 属性不会生效；只有缺少该命令的旧镜像才回退到属性写入。语言之外的国家和时区
+仍只支持 Android 模拟器，接口返回 unsupported。其余能力（截图、点击、应用管理、打开链接）
+与其它网络 Android 设备一致。
+
+网络 Android 设备默认列出，需要隐藏时传 `-hide-remote`（服务端配置项 `HideRemote`）；旧版
+`-allow-remote` 已废弃，仅作为无副作用的兼容别名保留。
+
 ## iOS 模拟器
 
 macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设备列表里，设备 ID 仍是
@@ -35,6 +50,7 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 交互，不需要 WebDriverAgent，也不需要自己用 Xcode 编译或签名。
 
 - 先用 Device Hub 或 `xcrun simctl boot <UDID>` 启动模拟器；只列出已启动的模拟器。
+- 模拟器的 `product_type` 和 `model` 由 `simctl` 的稳定 `deviceTypeIdentifier` 解析得到，与用户在设备上自定义的名称无关。
 - 首次操作某个模拟器时会从 GitHub Releases 下载固定版本的 runner（约 10 MB，FSL-1.1
   许可，运行时下载、不随安装包分发），安装并启动后缓存到
   `~/Library/Application Support/uiautodev/devicekit-ios/sim/`。下载优先走
@@ -73,10 +89,13 @@ macOS 上已经启动（Booted）的 iOS 模拟器会和真机一样出现在设
 ## vphone 虚拟 iPhone
 
 [vphone-cli](https://github.com/Lakr233/vphone-cli) 在 Apple Silicon Mac 上通过
-Virtualization.framework 运行虚拟 iPhone。运行中的机器会作为虚拟 USB 设备出现在 usbmuxd
-里，因此同样以 `i-<UDID>` 出现在设备列表（`platform` 为 `ios`，`device_type` 为 `vphone`，
-`props.vphone` 为 `true`，附带机器名、机型和 iOS 版本）。操作不走 WebDriverAgent，而是通过 Launchpad 安装的 `vphone-cli` 解析机器，
-再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`（vphoned）：支持
+Virtualization.framework 运行虚拟 iPhone。uiautodev 通过 Launchpad 安装的 `vphone-cli`
+读取机器列表（默认在 `~/.vphone/machines`）并探测每台机器控制 socket 的应答，因此运行中的
+机器不需要接入系统 usbmuxd，也会以 `i-<UDID>` 出现在设备列表（`platform` 为 `ios`，
+`device_type` 为 `vphone`，`props.vphone` 为 `true`，附带机器名、硬件标识 `product_type`
+（如 `iPhone14,2`）、对应的 `model` 机型名和 iOS 版本）。操作不走 WebDriverAgent，而是
+基于同一份机器列表，再走每台机器自带的控制 socket `~/.vphone/machines/<name>/vphone.sock`
+（vphoned）：支持
 点击、滑动、按键、输入文本、截图与实时画面、剪贴板文本、应用列表 / 启动 / 停止 / 安装 IPA、打开链接
 以及无障碍 UI 树。
 

@@ -1,6 +1,6 @@
 # Platforms and devices
 
-How helpers, iOS simulators and vphone virtual iPhones are integrated.
+How helpers, Huawei CPH cloudphones, iOS simulators and vphone virtual iPhones are integrated.
 
 ## Device helper binaries
 
@@ -31,6 +31,24 @@ both per-file and total unpacked size are capped so a corrupt or hostile archive
 fill the disk. Downloads time out after two minutes; on failure the helper falls back to
 PATH and the download is retried after five minutes without restarting the server.
 
+## Huawei CPH cloudphones
+
+A Huawei CPH cloudphone joined with `adb connect <host>:<port>` shows up as `a-<host:port>`
+with `device_type` `cloudphone`. The server identifies them
+from the device properties: `ro.com.cph.cloud_app_engine` equal to `1`, or `phone_type`
+equal to `cloudphone`. When the properties cannot be read the device shows the platform
+name rather than "Physical", so a transient failure is not reported as a wrong kind.
+
+These images only switch their system language through `am update-config --locale <tag>`;
+writing the locale properties (`system_locales`, `persist.sys.locale`) has no effect there.
+Only images without that command fall back to the property write. Country and timezone
+remain emulator-only and return unsupported. Everything else (screen, input, app
+management, opening links) works like any other network Android device.
+
+Network Android devices are listed by default; pass `-hide-remote` (server config
+`HideRemote`) to hide them. The old `-allow-remote` flag is deprecated and kept only
+as a no-op compatibility alias.
+
 ## iOS simulators
 
 Booted iOS simulators on macOS appear in the device list next to physical devices, with the
@@ -39,6 +57,7 @@ same `i-<UDID>` device ID. Simulators are driven by the prebuilt
 WebDriverAgent, Xcode build or code signing is involved.
 
 - Start the simulator with Device Hub or `xcrun simctl boot <UDID>`; only booted simulators are listed.
+- A simulator's `product_type` and `model` are resolved from its stable simctl `deviceTypeIdentifier`, independent of any user-defined device name.
 - The first interaction downloads the pinned runner from GitHub Releases (about 10 MB, FSL-1.1,
   fetched at runtime and not bundled with the installer), installs it and caches it under
   `~/Library/Application Support/uiautodev/devicekit-ios/sim/`. The download goes through the
@@ -90,14 +109,16 @@ WebDriverAgent, Xcode build or code signing is involved.
 ## vphone virtual iPhones
 
 [vphone-cli](https://github.com/Lakr233/vphone-cli) runs virtual iPhones on Apple Silicon Macs
-through Virtualization.framework. A running machine shows up on usbmuxd as a virtual USB
-device, so it appears in the device list with the same `i-<UDID>` device ID (`platform` is
-`ios`, `device_type` is `vphone`, `props.vphone` is `true`, with the machine name, model and
-iOS version attached). It has no WebDriverAgent;
-uiautodev resolves the machine through the Launchpad-installed `vphone-cli` and drives it over
-the per-machine control socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes,
-keys, text input, screenshots and the live screen stream, text clipboard, app listing / launch /
-stop / IPA install, opening URLs, and accessibility UI trees.
+through Virtualization.framework. uiautodev reads the machine list through the
+Launchpad-installed `vphone-cli` (default library `~/.vphone/machines`) and probes each
+machine's control socket, so a running machine does not need to be attached to the system
+usbmuxd to appear in the device list with the same `i-<UDID>` device ID (`platform` is `ios`,
+`device_type` is `vphone`, `props.vphone` is `true`, with the machine name, hardware
+`product_type` such as `iPhone14,2`, its marketing `model` name, and the iOS version attached).
+It has no WebDriverAgent; automation uses the same resolved machine and the per-machine control
+socket `~/.vphone/machines/<name>/vphone.sock` (vphoned): taps, swipes, keys, text input,
+screenshots and the live screen stream, text clipboard, app listing / launch / stop / IPA
+install, opening URLs, and accessibility UI trees.
 
 - Start the machine from vphone-launchpad first; uiautodev only connects to machines that are
   already running and never starts or stops a VM itself unless `VPHONE_API_AUTO_RESTART=1` is

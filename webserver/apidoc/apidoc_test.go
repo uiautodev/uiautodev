@@ -26,6 +26,31 @@ type openAPIDocument struct {
 	} `json:"components"`
 }
 
+func TestLegacyRoutesStayOutOfGeneratedSpec(t *testing.T) {
+	document := loadDocument(t)
+	legacy := []string{
+		"/api/v1/openapi.json",
+		"/api/v1/devices/{device_id}/actions/press_key",
+		"/api/v1/devices/{device_id}/actions/input_text",
+		"/api/v1/devices/{device_id}/actions/clear_text",
+		"/api/v1/devices/{device_id}/actions/open_url",
+		"/api/v1/ui/xpath_query",
+		"/api/v1/me/nickname",
+		"/api/v1/config",
+		"/api/v1/access/config",
+		"/api/v1/jev/config",
+		"/api/v1/myt/config",
+		"/api/v1/openai/config",
+		"/api/v1/market/source",
+		"/api/v1/locale",
+	}
+	for _, path := range legacy {
+		if _, ok := document.Paths[path]; ok {
+			t.Errorf("legacy route %s must stay out of the generated spec", path)
+		}
+	}
+}
+
 func TestGeneratedSpecMatchesCommittedFiles(t *testing.T) {
 	root, err := apidocgen.FindRoot(".")
 	if err != nil {
@@ -69,7 +94,7 @@ func TestGeneratedSpecCoversEchoRoutes(t *testing.T) {
 			route.Path != "/openapi.json" {
 			continue
 		}
-		if route.Method+" "+route.Path == "GET "+legacyOpenAPIPath {
+		if route.Method+" "+route.Path == "GET "+legacyOpenAPIPath || apidocgen.IsRouteAlias(route.Method, route.Path) {
 			continue
 		}
 		key := route.Method + " " + route.Path
@@ -204,10 +229,15 @@ func loadDocument(t *testing.T) openAPIDocument {
 }
 
 // echoPath converts /api/v1/devices/{device_id} back to the Echo form
-// /api/v1/devices/:device_id so the generated paths compare with e.Routes().
+// /api/v1/devices/:device_id and a catch-all {path} back to * so the generated
+// paths compare with e.Routes().
 func echoPath(path string) string {
 	segments := strings.Split(path, "/")
 	for i, segment := range segments {
+		if segment == "{path}" {
+			segments[i] = "*"
+			continue
+		}
 		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
 			segments[i] = ":" + strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}")
 		}

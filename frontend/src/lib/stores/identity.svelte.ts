@@ -1,5 +1,5 @@
 import type { Me } from "$lib/api/schemas";
-import { deleteAvatar, getMe, putAvatar, putNickname } from "$lib/api/api";
+import { deleteAvatar, getMe, putAvatar, updateNickname } from "$lib/api/api";
 
 // pending is the in-flight /me request shared by every caller. Without it a
 // second caller (e.g. DeviceGuard racing the account menu) got `null` instead
@@ -37,10 +37,10 @@ export const identityStore = $state({
   // setNickname persists the display name of an anonymous browser. The backend
   // keeps it in a cookie, so it also survives a server restart.
   async setNickname(nickname: string): Promise<Me> {
-    // Invalidate a slower /me that was sent before this PUT: its response has
+    // Invalidate a slower /me that was sent before this PATCH: its response has
     // no nickname and would otherwise re-open the gate after a successful save.
     ++requestGeneration;
-    const me = await putNickname(nickname);
+    const me = await updateNickname(nickname);
     this.me = me;
     this.loaded = true;
     return me;

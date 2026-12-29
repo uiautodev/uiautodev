@@ -60,7 +60,7 @@ func directTestServer(t *testing.T, adbPort int, username, password string) *htt
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/server/config", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(w, r) {
 			return
 		}
@@ -360,7 +360,7 @@ func TestDirectSlaveDeduplicatesMyTFromAndroidAndMyTQueries(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	var mytQueries atomic.Int32
-	mux.HandleFunc("/api/v1/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/server/config", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, map[string]any{"version": "test"})
 	})
 	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {

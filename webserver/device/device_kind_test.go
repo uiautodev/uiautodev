@@ -59,7 +59,7 @@ func TestDeviceKindFromProps(t *testing.T) {
 
 func TestDeviceKindValid(t *testing.T) {
 	for _, kind := range []DeviceKind{
-		DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindDemo, DeviceKindMyT,
+		DeviceKindPhysical, DeviceKindEmulator, DeviceKindSimulator, DeviceKindVPhone, DeviceKindCloudphone, DeviceKindDemo, DeviceKindMyT,
 	} {
 		if !kind.Valid() {
 			t.Errorf("%q should be valid", kind)

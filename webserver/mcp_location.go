@@ -38,7 +38,7 @@ func mcpSetLocationHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return nil, err
 	}
-	if err := locator.SetLocation(location); err != nil {
+	if err := device.SetLocationContext(ctx, locator, location); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(location)
@@ -53,7 +53,7 @@ func mcpClearLocationHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return nil, err
 	}
-	if err := locator.ClearLocation(); err != nil {
+	if err := device.ClearLocationContext(ctx, locator); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"cleared": true})

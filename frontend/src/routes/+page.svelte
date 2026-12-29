@@ -4,7 +4,7 @@
   import { onDestroy, onMount } from "svelte";
   import { api, deleteDeviceSession, parseSessionError, subscribeDeviceList } from "$lib/api/api.js";
   import type { APIDevice, DeviceMeta } from "$lib/api/schemas.js";
-  import { CircleStop, RefreshCcw, Mouse, Eye, Lock } from "lucide-svelte";
+  import { CircleStop, RefreshCcw, Mouse, Eye, Lock, Wifi } from "lucide-svelte";
   import * as UnderlineTabs from "$lib/components/ui/underline-tabs";
   import * as Popover from "$lib/components/ui/popover/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
@@ -17,6 +17,7 @@
   import DeviceRemark from "$lib/components/device/DeviceRemark.svelte";
   import DeviceIosSettings from "$lib/components/device/DeviceIosSettings.svelte";
   import DevicePropsValue from "$lib/components/device/DevicePropsValue.svelte";
+  import HarmonyWirelessDialog from "$lib/components/device/HarmonyWirelessDialog.svelte";
   import PresenceBadge from "$lib/components/device/PresenceBadge.svelte";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { deviceControlAction, deviceControlLabelKey } from "$lib/components/device/device-control";
@@ -33,6 +34,7 @@
   import { widthStore } from "$lib/stores/width.svelte";
   import { isDeviceAvailable } from "$lib/utils/device-status";
   import { deviceType, deviceTypeLabelKey } from "$lib/utils/device-type";
+  import { isWailsEnv } from "$lib/wails-env";
 
   let stoppingIds = $state<Record<string, boolean>>({});
   let devices = $state<APIDevice[]>([]);
@@ -133,7 +135,14 @@
     // Keep the anchor for copying the link, but open via script so the new
     // tab is allowed to close itself after its session is stopped.
     event.preventDefault();
-    window.open(`/device/${encodeURIComponent(device.id)}`, "_blank");
+    const url = `/device/${encodeURIComponent(device.id)}`;
+    if (isWailsEnv()) {
+      // Wails webviews do not open new windows for window.open; navigate the
+      // current window instead (the device page has a back button).
+      window.location.href = url;
+      return;
+    }
+    window.open(url, "_blank");
   }
 
   function clearOwnOccupancy(device: APIDevice): APIDevice {
@@ -215,6 +224,7 @@
     ensureDeviceProps(devices);
   });
 
+  let harmonyWirelessOpen = $state(false);
   let popOpen = $state(false);
   let popText = $state("");
   let popTimer: ReturnType<typeof setTimeout> | undefined;
@@ -340,7 +350,9 @@
                   <DevicePropsValue value={deviceProps(device).os_version} loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                  <DevicePropsValue value={deviceProps(device).product} loading={isDevicePropsLoading(device)} />
+                  <DevicePropsValue
+                    value={deviceProps(device).product || deviceProps(device).product_type}
+                    loading={isDevicePropsLoading(device)} />
                 </td>
                 <td class="px-4 py-4 max-w-[220px]">
                   <DeviceRemark deviceId={device.id} meta={device.meta} onsaved={handleMetaSaved} />
@@ -492,6 +504,12 @@
             </Select.Content>
           </Select.Root>
         {/if}
+        {#if platformFilter === "harmony"}
+          <Button variant="outline" size="sm" onclick={() => (harmonyWirelessOpen = true)}>
+            <Wifi class="size-4 mr-1" />
+            {$t("home.harmonyWireless.button")}
+          </Button>
+        {/if}
         <Popover.Root bind:open={popOpen}>
           <Popover.Trigger>
             {#snippet child({ props })}
@@ -543,4 +561,5 @@
     </div>
   </main>
 
+  <HarmonyWirelessDialog bind:open={harmonyWirelessOpen} onchanged={() => refresh()} />
 </div>

@@ -156,7 +156,7 @@ ready:
 	require.NoError(t, err)
 	assert.Equal(t, "remote-shell-ok", output)
 
-	resp, err = http.Get(server.URL + "/api/v1/config")
+	resp, err = http.Get(server.URL + "/api/v1/server/config")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var cfg struct {

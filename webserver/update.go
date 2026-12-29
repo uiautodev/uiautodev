@@ -11,6 +11,7 @@ import (
 
 	"github.com/uiautodev/uiautodev/internal/update"
 	"github.com/uiautodev/uiautodev/version"
+	"github.com/uiautodev/uiautodev/webserver/cluster"
 
 	"github.com/labstack/echo/v4"
 )
@@ -190,18 +191,67 @@ func serverQuitHandler(config ServerConfig) echo.HandlerFunc {
 		if config.Audience != AudienceServer || config.Quit == nil {
 			return updateError(c, http.StatusConflict, errors.New("quit is only available on the standalone server"))
 		}
-		quit := config.Quit
-		go func() {
-			// Give Echo time to write the response before the listener closes.
-			time.Sleep(200 * time.Millisecond)
-			quit()
-		}()
-		return c.JSONPretty(http.StatusAccepted, APIResponse{
-			Code:    0,
-			Message: "quitting",
-			Data:    map[string]any{"status": "quitting"},
-		}, "  ")
+		scheduleQuit(config.Quit)
+		return c.JSONPretty(http.StatusAccepted, acceptedQuitResponse("quitting", "quitting"), "  ")
 	}
+}
+
+// Quits this node so a supervisor can restart it on the latest release. Unlike
+// /api/v1/server/quit, which requires a management session, this endpoint is
+// meant for the upstream master: tunnel requests are already authenticated by
+// the slave token, while direct-mode masters must authenticate with an
+// admin-role named API token. Login sessions (JWT/Basic Auth), persisted user
+// tokens and user/observer API tokens are refused because restarting the
+// process is a management-level action.
+//
+// Request: none
+// Response: APIResponse<{status: string = "upgrading"}>
+func clusterUpgradeHandler(config ServerConfig) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if config.Audience != AudienceServer || config.Quit == nil {
+			return updateError(c, http.StatusConflict, errors.New("upgrade is only available on the standalone server"))
+		}
+		if !clusterUpgradeAuthorized(c) {
+			return updateError(c, http.StatusForbidden, errors.New("cluster authentication required"))
+		}
+		scheduleQuit(config.Quit)
+		return c.JSONPretty(http.StatusAccepted, acceptedQuitResponse("upgrade requested", "upgrading"), "  ")
+	}
+}
+
+// scheduleQuit runs quit after the response has time to reach the caller so the
+// listener does not close before Echo writes it.
+func scheduleQuit(quit func()) {
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		quit()
+	}()
+}
+
+func acceptedQuitResponse(message, status string) APIResponse {
+	return APIResponse{
+		Code:    0,
+		Message: message,
+		Data:    map[string]any{"status": status},
+	}
+}
+
+func clusterUpgradeAuthorized(c echo.Context) bool {
+	if cluster.IsTunnelRequest(c.Request().Context()) {
+		return true
+	}
+	identity, ok := identityFrom(c)
+	if !ok || identity.Anonymous {
+		return false
+	}
+	// Direct-mode masters use a named admin API token. Login sessions
+	// (including Basic Auth users) and persisted per-user tokens are ordinary
+	// device credentials and must not be able to stop the process; named
+	// tokens are issued through the management API.
+	if identity.Source != AuthSourceToken || identity.UserToken != "" {
+		return false
+	}
+	return identity.TokenRole == TokenRoleAdmin
 }
 
 func updateError(c echo.Context, status int, err error) error {

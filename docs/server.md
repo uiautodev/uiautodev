@@ -20,14 +20,17 @@
 | `-ngrok-authtoken <token>` | | ngrok authtoken（也可通过 `NGROK_AUTHTOKEN` 环境变量设置） |
 | `-master-url <url>` | | 上游 master 的 HTTP(S) 地址，例如 `https://master.example.com`；指定后当前节点会接入为它的从节点，但自身仍是 master，只需填 origin，路径由程序补全 |
 | `-token <token>` | | master 生成的从节点 Token；也可用 `UIAUTODEV_CLUSTER_TOKEN` 环境变量 |
-| `-name <name>` | 机器 hostname | 从节点显示名称（可选） |
+| `-name <name>` | 机器 hostname | 从节点在握手中上报的名称（可选）；Master 端「远程节点」中创建或编辑时保存的节点名称优先显示 |
 | `-master-insecure` | | 跳过 master 证书校验（master 使用自签名证书时） |
 | `-disable-device-listing` | | 禁用设备列表接口（安全加固） |
 | `-whitelist-file <file>` | | 设备白名单文件，每行一个设备 ID（`#` 注释、空行忽略）；留空表示不限制 |
 | `-blacklist-file <file>` | | 设备黑名单文件，每行一个设备 ID；命中的设备对列表、详情、操作、MCP 和集群聚合都不可见 |
-| `-allow-remote` | | 列出本机通过网络连接的 Android 设备（`adb connect ip:port`）；服务端默认隐藏，且本机这些设备的详情、操作和 MCP 同样被拒绝。桌面端默认显示；集群远端设备不受此开关影响，仍受白名单/黑名单约束 |
+| `-hide-remote` | | 隐藏本机通过网络连接的 Android 设备（`adb connect ip:port`）；默认列出，隐藏后本机这些设备的详情、操作和 MCP 同样被拒绝。桌面端始终显示；集群远端设备不受此开关影响，仍受白名单/黑名单约束 |
 | `-verbose` | | 开启 debug 日志 |
 | `-version` | | 打印版本号并退出 |
+
+> **迁移说明**：网络 Android 设备从本版本起默认列出（旧版本默认隐藏）。旧的 `-allow-remote`
+> 参数仍可传入，但已废弃且不再生效；如果希望继续隐藏这些设备，请改用 `-hide-remote`。
 
 ```sh
 # 启动服务并自动打开浏览器

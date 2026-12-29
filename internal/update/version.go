@@ -12,11 +12,11 @@ func isNewer(latest, current string) bool {
 }
 
 func compareVersions(a, b string) (int, bool) {
-	av, ok := parseVersion(stripGitDescribe(strings.TrimSpace(a)))
+	av, ok := parseVersion(NormalizeVersion(a))
 	if !ok {
 		return 0, false
 	}
-	bv, ok := parseVersion(stripGitDescribe(strings.TrimSpace(b)))
+	bv, ok := parseVersion(NormalizeVersion(b))
 	if !ok {
 		return 0, false
 	}
@@ -44,19 +44,29 @@ func compareVersions(a, b string) (int, bool) {
 }
 
 func isSemver(value string) bool {
-	_, ok := parseVersion(value)
+	_, ok := parseVersion(NormalizeVersion(value))
 	return ok
 }
 
-var gitDescribePattern = regexp.MustCompile(`-\d+-g[0-9a-f]+(?:-dirty)?$`)
+var gitDescribePattern = regexp.MustCompile(`-\d+-g[0-9a-f]+$`)
 
 // stripGitDescribe turns versions produced by `git describe` (for example
-// 1.0.4-2-gabc123) into their base release version for comparison.
+// 1.0.4-2-gabc123-dirty) into their base release version for comparison.
 func stripGitDescribe(value string) string {
+	value = strings.TrimSuffix(value, "-dirty")
 	if match := gitDescribePattern.FindStringIndex(value); match != nil {
 		return value[:match[0]]
 	}
 	return value
+}
+
+// NormalizeVersion turns a version produced by `git describe` into the release
+// version it derives from: "1.0.4-2-gabc123-dirty" becomes "1.0.4". Values from
+// other version namespaces, such as the independently versioned npm-1.2.3
+// registry tag, lose only the derived suffix and stay unrecognized instead of
+// being compared as if they were app versions.
+func NormalizeVersion(value string) string {
+	return stripGitDescribe(strings.TrimSpace(value))
 }
 
 func isDevVersion(value string) bool {

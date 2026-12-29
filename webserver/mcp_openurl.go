@@ -26,7 +26,7 @@ func mcpOpenURLHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if err != nil {
 		return nil, err
 	}
-	if err := opener.OpenURL(strings.TrimSpace(rawURL)); err != nil {
+	if err := device.OpenURLContext(ctx, opener, strings.TrimSpace(rawURL)); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultJSON(map[string]any{"url": strings.TrimSpace(rawURL)})

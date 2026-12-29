@@ -1,4 +1,4 @@
-.PHONY: setup test test_setup dev prepare format build fe gen bindings setup_frontend
+.PHONY: setup test test_setup dev desktop prepare format build fe gen bindings setup_frontend
 
 # 优先使用已安装的 wails3，没有就用 go.mod 里锁定的版本临时运行
 WAILS3_VERSION := $(shell go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3 2>/dev/null)
@@ -26,6 +26,11 @@ test_setup:
 
 dev: prepare
 	./scripts/dev.sh
+
+# 调试桌面端：前端热更新、Go 改动自动重启，带 devtools 标签（macOS 需要 private_mac_apis 才能打开检查器）
+desktop: prepare
+	@command -v wails3 >/dev/null || { echo "wails3 not found, install it with: go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS3_VERSION)"; exit 1; }
+	./scripts/desktop.sh
 
 format:
 	bun --cwd frontend prettier --write "src/**/*.svelte"

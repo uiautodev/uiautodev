@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/uiautodev/uiautodev/version"
@@ -115,6 +116,79 @@ func remoteDeviceMatchesTypes(deviceTypes []device.DeviceType, platform string, 
 // deviceManagerForType is a test seam for enumerating local devices.
 var deviceManagerForType = device.NewDeviceManager
 
+// newDeviceForInfo is a test seam for the full device probe used to classify
+// devices whose list entry only carries a serial.
+var newDeviceForInfo = device.NewDevice
+
+// localDeviceInfoCacheTTL bounds how long a probe result is reused. The device
+// stream rebuilds the list every few seconds, and probing each network Android
+// device costs an `adb connect` plus a full property dump.
+const localDeviceInfoCacheTTL = 60 * time.Second
+
+type localDeviceInfoCacheEntry struct {
+	info    device.DeviceInfo
+	at      time.Time
+	probing bool
+}
+
+// localDeviceInfoCache stores probe results by device ID. A failed probe is
+// cached too, so an offline device is not probed on every list refresh.
+var localDeviceInfoCache = struct {
+	mu      sync.Mutex
+	entries map[string]localDeviceInfoCacheEntry
+	wg      sync.WaitGroup
+}{entries: map[string]localDeviceInfoCacheEntry{}}
+
+// probeLocalDevice returns the most recent info of a device whose list entry
+// only carries a serial, and triggers a background refresh when the cached
+// entry is missing or stale. List requests never wait on adb: probing a
+// network device can take seconds to connect and read properties. Concurrent
+// requests share one probe.
+func probeLocalDevice(id string) (device.DeviceInfo, bool) {
+	localDeviceInfoCache.mu.Lock()
+	entry, ok := localDeviceInfoCache.entries[id]
+	if ok && time.Since(entry.at) < localDeviceInfoCacheTTL {
+		localDeviceInfoCache.mu.Unlock()
+		return entry.info, entry.info.Props != nil
+	}
+	if !entry.probing {
+		entry.probing = true
+		localDeviceInfoCache.entries[id] = entry
+		localDeviceInfoCache.wg.Add(1)
+		go refreshLocalDeviceInfo(id)
+	}
+	localDeviceInfoCache.mu.Unlock()
+	return entry.info, entry.info.Props != nil
+}
+
+func refreshLocalDeviceInfo(id string) {
+	defer localDeviceInfoCache.wg.Done()
+	info := device.DeviceInfo{}
+	if dev, err := newDeviceForInfo(id); err != nil {
+		slog.Debug("local device probe failed", "id", id, "error", err)
+	} else {
+		info = dev.Info()
+	}
+	localDeviceInfoCache.mu.Lock()
+	localDeviceInfoCache.entries[id] = localDeviceInfoCacheEntry{info: info, at: time.Now()}
+	localDeviceInfoCache.mu.Unlock()
+}
+
+// waitForLocalDeviceProbes waits for in-flight background probes. Tests use it
+// to make the stale-while-revalidate cache deterministic.
+func waitForLocalDeviceProbes() {
+	localDeviceInfoCache.wg.Wait()
+}
+
+// resetLocalDeviceInfoCache drops cached probes. Tests use it to keep probe
+// expectations independent of earlier cases.
+func resetLocalDeviceInfoCache() {
+	waitForLocalDeviceProbes()
+	localDeviceInfoCache.mu.Lock()
+	localDeviceInfoCache.entries = map[string]localDeviceInfoCacheEntry{}
+	localDeviceInfoCache.mu.Unlock()
+}
+
 // buildDeviceList returns the devices of the given platforms, including the
 // devices aggregated from the active cluster master.
 func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevice, error) {
@@ -163,11 +237,11 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 			}
 			disabled := false
 			kind := device.DeviceKindForSerial(deviceType, serial)
-			if deviceType == device.MyT {
-				// MYT device IDs use the full container hash; props.serial and
-				// cloud_id come from the cached cloud-phone inventory.
-				if fullDev, newErr := device.NewDevice(id); newErr == nil {
-					info := fullDev.Info()
+			// MYT IDs carry the full container hash, and Android phones reached
+			// over TCP can be Huawei CPH cloudphones: both need a property read
+			// to classify, which the slim list entry cannot provide.
+			if deviceType == device.MyT || (deviceType == device.Android && device.IsNetworkAndroidSerial(serial)) {
+				if info, probed := probeLocalDevice(id); probed {
 					if info.Props != nil {
 						props = info.Props
 					}
@@ -175,6 +249,13 @@ func buildDeviceList(c echo.Context, deviceTypes []device.DeviceType) ([]APIDevi
 					if info.DeviceType != "" {
 						kind = info.DeviceType
 					}
+				} else {
+					// Do not claim "physical" without a probe: the serial alone
+					// cannot tell a cloudphone from a phone.
+					if deviceType == device.Android {
+						kind = ""
+					}
+					slog.Debug("buildDeviceList: device kind unknown until probe finishes", "id", id)
 				}
 			}
 			dev := APIDevice{Platform: deviceType.Platform(), DeviceType: kind, ID: id, Props: props, Disabled: disabled}
@@ -330,13 +411,18 @@ func deviceConnectHandler(c echo.Context) error {
 	}, "  ")
 }
 
-// Releases every presence session holding the device.
+// Releases the caller's forwarding connection for a device, for example the
+// adb connect host:port handed out by GET /connect. Other users' connections
+// and the presence sessions stay untouched; use DELETE /presence to leave the
+// device.
 //
 // Request: none
 // Response: APIResponse{code, message}
 func deviceDeleteHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
-	presenceManagerInstance.ReleaseDevice(deviceId)
+	// The cached endpoint is keyed like GET /connect caches it: per identity
+	// when presence is enabled, device-only otherwise (desktop app).
+	deviceManagerInstance.ReleaseOwner(deviceId, deviceCacheOwner(c))
 	return c.JSONPretty(http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "ok",
@@ -499,10 +585,11 @@ type ServerConfig struct {
 	Quit                 func()              `json:"-"`        // Exits the desktop app after installing an update
 	OnLocaleChange       func(string)        `json:"-"`        // Rebuilds native menus after the UI language changes
 	StartIOSWDAWatcher   bool                `json:"-"`        // Starts WebDriverAgent for connected iOS devices in the background
+	StartHarmonyWireless bool                `json:"-"`        // Reconnects saved HarmonyOS wireless targets in the background
 	WhitelistFile        string              `json:"-"`        // Path to the device whitelist file (empty means all devices)
 	BlacklistFile        string              `json:"-"`        // Path to the device blacklist file (empty means no blacklisted device)
 	DeviceAccess         *DeviceAccessFilter `json:"-"`        // Loaded device filter; nil loads the list files above
-	AllowRemote          bool                `json:"-"`        // List Android devices connected over the network (adb connect ip:port); always true for desktop
+	HideRemote           bool                `json:"-"`        // Hide Android devices connected over the network (adb connect ip:port); network devices are listed by default
 }
 
 var defaultServerConfig = ServerConfig{
@@ -597,12 +684,6 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	if config.Audience == "" {
 		config.Audience = AudienceServer
 	}
-	// The desktop app is a single-user client: list Android devices connected
-	// over TCP (adb connect ip:port) by default. The standalone server keeps
-	// them hidden unless --allow-remote is enabled.
-	if config.Audience == AudienceDesktop {
-		config.AllowRemote = true
-	}
 	cleanupStaleAppPackages()
 
 	// Load the device access list files before any route is registered so a
@@ -617,15 +698,18 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 		}
 		config.DeviceAccess = filter
 	}
-	config.DeviceAccess.allowRemote = config.AllowRemote
+	config.DeviceAccess.hideRemote = config.HideRemote
 	if whitelist, blacklist := config.DeviceAccess.counts(); whitelist > 0 || blacklist > 0 {
 		slog.Info("device access list enabled", "whitelist", whitelist, "blacklist", blacklist)
 	}
 
 	configureUpdateClient(config)
-	device.SetAllowRemoteAndroid(config.AllowRemote)
+	device.SetHideRemoteAndroid(config.HideRemote)
 	if config.StartIOSWDAWatcher {
 		device.StartIOSWDAWatcher(context.Background(), 0)
+	}
+	if config.StartHarmonyWireless {
+		StartHarmonyWirelessReconnect()
 	}
 
 	configJSON, _ := json.Marshal(config)
@@ -685,43 +769,49 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/healthz", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]interface{}{"ok": true, "ts": time.Now().Unix()})
 	})
-	e.GET("/api/v1/config", configHandler(config))
+	e.GET(serverConfigPath, configHandler(config))
 	e.GET("/openapi.json", apidoc.Handler)
 	e.GET("/api/v1/openapi.json", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/openapi.json")
 	})
-	e.GET("/api/v1/me", meHandler)
-	e.PUT("/api/v1/me/nickname", nicknamePutHandler)
+	e.GET(mePath, meHandler)
+	e.PATCH(mePath, nicknamePatchHandler)
+	// Deprecated: use PATCH /api/v1/me. Kept for backward compatibility.
+	e.PUT(legacyMeNicknamePath, nicknamePatchHandler)
 	e.PUT("/api/v1/me/avatar", avatarPutHandler)
 	e.DELETE("/api/v1/me/avatar", avatarDeleteHandler)
 	e.GET("/avatars/:id", avatarGetHandler)
-	e.GET("/api/v1/access/config", accessConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/access/config", accessConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsAccessPath, accessConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsAccessPath, accessConfigPutHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/presence", presenceSnapshotHandler)
 	e.PUT("/api/v1/presence", presenceBatchPutHandler)
 	e.PUT("/api/v1/devices/:device_id/presence", presencePutHandler)
 	e.DELETE("/api/v1/devices/:device_id/presence", presenceDeleteHandler)
 	e.GET("/stream/sessions/:session_id", sessionEventsHandler)
-	e.GET("/api/v1/locale", localeGetHandler())
-	e.PUT("/api/v1/locale", localePutHandler(config))
+	e.GET(settingsLocalePath, localeGetHandler())
+	e.PUT(settingsLocalePath, localePutHandler(config))
 	e.GET("/api/v1/version/latest", versionLatestHandler())
 	e.GET("/api/v1/update", updateInfoHandler())
 	e.POST("/api/v1/update", updateApplyHandler(), managementAuthMiddleware(config))
 	e.GET("/api/v1/update/status", updateStatusHandler())
 	e.GET("/api/v1/update/releases", updateReleasesHandler())
 	e.POST("/api/v1/server/quit", serverQuitHandler(config), managementAuthMiddleware(config))
+	e.POST("/api/v1/cluster/upgrade", clusterUpgradeHandler(config))
 	e.GET("/api/v1/tokens", tokensListHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/tokens", tokensCreateHandler, managementAuthMiddleware(config))
-	e.PATCH("/api/v1/tokens/:id", tokensPatchHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/tokens/:id/token", tokensResetHandler, managementAuthMiddleware(config))
-	e.DELETE("/api/v1/tokens/:id", tokensDeleteHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/tokens/:token_id", tokensPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/tokens/:token_id/token", tokensResetHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/tokens/:token_id", tokensDeleteHandler, managementAuthMiddleware(config))
 	e.GET("/api/v1/users", usersListHandler, managementAuthMiddleware(config))
-	e.PATCH("/api/v1/users/:id", usersPatchHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/users/:id/token", usersResetTokenHandler, managementAuthMiddleware(config))
+	e.PATCH("/api/v1/users/:user_id", usersPatchHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/users/:user_id/token", usersResetTokenHandler, managementAuthMiddleware(config))
 	if !config.DisableDeviceListing {
 		e.GET("/api/v1/devices", devicesHandler)
 		e.GET("/stream/devices", deviceListStreamHandler)
 	}
+	e.GET(harmonyWirelessPath, harmonyWirelessListHandler)
+	e.POST(harmonyWirelessPath, harmonyWirelessConnectHandler)
+	e.DELETE(harmonyWirelessTargetPath, harmonyWirelessDisconnectHandler)
 	e.GET("/api/v1/devices/:device_id", deviceInfoHandler)
 	e.GET("/api/v1/devices/:device_id/meta", deviceMetaGetHandler)
 	e.PUT("/api/v1/devices/:device_id/meta", deviceMetaPutHandler)
@@ -745,9 +835,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/start", appStartHandler)
 	e.POST("/api/v1/devices/:device_id/apps/:app_id/stop", appStopHandler)
 	e.DELETE("/api/v1/devices/:device_id/apps/:app_id", appUninstallHandler)
-	e.GET("/api/v1/devices/:device_id/uitree", deviceUITreeHandler)
-	// Deprecated: use /uitree instead. Kept for backward compatibility.
-	e.GET("/api/v1/devices/:device_id/ui/tree", deviceUITreeHandler)
+	e.GET(deviceUITreePath, deviceUITreeHandler)
 	e.GET("/api/v1/devices/:device_id/connect", deviceConnectHandler)
 	e.DELETE("/api/v1/devices/:device_id/connect", deviceDeleteHandler)
 	e.GET("/api/v1/devices/:device_id/files", deviceFilesGetHandler)
@@ -756,18 +844,28 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.DELETE("/api/v1/devices/:device_id/files/*", deviceFilesDeleteHandler)
 	e.PUT("/api/v1/devices/:device_id/directories/*", deviceDirectoriesPutHandler)
 	e.POST("/api/v1/devices/:device_id/shell", deviceShellHandler)
-	e.POST("/api/v1/devices/:device_id/actions/tap", deviceTapHandler)
-	e.POST("/api/v1/devices/:device_id/actions/swipe", deviceSwipeHandler)
-	e.POST("/api/v1/devices/:device_id/actions/press_key", devicePressKeyHandler)
-	e.POST("/api/v1/devices/:device_id/actions/input_text", deviceInputTextHandler)
-	e.POST("/api/v1/devices/:device_id/actions/clear_text", deviceClearTextHandler)
-	e.POST("/api/v1/devices/:device_id/actions/open_url", deviceOpenURLHandler)
+	e.POST(deviceActionTapPath, deviceTapHandler)
+	e.POST(deviceActionSwipePath, deviceSwipeHandler)
+	e.POST(deviceActionPressKeyPath, devicePressKeyHandler)
+	// Deprecated: use /actions/press-key. Kept for backward compatibility.
+	e.POST(deviceActionPressKeyLegacyPath, devicePressKeyHandler)
+	e.POST(deviceActionInputTextPath, deviceInputTextHandler)
+	// Deprecated: use /actions/input-text. Kept for backward compatibility.
+	e.POST(deviceActionInputTextLegacyPath, deviceInputTextHandler)
+	e.POST(deviceActionClearTextPath, deviceClearTextHandler)
+	// Deprecated: use /actions/clear-text. Kept for backward compatibility.
+	e.POST(deviceActionClearTextLegacyPath, deviceClearTextHandler)
+	e.POST(deviceActionOpenURLPath, deviceOpenURLHandler)
+	// Deprecated: use /actions/open-url. Kept for backward compatibility.
+	e.POST(deviceActionOpenURLLegacyPath, deviceOpenURLHandler)
 	e.GET("/stream/devices/:device_id/screen/scrcpy", device.WSScrcpyHandler)
 	e.GET("/stream/devices/:device_id/screen/mjpeg", device.MJPEGHandler)
 	e.GET("/stream/devices/:device_id/screen/frames", device.WSScreenFramesHandler)
 	e.GET("/stream/devices/:device_id/terminal", device.WSTerminalHandler)
 	// UI tree routes
-	e.POST("/api/v1/ui/xpath_query", uiXPathQueryHandler)
+	e.POST(uiXPathQueryPath, uiXPathQueryHandler)
+	// Deprecated: use /ui/xpath-query. Kept for backward compatibility.
+	e.POST(uiXPathQueryLegacyPath, uiXPathQueryHandler)
 	e.POST("/api/v1/ui/xml", uiXMLHandler)
 	e.Any("/proxy/request/*", proxyRequestHandler)
 	e.Any("/proxy/devices/:device_id/:socket_addr/*", deviceProxyHandler)
@@ -784,14 +882,14 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.GET("/api/v1/plugins/auth", managementAuthStatusHandler)
 	e.POST("/api/v1/plugins/auth", managementAuthLoginHandler)
 	e.POST("/api/v1/plugins/auth/setup", managementAuthSetupHandler)
-	e.PUT("/api/v1/plugins/:id", pluginUpdateHandler, managementAuthMiddleware(config))
-	e.DELETE("/api/v1/plugins/:id", pluginUninstallHandler, managementAuthMiddleware(config))
+	e.PUT("/api/v1/plugins/:plugin_id", pluginUpdateHandler, managementAuthMiddleware(config))
+	e.DELETE("/api/v1/plugins/:plugin_id", pluginUninstallHandler, managementAuthMiddleware(config))
 
 	// Plugin market routes (client side of the registry, guarded by management auth)
 	e.GET("/api/v1/market/plugins", marketListHandler(), managementAuthMiddleware(config))
-	e.POST("/api/v1/market/plugins/:id/install", marketInstallHandler(), managementAuthMiddleware(config))
-	e.GET("/api/v1/market/source", marketSourceGetHandler(), managementAuthMiddleware(config))
-	e.PUT("/api/v1/market/source", marketSourcePutHandler(), managementAuthMiddleware(config))
+	e.POST("/api/v1/market/plugins/:plugin_id/install", marketInstallHandler(), managementAuthMiddleware(config))
+	e.GET(settingsMarketPath, marketSourceGetHandler(), managementAuthMiddleware(config))
+	e.PUT(settingsMarketPath, marketSourcePutHandler(), managementAuthMiddleware(config))
 
 	// Plugin market account (device login flow against the registry)
 	e.POST("/api/v1/account/login", accountLoginStartHandler(config.Audience), managementAuthMiddleware(config))
@@ -801,18 +899,18 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.POST("/api/v1/account/logout", accountLogoutHandler(), managementAuthMiddleware(config))
 
 	// OpenAI provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/openai/config", openaiConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/openai/config", openaiConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsOpenAIPath, openaiConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsOpenAIPath, openaiConfigPutHandler, managementAuthMiddleware(config))
 	e.POST("/api/v1/openai/models", openaiModelsHandler, managementAuthMiddleware(config))
 	// Chat completions proxy for plugins (open to plugins, no session token).
 	e.POST("/api/v1/openai/chat/completions", openAIChatCompletionsHandler)
 
 	// Jev provider config routes (guarded by the same management auth)
-	e.GET("/api/v1/jev/config", jevConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/jev/config", jevConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsJevPath, jevConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsJevPath, jevConfigPutHandler, managementAuthMiddleware(config))
 	// MYT cloud-phone host config (guarded by the same management auth)
-	e.GET("/api/v1/myt/config", mytConfigGetHandler, managementAuthMiddleware(config))
-	e.PUT("/api/v1/myt/config", mytConfigPutHandler, managementAuthMiddleware(config))
+	e.GET(settingsMytPath, mytConfigGetHandler, managementAuthMiddleware(config))
+	e.PUT(settingsMytPath, mytConfigPutHandler, managementAuthMiddleware(config))
 	// Emulator management (guarded by the same management auth). Updating
 	// executable paths requires a management session rather than an API token.
 	emulatorAuth := emulatorAuthMiddleware(config)
@@ -855,7 +953,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	// The cluster relay honors X-Forwarded-For only from these proxies when it
 	// records the source IP of a /connect request. Installing them here keeps
 	// the relay in sync with the identity middleware's trusted proxy list, and
-	// a later PUT /api/v1/access/config refreshes it through the hook.
+	// a later PUT /api/v1/settings/access refreshes it through the hook.
 	cluster.SetTrustedProxies(compileTrustedProxies(getAccessConfig().Auth.TrustedProxies))
 	setAccessConfigHook(func(cfg AccessConfig) {
 		cluster.SetTrustedProxies(compileTrustedProxies(cfg.Auth.TrustedProxies))

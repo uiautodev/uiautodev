@@ -116,16 +116,16 @@ test("primaryResponse prefers the lowest 2xx status", () => {
 
 test("buildTree adds endpoint leaves under their directory", () => {
   const tree = buildTree([
-    { method: "get", path: "/api/v1/access/config" },
-    { method: "put", path: "/api/v1/access/config" },
-    { method: "get", path: "/api/v1/access/users" },
+    { method: "get", path: "/api/v1/settings/access" },
+    { method: "put", path: "/api/v1/settings/access" },
+    { method: "get", path: "/api/v1/settings/market" },
   ]);
-  const access = findTreeNode(tree, "/api/v1/access");
-  expect(access?.leaves.map((leaf) => `${leaf.name}:${leaf.methods.join(",")}`)).toEqual([
-    "config:get,put",
-    "users:get",
+  const settings = findTreeNode(tree, "/api/v1/settings");
+  expect(settings?.leaves.map((leaf) => `${leaf.name}:${leaf.methods.join(",")}`)).toEqual([
+    "access:get,put",
+    "market:get",
   ]);
-  expect(access?.endpoints).toHaveLength(3);
+  expect(settings?.endpoints).toHaveLength(3);
   expect(findTreeNode(tree, "/api/v1")?.endpoints).toHaveLength(3);
 });
 
@@ -149,11 +149,12 @@ test("buildTree groups leaf methods and merges folder endpoints into one row", (
   expect(apps?.leaves.map((leaf) => leaf.name)).toEqual(["current"]);
 
   // Directories without same-segment collisions keep one leaf per endpoint.
-  const access = buildTree([
-    { method: "get", path: "/api/v1/config" },
+  const configTree = buildTree([
+    { method: "get", path: "/api/v1/server/config" },
     { method: "get", path: "/api/v1/me" },
   ]);
-  expect(findTreeNode(access, "/api/v1")?.leaves.map((leaf) => leaf.name)).toEqual(["config", "me"]);
+  expect(findTreeNode(configTree, "/api/v1")?.leaves.map((leaf) => leaf.name)).toEqual(["me"]);
+  expect(findTreeNode(configTree, "/api/v1/server")?.leaves.map((leaf) => leaf.name)).toEqual(["config"]);
 });
 
 test("buildTree keeps a directory that is also an endpoint without duplicating it as a leaf", () => {
@@ -219,7 +220,7 @@ test("matchesEndpointQuery matches a request URL with query parameters", () => {
 test("matchesEndpointQuery keeps method, summary and tag matching", () => {
   const endpoint = {
     method: "post",
-    path: "/api/v1/market/plugins/:id/install",
+    path: "/api/v1/market/plugins/:plugin_id/install",
     summary: "Installs a plugin from the configured market.",
     tags: ["market"],
   };

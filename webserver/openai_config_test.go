@@ -18,7 +18,7 @@ func TestOpenAIConfigGetSetHandlers(t *testing.T) {
 	SetConfigFile(filepath.Join(dir, configFileName))
 
 	// GET returns an empty config when nothing is set.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/openai/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/settings/openai", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)
 	assert.NoError(t, openaiConfigGetHandler(c))
@@ -46,7 +46,7 @@ func TestOpenAIConfigGetSetHandlers(t *testing.T) {
 		Model:   "gpt-4o",
 		Proxy:   "socks5://127.0.0.1:1080",
 	})
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/openai/config", bytes.NewReader(body))
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/settings/openai", bytes.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec = httptest.NewRecorder()
 	c = echo.New().NewContext(req, rec)
@@ -54,7 +54,7 @@ func TestOpenAIConfigGetSetHandlers(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	// GET now returns the persisted config.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/openai/config", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/settings/openai", nil)
 	rec = httptest.NewRecorder()
 	c = echo.New().NewContext(req, rec)
 	assert.NoError(t, openaiConfigGetHandler(c))
@@ -90,7 +90,7 @@ func TestOpenAIConfigPutKeepsMaskedKey(t *testing.T) {
 	put := func(cfg OpenAIConfig) {
 		t.Helper()
 		body, _ := json.Marshal(cfg)
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/openai/config", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/openai", bytes.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(req, rec)
@@ -117,7 +117,7 @@ func TestOpenAIConfigPutHandler_InvalidProxy(t *testing.T) {
 		APIKey:  "sk-test", // pragma: allowlist secret
 		Proxy:   "ftp://127.0.0.1:21",
 	})
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/openai/config", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings/openai", bytes.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)

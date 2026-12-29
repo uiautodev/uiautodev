@@ -15,6 +15,8 @@ func WatchDevices(onChange func()) {
 	for {
 		client := getAdbClient()
 		err := client.TrackDevicesWithCallback(func([]adb.DeviceInfo) {
+			// A device may have reconnected with a different root state.
+			clearShellUserStyleCache()
 			onChange()
 		})
 		slog.Debug("android device watcher stopped", "error", err)

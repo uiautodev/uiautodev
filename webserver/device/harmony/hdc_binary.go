@@ -29,12 +29,18 @@ var hdcHelper = helper.NewResolver(helper.Spec{
 	SHA256:      hdcArchiveSHA256,
 })
 
+// resolveHdcBinary is swapped in tests to exercise helper/PATH precedence
+// without downloading a real hdc archive.
+var resolveHdcBinary = func(ctx context.Context) (string, error) {
+	return hdcHelper.Resolve(ctx)
+}
+
 // HDCPath returns the path to the hdc executable. The helper is downloaded on
 // first use and cached; when no archive exists for the platform or the download
 // fails, the hdc found on PATH is used and the download is retried after
 // helperRetryInterval.
 func HDCPath() string {
-	p, err := hdcHelper.Resolve(context.Background())
+	p, err := resolveHdcBinary(context.Background())
 	if err != nil {
 		// The resolver already logs the failed attempt; keep the per-call
 		// fallback quiet so a device list does not repeat the warning.

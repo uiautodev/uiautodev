@@ -11,7 +11,7 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "bun test",
+		"test": "bun test --conditions browser",
 		"format": "prettier --write ."
 	},
 	"devDependencies": {
@@ -23,6 +23,7 @@
 		"@tailwindcss/vite": "^4.1.17",
 		"bits-ui": "^2.20.0",
 		"clsx": "^2.1.1",
+		"happy-dom": "^21.0.4",
 		"jsrepo": "^3.0.10",
 		"paneforge": "^1.0.2",
 		"prettier": "^3.8.3",

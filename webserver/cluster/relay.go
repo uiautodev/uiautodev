@@ -507,9 +507,9 @@ func (m *Master) handleRemoteConnect(c echo.Context, slaveID, localID string) er
 	return writeAPI(c, http.StatusOK, 0, "ok", info)
 }
 
-// releaseRemoteConnect best-effort releases the slave's whole-device adb
-// endpoint and the master's relay. The master's own DELETE /connect handler
-// still runs afterwards so the master-side presence sessions are removed too.
+// releaseRemoteConnect best-effort releases the slave's forwarding endpoint
+// that this master opened and the master-side relay. The master's own DELETE
+// /connect handler still runs afterwards and drops the caller's cached endpoint.
 func (m *Master) releaseRemoteConnect(slaveID, localID string) {
 	deviceID := GlobalDeviceID(slaveID, localID)
 	m.relays.CloseDevice(deviceID)
@@ -570,6 +570,15 @@ func requestIP(c echo.Context) net.IP {
 		return ip
 	}
 	return peerIP(c.Request().RemoteAddr)
+}
+
+// requestIPString returns requestIP as text, or "" when the peer address does
+// not parse as an IP.
+func requestIPString(c echo.Context) string {
+	if ip := requestIP(c); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // trustedProxiesNets is the compiled access.auth.trusted_proxies list. The

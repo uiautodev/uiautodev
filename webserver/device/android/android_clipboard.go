@@ -1,7 +1,6 @@
 package android
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/base64"
 	"fmt"
@@ -44,11 +43,8 @@ func (d *AndroidDevice) ensureClipboardHelperPushed() error {
 	return nil
 }
 
-// runClipboardHelper runs the embedded helper on the device via app_process.
-func (d *AndroidDevice) runClipboardHelper(args []string, timeoutMs int64) (string, error) {
-	if err := d.ensureClipboardHelperPushed(); err != nil {
-		return "", err
-	}
+// clipboardHelperCommand builds the app_process command that runs the helper.
+func clipboardHelperCommand(args []string) string {
 	shellArgs := []string{
 		"app_process",
 		"-Djava.class.path=" + clipboardHelperRemotePath,
@@ -56,7 +52,17 @@ func (d *AndroidDevice) runClipboardHelper(args []string, timeoutMs int64) (stri
 		"com.uiautodev.clipboard.Main",
 	}
 	shellArgs = append(shellArgs, args...)
-	return d.RunShell(utils.ShellJoin(shellArgs), timeoutMs)
+	return utils.ShellJoin(shellArgs)
+}
+
+// runClipboardHelper runs the embedded helper on the device via app_process.
+// The helper talks to the clipboard service as com.android.shell, so a root
+// adb shell has to drop to uid 2000 first.
+func (d *AndroidDevice) runClipboardHelper(args []string, timeoutMs int64) (string, error) {
+	if err := d.ensureClipboardHelperPushed(); err != nil {
+		return "", err
+	}
+	return d.runShellAsShellUser(clipboardHelperCommand(args), timeoutMs)
 }
 
 // helperClip is the parsed result of `-getClip`, which reports what the
@@ -101,7 +107,7 @@ func parseClipboardHelperOutput(output string) helperClip {
 // androidSDK returns the device API level, which decides how clipboard images
 // can be stored in MediaStore.
 func (d *AndroidDevice) androidSDK() (int, error) {
-	output, err := d.RunShell("getprop ro.build.version.sdk", 5000)
+	output, err := d.runShell("getprop ro.build.version.sdk", 5000)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to read the Android SDK version")
 	}
@@ -175,7 +181,7 @@ func yadbError(output string) error {
 
 // readTextClipboard returns the clipboard text. yadb reports only text.
 func (d *AndroidDevice) readTextClipboard() (string, error) {
-	output, err := d.runYadb([]string{"-readClipboard"}, core.ClipboardTimeoutMs)
+	output, err := d.runYadbAsShellUser([]string{"-readClipboard"}, core.ClipboardTimeoutMs)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to run yadb readClipboard")
 	}
@@ -206,10 +212,10 @@ func (d *AndroidDevice) readImageClipboard() (core.ClipboardContent, bool, error
 	path := yadbTempPath("clipboard", "img")
 	defer d.removeRemoteFile(path)
 	command := utils.ShellJoin([]string{"content", "read", "--uri", clip.URI}) + " > " + path
-	if output, err := d.RunShell(command, core.ClipboardTimeoutMs); err != nil {
+	if output, err := d.runShell(command, core.ClipboardTimeoutMs); err != nil {
 		return core.ClipboardContent{}, false, errors.Wrap(err, "failed to read the clipboard image: "+output)
 	}
-	data, err := d.getAdbkitDevice().ReadFile(path)
+	data, err := d.readFile(path)
 	if err != nil {
 		return core.ClipboardContent{}, false, errors.Wrap(err, "failed to pull the clipboard image")
 	}
@@ -264,7 +270,7 @@ func (d *AndroidDevice) WriteClipboard(content core.ClipboardContent) error {
 // writeTextClipboard replaces the clipboard text. yadb prints nothing on
 // success, so only an explicit exception is a failure.
 func (d *AndroidDevice) writeTextClipboard(text string) error {
-	output, err := d.runYadb([]string{"-writeClipboard", text}, core.ClipboardTimeoutMs)
+	output, err := d.runYadbAsShellUser([]string{"-writeClipboard", text}, core.ClipboardTimeoutMs)
 	if err != nil {
 		return errors.Wrap(err, "failed to run yadb writeClipboard")
 	}
@@ -289,13 +295,13 @@ func (d *AndroidDevice) writeImageClipboard(image *core.ClipboardImage) error {
 
 	path := yadbTempPath("clipboard", "img")
 	defer d.removeRemoteFile(path)
-	if err := d.getAdbkitDevice().Push(bytes.NewReader(data), path, 0644); err != nil {
+	if err := d.pushFile(path, data, 0644); err != nil {
 		return errors.Wrap(err, "failed to push the clipboard image")
 	}
 
 	// Remove images from earlier writes so the gallery does not grow with
 	// every paste; the current clipboard entry is re-created below.
-	d.RunShell(utils.ShellJoin([]string{
+	d.runShell(utils.ShellJoin([]string{
 		"content", "delete", "--uri", clipboardMediaURI,
 		"--where", "_display_name LIKE '" + clipboardImageNameBase + "%'",
 	}), 5000)
@@ -307,7 +313,7 @@ func (d *AndroidDevice) writeImageClipboard(image *core.ClipboardImage) error {
 		"--bind", "mime_type:s:" + image.Mime,
 		"--bind", "relative_path:s:" + clipboardImageDir,
 	})
-	if output, err := d.RunShell(insert, core.ClipboardTimeoutMs); err != nil {
+	if output, err := d.runShell(insert, core.ClipboardTimeoutMs); err != nil {
 		return errors.Wrap(err, "failed to create the clipboard image: "+output)
 	}
 
@@ -317,7 +323,7 @@ func (d *AndroidDevice) writeImageClipboard(image *core.ClipboardImage) error {
 		"--where", "_display_name='" + name + "'",
 		"--sort", "_id DESC",
 	})
-	output, err := d.RunShell(query, core.ClipboardTimeoutMs)
+	output, err := d.runShell(query, core.ClipboardTimeoutMs)
 	if err != nil {
 		return errors.Wrap(err, "failed to look up the clipboard image: "+output)
 	}
@@ -328,7 +334,7 @@ func (d *AndroidDevice) writeImageClipboard(image *core.ClipboardImage) error {
 	uri := fmt.Sprintf("%s/%d", clipboardMediaURI, id)
 
 	write := utils.ShellJoin([]string{"content", "write", "--uri", uri}) + " < " + path
-	if output, err := d.RunShell(write, core.ClipboardTimeoutMs); err != nil {
+	if output, err := d.runShell(write, core.ClipboardTimeoutMs); err != nil {
 		return errors.Wrap(err, "failed to write the clipboard image: "+output)
 	}
 

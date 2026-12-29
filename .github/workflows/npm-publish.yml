@@ -1,7 +1,7 @@
 name: Publish to npm
 
-# npm 包版本以 npm/package.json 为准，不依赖 git tag / GitHub Release。
-# 由 npm-release.yml 升版本后触发，也可手动运行发布当前分支的版本。
+# npm 包版本以 npm/package.json 为准，不创建 GitHub Release。
+# 发布成功后创建 npm-x.y.z git tag；由 npm-release.yml 升版本后触发，也可手动运行。
 on:
   workflow_dispatch:
 
@@ -13,7 +13,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
     defaults:
       run:
@@ -49,3 +49,17 @@ jobs:
       - name: Publish
         if: steps.check.outputs.skip != 'true'
         run: npm publish --provenance
+
+      - name: Create npm release tag
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="npm-$VERSION"
+          if git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+            echo "Tag $TAG already exists; skipping."
+            exit 0
+          fi
+          git tag "$TAG"
+          git push origin "$TAG"

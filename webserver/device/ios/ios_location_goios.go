@@ -74,9 +74,9 @@ func resolvePhysicalLocationPath(udid, cachedVersion string) iosPhysicalLocation
 	}
 	// cachedIOSVersion caches empty results for a minute, so retry the lookup
 	// directly before deciding how to reach an unknown-version device.
-	if version := lookupPhysicalIOSVersionTimed(udid); version != "" {
-		rememberPhysicalIOSVersion(udid, version)
-		if path := physicalLocationPath(version); path != iosPhysicalLocationUnknown {
+	if info := lookupPhysicalIOSInfoTimed(udid); info.version != "" {
+		rememberPhysicalIOSInfo(udid, info)
+		if path := physicalLocationPath(info.version); path != iosPhysicalLocationUnknown {
 			return path
 		}
 	}

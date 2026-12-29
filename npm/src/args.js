@@ -71,6 +71,18 @@ function parseArgs(argv) {
     });
 
   program
+    .command('mcp')
+    .helpOption(false)
+    .description('Run a standalone stdio MCP server without starting the HTTP server')
+    .argument('[args...]', 'arguments passed to the server binary')
+    .passThroughOptions()
+    .allowUnknownOption(true)
+    .action((args) => {
+      result.command = 'mcp';
+      result.passthrough = args;
+    });
+
+  program
     .command('help')
     .description('Show help')
     .action(() => {

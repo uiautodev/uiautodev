@@ -367,6 +367,35 @@ func TestMarketInstallRejectsIDMismatch(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "id mismatch")
 }
 
+func TestCheckMinAppVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		min     string
+		current string
+		reject  bool
+	}{
+		{name: "no minimum", min: "", current: "1.27.0", reject: false},
+		{name: "older minimum", min: "1.0.0", current: "1.27.0", reject: false},
+		{name: "newer minimum", min: "99.0.0", current: "1.27.0", reject: true},
+		{name: "described current ignores commits after the tag", min: "1.27.0", current: "1.27.0-5-gfe513bb", reject: false},
+		{name: "dirty current ignores the dirty suffix", min: "1.27.0", current: "1.27.0-dirty", reject: false},
+		{name: "newer minimum with described current", min: "99.0.0", current: "1.27.0-5-gfe513bb", reject: true},
+		{name: "unknown registry tag skips the check", min: "99.0.0", current: "npm-0.7.0-3-gfe513bb", reject: false},
+		{name: "invalid minimum skips the check", min: "not-a-version", current: "1.27.0", reject: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkMinAppVersion(tc.min, tc.current)
+			if tc.reject {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "requires app version")
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestMarketInstallRejectsHighMinAppVersion(t *testing.T) {
 	_, _ = setupMarketTest(t)
 
@@ -396,7 +425,7 @@ func TestMarketSourceHandlers(t *testing.T) {
 	_, _ = setupMarketTest(t)
 
 	// GET returns the default source.
-	rec := callMarketHandler(t, marketSourceGetHandler(), http.MethodGet, "/api/v1/market/source", nil)
+	rec := callMarketHandler(t, marketSourceGetHandler(), http.MethodGet, "/api/v1/settings/market", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var info MarketSourceInfo
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
@@ -405,7 +434,7 @@ func TestMarketSourceHandlers(t *testing.T) {
 	assert.False(t, info.IsCustom)
 
 	// PUT a custom https source.
-	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/market/source",
+	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/settings/market",
 		strings.NewReader(`{"url":"https://mirror.example.com"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
@@ -413,14 +442,14 @@ func TestMarketSourceHandlers(t *testing.T) {
 	assert.True(t, info.IsCustom)
 
 	// PUT a loopback source.
-	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/market/source",
+	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/settings/market",
 		strings.NewReader(`{"url":"http://127.0.0.1:8080"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
 	assert.Equal(t, "http://127.0.0.1:8080", info.URL)
 
 	// PUT the official source is always allowed.
-	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/market/source",
+	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/settings/market",
 		strings.NewReader(`{"url":"`+defaultPluginMarketURL+`"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
@@ -428,7 +457,7 @@ func TestMarketSourceHandlers(t *testing.T) {
 	assert.False(t, info.IsCustom)
 
 	// Empty url resets to the default.
-	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/market/source",
+	rec = callMarketHandler(t, marketSourcePutHandler(), http.MethodPut, "/api/v1/settings/market",
 		strings.NewReader(`{"url":""}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(envelopeData(t, rec), &info))
@@ -467,9 +496,9 @@ func callMarketHandler(t *testing.T, h echo.HandlerFunc, method, target string, 
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	// Derive path params from the target: last segment is not enough, so callers
-	// pass ids via the path and we set the conventional ":id" param.
+	// pass ids via the path and we set the conventional ":plugin_id" param.
 	if id := marketIDFromPath(target); id != "" {
-		c.SetParamNames("id")
+		c.SetParamNames("plugin_id")
 		c.SetParamValues(id)
 	}
 	require.NoError(t, h(c))

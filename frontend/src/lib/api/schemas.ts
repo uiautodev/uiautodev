@@ -12,6 +12,7 @@ export interface APIDevice {
     props: {
         serial: string;
         model?: string;
+        product_type?: string;
         product?: string;
         os_version?: string;
         [key: string]: any;
@@ -24,6 +25,21 @@ export interface APIDevice {
     slave_online?: boolean;
     chain?: string[];
     occupancy?: Occupancy;
+}
+
+/**
+ * Forwarding endpoint of a device: an adb endpoint for Android or a
+ * WebDriverAgent/devicekit endpoint for iOS.
+ */
+export interface DeviceConnectInfo {
+    type: string;
+    transport: string;
+    endpoint: string;
+}
+
+export interface HarmonyWirelessTarget {
+    address: string;
+    connected: boolean;
 }
 
 export interface Rect {
@@ -413,6 +429,7 @@ export interface ClusterSlave {
     name: string;
     mode: ClusterSlaveMode;
     url?: string;
+    ip?: string;
     username?: string;
     has_token: boolean;
     insecure_tls?: boolean;
@@ -611,6 +628,7 @@ export interface Me {
 export interface Occupant {
     id: string;
     name: string;
+    nickname?: string;
     email?: string;
     avatar_url?: string;
     anonymous: boolean;
@@ -642,6 +660,10 @@ export interface Occupancy {
     mode?: DeviceAccessMode;
     /** Deadline of the caller's own session: max(ttl lease, last_seen + idle_timeout). */
     expires_at?: string;
+    /** Set when the caller views the device through somebody else's shared session link. */
+    shared?: boolean;
+    /** Identities currently watching this session through a shared link (owner view). */
+    shared_viewers?: Occupant[];
 }
 
 export interface AccessAuthConfig {

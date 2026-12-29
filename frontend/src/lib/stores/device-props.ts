@@ -23,7 +23,7 @@ export const DEVICE_PROPS_MAX_CONCURRENT_READS = 4;
  * added so old entries without it are refetched instead of staying N/A until
  * their TTL expires.
  */
-export const DEVICE_PROPS_STORAGE_KEY = "device-props-cache-v2";
+export const DEVICE_PROPS_STORAGE_KEY = "r2";
 
 /** Cache duration for a serial; emulator and `host:port` serials are reused. */
 export function devicePropsTTL(serial: string): number {

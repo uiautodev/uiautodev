@@ -15,6 +15,7 @@ import (
 const (
 	toolAcquireDevice = "acquire_device"
 	toolReleaseDevice = "release_device"
+	toolListDevices   = "list_devices"
 
 	argSessionID = "session_id"
 	argMode      = "mode"
@@ -57,7 +58,7 @@ func (g *mcpToolGate) register(tool mcp.Tool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.readOnly[tool.Name] = readOnly
-	g.skip[tool.Name] = tool.Name == toolAcquireDevice || tool.Name == toolReleaseDevice || tool.Name == "list_available_devices"
+	g.skip[tool.Name] = tool.Name == toolAcquireDevice || tool.Name == toolReleaseDevice || tool.Name == toolListDevices
 }
 
 func (g *mcpToolGate) isReadOnly(name string) bool {

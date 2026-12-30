@@ -16,6 +16,8 @@ func TestMCPToolTimeoutPolicy(t *testing.T) {
 	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("dump_xml"))
 	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("list_elements_on_screen"))
 	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("find_elements_by_xpath"))
+	assert.Equal(t, batchMCPToolTimeout, mcpToolTimeout("batch_commands"))
+	assert.Equal(t, appInstallMCPToolTimeout, mcpToolTimeout("app_install"))
 	assert.Equal(t, time.Duration(0), mcpToolTimeout("shell"))
 }
 

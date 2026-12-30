@@ -75,7 +75,7 @@ func TestRunMCPStdio(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	assert.True(t, names["list_available_devices"])
+	assert.True(t, names["list_devices"])
 	assert.True(t, names["acquire_device"])
 	assert.True(t, names["screenshot"])
 
@@ -83,9 +83,9 @@ func TestRunMCPStdio(t *testing.T) {
 		"jsonrpc": "2.0",
 		"id":      3,
 		"method":  "tools/call",
-		"params":  map[string]any{"name": "list_available_devices", "arguments": map[string]any{}},
+		"params":  map[string]any{"name": "list_devices", "arguments": map[string]any{}},
 	})
-	require.Nil(t, devicesResp["error"], "list_available_devices failed: %v", devicesResp)
+	require.Nil(t, devicesResp["error"], "list_devices failed: %v", devicesResp)
 	devicesResult := devicesResp["result"].(map[string]any)
 	assert.NotEqual(t, true, devicesResult["isError"])
 	content, ok := devicesResult["content"].([]any)

@@ -223,13 +223,18 @@ Token 代表一个使用者身份，既可以调用 MCP，也可以调用其他 
 
 MCP 复用同一套 API token 身份，占用与冲突规则和 Web 端一致。
 
-- `list_available_devices()`：无参数，列出当前调用方可用的设备。非 stdio 的 HTTP/SSE MCP（token、登录、匿名身份都一样）只返回自己已经 `acquire_device` 的设备（含 `session_id`、`mode`、`expires_at`），不会暴露其余设备列表；stdio MCP Server 返回本节点当前可见的全部设备（其中已申请的设备同时带上会话信息）。
+- `list_devices()`：无参数，返回范围由传输决定，名字本身不承诺“全部设备”。HTTP/SSE MCP（token、登录、匿名身份都一样）只返回自己已经 `acquire_device` 的设备（含 `session_id`、`mode`、`expires_at`），不会暴露其余设备列表；stdio MCP Server 返回本节点当前可见的全部设备（其中已申请的设备同时带上会话信息）。
 - 读类工具（`screenshot`、`dump_xml`、`get_device_info` 等）自动申请：空闲时控制，被占用时观察。
 - 控制类工具（`tap`、`swipe`、`shell`、`app_start` 等）必须有控制权；观察者返回 `readonly`，他人控制返回 `device_busy`（抢占权限为 `admin`/`all` 时管理员 token 会直接抢占并升级只读会话；其他身份只有在 `all` 时通过显式 `acquire_device(takeover=true)` 抢占）。
 - `acquire_device(device_id, mode=control|readonly, takeover=false, ttl=<Go duration>)`：显式申请设备；`takeover=true` 在管理员 token 且抢占权限为 `admin` 或 `all` 时生效，其他身份仅在 `all` 时生效。可选 `ttl`（如 `"2h"`，上限 24 小时）建立/续签显式租约：租约期内不因空闲回收，到期后按空闲规则回收；省略 `ttl` 时，仅控制模式且调用方为 API token / MCP 身份、会话从未有过租约时默认建立 12h 租约，已有租约沿用当前租约（过期后回到空闲规则）；只读模式和匿名/登录/代理身份不应用默认租约，其他工具隐式自动占用仍按 `idle_timeout` 回收，非法取值返回工具错误。
 - `release_device(device_id)`：释放当前 MCP 会话对设备的占用。
 - 设备环境控制工具：`set_location` / `clear_location`，以及 `set_language` / `set_country` / `set_timezone`。它们都是控制类工具，会复用占用检查。定位支持 Android 模拟器、iOS 模拟器/真机/vphone 和 MYT 云手机（Android 模拟器与 MYT 不支持清除定位；iOS 真机定位不依赖 WDA，iOS 27+ 走原生控制定位、iOS 17–26 走 RSD 隧道 instruments、iOS 16 及以下走 lockdown simlocation，仅支持经纬度，传入 altitude 返回不支持错误（HTTP 接口为 400），清除失败会返回错误且下一次请求会重新建连重试）；语言支持 Android 模拟器、iOS 模拟器和华为 CPH 云手机（走 `am update-config --locale`），国家和时区目前仅支持 Android 模拟器，其他平台返回不支持。模拟器上的语言、国家和时区改动可能需要重启应用或重启设备后生效。
 - 设备动作工具：`open_url(session_id, url)` 在设备上打开 http/https 链接，支持 Android、MYT 云手机、iOS 模拟器和 vphone（通过 vphoned 的 `apps.open_url`），物理 iOS 真机及其他平台返回不支持。它也是控制类工具，只读会话调用会返回 `readonly`。
+- 元素定位与手势：`list_elements_on_screen` 为每个元素返回 `@eN` 引用（text 输出首列，json 输出的 `ref` 字段）；`tap`、`double_tap`、`long_press` 和 `drag` 都可传 `ref` 直接按元素操作（`drag` 的 `ref` 是起点），与坐标同时传入时 `ref` 优先。引用属于单个会话，只对最近一次列表有效，且已是设备像素，不能和 `width/height` 一起使用（同时传返回错误）；屏幕变化后需要重新列表，否则引用会沿用上次列表里计算出的坐标。
+- 输入工具：`fill_text` 先清空焦点输入框再输入新值（`text` 传空字符串等价于清空）；`input_text(submit=true)` 输入完成后按回车提交（搜索框、登录表单）。
+- `clipboard(action=read|write, text)` 读写设备剪贴板文本，Android 和鸿蒙支持，iOS 与 demo 设备返回不支持；图片剪贴板只返回类型、MIME 和字节数，不内联图片数据。
+- `app_install(path|url)` 安装应用：`path` 是 uiautodev 服务端主机上的安装包路径，**只允许 stdio MCP Server 使用**；HTTP/SSE（包括本机同址的 streamable HTTP）一律拒绝 `path`，防止持 token 的远程调用方读取服务端磁盘上的任意文件，远程请用 `url`，由服务端下载后安装（扩展名按平台补齐：`.apk` 为 Android/MYT、`.hap` 为鸿蒙、`.ipa` 为 iOS；非公网地址会被拒绝，下载与安装受 15 分钟工具超时约束）。`path` 和 `url` 必须二选一。需要由客户端上传自己的文件或跟踪下载/安装进度时，用 HTTP 接口 `POST /api/v1/devices/{device_id}/apps`：multipart 上传 `file`，或 JSON `{"url": "https://..."}`（异步任务）。`app_uninstall(app_id)` 卸载应用，两者都是控制类工具。
+- `batch_commands(commands=[{tool, arguments, delayMs}], delayMs)` 在一次 MCP 往返里按顺序执行多个工具，每步自动注入同一个 `session_id`（步骤里传别的 `session_id` 会报错），每步仍走相同的占用/只读/超时检查；某步失败即停止，返回带 `completed` / `failed_step` 的结果并把整体标记为错误。它本身是控制类工具，只读会话不能调用（只读请求请直接调用读类工具）。为安全起见不允许嵌套 `batch_commands`，也不允许把 `acquire_device`、`release_device` 或 `list_devices` 作为步骤；单批最多 50 步，单步 `delayMs` 上限 10 秒。
 - 每个 token 有独立身份和名称，可以在占用列表里区分是谁在使用设备。
 
 MCP 客户端可在地址后追加 `?token=<token>`，或发送 `Authorization: Bearer <token>`（同时存在时以 Bearer 为准）。**匿名身份不能使用 HTTP/SSE MCP**：即使没有配置任何 API token，没有 token 的 MCP 请求也必须带登录身份（`-auth` 或可信代理），否则返回 401；只有独立的 stdio MCP Server（`npx -y uiautodev mcp`）不经过 HTTP，仍可匿名在本机使用。`/mcp/tools` 的工具元数据始终公开，启用 `-auth` 时也不需要登录。

@@ -85,15 +85,16 @@ func TestMCPListElementsOnScreenRefs(t *testing.T) {
 		"device_id": "x-test", "ref": "@e2", "durationMs": 500.0,
 	}))
 	require.NoError(t, err)
-	require.Len(t, stub.swipes, 1)
-	assert.Equal(t, stubSwipe{868, 444, 868, 444, 500}, stub.swipes[0])
+	require.Len(t, stub.longPresses, 1)
+	assert.Equal(t, stubLongPress{868, 444, 500}, stub.longPresses[0])
+	assert.Empty(t, stub.swipes)
 
 	_, err = mcpDragHandler(context.Background(), newMCPLocationRequest(map[string]any{
 		"device_id": "x-test", "ref": "@e1", "x2": 20.0, "y2": 30.0,
 	}))
 	require.NoError(t, err)
-	require.Len(t, stub.swipes, 2)
-	assert.Equal(t, stubSwipe{300, 250, 20, 30, 600}, stub.swipes[1])
+	require.Len(t, stub.swipes, 1)
+	assert.Equal(t, stubSwipe{300, 250, 20, 30, 600}, stub.swipes[0])
 }
 
 func TestMCPElementRefErrors(t *testing.T) {

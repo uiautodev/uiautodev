@@ -335,9 +335,7 @@ func mcpLongPressHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if ms, ok := req.GetArguments()["durationMs"].(float64); ok && ms > 0 {
 		durationMs = int(ms)
 	}
-	// A swipe that starts and ends on the same point is the long press
-	// primitive every platform already supports.
-	if err := d.SwipeContext(ctx, x, y, x, y, durationMs); err != nil {
+	if err := d.LongPressContext(ctx, x, y, durationMs); err != nil {
 		return nil, err
 	}
 	if ref != "" {
@@ -969,6 +967,10 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Lists devices. The stdio MCP server returns every visible device, annotating the ones it holds a session on. HTTP/SSE callers see only devices they already acquired with acquire_device, including their session_id, mode and expires_at."),
 		), mcpListDevicesHandler)
+		addTool(mcp.NewTool(toolListAvailableDevices,
+			mcp.WithReadOnlyHintAnnotation(true),
+			mcp.WithDescription("Deprecated alias of list_devices; use list_devices instead."),
+		), mcpListDevicesHandler)
 	}
 
 	registerMCPPresenceTools(addTool, deviceIDOption, sessionIDOption)
@@ -1266,7 +1268,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 		sessionIDOption(),
 		mcp.WithArray("commands",
 			mcp.Required(),
-			mcp.Description("Ordered steps: [{\"tool\": \"tap\", \"arguments\": {\"ref\": \"@e5\"}, \"delayMs\": 300}]. acquire_device, release_device, list_devices and batch_commands cannot be used as steps"),
+			mcp.Description("Ordered steps: [{\"tool\": \"tap\", \"arguments\": {\"ref\": \"@e5\"}, \"delayMs\": 300}]. acquire_device, release_device, list_devices, list_available_devices and batch_commands cannot be used as steps"),
 			mcp.Items(map[string]any{
 				"type": "object",
 				"properties": map[string]any{

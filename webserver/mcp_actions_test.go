@@ -19,12 +19,18 @@ type stubSwipe struct {
 	durationMs     int
 }
 
+type stubLongPress struct {
+	x, y       int
+	durationMs int
+}
+
 // actionStubDevice backs the new device tools without a real device: gestures,
 // text, clipboard and app management are recorded for assertions.
 type actionStubDevice struct {
 	device.Device
 	taps        [][2]int
 	swipes      []stubSwipe
+	longPresses []stubLongPress
 	inputs      []string
 	clears      int
 	keys        []device.KeyName
@@ -40,6 +46,11 @@ func newActionStubDevice() *actionStubDevice {
 
 func (d *actionStubDevice) Tap(x, y int) error {
 	d.taps = append(d.taps, [2]int{x, y})
+	return nil
+}
+
+func (d *actionStubDevice) LongPress(x, y, durationMs int) error {
+	d.longPresses = append(d.longPresses, stubLongPress{x, y, durationMs})
 	return nil
 }
 
@@ -104,15 +115,16 @@ func TestMCPGestures(t *testing.T) {
 		"device_id": "x-test", "x": 30.0, "y": 40.0, "durationMs": 750.0,
 	}))
 	require.NoError(t, err)
-	require.Len(t, stub.swipes, 1)
-	assert.Equal(t, stubSwipe{30, 40, 30, 40, 750}, stub.swipes[0])
+	require.Len(t, stub.longPresses, 1)
+	assert.Equal(t, stubLongPress{30, 40, 750}, stub.longPresses[0])
+	assert.Empty(t, stub.swipes)
 
 	_, err = mcpDragHandler(context.Background(), newMCPLocationRequest(map[string]any{
 		"device_id": "x-test", "x1": 1.0, "y1": 2.0, "x2": 3.0, "y2": 4.0, "durationMs": 400.0,
 	}))
 	require.NoError(t, err)
-	require.Len(t, stub.swipes, 2)
-	assert.Equal(t, stubSwipe{1, 2, 3, 4, 400}, stub.swipes[1])
+	require.Len(t, stub.swipes, 1)
+	assert.Equal(t, stubSwipe{1, 2, 3, 4, 400}, stub.swipes[0])
 }
 
 func TestMCPFillTextAndSubmit(t *testing.T) {

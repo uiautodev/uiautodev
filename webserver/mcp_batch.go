@@ -52,28 +52,38 @@ type mcpBatchStepResult struct {
 	IsError bool   `json:"is_error,omitempty"`
 }
 
+// validate checks that a step can run without executing any device operation,
+// so a batch validates every step before the first one starts.
+func (d mcpToolDispatcher) validate(sessionID string, step mcpBatchStep) error {
+	if step.Tool == "" {
+		return errors.New("each batch command needs a tool name")
+	}
+	if d.blocked(step.Tool) {
+		return fmt.Errorf("tool %q cannot run inside batch_commands", step.Tool)
+	}
+	if _, ok := d.handlers[step.Tool]; !ok {
+		return fmt.Errorf("unknown tool %q", step.Tool)
+	}
+	if value, ok := step.Arguments[argSessionID]; ok {
+		if stepSession, _ := value.(string); stepSession != sessionID {
+			return errors.New("a batch step cannot use another session_id")
+		}
+	}
+	return nil
+}
+
 // dispatch runs one step through the registered handler with the batch session
 // injected, so callers only pass the session once.
 func (d mcpToolDispatcher) dispatch(ctx context.Context, sessionID string, step mcpBatchStep) (*mcp.CallToolResult, error) {
-	if step.Tool == "" {
-		return nil, errors.New("each batch command needs a tool name")
+	if err := d.validate(sessionID, step); err != nil {
+		return nil, err
 	}
-	if d.blocked(step.Tool) {
-		return nil, fmt.Errorf("tool %q cannot run inside batch_commands", step.Tool)
-	}
-	handler, ok := d.handlers[step.Tool]
-	if !ok {
-		return nil, fmt.Errorf("unknown tool %q", step.Tool)
-	}
+	handler := d.handlers[step.Tool]
 	args := make(map[string]any, len(step.Arguments)+1)
 	for key, value := range step.Arguments {
 		args[key] = value
 	}
-	if value, ok := args[argSessionID]; ok {
-		if stepSession, _ := value.(string); stepSession != sessionID {
-			return nil, errors.New("a batch step cannot use another session_id")
-		}
-	} else {
+	if _, ok := args[argSessionID]; !ok {
 		args[argSessionID] = sessionID
 	}
 	sub := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: step.Tool, Arguments: args}}
@@ -115,11 +125,19 @@ func mcpBatchCommandsHandler(ctx context.Context, req mcp.CallToolRequest, dispa
 		return result
 	}
 
+	steps := make([]mcpBatchStep, 0, len(rawSteps))
 	for i, raw := range rawSteps {
 		step, err := parseMCPBatchStep(raw)
 		if err != nil {
 			return nil, fmt.Errorf("command %d: %w", i+1, err)
 		}
+		if err := dispatcher.validate(sessionID, step); err != nil {
+			return nil, fmt.Errorf("command %d: %w", i+1, err)
+		}
+		steps = append(steps, step)
+	}
+
+	for i, step := range steps {
 		delay := step.DelayMs
 		if delay <= 0 {
 			delay = defaultDelayMs

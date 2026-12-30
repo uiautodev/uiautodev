@@ -96,6 +96,19 @@ func (c *devicekitClient) Tap(x, y int) error {
 	return c.call("device.io.tap", map[string]int{"x": x, "y": y}, nil)
 }
 
+// LongPress holds a touch at (x, y) for durationMs milliseconds. devicekit
+// takes the duration in seconds.
+func (c *devicekitClient) LongPress(x, y, durationMs int) error {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	return c.call("device.io.longpress", map[string]any{
+		"x":        x,
+		"y":        y,
+		"duration": float64(durationMs) / 1000,
+	}, nil)
+}
+
 // Swipe drags from (x1, y1) to (x2, y2) over durationMs milliseconds.
 func (c *devicekitClient) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if durationMs <= 0 {

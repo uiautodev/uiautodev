@@ -40,6 +40,7 @@ false. WebSocket endpoints keep the same path but upgrade the connection.
 | GET | `/api/v1/devices/{device_id}` | Returns one device with metadata and occupancy. |
 | POST | `/api/v1/devices/{device_id}/actions/clear-text` | Clears the focused text field on the device. |
 | POST | `/api/v1/devices/{device_id}/actions/input-text` | Types text into the focused field. |
+| POST | `/api/v1/devices/{device_id}/actions/long-press` | Long-presses a point on the device for durationMs milliseconds. |
 | POST | `/api/v1/devices/{device_id}/actions/open-url` | Opens a URL on the device. |
 | POST | `/api/v1/devices/{device_id}/actions/press-key` | Presses a key on the device. |
 | POST | `/api/v1/devices/{device_id}/actions/swipe` | Swipes between two points on the device. |
@@ -313,6 +314,16 @@ Parameters:
 - `device_id` (path): string
 
 - Request: JSON device.InputTextRequest
+- Response: APIResponse{code, message}
+
+#### `POST /api/v1/devices/{device_id}/actions/long-press`
+
+Long-presses a point on the device for durationMs milliseconds.
+
+Parameters:
+- `device_id` (path): string
+
+- Request: JSON device.LongPressRequest
 - Response: APIResponse{code, message}
 
 #### `POST /api/v1/devices/{device_id}/actions/open-url`
@@ -1793,6 +1804,18 @@ ListResult is the response of GET /api/v1/emulators.
 | `nodes` | [][emulator.Node](#emulatornode) | yes | Nodes lists every node whose create options are available. The local node has an empty SlaveID; remote entries are added by a cluster master. |
 | `options` | [emulator.Options](#emulatoroptions) | yes |  |
 | `vphone_error` | string | no |  |
+
+### `LongPressRequest`
+
+LongPressRequest is the request body for the long-press action.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `durationMs` | integer | yes |  |
+| `screenHeight` | number | no |  |
+| `screenWidth` | number | no |  |
+| `x` | number | yes |  |
+| `y` | number | yes |  |
 
 ### `MYTConfig`
 

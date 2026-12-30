@@ -259,6 +259,31 @@ func (d *MYTDevice) Tap(x, y int) error {
 	return nil
 }
 
+func (d *MYTDevice) LongPress(x, y, durationMs int) error {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(durationMs)*time.Millisecond+mytRPCTimeout)
+	defer cancel()
+	return d.withRPA(ctx, func(client rpa.RPA) error {
+		if err := client.TouchDown(ctx, 1, x, y); err != nil {
+			return fmt.Errorf("myt long press down: %w", err)
+		}
+		timer := time.NewTimer(time.Duration(durationMs) * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			_ = client.TouchUp(context.Background(), 1, x, y)
+			return ctx.Err()
+		}
+		if err := client.TouchUp(ctx, 1, x, y); err != nil {
+			return fmt.Errorf("myt long press up: %w", err)
+		}
+		return nil
+	})
+}
+
 func (d *MYTDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if durationMs <= 0 {
 		durationMs = 300

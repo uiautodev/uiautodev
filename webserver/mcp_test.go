@@ -189,6 +189,37 @@ func TestMcpToolSignatures(t *testing.T) {
 	assert.Contains(t, openURL.Tool.InputSchema.Required, argSessionID)
 }
 
+func TestMcpListAvailableDevicesLegacyAlias(t *testing.T) {
+	mcpServer, _ := buildMCPServer(false)
+	tools := mcpServer.ListTools()
+	legacy, ok := tools[toolListAvailableDevices]
+	require.True(t, ok, "legacy list_available_devices alias must stay registered")
+	assert.Empty(t, legacy.Tool.InputSchema.Properties)
+	assert.Contains(t, legacy.Tool.Description, "Deprecated")
+	assert.Contains(t, legacy.Tool.Description, toolListDevices)
+
+	disabledServer, _ := buildMCPServer(true)
+	disabledTools := disabledServer.ListTools()
+	_, hasList := disabledTools[toolListDevices]
+	_, hasLegacy := disabledTools[toolListAvailableDevices]
+	assert.False(t, hasList)
+	assert.False(t, hasLegacy)
+
+	gate := newMCPToolGate()
+	called := false
+	handler := gate.middleware()(func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		called = true
+		return mcp.NewToolResultText("ok"), nil
+	})
+	gate.register(legacy.Tool)
+	result, err := handler(mcpContextWithTestIdentity(testMCPIdentity("mcp:legacy", "sess-legacy")), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: toolListAvailableDevices},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	assert.True(t, called)
+}
+
 // TestMcpListAvailableDevicesTokenSeesOnlyAcquired locks the token semantics:
 // unlike the stdio inventory view, an API token only sees sessions it holds.
 func TestMcpListAvailableDevicesTokenSeesOnlyAcquired(t *testing.T) {

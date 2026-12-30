@@ -188,6 +188,18 @@ func (d *remoteDevice) TapContext(ctx context.Context, x, y int) error {
 	}, nil)
 }
 
+func (d *remoteDevice) LongPress(x, y, durationMs int) error {
+	return d.LongPressContext(context.Background(), x, y, durationMs)
+}
+
+func (d *remoteDevice) LongPressContext(ctx context.Context, x, y, durationMs int) error {
+	return d.doJSON(ctx, http.MethodPost, "/api/v1/devices/"+d.localID+"/actions/long-press", device.LongPressRequest{
+		X:          float64(x),
+		Y:          float64(y),
+		DurationMs: durationMs,
+	}, nil)
+}
+
 func (d *remoteDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	return d.SwipeContext(context.Background(), x1, y1, x2, y2, durationMs)
 }

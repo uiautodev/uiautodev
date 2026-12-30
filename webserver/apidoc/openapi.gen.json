@@ -947,6 +947,35 @@
         ],
         "type": "object"
       },
+      "LongPressRequest": {
+        "description": "LongPressRequest is the request body for the long-press action.",
+        "properties": {
+          "durationMs": {
+            "example": 1000,
+            "type": "integer"
+          },
+          "screenHeight": {
+            "type": "number"
+          },
+          "screenWidth": {
+            "type": "number"
+          },
+          "x": {
+            "example": 100,
+            "type": "number"
+          },
+          "y": {
+            "example": 200,
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "durationMs"
+        ],
+        "type": "object"
+      },
       "MYTConfig": {
         "description": "MYTConfig holds the MYT cloud-phone host configuration.",
         "properties": {
@@ -4462,6 +4491,104 @@
           }
         },
         "summary": "Types text into the focused field.",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/actions/long-press": {
+      "post": {
+        "operationId": "postApiV1DevicesDeviceIdActionsLongPress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LongPressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "example": "ok",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Long-presses a point on the device for durationMs milliseconds.",
         "tags": [
           "devices"
         ]

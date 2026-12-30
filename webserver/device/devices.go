@@ -9,6 +9,7 @@ type ScreenSize = core.ScreenSize
 type ShellRequest = core.ShellRequest
 type ShellResult = core.ShellResult
 type TapRequest = core.TapRequest
+type LongPressRequest = core.LongPressRequest
 type SwipeRequest = core.SwipeRequest
 type PressKeyRequest = core.PressKeyRequest
 type InputTextRequest = core.InputTextRequest

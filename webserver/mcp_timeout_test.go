@@ -18,6 +18,9 @@ func TestMCPToolTimeoutPolicy(t *testing.T) {
 	assert.Equal(t, uiTreeMCPToolTimeout, mcpToolTimeout("find_elements_by_xpath"))
 	assert.Equal(t, batchMCPToolTimeout, mcpToolTimeout("batch_commands"))
 	assert.Equal(t, appInstallMCPToolTimeout, mcpToolTimeout("app_install"))
+	assert.Equal(t, appUninstallMCPToolTimeout, mcpToolTimeout("app_uninstall"))
+	assert.Equal(t, clipboardMCPToolTimeout, mcpToolTimeout("clipboard"))
+	assert.Equal(t, fillTextMCPToolTimeout, mcpToolTimeout("fill_text"))
 	assert.Equal(t, time.Duration(0), mcpToolTimeout("shell"))
 }
 
@@ -26,6 +29,13 @@ func TestMCPToolTimeoutBudgetsCoverFallbackChains(t *testing.T) {
 	assert.Greater(t, screenshotMCPToolTimeout, 30*time.Second)
 	// UI tree: a11y + two 15s uiautomator dumps + 15s yadb + 10s u2.
 	assert.Greater(t, uiTreeMCPToolTimeout, 65*time.Second)
+	// app_uninstall: cluster proxy allows 2m for a proxied uninstall.
+	assert.Greater(t, appUninstallMCPToolTimeout, 2*time.Minute)
+	// clipboard: Android read runs yadb, helper and content read serially at
+	// 30s each; image writes run several more 30s content commands.
+	assert.Greater(t, clipboardMCPToolTimeout, 2*time.Minute)
+	// fill_text: ClearText and InputText can each use a 30s backend timeout.
+	assert.Greater(t, fillTextMCPToolTimeout, 60*time.Second)
 }
 
 func TestWithMCPToolTimeoutReturnsResult(t *testing.T) {

@@ -272,6 +272,35 @@ func TestBuildSwipePayload(t *testing.T) {
 	}
 }
 
+func TestBuildLongPressPayload(t *testing.T) {
+	data, err := buildLongPressPayload(120, 340, 1500)
+	if err != nil {
+		t.Fatalf("buildLongPressPayload() error: %v", err)
+	}
+	var payload struct {
+		X        int     `json:"x"`
+		Y        int     `json:"y"`
+		Duration float64 `json:"duration"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if payload.X != 120 || payload.Y != 340 || payload.Duration != 1.5 {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+
+	data, err = buildLongPressPayload(0, 0, 0)
+	if err != nil {
+		t.Fatalf("buildLongPressPayload() default error: %v", err)
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("unmarshal default: %v", err)
+	}
+	if payload.Duration != 1 {
+		t.Fatalf("default duration = %v, want 1s", payload.Duration)
+	}
+}
+
 func TestBuildKeysPayload(t *testing.T) {
 	data, err := buildKeysPayload("hello 世界")
 	if err != nil {

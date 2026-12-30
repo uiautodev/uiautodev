@@ -790,6 +790,26 @@ func (d *IOSDevice) Tap(x, y int) error {
 	return d.wdaClient.Tap(x, y)
 }
 
+func (d *IOSDevice) LongPress(x, y, durationMs int) error {
+	if err := d.EnsureWDA(); err != nil {
+		return err
+	}
+	if d.usesIOSNativeControl() {
+		ctl, err := d.requireNativeControl()
+		if err != nil {
+			return err
+		}
+		return ctl.LongPress(x, y, durationMs)
+	}
+	if d.vphone {
+		return vphoneInputError(d.udid, vphoneLongPress(d.udid, x, y, durationMs))
+	}
+	if d.simulator {
+		return d.devicekit.LongPress(x, y, durationMs)
+	}
+	return d.wdaClient.LongPress(x, y, durationMs)
+}
+
 func (d *IOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	if err := d.EnsureWDA(); err != nil {
 		return err

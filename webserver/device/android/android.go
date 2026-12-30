@@ -622,6 +622,22 @@ func (d *AndroidDevice) getPageXMLByCmdContext(ctx context.Context) ([]byte, err
 	return d.getPageXMLByPlainCmdContext(ctx)
 }
 
+func (d *AndroidDevice) LongPress(x, y, durationMs int) error {
+	return d.LongPressContext(context.Background(), x, y, durationMs)
+}
+
+// LongPressContext holds a finger at (x, y) for durationMs via input swipe,
+// which keeps the pointer down for the full duration even when start and end
+// match. Android treats the held pointer as a long press.
+func (d *AndroidDevice) LongPressContext(ctx context.Context, x, y, durationMs int) error {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	cmdStr := fmt.Sprintf("input swipe %d %d %d %d %d", x, y, x, y, durationMs)
+	_, err := d.runShellContext(ctx, cmdStr, int64(durationMs)+5000)
+	return err
+}
+
 func (d *AndroidDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	return d.SwipeContext(context.Background(), x1, y1, x2, y2, durationMs)
 }

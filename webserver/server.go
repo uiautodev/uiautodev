@@ -845,6 +845,7 @@ func CreateEchoServerWithConfig(config ServerConfig) *echo.Echo {
 	e.PUT("/api/v1/devices/:device_id/directories/*", deviceDirectoriesPutHandler)
 	e.POST("/api/v1/devices/:device_id/shell", deviceShellHandler)
 	e.POST(deviceActionTapPath, deviceTapHandler)
+	e.POST(deviceActionLongPressPath, deviceLongPressHandler)
 	e.POST(deviceActionSwipePath, deviceSwipeHandler)
 	e.POST(deviceActionPressKeyPath, devicePressKeyHandler)
 	// Deprecated: use /actions/press-key. Kept for backward compatibility.

@@ -35,9 +35,11 @@ Linux 服务端暂不托管 adb，需要自行安装。
 显示为「Android」而不是「真机」，避免误判。
 
 这些镜像上的系统语言只能通过 `am update-config --locale <tag>` 切换，写 `system_locales`
-等 locale 属性不会生效；只有缺少该命令的旧镜像才回退到属性写入。语言之外的国家和时区
-仍只支持 Android 模拟器，接口返回 unsupported。其余能力（截图、点击、应用管理、打开链接）
-与其它网络 Android 设备一致。
+等 locale 属性不会生效；只有缺少该命令的旧镜像才回退到属性写入。模拟定位通过向
+`/data/gps/fifo` 写入 `longitude=...:latitude=...` 生效（只写 GPS 字段，海拔可选，坐标系为
+WGS84；基站和 WiFi BSSID 字段由设备自行处理），没有清除模拟定位的命令，
+清除请求返回 unsupported。语言之外的国家和时区仍只支持 Android 模拟器，接口返回 unsupported。
+其余能力（截图、点击、应用管理、打开链接）与其它网络 Android 设备一致。
 
 网络 Android 设备默认列出，需要隐藏时传 `-hide-remote`（服务端配置项 `HideRemote`）；旧版
 `-allow-remote` 已废弃，仅作为无副作用的兼容别名保留。

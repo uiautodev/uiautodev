@@ -1128,7 +1128,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpPressKeyHandler)
 
 	addTool(mcp.NewTool("set_location",
-		mcp.WithDescription("Sets the device's simulated GPS location. Supported on Android emulators, iOS simulators, iPhones, vphone devices and MYT cloud phones"),
+		mcp.WithDescription("Sets the device's simulated GPS location. Supported on Android emulators, Huawei CPH cloudphones, iOS simulators, iPhones, vphone devices and MYT cloud phones"),
 		sessionIDOption(),
 		mcp.WithNumber("latitude",
 			mcp.Required(),
@@ -1144,7 +1144,7 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpSetLocationHandler)
 
 	addTool(mcp.NewTool("clear_location",
-		mcp.WithDescription("Clears the device's simulated GPS location. Android emulators and MYT cloud phones cannot clear a simulated location"),
+		mcp.WithDescription("Clears the device's simulated GPS location. Android emulators, Huawei CPH cloudphones and MYT cloud phones cannot clear a simulated location"),
 		sessionIDOption(),
 	), mcpClearLocationHandler)
 

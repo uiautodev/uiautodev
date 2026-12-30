@@ -13,6 +13,30 @@ import (
 
 const locationCommandTimeout = 10 * time.Second
 
+// cloudphoneGPSFifoPath is the FIFO a Huawei CPH cloudphone reads GPS fixes
+// from. Only the GPS fields are injected; the optional base-station and WiFi
+// fields are left to the device.
+const cloudphoneGPSFifoPath = "/data/gps/fifo"
+
+// cloudphoneLocationPayload builds the colon-separated fix the CPH GPS FIFO
+// expects, with longitude first as documented.
+func cloudphoneLocationPayload(location core.DeviceLocation) string {
+	parts := []string{
+		"longitude=" + strconv.FormatFloat(location.Longitude, 'f', -1, 64),
+		"latitude=" + strconv.FormatFloat(location.Latitude, 'f', -1, 64),
+	}
+	if location.Altitude != nil {
+		parts = append(parts, "altitude="+strconv.FormatFloat(*location.Altitude, 'f', -1, 64))
+	}
+	return strings.Join(parts, ":")
+}
+
+// cloudphoneLocationCommand wraps the payload in the documented echo
+// redirection so the fix reaches the CPH FIFO through adb shell.
+func cloudphoneLocationCommand(location core.DeviceLocation) string {
+	return fmt.Sprintf("echo %s > %s", androidSettingsArg(cloudphoneLocationPayload(location)), cloudphoneGPSFifoPath)
+}
+
 // isAndroidEmulatorSerial reports whether an adb serial belongs to an Android
 // emulator whose console accepts `adb emu` commands.
 func isAndroidEmulatorSerial(serial string) bool {
@@ -55,15 +79,28 @@ func (d *AndroidDevice) SetLocation(location core.DeviceLocation) error {
 	return d.SetLocationContext(context.Background(), location)
 }
 
-// SetLocationContext sets the emulator GPS location with `adb emu geo fix`,
-// bounded by ctx.
+// SetLocationContext sets the simulated GPS location, bounded by ctx. Emulators
+// use `adb emu geo fix`; Huawei CPH cloudphones inject a fix into the CPH GPS
+// FIFO.
 func (d *AndroidDevice) SetLocationContext(ctx context.Context, location core.DeviceLocation) error {
-	if !isAndroidEmulatorSerial(d.serial) {
-		return core.ErrLocationUnsupported
+	if err := location.Validate(); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, locationCommandTimeout)
 	defer cancel()
-	_, err := runAdbEmuCommand(ctx, d.serial, androidGeoFixArgs(location)...)
+	if isAndroidEmulatorSerial(d.serial) {
+		_, err := runAdbEmuCommand(ctx, d.serial, androidGeoFixArgs(location)...)
+		return err
+	}
+	run := d.settingsRunnerContext(ctx)
+	kind, err := d.deviceKind(run)
+	if err != nil {
+		return err
+	}
+	if kind != core.DeviceKindCloudphone {
+		return core.ErrLocationUnsupported
+	}
+	_, err = run(cloudphoneLocationCommand(location))
 	return err
 }
 
@@ -73,10 +110,19 @@ func (d *AndroidDevice) ClearLocation() error {
 	return d.ClearLocationContext(context.Background())
 }
 
-// ClearLocationContext reports that the emulator console has no command to
-// clear a simulated location.
+// ClearLocationContext reports that neither the emulator console nor the CPH
+// GPS FIFO has a command to clear a simulated location.
 func (d *AndroidDevice) ClearLocationContext(ctx context.Context) error {
-	if !isAndroidEmulatorSerial(d.serial) {
+	if isAndroidEmulatorSerial(d.serial) {
+		return core.ErrLocationClearUnsupported
+	}
+	ctx, cancel := context.WithTimeout(ctx, locationCommandTimeout)
+	defer cancel()
+	kind, err := d.deviceKind(d.settingsRunnerContext(ctx))
+	if err != nil {
+		return err
+	}
+	if kind != core.DeviceKindCloudphone {
 		return core.ErrLocationUnsupported
 	}
 	return core.ErrLocationClearUnsupported

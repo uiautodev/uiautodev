@@ -37,10 +37,10 @@ func (l DeviceLocation) Validate() error {
 var (
 	// ErrLocationUnsupported is returned for devices without simulated
 	// location support.
-	ErrLocationUnsupported = errors.New("location is only supported on Android emulators, iOS simulators, iPhones, vphone devices and MYT cloud phones")
+	ErrLocationUnsupported = errors.New("location is only supported on Android emulators, Huawei CPH cloudphones, iOS simulators, iPhones, vphone devices and MYT cloud phones")
 	// ErrLocationClearUnsupported is returned when the platform can set a
 	// simulated location but has no way to stop simulating it.
-	ErrLocationClearUnsupported = errors.New("clearing simulated location is not supported on Android emulators or MYT cloud phones")
+	ErrLocationClearUnsupported = errors.New("clearing simulated location is not supported on Android emulators, Huawei CPH cloudphones or MYT cloud phones")
 	// ErrLocationAltitudeUnsupported is returned by physical iOS devices,
 	// whose location simulation accepts latitude and longitude only.
 	ErrLocationAltitudeUnsupported = errors.New("physical iOS location simulation supports latitude and longitude only; altitude is not supported")

@@ -41,9 +41,13 @@ name rather than "Physical", so a transient failure is not reported as a wrong k
 
 These images only switch their system language through `am update-config --locale <tag>`;
 writing the locale properties (`system_locales`, `persist.sys.locale`) has no effect there.
-Only images without that command fall back to the property write. Country and timezone
-remain emulator-only and return unsupported. Everything else (screen, input, app
-management, opening links) works like any other network Android device.
+Only images without that command fall back to the property write. Simulated location is
+injected into `/data/gps/fifo` as `longitude=...:latitude=...`; only the GPS fields are
+written, altitude is optional, coordinates are WGS84, and the base-station and WiFi BSSID
+fields are left to the device. There is no documented command to clear the simulated location, so
+clear requests return unsupported. Country and timezone remain emulator-only and return
+unsupported. Everything else (screen, input, app management, opening links) works like any
+other network Android device.
 
 Network Android devices are listed by default; pass `-hide-remote` (server config
 `HideRemote`) to hide them. The old `-allow-remote` flag is deprecated and kept only

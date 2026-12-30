@@ -32,7 +32,7 @@ func locationErrorStatus(err error) int {
 // Request: JSON device.DeviceLocation
 // Response: APIResponse{data: device.DeviceLocation}
 //
-// Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Unknown versions retry the lookup and probe RSD before falling back. Connection failures are rebuilt and retried once.
+// Huawei CPH cloudphones inject the GPS fields into /data/gps/fifo. Physical iOS devices support latitude and longitude only; supplying altitude returns 400. iOS 27+ uses native control location, iOS 17-26 uses go-ios instruments over the RSD tunnel, and iOS 16 and earlier uses lockdown simulatelocation. Unknown versions retry the lookup and probe RSD before falling back. Connection failures are rebuilt and retried once.
 func deviceLocationPutHandler(c echo.Context) error {
 	deviceId := c.Param("device_id")
 	if len(deviceId) < 2 {

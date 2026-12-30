@@ -39,7 +39,7 @@ jobs:
   # 避免 cgo 错误要等到打 tag 发版才暴露。
   desktop-macos:
     name: Desktop macOS
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

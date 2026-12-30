@@ -134,7 +134,7 @@ jobs:
 
   macos:
     name: macOS desktop
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 60
     needs: frontend
     steps:

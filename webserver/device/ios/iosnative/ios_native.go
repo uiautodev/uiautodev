@@ -46,6 +46,7 @@ type NativeControl interface {
 	GetScreenSize() (int, int, error)
 	GetUITree() (*Node, error)
 	Tap(x, y int) error
+	LongPress(x, y, durationMs int) error
 	Swipe(x1, y1, x2, y2, durationMs int) error
 	Touch(phase nativeTouchAction, x, y float64) error
 	InputText(text string) error
@@ -534,6 +535,18 @@ func (n *iosNativeClient) Tap(x, y int) error {
 		return err
 	}
 	return hid.Tap(x, y, w, h)
+}
+
+func (n *iosNativeClient) LongPress(x, y, durationMs int) error {
+	w, h, err := n.GetScreenSize()
+	if err != nil {
+		return err
+	}
+	hid, err := n.hidClient()
+	if err != nil {
+		return err
+	}
+	return hid.LongPress(x, y, durationMs, w, h)
 }
 
 func (n *iosNativeClient) Swipe(x1, y1, x2, y2, durationMs int) error {

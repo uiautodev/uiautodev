@@ -30,6 +30,7 @@ type fakeNativeControl struct {
 	screenW, screenH  int
 	ensureCalls       int
 	tapX, tapY        int
+	longPressArgs     [3]int
 	swipeArgs         [5]int
 	touchPhases       []nativeTouchAction
 	touchPoints       [][2]float64
@@ -51,6 +52,10 @@ func (f *fakeNativeControl) GetScreenSize() (int, int, error) {
 }
 func (f *fakeNativeControl) GetUITree() (*Node, error) { return f.tree, nil }
 func (f *fakeNativeControl) Tap(x, y int) error        { f.tapX, f.tapY = x, y; return nil }
+func (f *fakeNativeControl) LongPress(x, y, durationMs int) error {
+	f.longPressArgs = [3]int{x, y, durationMs}
+	return nil
+}
 func (f *fakeNativeControl) Swipe(x1, y1, x2, y2, durationMs int) error {
 	f.swipeArgs = [5]int{x1, y1, x2, y2, durationMs}
 	return nil

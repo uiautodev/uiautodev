@@ -270,6 +270,7 @@ func inDemoRect(x, y, top, bottom int) bool {
 	return x >= 48 && x < 1032 && y >= top && y < bottom
 }
 
+func (d *DemoDevice) LongPress(x, y, durationMs int) error                          { return nil }
 func (d *DemoDevice) Swipe(x1, y1, x2, y2, durationMs int) error                    { return nil }
 func (d *DemoDevice) InputText(text string) error                                   { return nil }
 func (d *DemoDevice) ClearText() error                                              { return nil }

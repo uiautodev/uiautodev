@@ -265,6 +265,18 @@ func (d *HarmonyOSDevice) Tap(x, y int) error {
 	return nil
 }
 
+// LongPress uses uitest's native longClick command. The CLI has no duration
+// flag, so HarmonyOS applies its system long-press duration.
+func (d *HarmonyOSDevice) LongPress(x, y, durationMs int) error {
+	cmd := fmt.Sprintf("uitest uiInput longClick %d %d", x, y)
+	slog.Debug("Running LongPress command", "cmd", cmd)
+	out, err := d.RunShell(cmd, 5000)
+	if err != nil {
+		return errors.Wrap(err, "LongPress failed: "+out)
+	}
+	return nil
+}
+
 func (d *HarmonyOSDevice) Swipe(x1, y1, x2, y2, durationMs int) error {
 	dx := x2 - x1
 	dy := y2 - y1

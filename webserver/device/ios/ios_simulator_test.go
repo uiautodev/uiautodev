@@ -586,6 +586,35 @@ func assertDevicekitKey(t *testing.T, params map[string]any, wantKey string, wan
 	}
 }
 
+func TestDevicekitLongPressRequest(t *testing.T) {
+	var method string
+	var params map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		method = request.Method
+		params = request.Params
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"success":true}}`))
+	}))
+	defer srv.Close()
+
+	client := newDevicekitTestClient(srv.URL)
+	if err := client.LongPress(120, 340, 1500); err != nil {
+		t.Fatalf("long press: %v", err)
+	}
+	if method != "device.io.longpress" {
+		t.Errorf("method = %q, want device.io.longpress", method)
+	}
+	if params["x"] != float64(120) || params["y"] != float64(340) || params["duration"] != 1.5 {
+		t.Errorf("long press params = %+v", params)
+	}
+}
+
 func TestDevicekitRPCResults(t *testing.T) {
 	pngData := testPNG(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

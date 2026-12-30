@@ -11,6 +11,7 @@ import (
 type ContextDevice interface {
 	GetScreenSizeContext(ctx context.Context) (w int, h int, err error)
 	TapContext(ctx context.Context, x, y int) error
+	LongPressContext(ctx context.Context, x, y, durationMs int) error
 	SwipeContext(ctx context.Context, x1, y1, x2, y2, durationMs int) error
 	InputTextContext(ctx context.Context, text string) error
 	ClearTextContext(ctx context.Context) error
@@ -50,6 +51,16 @@ func (ed *DeviceWrapper) TapContext(ctx context.Context, x, y int) error {
 		return err
 	}
 	return ed.Tap(x, y)
+}
+
+func (ed *DeviceWrapper) LongPressContext(ctx context.Context, x, y, durationMs int) error {
+	if d, ok := ed.Device.(ContextDevice); ok {
+		return d.LongPressContext(ctx, x, y, durationMs)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	return ed.LongPress(x, y, durationMs)
 }
 
 func (ed *DeviceWrapper) SwipeContext(ctx context.Context, x1, y1, x2, y2, durationMs int) error {

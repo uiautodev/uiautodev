@@ -84,6 +84,15 @@ type SwipeRequest struct {
 	ScreenHeight *float64 `json:"screenHeight,omitempty"`
 }
 
+// LongPressRequest is the request body for the long-press action.
+type LongPressRequest struct {
+	X            float64  `json:"x" example:"100"`
+	Y            float64  `json:"y" example:"200"`
+	DurationMs   int      `json:"durationMs" example:"1000"`
+	ScreenWidth  *float64 `json:"screenWidth,omitempty"`
+	ScreenHeight *float64 `json:"screenHeight,omitempty"`
+}
+
 // PressKeyRequest is the request body for the press-key action.
 type PressKeyRequest struct {
 	Key       KeyName   `json:"key"`
@@ -100,6 +109,7 @@ type Device interface {
 	Info() DeviceInfo
 	GetScreenSize() (w int, h int, err error)
 	Tap(x, y int) error
+	LongPress(x, y, durationMs int) error
 	Swipe(x1, y1, x2, y2, durationMs int) error
 	InputText(text string) error
 	ClearText() error

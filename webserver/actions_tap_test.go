@@ -18,6 +18,7 @@ type stubTapDevice struct {
 	sizeCalls     int
 	width, height int
 	tapped        [][2]int
+	longPressed   [][3]int
 }
 
 func (s *stubTapDevice) GetScreenSize() (int, int, error) {
@@ -27,6 +28,11 @@ func (s *stubTapDevice) GetScreenSize() (int, int, error) {
 
 func (s *stubTapDevice) Tap(x, y int) error {
 	s.tapped = append(s.tapped, [2]int{x, y})
+	return nil
+}
+
+func (s *stubTapDevice) LongPress(x, y, durationMs int) error {
+	s.longPressed = append(s.longPressed, [3]int{x, y, durationMs})
 	return nil
 }
 
@@ -59,6 +65,27 @@ func TestDeviceTapHandlerScalesVideoCoordinates(t *testing.T) {
 	require.Equal(t, http.StatusOK, post())
 	assert.Len(t, stub.tapped, 2)
 	assert.Equal(t, 1, stub.sizeCalls)
+}
+
+func TestDeviceLongPressHandlerScalesVideoCoordinates(t *testing.T) {
+	resetScreenSizeCache()
+	stub := &stubTapDevice{width: 1080, height: 2400}
+	device.RegisterRemoteDeviceResolver(func(deviceID string) (device.Device, bool) {
+		return stub, deviceID == "x-test"
+	})
+	defer device.RegisterRemoteDeviceResolver(nil)
+
+	e := echo.New()
+	e.POST("/api/v1/devices/:device_id/actions/long-press", deviceLongPressHandler)
+	body := `{"x":540,"y":1200,"durationMs":1500,"screenWidth":920,"screenHeight":2048}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/x-test/actions/long-press", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, [][3]int{{633, 1406, 1500}}, stub.longPressed)
+	assert.Empty(t, stub.tapped)
 }
 
 func TestDeviceTapHandlerDoesNotNeedScreenSizeWhenOmitted(t *testing.T) {

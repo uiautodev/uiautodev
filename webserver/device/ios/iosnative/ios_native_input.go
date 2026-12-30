@@ -309,6 +309,21 @@ func (h *nativeHIDClient) Tap(x, y, screenW, screenH int) error {
 	return h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchRelease, nx, ny, nativeMonotonicTimestamp()))
 }
 
+func (h *nativeHIDClient) LongPress(x, y, durationMs, screenW, screenH int) error {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	nx := normalizeNativeCoordinate(x, screenW)
+	ny := normalizeNativeCoordinate(y, screenH)
+	if err := h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchContact, nx, ny, nativeMonotonicTimestamp())); err != nil {
+		return err
+	}
+	timer := time.NewTimer(time.Duration(durationMs) * time.Millisecond)
+	defer timer.Stop()
+	<-timer.C
+	return h.sendReport(nativeMainTouchscreenID, buildNativeTouchscreenReport(nativeTouchRelease, nx, ny, nativeMonotonicTimestamp()))
+}
+
 func (h *nativeHIDClient) Swipe(x1, y1, x2, y2, durationMs, screenW, screenH int) error {
 	if durationMs <= 0 {
 		durationMs = 300

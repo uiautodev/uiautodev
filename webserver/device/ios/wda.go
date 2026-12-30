@@ -217,6 +217,19 @@ func buildTapPayload(x, y int) ([]byte, error) {
 	return json.Marshal(payload)
 }
 
+// buildLongPressPayload builds the WDA touchAndHold payload for (x, y).
+// WDA expects duration in seconds.
+func buildLongPressPayload(x, y, durationMs int) ([]byte, error) {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	return json.Marshal(map[string]any{
+		"x":        x,
+		"y":        y,
+		"duration": float64(durationMs) / 1000,
+	})
+}
+
 // buildSwipePayload builds a W3C actions payload that drags from (x1, y1) to
 // (x2, y2) over durationMs milliseconds.
 func buildSwipePayload(x1, y1, x2, y2, durationMs int) ([]byte, error) {
@@ -616,6 +629,20 @@ func (c *WDAClient) Tap(x, y int) error {
 		return errors.Wrap(err, "failed to ensure session before tap")
 	}
 	return c.executeAction(endpoint, body, "tap")
+}
+
+// LongPress holds a touch at (x, y) for durationMs milliseconds through WDA's
+// touchAndHold command.
+func (c *WDAClient) LongPress(x, y, durationMs int) error {
+	body, err := buildLongPressPayload(x, y, durationMs)
+	if err != nil {
+		return errors.Wrap(err, "failed to marshal long press request")
+	}
+	endpoint, err := c.sessionEndpoint("/wda/touchAndHold")
+	if err != nil {
+		return errors.Wrap(err, "failed to ensure session before long press")
+	}
+	return c.executeAction(endpoint, body, "long press")
 }
 
 // Swipe drags from (x1, y1) to (x2, y2) over durationMs milliseconds.

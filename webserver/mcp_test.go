@@ -147,13 +147,13 @@ func TestMcpListAvailableDevicesHandler(t *testing.T) {
 	stdioCtx := context.WithValue(context.Background(), mcpIdentityContextKey{}, stdioIdentity)
 
 	req := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "list_available_devices",
+		Name:      "list_devices",
 		Arguments: map[string]any{},
 	}}
-	result, err := mcpListAvailableDevicesHandler(stdioCtx, req)
+	result, err := mcpListDevicesHandler(stdioCtx, req)
 	require.NoError(t, err)
 	var body struct {
-		Devices []mcpAvailableDevice `json:"devices"`
+		Devices []mcpListedDevice `json:"devices"`
 	}
 	text, ok := result.Content[0].(mcp.TextContent)
 	require.True(t, ok)
@@ -166,7 +166,7 @@ func TestMcpListAvailableDevicesHandler(t *testing.T) {
 
 	// The tool takes no arguments, so a requirement for identity is the only
 	// failure mode.
-	_, err = mcpListAvailableDevicesHandler(context.Background(), req)
+	_, err = mcpListDevicesHandler(context.Background(), req)
 	require.Error(t, err)
 }
 
@@ -176,7 +176,7 @@ func TestMcpToolSignatures(t *testing.T) {
 	mcpServer, _ := buildMCPServer(false)
 	tools := mcpServer.ListTools()
 
-	list, ok := tools["list_available_devices"]
+	list, ok := tools["list_devices"]
 	require.True(t, ok)
 	assert.Empty(t, list.Tool.InputSchema.Properties)
 
@@ -187,6 +187,37 @@ func TestMcpToolSignatures(t *testing.T) {
 	assert.True(t, hasSession, "open_url must take a session_id")
 	assert.False(t, hasDevice, "open_url must not take a device_id")
 	assert.Contains(t, openURL.Tool.InputSchema.Required, argSessionID)
+}
+
+func TestMcpListAvailableDevicesLegacyAlias(t *testing.T) {
+	mcpServer, _ := buildMCPServer(false)
+	tools := mcpServer.ListTools()
+	legacy, ok := tools[toolListAvailableDevices]
+	require.True(t, ok, "legacy list_available_devices alias must stay registered")
+	assert.Empty(t, legacy.Tool.InputSchema.Properties)
+	assert.Contains(t, legacy.Tool.Description, "Deprecated")
+	assert.Contains(t, legacy.Tool.Description, toolListDevices)
+
+	disabledServer, _ := buildMCPServer(true)
+	disabledTools := disabledServer.ListTools()
+	_, hasList := disabledTools[toolListDevices]
+	_, hasLegacy := disabledTools[toolListAvailableDevices]
+	assert.False(t, hasList)
+	assert.False(t, hasLegacy)
+
+	gate := newMCPToolGate()
+	called := false
+	handler := gate.middleware()(func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		called = true
+		return mcp.NewToolResultText("ok"), nil
+	})
+	gate.register(legacy.Tool)
+	result, err := handler(mcpContextWithTestIdentity(testMCPIdentity("mcp:legacy", "sess-legacy")), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: toolListAvailableDevices},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	assert.True(t, called)
 }
 
 // TestMcpListAvailableDevicesTokenSeesOnlyAcquired locks the token semantics:
@@ -216,14 +247,14 @@ func TestMcpListAvailableDevicesTokenSeesOnlyAcquired(t *testing.T) {
 	_, perr = presenceManagerInstance.Acquire(otherDevice, other, AccessModeControl, false, "ip", "ua")
 	require.Nil(t, perr)
 
-	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_available_devices"}}
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_devices"}}
 	ctx := context.WithValue(context.Background(), mcpIdentityContextKey{}, &owner)
-	result, err := mcpListAvailableDevicesHandler(ctx, req)
+	result, err := mcpListDevicesHandler(ctx, req)
 	require.NoError(t, err)
 	text, ok := result.Content[0].(mcp.TextContent)
 	require.True(t, ok)
 	var body struct {
-		Devices []mcpAvailableDevice `json:"devices"`
+		Devices []mcpListedDevice `json:"devices"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
 	require.Len(t, body.Devices, 1, "a token only sees the device it acquired: %s", text.Text)
@@ -249,14 +280,14 @@ func TestMcpListAvailableDevicesNestedClusterDevice(t *testing.T) {
 	occ, perr := presenceManagerInstance.Acquire(nestedID, owner, AccessModeControl, false, "ip", "ua")
 	require.Nil(t, perr)
 
-	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_available_devices"}}
+	req := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_devices"}}
 	ctx := context.WithValue(context.Background(), mcpIdentityContextKey{}, &owner)
-	result, err := mcpListAvailableDevicesHandler(ctx, req)
+	result, err := mcpListDevicesHandler(ctx, req)
 	require.NoError(t, err)
 	text, ok := result.Content[0].(mcp.TextContent)
 	require.True(t, ok)
 	var body struct {
-		Devices []mcpAvailableDevice `json:"devices"`
+		Devices []mcpListedDevice `json:"devices"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
 	require.Len(t, body.Devices, 1, "nested remote device must be listed: %s", text.Text)
@@ -444,8 +475,8 @@ func TestBuildSSEServerTools(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatalf("expected at least one tool, got none")
 	}
-	if names[0] != "list_available_devices" {
-		t.Errorf("expected list_available_devices as first tool, got %q", names[0])
+	if names[0] != "list_devices" {
+		t.Errorf("expected list_devices as first tool, got %q", names[0])
 	}
 	expected := []string{"get_window_size", "get_device_info", "screenshot", "dump_xml",
 		"list_elements_on_screen", "tap", "swipe", "input_text", "clear_text", "press_key", "set_location", "clear_location", "open_url", "set_language", "set_country", "set_timezone", "shell", "find_elements_by_xpath"}
@@ -486,8 +517,8 @@ func TestBuildSSEServerToolsDisabled(t *testing.T) {
 		t.Fatalf("unexpected code: %d", body.Code)
 	}
 	for _, tool := range body.Data {
-		if tool.Name == "list_available_devices" {
-			t.Fatalf("list_available_devices should be disabled, got %v", tool.Name)
+		if tool.Name == "list_devices" {
+			t.Fatalf("list_devices should be disabled, got %v", tool.Name)
 		}
 	}
 	if len(body.Data) == 0 {
@@ -567,11 +598,11 @@ func assertStreamableClient(t *testing.T, endpoint string) {
 		t.Fatalf("list tools failed: %v", err)
 	}
 	for _, tool := range res.Tools {
-		if tool.Name == "list_available_devices" {
+		if tool.Name == "list_devices" {
 			return
 		}
 	}
-	t.Fatalf("expected list_available_devices tool over streamable HTTP, got %v", res.Tools)
+	t.Fatalf("expected list_devices tool over streamable HTTP, got %v", res.Tools)
 }
 
 // TestMcpHTTPListAvailableDevicesAfterAcquire is the end-to-end contract of the
@@ -603,16 +634,16 @@ func TestMcpHTTPListAvailableDevicesAfterAcquire(t *testing.T) {
 	}})
 	require.NoError(t, err)
 
-	call := func() []mcpAvailableDevice {
+	call := func() []mcpListedDevice {
 		t.Helper()
 		res, callErr := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
-			Name: "list_available_devices",
+			Name: "list_devices",
 		}})
 		require.NoError(t, callErr)
 		text, ok := res.Content[0].(mcp.TextContent)
 		require.True(t, ok)
 		var body struct {
-			Devices []mcpAvailableDevice `json:"devices"`
+			Devices []mcpListedDevice `json:"devices"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
 		return body.Devices

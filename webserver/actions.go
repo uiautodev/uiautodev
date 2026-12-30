@@ -177,6 +177,44 @@ func deviceTapHandler(c echo.Context) error {
 	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: fmt.Sprintf("tap performed at (%d, %d)", intX, intY)}, "  ")
 }
 
+// Long-presses a point on the device for durationMs milliseconds.
+//
+// Request: JSON device.LongPressRequest
+// Response: APIResponse{code, message}
+func deviceLongPressHandler(c echo.Context) error {
+	deviceId := c.Param("device_id")
+	if len(deviceId) < 2 {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid device id"}, "  ")
+	}
+	var req device.LongPressRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid request body: " + err.Error()}, "  ")
+	}
+	dev, err := device.NewDevice(deviceId)
+	if err != nil {
+		return c.JSONPretty(http.StatusBadRequest, APIResponse{Code: 400, Message: "invalid device: " + err.Error()}, "  ")
+	}
+	x, y := req.X, req.Y
+	if req.ScreenWidth != nil && req.ScreenHeight != nil {
+		devW, devH, err := scaledScreenSize(deviceId, dev, *req.ScreenWidth, *req.ScreenHeight, time.Now())
+		if err != nil {
+			return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: "failed to get device screen size: " + err.Error()}, "  ")
+		}
+		if *req.ScreenWidth != 0 && *req.ScreenHeight != 0 {
+			x = x * float64(devW) / *req.ScreenWidth
+			y = y * float64(devH) / *req.ScreenHeight
+		}
+	}
+	durationMs := req.DurationMs
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	if err := dev.LongPress(int(x), int(y), durationMs); err != nil {
+		return c.JSONPretty(http.StatusInternalServerError, APIResponse{Code: 500, Message: "failed to perform long press: " + err.Error()}, "  ")
+	}
+	return c.JSONPretty(http.StatusOK, APIResponse{Code: 0, Message: fmt.Sprintf("long press at (%d, %d) for %d ms", int(x), int(y), durationMs)}, "  ")
+}
+
 // Swipes between two points on the device.
 //
 // Request: JSON device.SwipeRequest

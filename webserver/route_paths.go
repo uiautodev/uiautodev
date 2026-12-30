@@ -21,6 +21,7 @@ const (
 	deviceActionOpenURLPath         = "/api/v1/devices/:device_id/actions/open-url"
 	deviceActionOpenURLLegacyPath   = "/api/v1/devices/:device_id/actions/open_url"
 	deviceActionTapPath             = "/api/v1/devices/:device_id/actions/tap"
+	deviceActionLongPressPath       = "/api/v1/devices/:device_id/actions/long-press"
 	deviceActionSwipePath           = "/api/v1/devices/:device_id/actions/swipe"
 	uiXPathQueryPath                = "/api/v1/ui/xpath-query"
 	uiXPathQueryLegacyPath          = "/api/v1/ui/xpath_query"

@@ -22,6 +22,23 @@ const (
 	// uiTreeMCPToolTimeout leaves room for the full UI tree fallback chain:
 	// a11y, uiautomator (two 15s dumps), yadb (15s) and uiautomator2 (10s).
 	uiTreeMCPToolTimeout = 90 * time.Second
+	// appInstallMCPToolTimeout covers a URL download plus a device install, both
+	// of which legitimately take minutes for game-sized bundles.
+	appInstallMCPToolTimeout = 15 * time.Minute
+	// appUninstallMCPToolTimeout covers the 1m iOS uninstall timeout and the
+	// 2m cluster proxy timeout for proxied uninstalls, plus network overhead.
+	appUninstallMCPToolTimeout = 3 * time.Minute
+	// clipboardMCPToolTimeout covers Android's serialized clipboard pipeline:
+	// yadb, the clipboard helper and content read/write commands each allow
+	// the 30s core.ClipboardTimeoutMs.
+	clipboardMCPToolTimeout = 3 * time.Minute
+	// fillTextMCPToolTimeout covers ClearText and InputText as two consecutive
+	// device operations that can each use a backend's 30s timeout.
+	fillTextMCPToolTimeout = 90 * time.Second
+	// batchMCPToolTimeout lets a batch of up to mcpBatchMaxCommands steps run,
+	// each still bounded by its own per-tool timeout; the outer cap only stops
+	// a batch that would hold the device indefinitely.
+	batchMCPToolTimeout = 300 * time.Second
 )
 
 // mcpToolTimeout returns the outer timeout for an MCP tool. Zero means the
@@ -34,6 +51,16 @@ func mcpToolTimeout(name string) time.Duration {
 		return screenshotMCPToolTimeout
 	case "dump_xml", "list_elements_on_screen", "find_elements_by_xpath":
 		return uiTreeMCPToolTimeout
+	case "app_install":
+		return appInstallMCPToolTimeout
+	case "app_uninstall":
+		return appUninstallMCPToolTimeout
+	case "clipboard":
+		return clipboardMCPToolTimeout
+	case "fill_text":
+		return fillTextMCPToolTimeout
+	case "batch_commands":
+		return batchMCPToolTimeout
 	default:
 		return defaultMCPToolTimeout
 	}

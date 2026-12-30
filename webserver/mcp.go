@@ -12,6 +12,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +25,16 @@ import (
 )
 
 const argDeviceID = "device_id"
+
+// ClipboardAction is the action argument of the clipboard tool.
+type ClipboardAction string
+
+const (
+	// ClipboardActionRead returns the current clipboard content.
+	ClipboardActionRead ClipboardAction = "read"
+	// ClipboardActionWrite replaces the clipboard with the text argument.
+	ClipboardActionWrite ClipboardAction = "write"
+)
 
 // resolveMCPDeviceID returns the device behind the validated session context.
 func resolveMCPDeviceID(ctx context.Context, req mcp.CallToolRequest) (string, error) {
@@ -98,21 +110,15 @@ func mcpDeviceTapHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if err != nil {
 		return nil, err
 	}
-	xFloat, ok := req.GetArguments()["x"].(float64)
-	if !ok {
-		return nil, fmt.Errorf("invalid x argument")
-	}
-	yFloat, ok := req.GetArguments()["y"].(float64)
-	if !ok {
-		return nil, fmt.Errorf("invalid y argument")
-	}
-	x, y, err := normalizeTapCoordsContext(ctx, xFloat, yFloat, req.GetArguments()["width"], req.GetArguments()["height"], d)
+	x, y, ref, err := tapPointFromArgs(ctx, req, d)
 	if err != nil {
 		return nil, err
 	}
-	err = d.TapContext(ctx, x, y)
-	if err != nil {
+	if err := d.TapContext(ctx, x, y); err != nil {
 		return nil, err
+	}
+	if ref != "" {
+		return mcp.NewToolResultText(fmt.Sprintf("Tapped %s at (%d, %d)", ref, x, y)), nil
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Tapped at (%d, %d)", x, y)), nil
 }
@@ -251,6 +257,160 @@ func mcpSwipeHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 	return mcp.NewToolResultText(fmt.Sprintf("Swiped from (%d, %d) to (%d, %d) over %d ms", x1, y1, x2, y2, durationMs)), nil
 }
 
+// toolNumberArg reads one numeric argument, naming it in the error.
+func toolNumberArg(req mcp.CallToolRequest, name string) (float64, error) {
+	value, ok := req.GetArguments()[name].(float64)
+	if !ok {
+		return 0, fmt.Errorf("invalid %s argument", name)
+	}
+	return value, nil
+}
+
+// tapPointFromArgs resolves a gesture point from either an element ref or an
+// x/y pair normalized against the optional width/height space, matching tap.
+func tapPointFromArgs(ctx context.Context, req mcp.CallToolRequest, d *device.DeviceWrapper) (int, int, string, error) {
+	x, y, ref, found, err := elementRefPoint(ctx, req)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if found {
+		if err := rejectRefWithNormalizedSpace(req); err != nil {
+			return 0, 0, "", err
+		}
+		return x, y, ref, nil
+	}
+	if req.GetArguments()["x"] == nil && req.GetArguments()["y"] == nil {
+		return 0, 0, "", errors.New("missing x/y or ref argument")
+	}
+	xf, err := toolNumberArg(req, "x")
+	if err != nil {
+		return 0, 0, "", err
+	}
+	yf, err := toolNumberArg(req, "y")
+	if err != nil {
+		return 0, 0, "", err
+	}
+	x, y, err = normalizeTapCoordsContext(ctx, xf, yf, req.GetArguments()["width"], req.GetArguments()["height"], d)
+	return x, y, "", err
+}
+
+func mcpDoubleTapHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	x, y, ref, err := tapPointFromArgs(ctx, req, d)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.TapContext(ctx, x, y); err != nil {
+		return nil, err
+	}
+	// Android recognizes a double tap only when the second one lands inside the
+	// tap timeout, which every supported platform keeps above 100ms.
+	select {
+	case <-time.After(80 * time.Millisecond):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := d.TapContext(ctx, x, y); err != nil {
+		return nil, err
+	}
+	if ref != "" {
+		return mcp.NewToolResultText(fmt.Sprintf("Double-tapped %s at (%d, %d)", ref, x, y)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Double-tapped at (%d, %d)", x, y)), nil
+}
+
+func mcpLongPressHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	x, y, ref, err := tapPointFromArgs(ctx, req, d)
+	if err != nil {
+		return nil, err
+	}
+	durationMs := 1000
+	if ms, ok := req.GetArguments()["durationMs"].(float64); ok && ms > 0 {
+		durationMs = int(ms)
+	}
+	if err := d.LongPressContext(ctx, x, y, durationMs); err != nil {
+		return nil, err
+	}
+	if ref != "" {
+		return mcp.NewToolResultText(fmt.Sprintf("Long-pressed %s at (%d, %d) for %d ms", ref, x, y, durationMs)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Long-pressed (%d, %d) for %d ms", x, y, durationMs)), nil
+}
+
+func mcpDragHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	x1, y1, ref, foundStart, err := elementRefPoint(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if !foundStart {
+		x1f, err := toolNumberArg(req, "x1")
+		if err != nil {
+			return nil, errors.New("missing x1/y1 or ref argument")
+		}
+		y1f, err := toolNumberArg(req, "y1")
+		if err != nil {
+			return nil, errors.New("missing x1/y1 or ref argument")
+		}
+		x1, y1 = int(x1f), int(y1f)
+	} else if err := rejectRefWithNormalizedSpace(req); err != nil {
+		return nil, err
+	}
+	x2f, err := toolNumberArg(req, "x2")
+	if err != nil {
+		return nil, err
+	}
+	y2f, err := toolNumberArg(req, "y2")
+	if err != nil {
+		return nil, err
+	}
+	x2, y2 := int(x2f), int(y2f)
+	durationMs := 600
+	if ms, ok := req.GetArguments()["durationMs"].(float64); ok && ms > 0 {
+		durationMs = int(ms)
+	}
+	nx1, ny1, nx2, ny2, err := normalizeSwipeCoordsContext(ctx, float64(x1), float64(y1), float64(x2), float64(y2),
+		req.GetArguments()["width"], req.GetArguments()["height"], d)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.SwipeContext(ctx, nx1, ny1, nx2, ny2, durationMs); err != nil {
+		return nil, err
+	}
+	if ref != "" {
+		return mcp.NewToolResultText(fmt.Sprintf("Dragged %s at (%d, %d) to (%d, %d) over %d ms", ref, nx1, ny1, nx2, ny2, durationMs)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Dragged from (%d, %d) to (%d, %d) over %d ms", nx1, ny1, nx2, ny2, durationMs)), nil
+}
+
+func mcpFillTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	text, ok := req.GetArguments()["text"].(string)
+	if !ok {
+		return nil, errors.New("missing or invalid text argument")
+	}
+	if err := d.ClearTextContext(ctx); err != nil {
+		return nil, err
+	}
+	if err := d.InputTextContext(ctx, text); err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Filled text: %s", text)), nil
+}
+
 func mcpInputTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
@@ -260,9 +420,14 @@ func mcpInputTextHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if !ok {
 		return nil, fmt.Errorf("invalid text argument")
 	}
-	err = d.InputTextContext(ctx, text)
-	if err != nil {
+	if err := d.InputTextContext(ctx, text); err != nil {
 		return nil, err
+	}
+	submit, _ := req.GetArguments()["submit"].(bool)
+	if submit {
+		if err := d.PressKeyContext(ctx, device.KeyEnter, 0); err != nil {
+			return nil, err
+		}
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Input text: %s", text)), nil
 }
@@ -303,6 +468,52 @@ func mcpPressKeyHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 	return mcp.NewToolResultText(fmt.Sprintf("Pressed key: %s (metaState: %d)", key, metaState)), nil
 }
 
+func mcpClipboardHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	d, err := getDeviceFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	clipboard, err := clipboardDevice(d)
+	if err != nil {
+		return nil, err
+	}
+	action, _ := req.GetArguments()["action"].(string)
+	switch ClipboardAction(action) {
+	case ClipboardActionRead:
+		content, err := clipboard.ReadClipboard()
+		if err != nil {
+			return nil, err
+		}
+		if content.Kind == device.ClipboardKindImage {
+			bytes, mime := 0, ""
+			if content.Image != nil {
+				mime = content.Image.Mime
+				bytes = len(content.Image.Data) * 3 / 4
+			}
+			return mcp.NewToolResultJSON(map[string]any{"kind": "image", "mime": mime, "bytes": bytes})
+		}
+		return mcp.NewToolResultJSON(map[string]any{"kind": "text", "text": content.Text})
+	case ClipboardActionWrite:
+		text, ok := req.GetArguments()["text"].(string)
+		if !ok {
+			return nil, errors.New("missing or invalid text argument; action=write needs text")
+		}
+		content := device.NormalizeClipboardContent(device.ClipboardContent{
+			Kind: device.ClipboardKindText,
+			Text: text,
+		})
+		if err := content.Validate(); err != nil {
+			return nil, err
+		}
+		if err := clipboard.WriteClipboard(content); err != nil {
+			return nil, err
+		}
+		return mcp.NewToolResultJSON(map[string]any{"kind": "text", "text": text})
+	default:
+		return nil, fmt.Errorf("invalid action %q, valid values: read, write", action)
+	}
+}
+
 func mcpShellHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	d, err := getDeviceFromArgs(ctx, req)
 	if err != nil {
@@ -324,7 +535,7 @@ func mcpShellHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToo
 }
 
 // screenElementsHeader documents the text layout of list_elements_on_screen.
-const screenElementsHeader = "One element per line: Type text= label= name= value= id= at=x,y size=WxH center=x,y [focused] [selected] [checked] [disabled]"
+const screenElementsHeader = "One element per line: ref Type text= label= name= value= id= at=x,y size=WxH center=x,y [focused] [selected] [checked] [disabled]"
 
 func mcpListElementsOnScreenHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	d, err := getDeviceFromArgs(ctx, req)
@@ -342,12 +553,16 @@ func mcpListElementsOnScreenHandler(ctx context.Context, req mcp.CallToolRequest
 		screen = device.Rect{Width: w, Height: h}
 	}
 	elements := device.CollectScreenElements(root, screen)
+	// Remember this listing so tap/long_press/drag can address elements by ref.
+	if key, err := elementRefKey(ctx, req); err == nil {
+		mcpElementRefs.store(key, elements)
+	}
 	format, _ := req.GetArguments()["format"].(string)
 	switch format {
 	case "", "text":
 		return mcp.NewToolResultText(formatScreenElementsText(elements)), nil
 	case "json":
-		return mcp.NewToolResultJSON(map[string]any{"elements": elements})
+		return mcp.NewToolResultJSON(map[string]any{"elements": screenElementsWithRefs(elements)})
 	default:
 		return nil, fmt.Errorf("invalid format %q, valid values: text, json", format)
 	}
@@ -362,9 +577,24 @@ func formatScreenElementsText(elements []device.ScreenElement) string {
 	lines := make([]string, 0, len(elements)+1)
 	lines = append(lines, screenElementsHeader)
 	for _, element := range elements {
-		lines = append(lines, formatScreenElementLine(element))
+		lines = append(lines, elementRef(element.Index)+" "+formatScreenElementLine(element))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// mcpScreenElement is a ScreenElement annotated with the ref that
+// list_elements_on_screen accepts for gestures.
+type mcpScreenElement struct {
+	device.ScreenElement
+	Ref string `json:"ref"`
+}
+
+func screenElementsWithRefs(elements []device.ScreenElement) []mcpScreenElement {
+	annotated := make([]mcpScreenElement, 0, len(elements))
+	for _, element := range elements {
+		annotated = append(annotated, mcpScreenElement{ScreenElement: element, Ref: elementRef(element.Index)})
+	}
+	return annotated
 }
 
 func formatScreenElementLine(element device.ScreenElement) string {
@@ -446,6 +676,95 @@ func appControllerFromArgs(ctx context.Context, req mcp.CallToolRequest) (device
 	return controller, err
 }
 
+func mcpAppInstallHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	packagePath, _ := req.GetArguments()["path"].(string)
+	packageURL, _ := req.GetArguments()["url"].(string)
+	if (packagePath == "") == (packageURL == "") {
+		return nil, errors.New("exactly one of path or url is required")
+	}
+	// A host path is a filesystem capability: only the local stdio server may
+	// read it. HTTP/SSE callers are remote by definition and must fetch the
+	// package over URL instead, so a leaked token cannot install arbitrary
+	// files from the server disk.
+	if packagePath != "" {
+		identity := mcpIdentityFromContext(ctx)
+		if identity == nil || identity.Source != AuthSourceMCP {
+			return nil, errors.New("path is only supported by the stdio MCP server; HTTP/SSE callers must pass url")
+		}
+	}
+	controller, err := appControllerFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	installedSource := packagePath
+	appName := filepath.Base(packagePath)
+	if packageURL != "" {
+		source, name, err := parseAppPackageURL(packageURL, controller.PackageExtension())
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		downloaded, err := downloadAppPackage(ctx, appPackageHTTPClient, source, controller.PackageExtension(), nil)
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(downloaded)
+		packagePath = downloaded
+		installedSource = source
+		if filepath.Ext(name) == "" {
+			name += controller.PackageExtension()
+		}
+		appName = name
+	}
+	path := packagePath
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read package %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("package %q is not a regular file", path)
+	}
+	if info.Size() == 0 {
+		return nil, fmt.Errorf("package %q is empty", path)
+	}
+	if info.Size() > maxAppPackageBytes {
+		return nil, fmt.Errorf("package is larger than %d bytes", maxAppPackageBytes)
+	}
+	ext := controller.PackageExtension()
+	if !strings.EqualFold(filepath.Ext(path), ext) {
+		return nil, fmt.Errorf("package %q must have the %s extension for this device", path, ext)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The installer interface is blocking, so a batch timeout cannot interrupt
+	// an install already streaming; the check above only shortens the window.
+	if err := device.InstallAppWithProgress(controller, path, nil); err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultJSON(map[string]any{"installed": installedSource, "app": appName})
+}
+
+func mcpAppUninstallHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	controller, err := appControllerFromArgs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	appID, ok := req.GetArguments()["app_id"].(string)
+	if !ok || appID == "" {
+		return nil, errors.New("missing or invalid app_id argument")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := controller.UninstallApp(appID); err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultJSON(map[string]any{"app_id": appID, "uninstalled": true})
+}
+
 func mcpAppListHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	controller, err := appControllerFromArgs(ctx, req)
 	if err != nil {
@@ -507,9 +826,9 @@ func mcpAppCurrentHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	return mcp.NewToolResultJSON(current)
 }
 
-// mcpAvailableDevice is one entry of list_available_devices: the device and,
-// when the caller holds a session on it, that session.
-type mcpAvailableDevice struct {
+// mcpListedDevice is one entry of list_devices: the device and, when the
+// caller holds a session on it, that session.
+type mcpListedDevice struct {
 	DeviceID  string           `json:"device_id"`
 	Platform  string           `json:"platform,omitempty"`
 	SessionID string           `json:"session_id,omitempty"`
@@ -517,23 +836,23 @@ type mcpAvailableDevice struct {
 	ExpiresAt *time.Time       `json:"expires_at,omitempty"`
 }
 
-// mcpListAvailableDevicesHandler lists the devices a caller can use. A stdio
+// mcpListDevicesHandler lists the devices a caller can use. A stdio
 // MCP server reports every visible device; every other caller reports only the
 // devices it has already acquired, because listing the rest is done by the
 // acquire flow and must not leak the inventory.
-func mcpListAvailableDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func mcpListDevicesHandler(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	identity := mcpIdentityFromContext(ctx)
 	if identity == nil {
 		return nil, errors.New("identity required")
 	}
 	filter := deviceFilterFromContext(ctx)
 
-	devices := make(map[string]mcpAvailableDevice)
+	devices := make(map[string]mcpListedDevice)
 	stdioInventory := identity.Source == AuthSourceMCP
 	if stdioInventory {
 		for platform, ids := range listDevicesByPlatform(ctx, allDeviceTypes()) {
 			for _, id := range ids {
-				devices[id] = mcpAvailableDevice{DeviceID: id, Platform: platform}
+				devices[id] = mcpListedDevice{DeviceID: id, Platform: platform}
 			}
 		}
 	}
@@ -561,7 +880,7 @@ func mcpListAvailableDevicesHandler(ctx context.Context, req mcp.CallToolRequest
 		devices[session.DeviceID] = entry
 	}
 
-	list := make([]mcpAvailableDevice, 0, len(devices))
+	list := make([]mcpListedDevice, 0, len(devices))
 	for _, entry := range devices {
 		list = append(list, entry)
 	}
@@ -614,15 +933,20 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 		server.WithToolHandlerMiddleware(gate.middleware()))
 
 	toolsOrder := []string{}
+	// handlers keeps the wrapped handlers so batch_commands runs a step through
+	// exactly the same presence, read-only and timeout checks as a direct call.
+	handlers := make(map[string]server.ToolHandlerFunc)
 	addTool := func(tool mcp.Tool, handler server.ToolHandlerFunc) {
 		gate.register(tool)
-		mcpServer.AddTool(tool, withMCPToolTimeout(tool.Name, mcpToolTimeout(tool.Name), handler))
+		wrapped := withMCPToolTimeout(tool.Name, mcpToolTimeout(tool.Name), handler)
+		mcpServer.AddTool(tool, wrapped)
+		handlers[tool.Name] = wrapped
 		toolsOrder = append(toolsOrder, tool.Name)
 	}
 
 	deviceIDDesc := `The device ID to operate on, e.g. "a-SERIAL" for a local device or "r-SLAVEID-a-SERIAL" for a remote device.`
 	if !disableDeviceListing {
-		deviceIDDesc += ` Use acquire_device to get a session_id for it; list_available_devices shows the sessions you already hold.`
+		deviceIDDesc += ` Use acquire_device to get a session_id for it; list_devices shows the sessions you already hold.`
 	}
 	deviceIDOption := func() mcp.ToolOption {
 		return mcp.WithString(argDeviceID,
@@ -639,10 +963,14 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	}
 
 	if !disableDeviceListing {
-		addTool(mcp.NewTool("list_available_devices",
+		addTool(mcp.NewTool(toolListDevices,
 			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDescription("Lists the devices available to this caller. Non-stdio callers (HTTP/SSE, any identity) see only the devices they have already acquired with acquire_device, including their session_id, mode and expires_at. The stdio MCP server instead lists every visible device, annotating the ones it holds a session on."),
-		), mcpListAvailableDevicesHandler)
+			mcp.WithDescription("Lists devices. The stdio MCP server returns every visible device, annotating the ones it holds a session on. HTTP/SSE callers see only devices they already acquired with acquire_device, including their session_id, mode and expires_at."),
+		), mcpListDevicesHandler)
+		addTool(mcp.NewTool(toolListAvailableDevices,
+			mcp.WithReadOnlyHintAnnotation(true),
+			mcp.WithDescription("Deprecated alias of list_devices; use list_devices instead."),
+		), mcpListDevicesHandler)
 	}
 
 	registerMCPPresenceTools(addTool, deviceIDOption, sessionIDOption)
@@ -683,15 +1011,16 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 	), mcpListElementsOnScreenHandler)
 
 	addTool(mcp.NewTool("tap",
-		mcp.WithDescription("Simulates a tap on the device. Coordinates can be provided either in device pixels, or normalized against an image width/height (e.g. the screenshot dimensions) in which case they are scaled to the device screen automatically"),
+		mcp.WithDescription("Taps an element by its ref from the latest list_elements_on_screen call, or taps pixel/normalized coordinates. Prefer ref: it survives layout differences between devices"),
 		sessionIDOption(),
+		mcp.WithString("ref",
+			mcp.Description("Element reference from the latest list_elements_on_screen result, e.g. \"@e5\". When given, x and y are ignored"),
+		),
 		mcp.WithNumber("x",
-			mcp.Required(),
-			mcp.Description("The x coordinate"),
+			mcp.Description("The x coordinate; required unless ref is given"),
 		),
 		mcp.WithNumber("y",
-			mcp.Required(),
-			mcp.Description("The y coordinate"),
+			mcp.Description("The y coordinate; required unless ref is given"),
 		),
 		mcp.WithNumber("width",
 			mcp.Description("Optional width of the normalized coordinate space (e.g. screenshot width). Must be provided together with height"),
@@ -731,14 +1060,55 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 		),
 	), mcpSwipeHandler)
 
+	addTool(mcp.NewTool("double_tap",
+		mcp.WithDescription("Double-taps an element by ref, or at x,y. Coordinates accept the same width/height normalization as tap"),
+		sessionIDOption(),
+		mcp.WithString("ref", mcp.Description("Element reference from the latest list_elements_on_screen result, e.g. \"@e5\". When given, x and y are ignored")),
+		mcp.WithNumber("x", mcp.Description("The x coordinate in device pixels, or in the normalized space when width is provided; required unless ref is given")),
+		mcp.WithNumber("y", mcp.Description("The y coordinate in device pixels, or in the normalized space when height is provided; required unless ref is given")),
+		mcp.WithNumber("width", mcp.Description("Normalized coordinate space width; omit to pass device pixels")),
+		mcp.WithNumber("height", mcp.Description("Normalized coordinate space height; omit to pass device pixels")),
+	), mcpDoubleTapHandler)
+
+	addTool(mcp.NewTool("long_press",
+		mcp.WithDescription("Long-presses an element by ref, or at x,y, for durationMs: to open a context menu, select text or enter reorder mode. Coordinates accept the same width/height normalization as tap"),
+		sessionIDOption(),
+		mcp.WithString("ref", mcp.Description("Element reference from the latest list_elements_on_screen result, e.g. \"@e5\". When given, x and y are ignored")),
+		mcp.WithNumber("x", mcp.Description("The x coordinate in device pixels, or in the normalized space when width is provided; required unless ref is given")),
+		mcp.WithNumber("y", mcp.Description("The y coordinate in device pixels, or in the normalized space when height is provided; required unless ref is given")),
+		mcp.WithNumber("durationMs", mcp.Description("How long to hold, in milliseconds (default 1000)")),
+		mcp.WithNumber("width", mcp.Description("Normalized coordinate space width; omit to pass device pixels")),
+		mcp.WithNumber("height", mcp.Description("Normalized coordinate space height; omit to pass device pixels")),
+	), mcpLongPressHandler)
+
+	addTool(mcp.NewTool("drag",
+		mcp.WithDescription("Drags one finger from (x1,y1) or from an element ref to (x2,y2), for sliders, reordering and drag-and-drop. Coordinates accept the same width/height normalization as swipe"),
+		sessionIDOption(),
+		mcp.WithString("ref", mcp.Description("Optional start element ref from the latest list_elements_on_screen result; when given, x1 and y1 are ignored")),
+		mcp.WithNumber("x1", mcp.Description("Start x in device pixels, or in the normalized space when width is provided; required unless ref is given")),
+		mcp.WithNumber("y1", mcp.Description("Start y in device pixels, or in the normalized space when height is provided; required unless ref is given")),
+		mcp.WithNumber("x2", mcp.Required(), mcp.Description("End x in device pixels, or in the normalized space when width is provided")),
+		mcp.WithNumber("y2", mcp.Required(), mcp.Description("End y in device pixels, or in the normalized space when height is provided")),
+		mcp.WithNumber("durationMs", mcp.Description("How long the drag takes, in milliseconds (default 600)")),
+		mcp.WithNumber("width", mcp.Description("Normalized coordinate space width; omit to pass device pixels")),
+		mcp.WithNumber("height", mcp.Description("Normalized coordinate space height; omit to pass device pixels")),
+	), mcpDragHandler)
+
 	addTool(mcp.NewTool("input_text",
-		mcp.WithDescription("Send input text to device"),
+		mcp.WithDescription("Send input text to device. Set submit to press Enter afterwards"),
 		sessionIDOption(),
 		mcp.WithString("text",
 			mcp.Required(),
 			mcp.Description("The text to send"),
 		),
+		mcp.WithBoolean("submit", mcp.Description("Press Enter after typing, e.g. to submit a search or login form")),
 	), mcpInputTextHandler)
+
+	addTool(mcp.NewTool("fill_text",
+		mcp.WithDescription("Replaces the focused text field with text: clears the current content first, then types the new value"),
+		sessionIDOption(),
+		mcp.WithString("text", mcp.Required(), mcp.Description("The new text for the focused field")),
+	), mcpFillTextHandler)
 
 	addTool(mcp.NewTool("clear_text",
 		mcp.WithDescription("Select all text in the currently focused input field and delete it"),
@@ -814,6 +1184,13 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 		),
 	), mcpSetTimezoneHandler)
 
+	addTool(mcp.NewTool("clipboard",
+		mcp.WithDescription("Reads or replaces the device clipboard text. Android and HarmonyOS support this; iOS and the demo device return unsupported"),
+		sessionIDOption(),
+		mcp.WithString("action", mcp.Required(), mcp.Enum("read", "write"), mcp.Description("read returns the current clipboard content; write replaces it with text")),
+		mcp.WithString("text", mcp.Description("The text to write; required when action is write")),
+	), mcpClipboardHandler)
+
 	addTool(mcp.NewTool("shell",
 		mcp.WithDescription("Runs a shell command on the device and returns its output. Only supported on Android and HarmonyOS devices"),
 		sessionIDOption(),
@@ -872,6 +1249,40 @@ func buildMCPServer(disableDeviceListing bool) (*server.MCPServer, []string) {
 		mcp.WithDescription("Returns the foreground app and activity/ability"),
 		sessionIDOption(),
 	), mcpAppCurrentHandler)
+
+	addTool(mcp.NewTool("app_install",
+		mcp.WithDescription("Installs a package from a path on the uiautodev host or from an http(s) URL. Pass exactly one of path or url. The extension must match the platform package file: apk for Android and MYT cloud phones, hap for HarmonyOS, ipa for iOS; URL downloads use that extension even when the URL has none"),
+		sessionIDOption(),
+		mcp.WithString("path", mcp.Description("Absolute path to the package on the machine running uiautodev. Only accepted by the stdio MCP server; HTTP/SSE callers must use url")),
+		mcp.WithString("url", mcp.Description("http(s) URL the uiautodev server downloads and installs; use this from remote HTTP/SSE clients that cannot share a filesystem. Non-public addresses are rejected")),
+	), mcpAppInstallHandler)
+
+	addTool(mcp.NewTool("app_uninstall",
+		mcp.WithDescription("Uninstalls an app by its package ID / bundle ID"),
+		sessionIDOption(),
+		mcp.WithString("app_id", mcp.Required(), mcp.Description("Package name (Android), bundle ID (iOS) or bundle name (HarmonyOS)")),
+	), mcpAppUninstallHandler)
+
+	addTool(mcp.NewTool("batch_commands",
+		mcp.WithDescription("Runs several tool calls in one round trip, e.g. tap, wait, type, submit then list_elements_on_screen. Steps run in order, each step reuses the batch session_id unless it sets its own, and execution stops at the first failing step"),
+		sessionIDOption(),
+		mcp.WithArray("commands",
+			mcp.Required(),
+			mcp.Description("Ordered steps: [{\"tool\": \"tap\", \"arguments\": {\"ref\": \"@e5\"}, \"delayMs\": 300}]. acquire_device, release_device, list_devices, list_available_devices and batch_commands cannot be used as steps"),
+			mcp.Items(map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"tool":      map[string]any{"type": "string", "description": "Tool name to run"},
+					"arguments": map[string]any{"type": "object", "description": "Tool arguments; session_id is added automatically"},
+					"delayMs":   map[string]any{"type": "number", "description": "Delay before this step, in milliseconds"},
+				},
+				"required": []string{"tool"},
+			}),
+		),
+		mcp.WithNumber("delayMs", mcp.Description("Default delay before each step after the first, in milliseconds")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcpBatchCommandsHandler(ctx, req, mcpToolDispatcher{gate: gate, handlers: handlers})
+	})
 
 	return mcpServer, toolsOrder
 }

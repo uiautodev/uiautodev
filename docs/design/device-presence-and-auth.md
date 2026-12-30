@@ -429,7 +429,7 @@ CI 不新增端点，复用显式占用接口：
 | `GET /devices/:id`、`GET/PUT/DELETE /meta` | ✅ | ✅ |
 | `screenshot`、`screens`、`uitree`、`window/size`、`encoders` | ✅ | ✅ |
 | `stream/.../scrcpy`、`mjpeg`、`frames` | ✅ 只出画面，注入的输入事件被丢弃 | ✅ |
-| `actions/tap`、`swipe`、`press-key`、`input-text`、`clear-text`、`open-url` | ❌ 403 `readonly` | ✅ |
+| `actions/tap`、`long-press`、`swipe`、`press-key`、`input-text`、`clear-text`、`open-url` | ❌ 403 `readonly` | ✅ |
 | `POST /shell` | ❌ 403 | ✅ |
 | `GET /apps`、`GET /apps/current` | ✅ | ✅ |
 | `apps/:id/start`、`apps/:id/stop`、`DELETE /apps/:id`、`POST /apps`（上传安装） | ❌ 403 `readonly` | ✅ |

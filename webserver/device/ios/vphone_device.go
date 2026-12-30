@@ -427,6 +427,48 @@ func vphoneTap(udid string, x, y int) error {
 	})
 }
 
+func vphoneLongPress(udid string, x, y, durationMs int) error {
+	if durationMs <= 0 {
+		durationMs = 1000
+	}
+	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
+		screen, woke, err := vphoneAwakeScreen(ctx, client)
+		if err != nil {
+			return err
+		}
+		if err := vphoneSettleAfterWake(ctx, woke); err != nil {
+			return err
+		}
+		if screen.Width <= 0 || screen.Height <= 0 {
+			return errors.New("vphone screen size is unavailable")
+		}
+		nx := float64(x) / float64(screen.Width)
+		ny := float64(y) / float64(screen.Height)
+		if nx < 0 {
+			nx = 0
+		} else if nx > 1 {
+			nx = 1
+		}
+		if ny < 0 {
+			ny = 0
+		} else if ny > 1 {
+			ny = 1
+		}
+		if err := client.Touch(ctx, VPhoneTouchDown, nx, ny); err != nil {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(durationMs) * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			_ = client.Touch(context.Background(), VPhoneTouchUp, nx, ny)
+			return ctx.Err()
+		}
+		return client.Touch(ctx, VPhoneTouchUp, nx, ny)
+	})
+}
+
 func vphoneSwipe(udid string, x1, y1, x2, y2, durationMs int) error {
 	return withVPhoneClient(udid, func(ctx context.Context, client *VPhoneClient) error {
 		screen, woke, err := vphoneAwakeScreen(ctx, client)

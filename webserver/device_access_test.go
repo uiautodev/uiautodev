@@ -374,13 +374,13 @@ func TestMCPListAvailableDevicesRespectsAccessFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	list, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name: "list_available_devices",
+		Name: "list_devices",
 	}})
 	require.NoError(t, err)
 	text, ok := list.Content[0].(mcp.TextContent)
 	require.True(t, ok)
 	var body struct {
-		Devices []mcpAvailableDevice `json:"devices"`
+		Devices []mcpListedDevice `json:"devices"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(text.Text), &body))
 	var ids []string

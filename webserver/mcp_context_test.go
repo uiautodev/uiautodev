@@ -23,6 +23,8 @@ func (s *stubContextDevice) GetScreenSizeContext(context.Context) (int, int, err
 
 func (s *stubContextDevice) TapContext(context.Context, int, int) error { return nil }
 
+func (s *stubContextDevice) LongPressContext(context.Context, int, int, int) error { return nil }
+
 func (s *stubContextDevice) SwipeContext(context.Context, int, int, int, int, int) error {
 	return nil
 }

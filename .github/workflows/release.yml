@@ -134,7 +134,7 @@ jobs:
 
   macos:
     name: macOS desktop
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     needs: frontend
     steps:
